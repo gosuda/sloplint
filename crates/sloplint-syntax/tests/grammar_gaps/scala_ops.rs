@@ -750,3 +750,59 @@ fn call_to_using_inside_a_given_argument_stays_infix() {
         "the call is still the right operand, sexp: {sexp}"
     );
 }
+
+#[test]
+fn empty_scanner_reset_clears_statement_indent() {
+    // Deserializing an empty scanner state must restore
+    // `statement_indent` to -1 like a fresh scanner. The deeper-indented
+    // `  { 2 }` line proves a bracketed operand without emitting a token,
+    // leaving 8 behind; the following `  { 3 }` line must still read as a
+    // block-argument continuation, not a new statement. Before the fix the
+    // stale 8 failed the `line_indent > statement_indent` check and an
+    // automatic semicolon split `{ 3 }` into its own block statement.
+    let source = "def f(): Unit = {\n  twice(1)\n        { 2 }\n  { 3 }\n}\n";
+    let language: tree_sitter::Language = tree_sitter_scala::LANGUAGE.into();
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&language)
+        .expect("scala language loads");
+    let tree = parser.parse(source, None).expect("parser returns a tree");
+    let root = tree.root_node();
+    assert!(
+        !root.has_error() && !root.to_sexp().contains("MISSING"),
+        "continuations must parse cleanly, sexp: {}",
+        root.to_sexp()
+    );
+    let body = root
+        .named_child(0)
+        .and_then(|def| def.child_by_field_name("body"))
+        .expect("function body parses");
+    assert_eq!(
+        body.named_child_count(),
+        1,
+        "both blocks continue the one call, sexp: {}",
+        root.to_sexp()
+    );
+    let mut call = body.named_child(0).expect("one statement parses");
+    for _ in 0..3 {
+        assert_eq!(
+            call.kind(),
+            "call_expression",
+            "stays one call, sexp: {}",
+            root.to_sexp()
+        );
+        call = call
+            .child_by_field_name("function")
+            .expect("call has a function");
+    }
+    assert_eq!(
+        call.kind(),
+        "identifier",
+        "the triple application reaches the callee"
+    );
+    assert_eq!(
+        &source[call.start_byte()..call.end_byte()],
+        "twice",
+        "the triple application reaches `twice`"
+    );
+}

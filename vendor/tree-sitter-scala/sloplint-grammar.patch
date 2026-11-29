@@ -748,11 +748,11 @@ diff --git a/src/scanner.c b/src/scanner.c
  
    for (unsigned i = 0; i < scanner->indents.size; i++) {
      memcpy(buffer + size, &scanner->indents.contents[i], sizeof(int16_t));
-@@ -209,7 +258,8 @@
+@@ -209,7 +258,9 @@
    scanner->last_char = 0;
    scanner->last_newline_count = 0;
    scanner->after_colon_eol = 0;
--  scanner->statement_indent = -1;
+   scanner->statement_indent = -1;
 +  scanner->nested_ready = 0;
 +  scanner->nested_operand_ok = 0;
  

@@ -145,6 +145,11 @@ Guard hunk (the one intentional difference from upstream HEAD):
   and the definition syntax after it decides, so `given(using(1))` keeps
   the call's operand read. A `:` after a `using`-headed group still opens
   the result type (`given (using (Int, Int)): String = ...`).
+- The empty-state reset restores `statement_indent` to -1 with the other
+  fields, so resetting a scanner equals creating a fresh one: a stale
+  indent could otherwise insert an automatic semicolon before a continued
+  block argument (`g(1)` with a deeper `  { 2 }` line and `  { 3 }` after
+  it keeps both continuations).
 - Upstream scanner work (perf lexing, trivial-end semicolon, continuing
   paren lines, NAME_GATE, word-operator EOL, case-body indent) is taken
   verbatim.
@@ -180,9 +185,11 @@ invalid-control guard only narrows the empty-body alternative.
   division), `using` clauses with tuple, parenthesized, or literal
   types after a postfix line (`given (using (Int, Int)): String`),
   blank-line separation inside a block argument (`identity({ a +` with a
-  blank line before `b` keeps `a +` postfix), and calls through `using`
+  blank line before `b` keeps `a +` postfix), calls through `using`
   inside a `given` argument (`1 +` with `given(using(1))` on the next
-  line stays infix).
+  line stays infix), and stacked block-argument continuations (`g(1)`
+  with a deeper `  { 2 }` line and `  { 3 }` after it keeps both
+  continuations instead of splitting before `  { 3 }`).
 
 ## Still failing (residual)
 

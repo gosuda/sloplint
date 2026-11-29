@@ -258,6 +258,7 @@ void tree_sitter_scala_external_scanner_deserialize(void *payload, const char *b
   scanner->last_char = 0;
   scanner->last_newline_count = 0;
   scanner->after_colon_eol = 0;
+  scanner->statement_indent = -1;
   scanner->nested_ready = 0;
   scanner->nested_operand_ok = 0;
 
