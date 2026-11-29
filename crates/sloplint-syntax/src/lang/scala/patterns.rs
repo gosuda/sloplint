@@ -64,7 +64,16 @@ fn type_parameters_bind(params: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
         {
             return true;
         }
-        pending.extend(named_children(n));
+        // A nested clause belongs to its own parameter (`t` in `F[t]`
+        // is `F`'s, not the enclosing definition's), so the walk never
+        // descends into nested `type_parameters` nodes. The clause's own
+        // parameters carry their `name` fields on its direct children,
+        // which the check above reads from the clause node itself.
+        pending.extend(
+            named_children(n)
+                .into_iter()
+                .filter(|c| c.kind() != "type_parameters"),
+        );
     }
     false
 }

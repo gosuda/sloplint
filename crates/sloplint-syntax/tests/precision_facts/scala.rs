@@ -373,6 +373,35 @@ def handle(x: Any): Int = {
 }
 
 #[test]
+fn higher_kinded_param_does_not_hide_given_extractor() {
+    // `t` in `def f[F[t]]` belongs to `F`'s clause, not `f`'s, so it is
+    // not a visible type where the body sits: `case given(t, Int)` is
+    // still an extractor application binding `t`, and the arm counts as
+    // a variant. Before the fix the nested clause leaked `t` into scope
+    // and the arm read as a tuple-typed given.
+    const GIVEN_HKT: &str = r#"def f[F[t]](v: Any): Int = v match {
+  case given(t, Int) => 1
+  case Other() => 2
+  case _ => 0
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(&mut Parsers::new(), &custom, GIVEN_HKT, "src/M.scala");
+    assert!(analysis.parse_error.is_none(), "parses");
+    let arm = analysis
+        .facts
+        .wildcard_arms
+        .iter()
+        .find(|a| a.variant_count == 2)
+        .expect("given extractor arm counts as a variant");
+    assert_eq!(arm.scrutinee, ScrutineeKind::Ident, "identifier scrutinee");
+    assert!(
+        arm.enum_like,
+        "extractor plus constructor make it enum-like"
+    );
+    assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
+}
+#[test]
 fn call_binding_and_assertion_shapes() {
     let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
     let analysis = analyze_src(&mut Parsers::new(), &custom, CALLS, "src/M.scala");
