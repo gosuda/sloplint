@@ -713,3 +713,71 @@ fn main_with_array_string_param_is_entry_point() {
         .expect("has run");
     assert!(!run.entry_point, "ordinary method stays non-entry");
 }
+
+#[test]
+fn bound_local_type_does_not_hide_given_extractor() {
+    // `t` in `def f[A <: { type t }]` belongs to the bound's structural
+    // type, not to `f`'s type parameters, so it is not a visible type
+    // where the body sits: `case given(t, Int)` is still an extractor
+    // application binding `t`, and the arm counts as a variant. Before
+    // the fix the lookup descended into the bound and the arm read as a
+    // tuple-typed given.
+    const GIVEN_BOUND_LOCAL: &str = r#"def f[A <: { type t }](v: Any): Int = v match {
+  case given(t, Int) => 1
+  case Other() => 2
+  case _ => 0
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_BOUND_LOCAL,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    let arm = analysis
+        .facts
+        .wildcard_arms
+        .iter()
+        .find(|a| a.variant_count == 2)
+        .expect("given extractor arm counts as a variant");
+    assert_eq!(arm.scrutinee, ScrutineeKind::Ident, "identifier scrutinee");
+    assert!(
+        arm.enum_like,
+        "extractor plus constructor make it enum-like"
+    );
+    assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
+}
+#[test]
+fn second_type_parameter_still_reads_as_type() {
+    // Both names in `def f[a, b]` are type parameters of `f` (kept
+    // lowercase so capitalization alone cannot decide), so `case
+    // given(b, Int)` matches a tuple-typed given instance: it binds
+    // nothing and stays out of the variant count. Before the fix the
+    // lookup only read the clause's first name and the arm misread as
+    // an extractor application binding `b`.
+    const GIVEN_SECOND_PARAM: &str = r#"def f[a, b](v: Any): Int = v match {
+  case given(b, Int) => 1
+  case Other() => 2
+  case _ => 0
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_SECOND_PARAM,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    assert_eq!(
+        analysis.facts.wildcard_arms.len(),
+        1,
+        "one wildcard arm: {arms:?}",
+        arms = analysis.facts.wildcard_arms
+    );
+    let arm = &analysis.facts.wildcard_arms[0];
+    assert_eq!(arm.variant_count, 1, "only the constructor arm counts");
+    assert!(!arm.enum_like, "one constructor is not enum-like");
+}

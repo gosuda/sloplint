@@ -52,28 +52,30 @@ fn names_type_parameter(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
     }
     false
 }
-// Whether the `type_parameters` clause declares `name`: a parameter's
-// `name` field names it. Bounds may mention the name without declaring
-// it, so only `name` fields count, never a bare mention in a bound.
+// Whether the `type_parameters` clause declares `name`. The clause carries
+// plain parameters as its own `name` fields (`f[A, B]`) and wrapped ones
+// on direct children (`+A` in `f[+A]`), so only those count. A bound never
+// declares (`type t` in `A <: { type t }` belongs to the bound, not the
+// clause), and a nested clause belongs to its own parameter (`t` in
+// `F[t]` is `F`'s, not the enclosing definition's), so the search never
+// descends past the clause's direct children.
 fn type_parameters_bind(params: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
-    let mut pending = vec![params];
-    while let Some(n) = pending.pop() {
-        if let Some(id) = child_by_field(n, "name")
+    for c in named_children(params) {
+        if c.kind() == "type_parameters" {
+            continue;
+        }
+        if c.kind() == "identifier" || c.kind() == "type_identifier" {
+            if unquote(text(cx, c)) == name {
+                return true;
+            }
+            continue;
+        }
+        if let Some(id) = child_by_field(c, "name")
             && id.kind() != "wildcard"
             && unquote(text(cx, id)) == name
         {
             return true;
         }
-        // A nested clause belongs to its own parameter (`t` in `F[t]`
-        // is `F`'s, not the enclosing definition's), so the walk never
-        // descends into nested `type_parameters` nodes. The clause's own
-        // parameters carry their `name` fields on its direct children,
-        // which the check above reads from the clause node itself.
-        pending.extend(
-            named_children(n)
-                .into_iter()
-                .filter(|c| c.kind() != "type_parameters"),
-        );
     }
     false
 }
