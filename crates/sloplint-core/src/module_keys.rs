@@ -20,16 +20,32 @@ pub fn test_keys(lang: Lang, path: &str) -> Vec<String> {
     if lang == Lang::CSharp {
         return csharp_test_keys(dir, stem);
     }
-    let keys = keys_for(lang, dir, stem);
     if lang == Lang::Racket {
         // Filename evidence matches across module extensions; direct imports
-        // retain the one filename they require.
-        return keys
+        // retain the one filename they require. Test-directory components
+        // carry no module meaning, so mirrored `tests/` trees and
+        // `__tests__` directories still meet their library.
+        let dir = racket_test_dir(dir);
+        return keys_for(lang, &dir, stem)
             .into_iter()
             .flat_map(|key| ["rkt", "rktl", "rktd"].map(|ext| format!("{key}.{ext}")))
             .collect();
     }
-    keys
+    keys_for(lang, dir, stem)
+}
+
+fn racket_test_dir(dir: &str) -> String {
+    let mut kept = Vec::new();
+    for seg in dir_segments(dir) {
+        if seg == "__tests__" {
+            continue;
+        }
+        if kept.is_empty() && (seg == "tests" || seg == "test") {
+            continue;
+        }
+        kept.push(seg);
+    }
+    kept.join("/")
 }
 
 fn csharp_test_keys(dir: &str, stem: &str) -> Vec<String> {
