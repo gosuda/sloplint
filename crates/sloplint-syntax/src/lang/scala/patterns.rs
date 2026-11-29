@@ -164,36 +164,49 @@ fn qualifier_path_declares_type(
     let mut container = None;
     while let Some(s) = scope {
         scope = s.parent();
-        for c in named_children(s) {
-            if is_named_container(c)
-                && child_by_field(c, "name").is_some_and(|n| unquote(text(cx, n)) == *first)
-            {
-                container = Some(c);
-                break;
-            }
-        }
+        container = term_container(named_children(s), cx, first);
         if container.is_some() {
             break;
         }
     }
     let mut container = container?;
     for level in rest {
-        let mut next = None;
-        for m in named_children(container)
-            .into_iter()
-            .filter(|b| b.kind() == "template_body")
-            .flat_map(named_children)
-        {
-            if is_named_container(m)
-                && child_by_field(m, "name").is_some_and(|n| unquote(text(cx, n)) == *level)
-            {
-                next = Some(m);
-                break;
-            }
-        }
-        container = next?;
+        container = term_container(
+            named_children(container)
+                .into_iter()
+                .filter(|b| b.kind() == "template_body")
+                .flat_map(named_children),
+            cx,
+            level,
+        )?;
     }
     Some(body_declares_type(cx, container, member))
+}
+
+// The container `name` among `candidates`: an import qualifier is a term
+// path, so a companion `object` wins over a same-named `class` or `trait`
+// (`import Types.*` reads the members of `object Types` even when `class
+// Types` precedes it). Without an object the class or trait still resolves
+// the path, keeping the old behavior where no companion exists.
+fn term_container<'a>(
+    candidates: impl IntoIterator<Item = Node<'a>>,
+    cx: &Cx<'_, '_>,
+    name: &str,
+) -> Option<Node<'a>> {
+    let mut fallback = None;
+    for c in candidates {
+        if is_named_container(c)
+            && child_by_field(c, "name").is_some_and(|n| unquote(text(cx, n)) == name)
+        {
+            if c.kind() == "object_definition" {
+                return Some(c);
+            }
+            if fallback.is_none() {
+                fallback = Some(c);
+            }
+        }
+    }
+    fallback
 }
 
 // A sibling `object`, `class` or `trait` definition that can hold `type`

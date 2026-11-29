@@ -447,6 +447,48 @@ def handle(v: Any): Int = {
 }
 
 #[test]
+fn companion_object_import_resolves_through_term_namespace() {
+    // `import Types.*` reads the members of `object Types` even when
+    // `class Types` precedes it: the qualifier is a term path, so the
+    // companion object wins over the same-named class. Both aliases are
+    // therefore visible and `case given(x, y)` is a given of tuple type:
+    // it binds nothing and stays out of the variant count. Before the
+    // fix the lookup stopped at the class, missed both aliases, and the
+    // arm read as an extractor with a variant count.
+    const GIVEN_COMPANION_IMPORT: &str = r#"class Types
+object Types {
+  type x = Int
+  type y = Int
+}
+def handle(v: Any): Int = {
+  import Types.*
+  v match {
+    case given(x, y) => 1
+    case Other() => 2
+    case _ => 0
+  }
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_COMPANION_IMPORT,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    assert_eq!(
+        analysis.facts.wildcard_arms.len(),
+        1,
+        "one wildcard arm: {arms:?}",
+        arms = analysis.facts.wildcard_arms
+    );
+    let arm = &analysis.facts.wildcard_arms[0];
+    assert_eq!(arm.variant_count, 1, "only the constructor arm counts");
+    assert!(!arm.enum_like, "one constructor is not enum-like");
+}
+
+#[test]
 fn call_binding_and_assertion_shapes() {
     let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
     let analysis = analyze_src(&mut Parsers::new(), &custom, CALLS, "src/M.scala");
