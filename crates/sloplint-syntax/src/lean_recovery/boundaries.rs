@@ -20,7 +20,7 @@ impl Boundaries {
 
 #[derive(Clone, Copy)]
 enum Context {
-    Delimited(u8),
+    Delimited { close: u8, open: usize },
     String,
     RawString(usize),
     InterpolatedString,
@@ -30,6 +30,15 @@ enum Context {
 }
 
 pub(super) fn scan(source: &str) -> Boundaries {
+    // A first pass collects the ASCII delimiters that never close. Only those
+    // are dropped at declaration heads: a balanced pair (notably a term
+    // quotation) keeps hiding the text it encloses.
+    let (_, unclosed) = scan_impl(source, &[]);
+    let (boundaries, _) = scan_impl(source, &unclosed);
+    boundaries
+}
+
+fn scan_impl(source: &str, unclosed: &[usize]) -> (Boundaries, Vec<usize>) {
     let bytes = source.as_bytes();
     let mut contexts = Vec::new();
     let mut starts = Vec::new();
@@ -84,7 +93,10 @@ pub(super) fn scan(source: &str) -> Boundaries {
                 } else if tail[0] == b'{'
                     && matches!(contexts.last(), Some(Context::InterpolatedString))
                 {
-                    contexts.push(Context::Delimited(b'}'));
+                    contexts.push(Context::Delimited {
+                        close: b'}',
+                        open: token_start,
+                    });
                     at += 1;
                 } else {
                     at += 1;
@@ -98,12 +110,33 @@ pub(super) fn scan(source: &str) -> Boundaries {
                     at += 1;
                 }
             }
-            Some(Context::Delimited(_)) | None => {
-                if contexts.is_empty()
-                    && (at == 0 || bytes[at - 1] == b'\n')
-                    && is_declaration_head(tail)
-                {
-                    starts.push(at);
+            Some(Context::Delimited { .. }) | None => {
+                // An unbalanced ASCII bracket must not swallow later commands:
+                // a column-zero declaration head drops every still-open
+                // delimiter that never closes, then goes on record when the
+                // stack is empty again. Anything left on the stack (a bracket
+                // that closes later, an interpolation hole) keeps the head
+                // unrecorded.
+                if (at == 0 || bytes[at - 1] == b'\n') && is_declaration_head(tail) {
+                    while let Some(open) = contexts.last().and_then(|context| match context {
+                        Context::Delimited { open, .. } => Some(*open),
+                        _ => None,
+                    }) {
+                        if unclosed.contains(&open) {
+                            contexts.pop();
+                        } else {
+                            break;
+                        }
+                    }
+                    if contexts.is_empty() {
+                        starts.push(at);
+                        if !was_top_level {
+                            opaque.push(
+                                opaque_start.take().expect("an opaque context has a start")
+                                    ..token_start,
+                            );
+                        }
+                    }
                 }
                 if tail.starts_with(b"--") {
                     contexts.push(Context::LineComment);
@@ -127,10 +160,19 @@ pub(super) fn scan(source: &str) -> Boundaries {
                     at += length;
                 } else {
                     match tail[0] {
-                        b'(' => contexts.push(Context::Delimited(b')')),
-                        b'[' => contexts.push(Context::Delimited(b']')),
-                        b'{' => contexts.push(Context::Delimited(b'}')),
-                        byte if matches!(contexts.last(), Some(Context::Delimited(close)) if *close == byte) =>
+                        b'(' => contexts.push(Context::Delimited {
+                            close: b')',
+                            open: token_start,
+                        }),
+                        b'[' => contexts.push(Context::Delimited {
+                            close: b']',
+                            open: token_start,
+                        }),
+                        b'{' => contexts.push(Context::Delimited {
+                            close: b'}',
+                            open: token_start,
+                        }),
+                        byte if matches!(contexts.last(), Some(Context::Delimited { close, .. }) if *close == byte) =>
                         {
                             contexts.pop();
                         }
@@ -143,16 +185,31 @@ pub(super) fn scan(source: &str) -> Boundaries {
         if was_top_level && !contexts.is_empty() {
             opaque_start = Some(token_start);
         } else if !was_top_level && contexts.is_empty() {
-            opaque.push(opaque_start.take().expect("an opaque context has a start")..at);
+            // A declaration head that popped delimiters above already closed
+            // its opaque range at the head byte; anything left here ends at
+            // the byte that restored the top level.
+            if let Some(start) = opaque_start.take() {
+                opaque.push(start..at);
+            }
         }
     }
     if let Some(start) = opaque_start {
         opaque.push(start..bytes.len());
     }
-    Boundaries {
-        declarations: starts,
-        opaque,
-    }
+    let unclosed_here = contexts
+        .iter()
+        .filter_map(|context| match context {
+            Context::Delimited { open, .. } => Some(*open),
+            _ => None,
+        })
+        .collect();
+    (
+        Boundaries {
+            declarations: starts,
+            opaque,
+        },
+        unclosed_here,
+    )
 }
 
 fn raw_string_hashes(bytes: &[u8]) -> Option<usize> {

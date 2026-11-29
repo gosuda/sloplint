@@ -226,6 +226,22 @@ fn error_root_keeps_a_healthy_suffix() {
 }
 
 #[test]
+fn an_unclosed_bracket_does_not_swallow_later_commands() {
+    let source = "def good := 1\ndef bad (x : Nat := x\ndef after (y : Nat) : Nat := y\n";
+    let analysis = run(source);
+    assert_partial(&analysis, 3);
+    assert_eq!(functions(&analysis), [("good", 1), ("after", 3)]);
+    assert!(
+        analysis.tainted.contains(2),
+        "the broken declaration is removed"
+    );
+    assert!(
+        !analysis.tainted.contains(3),
+        "the command after the unbalanced bracket survives"
+    );
+}
+
+#[test]
 fn recovered_suffix_keeps_its_attributes_and_modifiers() {
     // The failed parse places a MISSING identifier in `@[simp]`; the other
     // prefixes expose no concrete error node before fragment recovery.
