@@ -806,3 +806,115 @@ fn empty_scanner_reset_clears_statement_indent() {
         "the triple application reaches `twice`"
     );
 }
+
+#[test]
+fn comma_after_blank_line_ends_the_first_argument() {
+    // The comma ends the first argument, so `+` stays postfix: the operand
+    // search rejects the comma and no later parenthesis may revive an infix
+    // continuation across it. Before the fix the lookahead reset its verdict
+    // at `g(b)` and the outer paren proved an infix continuation, leaving
+    // an ERROR behind.
+    let source = concat!(
+        "object T {\n",
+        "  def f(a: Int, b: Int): Int = a\n",
+        "  def g(x: Int): Int = x\n",
+        "  def m: Int = {\n",
+        "    val n = f(a +\n",
+        "\n",
+        " , g(b))\n",
+        "    n\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(postfix_expression"),
+        "`a +` stays postfix before the comma, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(infix_expression"),
+        "no infix continuation crosses the comma, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn stacked_blank_separated_postfix_declarations_stay_linear() {
+    // Each `val xN = a +` operand search used to walk every remaining
+    // declaration hunting a nesting proof, making parse time quadratic in
+    // the block size; the search now ends at the next declaration. The
+    // shared 10 s parse budget backstops the shape: with the walk
+    // unrepaired this fixture exhausts it.
+    let mut source = String::from("object T {\n");
+    for i in 0..8000 {
+        source.push_str(&format!("  val x{i} = a +\n\n"));
+    }
+    source.push_str("  val last = a\n}\n");
+    let analysis = run(&source);
+    assert!(
+        !analysis.timed_out,
+        "stacked postfix declarations parse inside the budget"
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "stacked postfix declarations parse cleanly"
+    );
+    assert_eq!(
+        sexp_of(&source).matches("(postfix_expression").count(),
+        8000,
+        "every blank-separated `+` stays postfix"
+    );
+}
+
+#[test]
+fn slash_before_enum_match_stays_infix() {
+    // `enum` is a plain Scala 2 identifier here and `match` continues the
+    // operand instead of naming an enum declaration, so the slash keeps
+    // its infix reading. Before the fix the probe took the `m` of `match`
+    // as a declaration name and emitted postfix, leaving an ERROR behind.
+    let source = concat!(
+        "object T {\n",
+        "  def m: Int = {\n",
+        "    val n = 10 / enum match { case _ => 0 }\n",
+        "    n\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(infix_expression"),
+        "the division keeps its right operand, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(postfix_expression"),
+        "no postfix before the operand, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn newline_enum_match_after_operator_stays_infix() {
+    // The same tail-keyword split on the postfix path: `1 +` with `enum`
+    // on the next line still takes `enum match {…}` as its operand.
+    // Before the fix the probe read `enum` plus its `m` as a declaration
+    // and kept the operator postfix.
+    let source = concat!(
+        "object T {\n",
+        "  def m: Int = {\n",
+        "    val a = 1 +\n",
+        "      enum match { case _ => 0 }\n",
+        "    a\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(infix_expression"),
+        "the sum keeps its right operand, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(postfix_expression"),
+        "no postfix before the operand, sexp: {sexp}"
+    );
+}

@@ -139,7 +139,14 @@ Guard hunk (the one intentional difference from upstream HEAD):
   the walk closes the enclosing block (which holds statements) and ends
   the search, so outer call parentheses cannot override separation inside
   a block argument (`identity({ a +\n\n b\n})` keeps `a +` postfix).
-  Inner balanced pairs ride through unchanged.
+  Inner balanced pairs ride through unchanged. A rejected first word ends
+  the search at once: a `,` ends the argument (`f(a +\n\n, g(b))` keeps
+  `+` postfix across it) and a definition word opens a new statement, so
+  no later bracket can prove an infix continuation across them — which
+  also keeps stacked blank-separated declarations linear instead of
+  walking the rest of the block per operator. A separated statement never
+  continues a slash operator either, so a failed walk ends the slash probe
+  with postfix directly instead of re-reading past the walk.
 - The `given` using-clause probe no longer takes a `(` after `using` as
   proof of a clause on its own: the group runs through the balanced scan
   and the definition syntax after it decides, so `given(using(1))` keeps
@@ -182,14 +189,18 @@ invalid-control guard only narrows the empty-body alternative.
   operators before annotations and `enum` definitions
   (`x /` with `@deprecated val y` or `enum E` on the next line),
   `export` before an expression tail (`10 / export match {…}` stays
-  division), `using` clauses with tuple, parenthesized, or literal
-  types after a postfix line (`given (using (Int, Int)): String`),
-  blank-line separation inside a block argument (`identity({ a +` with a
-  blank line before `b` keeps `a +` postfix), calls through `using`
-  inside a `given` argument (`1 +` with `given(using(1))` on the next
-  line stays infix), and stacked block-argument continuations (`g(1)`
-  with a deeper `  { 2 }` line and `  { 3 }` after it keeps both
-  continuations instead of splitting before `  { 3 }`).
+  division), `enum` before an expression tail (`10 / enum match {…}`
+  and `1 +` with `enum match {…}` on the next line stay infix),
+  `using` clauses with tuple, parenthesized, or literal types after a
+  postfix line (`given (using (Int, Int)): String`), blank-line
+  separation inside a block argument (`identity({ a +` with a blank line
+  before `b` keeps `a +` postfix), an argument separator after a blank
+  line (`f(a +` with a blank line before `, g(b))` keeps `a +` postfix),
+  calls through `using` inside a `given` argument (`1 +` with
+  `given(using(1))` on the next line stays infix), and stacked
+  block-argument continuations (`g(1)` with a deeper `  { 2 }` line and
+  `  { 3 }` after it keeps both continuations instead of splitting
+  before `  { 3 }`).
 
 ## Still failing (residual)
 

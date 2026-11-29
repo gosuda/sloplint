@@ -757,18 +757,23 @@ static bool name_follows_word(TSLexer *lexer) {
 // The words that continue the expression before them instead of starting one.
 // `if` is missing on purpose, since it does start one. A word longer than the
 // buffer reads as -1, so grow the buffer along with the table.
-static bool word_is_expression_tail(TSLexer *lexer) {
-  static const char *const expression_tails[] = {
-      "match", "catch", "finally", "else", "then",
-      "do",    "yield", "while",   "with", "extends"};
-  char word[sizeof "finally"];
-  int len = read_word(lexer, word, (int)sizeof word, NULL);
+static const char *const expression_tails[] = {
+    "match", "catch", "finally", "else", "then",
+    "do",    "yield", "while",   "with", "extends"};
+
+static bool word_is_expression_tail_word(const char *word, int len) {
   // read_word returns -1 for a non-ASCII identifier, so `matché` never
   // reaches word_in as `match`. Math-symbol code points are not
   // identifier characters, so `match ≤ x` still reads as the keyword.
-  return len > 0 &&
-         word_in(word, expression_tails,
-                 sizeof(expression_tails) / sizeof(expression_tails[0]));
+  return len > 0 && word_in(word, expression_tails,
+                             sizeof(expression_tails) /
+                                 sizeof(expression_tails[0]));
+}
+
+static bool word_is_expression_tail(TSLexer *lexer) {
+  char word[sizeof "finally"];
+  int len = read_word(lexer, word, (int)sizeof word, NULL);
+  return word_is_expression_tail_word(word, len);
 }
 
 // No modifier precedes such a word, so `update match` stays a plain name. A
@@ -1492,6 +1497,17 @@ static bool is_unary_op(const char *op, int len) {
          (op[0] == '-' || op[0] == '+' || op[0] == '~' || op[0] == '!');
 }
 
+// Words that open a definition and never start an expression. After a blank
+// line they prove a new statement at block level, so the nesting walk below
+// ends the search on them instead of walking the rest of the block. A brace
+// block is an operand, so the check only runs at the walk's own block
+// level; `given`, `export` and `enum` stay out because they also read as
+// plain identifiers.
+static const char *const statement_words[] = {
+    "abstract", "case",     "class",   "def",   "final", "implicit",
+    "import",   "lazy",     "object",  "override", "package", "private",
+    "protected", "sealed",  "trait",   "type",  "val",   "var"};
+
 // Whether a blank line inside the operand search sits inside brackets.
 // The scanner keeps no bracket depth across tokens, so the walk looks
 // ahead instead, tracking parenthesis and brace depth over subsequent
@@ -1565,18 +1581,41 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
     }
     if (!saw_operand && !is_space(c) && c != '\n' && c != '\r') {
       // Classify the operand the way the caller would: a unary operator
-      // or an allowed word continues; anything else ends the search.
+      // or an allowed word continues; anything else ends the search. A
+      // rejected first word can never turn into an infix continuation —
+      // a `,` ends the argument (`f(a +\n\n, g(b))` keeps `+` postfix),
+      // a tail or definition word opens no operand — so the search ends
+      // here instead of walking the rest of the block for a bracket
+      // that cannot prove anything across it.
       saw_operand = true;
       if (is_op_char(c)) {
         char op[4] = {0};
         int len = read_op_chars(lexer, op);
         operand_ok = is_unary_op(op, len);
         prev = ' ';
+        if (!operand_ok) {
+          scanner->nested_ready = 0;
+          return false;
+        }
       } else if (is_close_or_separator(c)) {
-        operand_ok = false;
+        scanner->nested_ready = 0;
+        return false;
       } else {
-        operand_ok = operand_word_allowed(lexer);
+        char word[sizeof "protected"];
+        int len = read_word(lexer, word, (int)sizeof word, NULL);
+        if (len > 0 &&
+            word_in(word, statement_words,
+                    sizeof(statement_words) / sizeof(statement_words[0])) &&
+            brace_depth == 0) {
+          scanner->nested_ready = 0;
+          return false;
+        }
+        operand_ok = !word_is_expression_tail_word(word, len);
         prev = (c >= '0' && c <= '9') ? '0' : c;
+        if (!operand_ok) {
+          scanner->nested_ready = 0;
+          return false;
+        }
       }
       continue;
     }
@@ -2881,6 +2920,13 @@ static bool scan_impl(void *payload, TSLexer *lexer,
     // Whether line_blank already holds the rest-of-line verdict — the
     // check consumes input, so it must never run twice.
     bool rest_checked = false;
+    // These sequences are not infix operators, so the line does not
+    // continue. They mirror the grammar's reserved string tokens. Entries
+    // must stay at most 3 characters, or op[] above must grow. The
+    // first-character gate at each use skips the scan for common operators.
+    static const char *const reserved[] = {
+        "=", "#", "@", "=>", "<-", "<:", ">:", "<%", "?=>", "=>>"};
+
     if (lone_colon && lexer->lookahead == '/') {
       advance(lexer);
       if (lexer->lookahead == '/' || lexer->lookahead == '*') {
@@ -3024,12 +3070,32 @@ static bool scan_impl(void *payload, TSLexer *lexer,
             }
             if (++line_breaks >= 2) {
               // Inside brackets the blank is transparent: an unmatched
-              // close ahead keeps the infix reading.
+              // close ahead keeps the infix reading. A separated statement
+              // never continues the `/`, so a failed walk ends the probe
+              // here with postfix: the shortened walk leaves the lexer just
+              // past the next statement's first word, which the line-end
+              // reads below would mistake for this operator's operand.
               if (blank_nested_operand(lexer, scanner)) {
                 operand_follows = true;
+                scanner->nested_ready = 0;
+                break;
               }
               scanner->nested_ready = 0;
-              break;
+              if (!valid_symbols[POSTFIX_OP]) {
+                if (emit_op_class(lexer, valid_symbols, op_class)) {
+                  return true;
+                }
+                return false;
+              }
+              if ((op[0] == '=' || op[0] == '<' || op[0] == '>' ||
+                   op[0] == '#' || op[0] == '@' || op[0] == '?') &&
+                  op_len <= 3 &&
+                  word_in(op, reserved,
+                          sizeof(reserved) / sizeof(reserved[0]))) {
+                return false;
+              }
+              lexer->result_symbol = POSTFIX_OP;
+              return true;
             }
             continue;
           }
@@ -3074,12 +3140,17 @@ static bool scan_impl(void *payload, TSLexer *lexer,
             // so the word alone cannot decide either: peek at the token
             // after it the way the postfix path does. An identifier start
             // (`enum Foo`) or `=` (a variable named `enum`) opens a
-            // definition; anything else keeps the operand read.
+            // definition; anything else keeps the operand read. A tail
+            // keyword continues the operand instead (`10 / enum match {…}`
+            // divides before matching), the way the `export` probe above
+            // reads it.
             if (kw_len == 4 && memcmp(kw, "enum", 4) == 0) {
               int32_t after = peek_past_blanks_comments(lexer);
-              if ((after >= 'a' && after <= 'z') ||
-                  (after >= 'A' && after <= 'Z') || after == '_' ||
-                  after == '$' || after == '=') {
+              bool name_head = (after >= 'a' && after <= 'z') ||
+                               (after >= 'A' && after <= 'Z') ||
+                               after == '_' || after == '$' || after == '=';
+              if (name_head &&
+                  !(is_alpha(after) && word_is_expression_tail(lexer))) {
                 break;
               }
             }
@@ -3174,8 +3245,6 @@ static bool scan_impl(void *payload, TSLexer *lexer,
     // first-character gate skips the scan for the common operators.
     if (op[0] == '=' || op[0] == '<' || op[0] == '>' || op[0] == '#' ||
         op[0] == '@' || op[0] == '?') {
-      static const char *const reserved[] = {
-          "=", "#", "@", "=>", "<-", "<:", ">:", "<%", "?=>", "=>>"};
       if (op_len <= 3 &&
           word_in(op, reserved, sizeof(reserved) / sizeof(reserved[0]))) {
         return false;
@@ -3275,11 +3344,14 @@ static bool scan_impl(void *payload, TSLexer *lexer,
       // named `enum` (`enum = 1`); every other token — `(enum(2)` calls
       // the function `enum`, an enum declaration needs a name first), `)`,
       // `,`, `.`, `:`, an operator or end-of-line — means the word is the
-      // right operand.
+      // right operand. A tail keyword continues the operand instead
+      // (`1 +` + `enum match {…}` matches on `enum`), the way the `given`
+      // probe below reads it.
       if (len == 4 && strcmp(word, "enum") == 0) {
         int32_t c = peek_past_blanks_comments(lexer);
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
-            c == '$' || c == '=') {
+        bool name_head = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                         c == '_' || c == '$' || c == '=';
+        if (name_head && !(is_alpha(c) && word_is_expression_tail(lexer))) {
           lexer->result_symbol = postfix_sym;
           return true;
         }

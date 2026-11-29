@@ -748,8 +748,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  
    for (unsigned i = 0; i < scanner->indents.size; i++) {
      memcpy(buffer + size, &scanner->indents.contents[i], sizeof(int16_t));
-@@ -209,7 +258,9 @@
-   scanner->last_char = 0;
+@@ -210,6 +259,8 @@
    scanner->last_newline_count = 0;
    scanner->after_colon_eol = 0;
    scanner->statement_indent = -1;
@@ -758,7 +757,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  
    if (length == 0) {
      return;
-@@ -229,6 +279,12 @@
+@@ -229,6 +280,12 @@
    size += sizeof(int16_t);
    scanner->statement_indent = *(int16_t *)&buffer[size];
    size += sizeof(int16_t);
@@ -771,7 +770,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  
    unsigned count = (length - (unsigned)size) / sizeof(int16_t);
    if (count > 0) {
-@@ -256,6 +312,42 @@
+@@ -256,6 +313,42 @@
    return is_alpha(c) || c == '_' || c == '$';
  }
  
@@ -814,7 +813,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
  
  static inline void skip(TSLexer *lexer) { lexer->advance(lexer, true); }
-@@ -326,6 +418,46 @@
+@@ -326,6 +419,46 @@
    }
  }
  
@@ -861,7 +860,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  // SLS 6.12.3 gives an operator its precedence by its first character. An
  // operator ending in `/` is never right-associative and never an assignment,
  // so the left-associative class is the whole answer. The partition matches
-@@ -340,11 +472,64 @@
+@@ -340,11 +473,64 @@
      case '<': case '>': return OP_LEFT_REL;
      case ':': return OP_LEFT_COLON;
      case '+': case '-': return OP_LEFT_ADD;
@@ -927,7 +926,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  // Mirrors the start class of XML_NAME in grammar.js. Every non-ASCII
  // character is accepted, since the letter test is ASCII-only and the internal
  // lexer rejects the name if it is not a letter after all.
-@@ -434,13 +619,20 @@
+@@ -434,13 +620,20 @@
  
  // Consumes a block comment body, nesting per SLS 1.4. The caller has consumed
  // the leading "/*". With stop_at_newline it stops at the first newline.
@@ -950,7 +949,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      if (lexer->lookahead == '/') {
        advance(lexer);
        if (lexer->lookahead == '*') {
-@@ -462,13 +654,13 @@
+@@ -462,13 +655,13 @@
  
  // Stops just past the matching "*/" (or at EOF).
  static void consume_block_comment_body(TSLexer *lexer) {
@@ -966,7 +965,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  }
  
  static bool finish_block_comment(TSLexer *lexer) {
-@@ -508,7 +700,7 @@
+@@ -508,7 +701,7 @@
    bool not_keyword = false;
    int32_t last = 0;
    while (is_alnum(lexer->lookahead) || lexer->lookahead == '_' ||
@@ -975,23 +974,37 @@ diff --git a/src/scanner.c b/src/scanner.c
      if (lexer->lookahead > 127 || len >= cap - 1) {
        not_keyword = true;
      } else {
-@@ -570,9 +762,12 @@
-       "do",    "yield", "while",   "with", "extends"};
+@@ -564,15 +757,23 @@
+ // The words that continue the expression before them instead of starting one.
+ // `if` is missing on purpose, since it does start one. A word longer than the
+ // buffer reads as -1, so grow the buffer along with the table.
++static const char *const expression_tails[] = {
++    "match", "catch", "finally", "else", "then",
++    "do",    "yield", "while",   "with", "extends"};
++
++static bool word_is_expression_tail_word(const char *word, int len) {
++  // read_word returns -1 for a non-ASCII identifier, so `matché` never
++  // reaches word_in as `match`. Math-symbol code points are not
++  // identifier characters, so `match ≤ x` still reads as the keyword.
++  return len > 0 && word_in(word, expression_tails,
++                             sizeof(expression_tails) /
++                                 sizeof(expression_tails[0]));
++}
++
+ static bool word_is_expression_tail(TSLexer *lexer) {
+-  static const char *const expression_tails[] = {
+-      "match", "catch", "finally", "else", "then",
+-      "do",    "yield", "while",   "with", "extends"};
    char word[sizeof "finally"];
    int len = read_word(lexer, word, (int)sizeof word, NULL);
 -  return len > 0 && word_in(word, expression_tails,
 -                            sizeof(expression_tails) /
 -                                sizeof(expression_tails[0]));
-+  // read_word returns -1 for a non-ASCII identifier, so `matché` never
-+  // reaches word_in as `match`. Math-symbol code points are not
-+  // identifier characters, so `match ≤ x` still reads as the keyword.
-+  return len > 0 &&
-+         word_in(word, expression_tails,
-+                 sizeof(expression_tails) / sizeof(expression_tails[0]));
++  return word_is_expression_tail_word(word, len);
  }
  
  // No modifier precedes such a word, so `update match` stays a plain name. A
-@@ -581,7 +776,6 @@
+@@ -581,7 +782,6 @@
  static bool modifier_word_allowed(TSLexer *lexer) {
    return !word_is_expression_tail(lexer);
  }
@@ -999,7 +1012,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  // The right operand of an operator has to start an expression, so `??? match`
  // on its own line is a statement rather than the tail of the line above.
  static bool operand_word_allowed(TSLexer *lexer) {
-@@ -771,6 +965,193 @@
+@@ -771,6 +971,193 @@
    return quoted;
  }
  
@@ -1193,7 +1206,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  // Whether the rest of the line holds only blanks and comments. A comment
  // running past the line end still counts as blank because comments are
  // transparent to scalac, but code after a closed block comment does not.
-@@ -795,9 +1176,7 @@
+@@ -795,9 +1182,7 @@
        return false;  // a lone '/' is code
      }
      advance(lexer);
@@ -1204,7 +1217,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    }
  }
  
-@@ -864,26 +1243,104 @@
+@@ -864,26 +1249,104 @@
    }
  }
  
@@ -1316,7 +1329,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        continue;
      }
      if (lexer->lookahead != '*') {
-@@ -891,9 +1348,105 @@
+@@ -891,9 +1354,105 @@
      }
      advance(lexer);
      consume_block_comment_body(lexer);
@@ -1422,10 +1435,21 @@ diff --git a/src/scanner.c b/src/scanner.c
  // Reads the run of opchars at the lookahead into `op`. Only the first 3 are
  // kept, since a longer run is never a symbolic keyword. Returns the full
  // length and advances the lexer past the run.
-@@ -938,11 +1491,109 @@
+@@ -938,11 +1497,143 @@
           (op[0] == '-' || op[0] == '+' || op[0] == '~' || op[0] == '!');
  }
  
++// Words that open a definition and never start an expression. After a blank
++// line they prove a new statement at block level, so the nesting walk below
++// ends the search on them instead of walking the rest of the block. A brace
++// block is an operand, so the check only runs at the walk's own block
++// level; `given`, `export` and `enum` stay out because they also read as
++// plain identifiers.
++static const char *const statement_words[] = {
++    "abstract", "case",     "class",   "def",   "final", "implicit",
++    "import",   "lazy",     "object",  "override", "package", "private",
++    "protected", "sealed",  "trait",   "type",  "val",   "var"};
++
 +// Whether a blank line inside the operand search sits inside brackets.
 +// The scanner keeps no bracket depth across tokens, so the walk looks
 +// ahead instead, tracking parenthesis and brace depth over subsequent
@@ -1499,18 +1523,41 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    }
 +    if (!saw_operand && !is_space(c) && c != '\n' && c != '\r') {
 +      // Classify the operand the way the caller would: a unary operator
-+      // or an allowed word continues; anything else ends the search.
++      // or an allowed word continues; anything else ends the search. A
++      // rejected first word can never turn into an infix continuation —
++      // a `,` ends the argument (`f(a +\n\n, g(b))` keeps `+` postfix),
++      // a tail or definition word opens no operand — so the search ends
++      // here instead of walking the rest of the block for a bracket
++      // that cannot prove anything across it.
 +      saw_operand = true;
 +      if (is_op_char(c)) {
 +        char op[4] = {0};
 +        int len = read_op_chars(lexer, op);
 +        operand_ok = is_unary_op(op, len);
 +        prev = ' ';
++        if (!operand_ok) {
++          scanner->nested_ready = 0;
++          return false;
++        }
 +      } else if (is_close_or_separator(c)) {
-+        operand_ok = false;
++        scanner->nested_ready = 0;
++        return false;
 +      } else {
-+        operand_ok = operand_word_allowed(lexer);
++        char word[sizeof "protected"];
++        int len = read_word(lexer, word, (int)sizeof word, NULL);
++        if (len > 0 &&
++            word_in(word, statement_words,
++                    sizeof(statement_words) / sizeof(statement_words[0])) &&
++            brace_depth == 0) {
++          scanner->nested_ready = 0;
++          return false;
++        }
++        operand_ok = !word_is_expression_tail_word(word, len);
 +        prev = (c >= '0' && c <= '9') ? '0' : c;
++        if (!operand_ok) {
++          scanner->nested_ready = 0;
++          return false;
++        }
 +      }
 +      continue;
 +    }
@@ -1534,7 +1581,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -956,7 +1607,7 @@
+@@ -956,7 +1647,7 @@
  // `op_column`. As in scalac's isLeadingInfixOperator, the next line must not
  // be blank, must be at least as deep as the operator, and must start an
  // operand.
@@ -1543,7 +1590,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (lexer->lookahead == '\r') {
      advance(lexer);
    }
-@@ -969,9 +1620,13 @@
+@@ -969,9 +1660,13 @@
      width++;
    }
    if (lexer->eof(lexer) || lexer->lookahead == '\n' ||
@@ -1558,7 +1605,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -988,7 +1643,7 @@
+@@ -988,7 +1683,7 @@
  // characters is one too, but it is left out here because the OUTDENT caller
  // reads a word of its own right after this call. `alone`, when asked for,
  // reports an operator alone on its line, whose operand is on the next one.
@@ -1567,7 +1614,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (alone != NULL) {
      *alone = false;
    }
-@@ -1004,9 +1659,9 @@
+@@ -1004,9 +1699,9 @@
        if (alone != NULL) {
          *alone = true;
        }
@@ -1579,7 +1626,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    }
    if (lexer->lookahead == '`') {
      advance(lexer);
-@@ -1017,7 +1672,7 @@
+@@ -1017,7 +1712,7 @@
        return false;
      }
      advance(lexer);
@@ -1588,7 +1635,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    }
    return false;
  }
-@@ -1212,7 +1867,10 @@
+@@ -1212,7 +1907,10 @@
    // Track whether the last returned token was a fewer-braces colon. Comments
    // in between keep the flag. A false return does not persist state anyway.
    if (res) {
@@ -1600,7 +1647,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        scanner->after_colon_eol = 1;
      } else if (lexer->result_symbol != BLOCK_COMMENT) {
        scanner->after_colon_eol = 0;
-@@ -1534,7 +2192,7 @@
+@@ -1534,7 +2232,7 @@
          // Nor with a leading `|`/`&` infix operator, which continues the
          // previous expression. Only these two run here, and not after a colon,
          // where the line can only be the body.
@@ -1609,7 +1656,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            return false;
          }
          break;
-@@ -1622,7 +2280,7 @@
+@@ -1622,7 +2320,7 @@
      // ending in depth-0 `then`/`do` closes the regions up to its conditional.
      bool alone = false;
      bool infix = lexer->lookahead != 0 &&
@@ -1618,7 +1665,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                   !scan_rest_of_line(lexer).ends_conditional;
      uint32_t top = scanner->indents.size - 1;
      if (infix && region_keeps_operator(scanner, top, indentation_size, alone)) {
-@@ -1846,14 +2504,14 @@
+@@ -1846,14 +2544,14 @@
        }
        if (newline_count == 1 &&
            (lexer->lookahead == '\n' || lexer->lookahead == '\r'
@@ -1636,7 +1683,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          return false;
        }
        return true;
-@@ -1873,7 +2531,7 @@
+@@ -1873,7 +2571,7 @@
          while (is_op_char(lexer->lookahead)) {
            advance(lexer);
          }
@@ -1645,7 +1692,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            return false;
          }
          return true;
-@@ -2071,6 +2729,53 @@
+@@ -2071,6 +2769,53 @@
      return scan_float_with_separator(lexer);
    }
  
@@ -1699,7 +1746,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    // Right after `enum`, a symbolic word may be the definition's name. The
    // Scala 2 reading of `enum` as an identifier also admits an infix operator
    // there, which the internal lexer would pick. The name wins only when an
-@@ -2126,35 +2831,111 @@
+@@ -2126,35 +2871,118 @@
    // tokens: since the postfix reading only exists through this branch, the
    // internal tokens admit no statement split after `left op`.
    // COLON_EOL only ever lexes a lone `:`, so that leg needs a colon first.
@@ -1762,6 +1809,13 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    // Whether line_blank already holds the rest-of-line verdict — the
 +    // check consumes input, so it must never run twice.
 +    bool rest_checked = false;
++    // These sequences are not infix operators, so the line does not
++    // continue. They mirror the grammar's reserved string tokens. Entries
++    // must stay at most 3 characters, or op[] above must grow. The
++    // first-character gate at each use skips the scan for common operators.
++    static const char *const reserved[] = {
++        "=", "#", "@", "=>", "<-", "<:", ">:", "<%", "?=>", "=>>"};
++
 +    if (lone_colon && lexer->lookahead == '/') {
 +      advance(lexer);
 +      if (lexer->lookahead == '/' || lexer->lookahead == '*') {
@@ -1823,7 +1877,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          lexer->result_symbol = COLON_EOL;
          return true;
        }
-@@ -2165,14 +2946,29 @@
+@@ -2165,14 +2993,29 @@
      // and the first character alone fixes the SLS 6.12.3 precedence class.
      // `#!` opens a script header, whose path is not part of an operator.
      bool shebang = op_len >= 2 && op[0] == '#' && op[1] == '!';
@@ -1858,7 +1912,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        while (!at_comment) {
          int32_t c = lexer->lookahead;
          if (c == '/') {
-@@ -2183,22 +2979,192 @@
+@@ -2183,22 +3026,217 @@
          } else {
            break;
          }
@@ -1911,12 +1965,32 @@ diff --git a/src/scanner.c b/src/scanner.c
 +            }
 +            if (++line_breaks >= 2) {
 +              // Inside brackets the blank is transparent: an unmatched
-+              // close ahead keeps the infix reading.
++              // close ahead keeps the infix reading. A separated statement
++              // never continues the `/`, so a failed walk ends the probe
++              // here with postfix: the shortened walk leaves the lexer just
++              // past the next statement's first word, which the line-end
++              // reads below would mistake for this operator's operand.
 +              if (blank_nested_operand(lexer, scanner)) {
 +                operand_follows = true;
++                scanner->nested_ready = 0;
++                break;
 +              }
 +              scanner->nested_ready = 0;
-+              break;
++              if (!valid_symbols[POSTFIX_OP]) {
++                if (emit_op_class(lexer, valid_symbols, op_class)) {
++                  return true;
++                }
++                return false;
++              }
++              if ((op[0] == '=' || op[0] == '<' || op[0] == '>' ||
++                   op[0] == '#' || op[0] == '@' || op[0] == '?') &&
++                  op_len <= 3 &&
++                  word_in(op, reserved,
++                          sizeof(reserved) / sizeof(reserved[0]))) {
++                return false;
++              }
++              lexer->result_symbol = POSTFIX_OP;
++              return true;
 +            }
 +            continue;
 +          }
@@ -1961,12 +2035,17 @@ diff --git a/src/scanner.c b/src/scanner.c
 +            // so the word alone cannot decide either: peek at the token
 +            // after it the way the postfix path does. An identifier start
 +            // (`enum Foo`) or `=` (a variable named `enum`) opens a
-+            // definition; anything else keeps the operand read.
++            // definition; anything else keeps the operand read. A tail
++            // keyword continues the operand instead (`10 / enum match {…}`
++            // divides before matching), the way the `export` probe above
++            // reads it.
 +            if (kw_len == 4 && memcmp(kw, "enum", 4) == 0) {
 +              int32_t after = peek_past_blanks_comments(lexer);
-+              if ((after >= 'a' && after <= 'z') ||
-+                  (after >= 'A' && after <= 'Z') || after == '_' ||
-+                  after == '$' || after == '=') {
++              bool name_head = (after >= 'a' && after <= 'z') ||
++                               (after >= 'A' && after <= 'Z') ||
++                               after == '_' || after == '$' || after == '=';
++              if (name_head &&
++                  !(is_alpha(after) && word_is_expression_tail(lexer))) {
 +                break;
 +              }
 +            }
@@ -2058,7 +2137,16 @@ diff --git a/src/scanner.c b/src/scanner.c
        return false;
      }
      // These sequences are not infix operators, so the line does not
-@@ -2237,16 +3203,36 @@
+@@ -2207,8 +3245,6 @@
+     // first-character gate skips the scan for the common operators.
+     if (op[0] == '=' || op[0] == '<' || op[0] == '>' || op[0] == '#' ||
+         op[0] == '@' || op[0] == '?') {
+-      static const char *const reserved[] = {
+-          "=", "#", "@", "=>", "<-", "<:", ">:", "<%", "?=>", "=>>"};
+       if (op_len <= 3 &&
+           word_in(op, reserved, sizeof(reserved) / sizeof(reserved[0]))) {
+         return false;
+@@ -2237,16 +3273,36 @@
            return true;
          }
        }
@@ -2097,7 +2185,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      if (lexer->lookahead == '.' || lexer->lookahead == '=') {
        return false;
      }
-@@ -2265,8 +3251,8 @@
+@@ -2265,8 +3321,8 @@
        // (`inline`, `open`, `opaque`, `transparent`, `infix`) stay out: they
        // are ordinary identifiers, so such a line can be the right operand.
        static const char *const definition_words[] = {
@@ -2108,7 +2196,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            "package",  "private", "protected", "sealed", "trait", "type",
            "val",      "var",
        };
-@@ -2280,9 +3266,224 @@
+@@ -2280,9 +3336,227 @@
          lexer->result_symbol = postfix_sym;
          return true;
        }
@@ -2120,11 +2208,14 @@ diff --git a/src/scanner.c b/src/scanner.c
 +      // named `enum` (`enum = 1`); every other token — `(enum(2)` calls
 +      // the function `enum`, an enum declaration needs a name first), `)`,
 +      // `,`, `.`, `:`, an operator or end-of-line — means the word is the
-+      // right operand.
++      // right operand. A tail keyword continues the operand instead
++      // (`1 +` + `enum match {…}` matches on `enum`), the way the `given`
++      // probe below reads it.
 +      if (len == 4 && strcmp(word, "enum") == 0) {
 +        int32_t c = peek_past_blanks_comments(lexer);
-+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' ||
-+            c == '$' || c == '=') {
++        bool name_head = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
++                         c == '_' || c == '$' || c == '=';
++        if (name_head && !(is_alpha(c) && word_is_expression_tail(lexer))) {
 +          lexer->result_symbol = postfix_sym;
 +          return true;
 +        }
@@ -2333,7 +2424,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      return false;
    }
  
-@@ -2511,7 +3712,16 @@
+@@ -2511,7 +3785,16 @@
          lexer->lookahead == '\r' || width < prev_width) {
        return false;
      }
@@ -2351,7 +2442,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          lexer->lookahead == '=' || lexer->lookahead == '@') {
        return false;
      }
-@@ -2533,6 +3743,7 @@
+@@ -2533,6 +3816,7 @@
          return false;
        }
      }
