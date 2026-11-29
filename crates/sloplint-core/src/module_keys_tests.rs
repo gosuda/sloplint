@@ -423,3 +423,17 @@ fn racket_dotted_stems_survive_import_resolution() {
         "the dotted import must not credit its undotted sibling, import {imp:?} sibling {sibling:?}"
     );
 }
+
+#[test]
+fn racket_require_never_credits_a_same_named_file_elsewhere() {
+    // A require of lib/api.rkt resolves to one file: full keys on both
+    // sides keep it from crediting another api.rkt under a different
+    // parent while the required file itself still matches.
+    let imp = import_keys(Lang::Racket, "tests/check.rkt", "../lib/api.rkt");
+    assert_eq!(imp, vec!["lib/api.rkt"]);
+    let elsewhere = library_keys(Lang::Racket, "other/lib/api.rkt");
+    assert_eq!(elsewhere, vec!["other/lib/api.rkt"]);
+    assert!(!imp.iter().any(|key| elsewhere.contains(key)));
+    let own = library_keys(Lang::Racket, "lib/api.rkt");
+    assert!(imp.iter().any(|key| own.contains(key)));
+}

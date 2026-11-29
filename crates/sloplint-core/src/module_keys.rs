@@ -94,6 +94,16 @@ fn keys_for(lang: Lang, dir: &str, stem: &str) -> Vec<String> {
             push_segment(&mut segs, stem);
             drop_trailing_index(&mut segs);
         }
+        Lang::Racket => {
+            // A Racket library path names one file: suffix keys would let
+            // one require credit another same-named file under a different
+            // parent, so the library contributes only its full key.
+            let dirs = dir_segments(dir);
+            let start = dirs.len().saturating_sub(MAX_KEY_SEGMENTS - 1);
+            push_all(&mut segs, &dirs[start..]);
+            push_segment(&mut segs, stem);
+            return vec![segs.join("/")];
+        }
         _ => {
             push_lang_dirs(&mut segs, lang, dir);
             push_segment(&mut segs, stem);
@@ -119,11 +129,7 @@ pub fn import_keys(lang: Lang, importer: &str, spec: &str) -> Vec<String> {
             drop_trailing_index(&mut segs);
             suffix_keys(&segs)
         }
-        Lang::Racket => {
-            let mut segs = Vec::new();
-            racket_segments(importer, spec, &mut segs);
-            suffix_keys(&segs)
-        }
+        Lang::Racket => racket_import_key(importer, spec).into_iter().collect(),
         Lang::Java | Lang::Kotlin | Lang::Scala | Lang::CSharp => {
             let mut segs = Vec::new();
             dotted_segments(spec, &mut segs);
@@ -139,21 +145,27 @@ pub fn import_keys(lang: Lang, importer: &str, spec: &str) -> Vec<String> {
 
 /// `importer` is scan-relative. Every parent traversal must consume a path
 /// segment inside that root; an escaped target contributes no coverage keys.
-fn racket_segments(importer: &str, spec: &str, segs: &mut Vec<String>) {
+/// A require resolves to one file, so it contributes exactly its full key:
+/// suffix keys would let it credit another same-named file under a
+/// different parent.
+fn racket_import_key(importer: &str, spec: &str) -> Option<String> {
     let mut parts = dir_segments(split_dir(importer).0);
     for seg in spec.split('/') {
         match seg {
             "." | "" => {}
             ".." => {
-                if parts.pop().is_none() {
-                    return;
-                }
+                parts.pop()?;
             }
             _ => parts.push(seg),
         }
     }
+    if parts.is_empty() {
+        return None;
+    }
     let start = parts.len().saturating_sub(MAX_KEY_SEGMENTS);
-    push_all(segs, &parts[start..]);
+    let mut segs = Vec::new();
+    push_all(&mut segs, &parts[start..]);
+    Some(segs.join("/"))
 }
 
 fn resolve_relative(importer: &str, spec: &str, segs: &mut Vec<String>) {
