@@ -16,6 +16,15 @@ impl Boundaries {
         let next = self.opaque.partition_point(|range| range.end <= at);
         self.opaque.get(next).is_none_or(|range| at < range.start)
     }
+
+    /// Whether no opaque literal or quotation text overlaps the range, so
+    /// byte-precise blanking cannot expose quoted text as recovered code.
+    pub(super) fn is_top_level_range(&self, range: Range<usize>) -> bool {
+        !self
+            .opaque
+            .iter()
+            .any(|opaque| opaque.start < range.end && range.start < opaque.end)
+    }
 }
 
 #[derive(Clone, Copy)]

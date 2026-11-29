@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
+use sloplint_core::{Confidence, CustomRuleSpec, Severity};
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
 
 static NO_CUSTOM: LazyLock<CustomRules> =
@@ -378,4 +379,53 @@ fn comments_alone_do_not_count_as_recovered_code() {
     assert!(analysis.facts.functions.is_empty());
     assert!(analysis.facts.imports.is_empty());
     assert_eq!(analysis.comments.len(), 1);
+}
+
+fn query_rule(language: &str, query: &str) -> CustomRuleSpec {
+    CustomRuleSpec {
+        id: format!("custom/{language}-hit"),
+        language: language.to_string(),
+        severity: Severity::Minor,
+        confidence: Confidence::Medium,
+        message: "hit".to_string(),
+        why: "test why".to_string(),
+        fix: "test fix".to_string(),
+        query: query.to_string(),
+        include: Vec::new(),
+        exclude: Vec::new(),
+    }
+}
+
+#[test]
+fn a_stray_token_keeps_the_declaration_on_its_row() {
+    let source = "; def after : True := by\n  sorry\n";
+    let rules = CustomRules::compile(&[query_rule("lean", "(sorry) @match")])
+        .expect("probe query compiles");
+    let input = FileInput {
+        lang: Lang::Lean,
+        path: "src/recovery.lean",
+        source,
+        role: CodeRole::Library,
+    };
+    let analysis = analyze(&mut Parsers::new(), &input, &rules);
+    assert_partial(&analysis, 1);
+    assert_eq!(
+        functions(&analysis),
+        [("after", 1)],
+        "the declaration beside the stray token survives"
+    );
+    assert!(
+        analysis.tainted.contains(1),
+        "the stray token row is marked"
+    );
+    assert!(
+        !analysis.tainted.contains(2),
+        "the declaration body is not blanked"
+    );
+    let hits: Vec<u32> = analysis
+        .custom_hits
+        .iter()
+        .map(|hit| hit.pos.line)
+        .collect();
+    assert_eq!(hits, [2], "the body stays available to rules");
 }
