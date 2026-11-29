@@ -401,6 +401,51 @@ fn higher_kinded_param_does_not_hide_given_extractor() {
     );
     assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
 }
+
+#[test]
+fn bare_member_import_does_not_lend_member_types() {
+    // `import Actual.Types` brings in only `Types`: the member types of
+    // `object Types` are not aliases in scope, so `case given(x, y)`
+    // still binds both names as an extractor application and counts as
+    // a variant. Before the fix the whole path resolved as the container
+    // and the arm read as a tuple-typed given.
+    const GIVEN_BARE_IMPORT: &str = r#"object Actual {
+  object Types {
+    type x = Int
+    type y = Int
+  }
+}
+def handle(v: Any): Int = {
+  import Actual.Types
+  v match {
+    case given(x, y) => 1
+    case Other() => 2
+    case _ => 0
+  }
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_BARE_IMPORT,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    let arm = analysis
+        .facts
+        .wildcard_arms
+        .iter()
+        .find(|a| a.variant_count == 2)
+        .expect("given extractor arm counts as a variant");
+    assert_eq!(arm.scrutinee, ScrutineeKind::Ident, "identifier scrutinee");
+    assert!(
+        arm.enum_like,
+        "extractor plus constructor make it enum-like"
+    );
+    assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
+}
+
 #[test]
 fn call_binding_and_assertion_shapes() {
     let custom = CustomRules::compile(&[]).expect("empty custom rules compile");

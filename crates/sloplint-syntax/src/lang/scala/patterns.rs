@@ -123,14 +123,25 @@ fn import_brings_type_alias(import: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bo
     bare_member_import(import, cx, &qualifier, name)
 }
 
-// A bare member import (`import Types._status`) covers its last two
-// segments when the qualifier resolves to a container that declares the
-// type; an unresolvable qualifier keeps the last-segment lookup.
+// A bare member import (`import Actual.Types`) brings in only its last
+// segment: the member must equal the queried name, and only the preceding
+// qualifier resolves to the declaring container. Resolving the whole path
+// as the container would lend the member's own type members (`x` and `y`
+// in `object Types`) as spurious aliases. An unresolvable qualifier keeps
+// the last-segment lookup on the preceding container.
 fn bare_member_import(import: Node<'_>, cx: &Cx<'_, '_>, qualifier: &[&str], name: &str) -> bool {
-    match qualifier_path_declares_type(import, cx, qualifier, name) {
+    let [prefix @ .., member] = qualifier else {
+        return false;
+    };
+    if *member != name {
+        return false;
+    }
+    match qualifier_path_declares_type(import, cx, prefix, member) {
         Some(declares) => declares,
-        None => matches!(qualifier, [.., container, member]
-            if *member == name && container_declares_type(import, cx, container, member)),
+        None => match prefix {
+            [.., container] => container_declares_type(import, cx, container, member),
+            [] => false,
+        },
     }
 }
 
