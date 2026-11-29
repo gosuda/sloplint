@@ -19,7 +19,7 @@
   `Cargo.lock`, `LICENSE`, `README.md`, `bindings/`, `queries/`,
   `tree-sitter.json`, and `test/corpus/*.txt` (10 files).
 - Changed: `grammar.js` and `src/scanner.c` (see `sloplint-grammar.patch`,
-  2349 lines, 72 hunks), and `src/` regenerated.
+  2361 lines, 72 hunks), and `src/` regenerated.
 - Added: `test/corpus/sloplint_endnew.txt`, `sloplint_parenif.txt`,
   `sloplint_instar.txt`, `sloplint_oplam.txt`, `sloplint_multipat.txt`,
   `sloplint_softkw.txt`, `sloplint_enum.txt`, `sloplint_opcmt.txt`.
@@ -140,6 +140,11 @@ Guard hunk (the one intentional difference from upstream HEAD):
   the search, so outer call parentheses cannot override separation inside
   a block argument (`identity({ a +\n\n b\n})` keeps `a +` postfix).
   Inner balanced pairs ride through unchanged.
+- The `given` using-clause probe no longer takes a `(` after `using` as
+  proof of a clause on its own: the group runs through the balanced scan
+  and the definition syntax after it decides, so `given(using(1))` keeps
+  the call's operand read. A `:` after a `using`-headed group still opens
+  the result type (`given (using (Int, Int)): String = ...`).
 - Upstream scanner work (perf lexing, trivial-end semicolon, continuing
   paren lines, NAME_GATE, word-operator EOL, case-body indent) is taken
   verbatim.
@@ -173,9 +178,11 @@ invalid-control guard only narrows the empty-body alternative.
   (`x /` with `@deprecated val y` or `enum E` on the next line),
   `export` before an expression tail (`10 / export match {…}` stays
   division), `using` clauses with tuple, parenthesized, or literal
-  types after a postfix line (`given (using (Int, Int)): String`), and
+  types after a postfix line (`given (using (Int, Int)): String`),
   blank-line separation inside a block argument (`identity({ a +` with a
-  blank line before `b` keeps `a +` postfix).
+  blank line before `b` keeps `a +` postfix), and calls through `using`
+  inside a `given` argument (`1 +` with `given(using(1))` on the next
+  line stays infix).
 
 ## Still failing (residual)
 

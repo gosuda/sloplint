@@ -724,3 +724,29 @@ fn blank_line_inside_a_block_argument_still_separates() {
         "the blank line keeps the operand from attaching, sexp: {sexp}"
     );
 }
+
+#[test]
+fn call_to_using_inside_a_given_argument_stays_infix() {
+    // `given(using(1))` calls the function `using` with `1`, so the `+`
+    // on the line above keeps its infix reading with the call as its
+    // operand. Before the fix a `(` after `using` alone proved a
+    // contextual clause and forced the postfix reading.
+    let source = concat!(
+        "object T {\n",
+        "  def using(x: Int): Int = x\n",
+        "  def given(x: Int): Int = x\n",
+        "  val n = 1 +\n",
+        "    given(using(1))\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "`+` stays infix before the call, sexp: {sexp}"
+    );
+    assert!(
+        sexp.contains("infix_expression"),
+        "the call is still the right operand, sexp: {sexp}"
+    );
+}

@@ -3382,6 +3382,11 @@ static bool scan_impl(void *payload, TSLexer *lexer,
           advance(lexer);
           c = peek_past_blanks_comments(lexer);
           int32_t inner_last = c;
+          // Whether the group opens a `using` clause: only the word
+          // `using` first proves it, and a parenthesized type after it
+          // (`using (Int, Int)`) still needs the balanced scan below to
+          // rule out the Scala 2 call `using(1)`.
+          bool using_head = false;
           if (c >= 'a' && c <= 'z') {
             char inner[sizeof "using"];
             int inner_len =
@@ -3389,18 +3394,19 @@ static bool scan_impl(void *payload, TSLexer *lexer,
             if (inner_len > 0) {
               inner_last = inner[inner_len - 1];
             }
+            using_head = inner_len == 5 && strcmp(inner, "using") == 0;
             // `using` opens a clause when a type follows it: a name
-            // (`using Ord[T]`), a parenthesized or tuple type
-            // (`using (Int, Int)`), or a literal singleton type
-            // (`using 42`, `using "lit"`). `given(using)` passes the
-            // Scala 2 value `using` as an ordinary argument, and
-            // `given(using = 2)` is a named argument. Both keep the
-            // call's operand read.
+            // (`using Ord[T]`) or a literal singleton type (`using 42`,
+            // `using "lit"`). A parenthesized type runs through the
+            // balanced scan below, where the definition syntax after the
+            // group decides. `given(using)` passes the Scala 2 value
+            // `using` as an ordinary argument, and `given(using = 2)` is
+            // a named argument. Both keep the call's operand read.
             int32_t after_using = peek_past_blanks_comments(lexer);
-            if (inner_len == 5 && strcmp(inner, "using") == 0 &&
+            if (using_head &&
                 (is_alpha(after_using) || after_using == '_' ||
                  after_using == '$' || after_using == '`' ||
-                 after_using == '(' || after_using == '"' ||
+                 after_using == '"' ||
                  (after_using >= '0' && after_using <= '9') ||
                  nonascii_id_start(after_using))) {
               lexer->result_symbol = postfix_sym;
@@ -3430,9 +3436,15 @@ static bool scan_impl(void *payload, TSLexer *lexer,
             int32_t f = peek_past_blanks_comments(lexer);
             // A lone `=` opens an anonymous given of tuple or function
             // type; `=` continuing into an operator stays infix
-            // (`given(2) == 3` compares). A `:` after the group is the
+            // (`given(2) == 3` compares). A `:` after a `using`-headed
+            // group opens the given's result type (`given (using (Int,
+            // Int)): String = ...`); after any other group it is the
             // call's type ascription (`given(x): T`), not a declaration
             // marker, so it keeps the operand read.
+            if (using_head && f == ':') {
+              lexer->result_symbol = postfix_sym;
+              return true;
+            }
             if (f == '=') {
               advance(lexer);
               // `=>` opens a conditional given's result (`given (x: T) =>
