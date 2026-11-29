@@ -242,6 +242,24 @@ fn an_unclosed_bracket_does_not_swallow_later_commands() {
 }
 
 #[test]
+fn text_inside_unicode_term_brackets_is_not_a_declaration() {
+    let source = "def bad := ⟨\ndef after (x : Nat) : Nat := x\n⟩\ndef tail := 2\n";
+    let analysis = run(source);
+    assert_partial(&analysis, 2);
+    assert_eq!(functions(&analysis), [("tail", 4)]);
+    for line in [1, 2, 3] {
+        assert!(
+            analysis.tainted.contains(line),
+            "the broken bracket text is removed"
+        );
+    }
+    assert!(
+        !analysis.tainted.contains(4),
+        "the declaration after the brackets survives"
+    );
+}
+
+#[test]
 fn recovered_suffix_keeps_its_attributes_and_modifiers() {
     // The failed parse places a MISSING identifier in `@[simp]`; the other
     // prefixes expose no concrete error node before fragment recovery.

@@ -20,13 +20,51 @@ impl Boundaries {
 
 #[derive(Clone, Copy)]
 enum Context {
-    Delimited { close: u8, open: usize },
+    Delimited {
+        close: u8,
+        open: usize,
+    },
+    /// A Lean term bracket from the grammar (`⟨…⟩`, `‹…›`, `⟦…⟧`, `⌊…⌋`,
+    /// `⌈…⌉`, `⟪…⟫`). Opaque like a delimiter, but never dropped at a
+    /// declaration head: text inside these brackets is never a declaration.
+    UnicodeTerm(&'static str),
     String,
     RawString(usize),
     InterpolatedString,
     LineComment,
     BlockComment(usize),
     QuotedIdentifier,
+}
+
+/// The grammar's Unicode term brackets: anonymous constructor, anonymous
+/// subterm, quotient, floor, ceiling, and double-angle literals. The floor and
+/// ceiling closers also match their non-negative `₊` variants by prefix.
+const UNICODE_DELIMITERS: &[(&str, &str)] = &[
+    ("⟨", "⟩"),
+    ("‹", "›"),
+    ("⟦", "⟧"),
+    ("⌊", "⌋"),
+    ("⌈", "⌉"),
+    ("⟪", "⟫"),
+];
+
+/// The term-bracket opener starting at this position, with its closer.
+fn unicode_opener(tail: &[u8]) -> Option<(&'static str, &'static str)> {
+    UNICODE_DELIMITERS
+        .iter()
+        .find(|(open, _)| tail.starts_with(open.as_bytes()))
+        .copied()
+}
+
+/// The byte length of the term-bracket closer ending at this position, if the
+/// scanner is inside one.
+fn unicode_closer_len(top: Option<&Context>, tail: &[u8]) -> Option<usize> {
+    match top {
+        Some(Context::UnicodeTerm(close)) if tail.starts_with(close.as_bytes()) => {
+            Some(close.len())
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn scan(source: &str) -> Boundaries {
@@ -110,7 +148,7 @@ fn scan_impl(source: &str, unclosed: &[usize]) -> (Boundaries, Vec<usize>) {
                     at += 1;
                 }
             }
-            Some(Context::Delimited { .. }) | None => {
+            Some(Context::Delimited { .. }) | Some(Context::UnicodeTerm(_)) | None => {
                 // An unbalanced ASCII bracket must not swallow later commands:
                 // a column-zero declaration head drops every still-open
                 // delimiter that never closes, then goes on record when the
@@ -158,6 +196,12 @@ fn scan_impl(source: &str, unclosed: &[usize]) -> (Boundaries, Vec<usize>) {
                     at += "«".len();
                 } else if let Some(length) = char_literal_len(source, at) {
                     at += length;
+                } else if let Some(length) = unicode_closer_len(contexts.last(), tail) {
+                    contexts.pop();
+                    at += length;
+                } else if let Some((open, close)) = unicode_opener(tail) {
+                    contexts.push(Context::UnicodeTerm(close));
+                    at += open.len();
                 } else {
                     match tail[0] {
                         b'(' => contexts.push(Context::Delimited {
