@@ -695,3 +695,32 @@ fn blank_line_before_a_block_close_still_separates() {
         "the blank line keeps the operand from attaching, sexp: {sexp}"
     );
 }
+
+#[test]
+fn blank_line_inside_a_block_argument_still_separates() {
+    // A block holds statements even as a call argument, so a blank line
+    // inside it stays a separator: the outer call parentheses must not
+    // override the separation the way they do for their own operands.
+    // Before the fix the walk rode through the block's `}` and used the
+    // call's `)` as nesting proof, misreading `a +` as infix.
+    let source = concat!(
+        "object T {\n",
+        "  def identity(x: Int): Int = x\n",
+        "  def f(a: Int, b: Int): Int = identity({\n",
+        "    a +\n",
+        "\n",
+        "    b\n",
+        "  })\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("postfix_expression"),
+        "`a +` stays postfix before the blank line, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("infix_expression"),
+        "the blank line keeps the operand from attaching, sexp: {sexp}"
+    );
+}

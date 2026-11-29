@@ -19,7 +19,7 @@
   `Cargo.lock`, `LICENSE`, `README.md`, `bindings/`, `queries/`,
   `tree-sitter.json`, and `test/corpus/*.txt` (10 files).
 - Changed: `grammar.js` and `src/scanner.c` (see `sloplint-grammar.patch`,
-  2326 lines, 72 hunks), and `src/` regenerated.
+  2349 lines, 72 hunks), and `src/` regenerated.
 - Added: `test/corpus/sloplint_endnew.txt`, `sloplint_parenif.txt`,
   `sloplint_instar.txt`, `sloplint_oplam.txt`, `sloplint_multipat.txt`,
   `sloplint_softkw.txt`, `sloplint_enum.txt`, `sloplint_opcmt.txt`.
@@ -135,6 +135,11 @@ Guard hunk (the one intentional difference from upstream HEAD):
   of the line holds same-line content, so the braced typed lambda's
   parameter colon cannot be the fewer-braces colon argument's
   end-of-line colon.
+- The blank-line nesting walk tracks brace depth: a `}` with no opener in
+  the walk closes the enclosing block (which holds statements) and ends
+  the search, so outer call parentheses cannot override separation inside
+  a block argument (`identity({ a +\n\n b\n})` keeps `a +` postfix).
+  Inner balanced pairs ride through unchanged.
 - Upstream scanner work (perf lexing, trivial-end semicolon, continuing
   paren lines, NAME_GATE, word-operator EOL, case-body indent) is taken
   verbatim.
@@ -167,8 +172,10 @@ invalid-control guard only narrows the empty-body alternative.
   operators before annotations and `enum` definitions
   (`x /` with `@deprecated val y` or `enum E` on the next line),
   `export` before an expression tail (`10 / export match {…}` stays
-  division), and `using` clauses with tuple, parenthesized, or literal
-  types after a postfix line (`given (using (Int, Int)): String`).
+  division), `using` clauses with tuple, parenthesized, or literal
+  types after a postfix line (`given (using (Int, Int)): String`), and
+  blank-line separation inside a block argument (`identity({ a +` with a
+  blank line before `b` keeps `a +` postfix).
 
 ## Still failing (residual)
 

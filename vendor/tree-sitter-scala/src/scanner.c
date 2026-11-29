@@ -1493,17 +1493,21 @@ static bool is_unary_op(const char *op, int len) {
 
 // Whether a blank line inside the operand search sits inside brackets.
 // The scanner keeps no bracket depth across tokens, so the walk looks
-// ahead instead, tracking depth over subsequent lines while skipping
-// whitespace, comments, strings (with interpolation holes) and character
-// literals. The first unmatched closing bracket proves nesting: balanced
-// code cannot close what it never opened. End of input or `;` proves
-// statement level instead. An `@` proves a definition follows, which is
-// postfix even inside brackets, since annotations never start operands.
+// ahead instead, tracking parenthesis and brace depth over subsequent
+// lines while skipping whitespace, comments, strings (with interpolation
+// holes) and character literals. The first unmatched closing parenthesis
+// or bracket proves nesting: balanced code cannot close what it never
+// opened. A `}` with no opener in the walk closes the enclosing block,
+// which holds statements, so it proves statement level instead. End of
+// input or `;` proves statement level too. An `@` proves a definition
+// follows, which is postfix even inside brackets, since annotations never
+// start operands.
 // Returns whether the operand search continues, and records the verdict
 // for the caller: the walk consumed the lexer, so the caller must use
 // `nested_operand_ok` instead of re-reading the new position.
 static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
   int depth = 0;
+  int brace_depth = 0;
   int32_t prev = '\n';
   bool saw_operand = false;
   bool operand_ok = false;
@@ -1513,9 +1517,9 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
       return false;
     }
     int32_t c = lexer->lookahead;
-    // Only parentheses and brackets disable newline separation: a block
-    // holds statements, so braces (including a `}` closing the enclosing
-    // region) ride along as ordinary characters below.
+    // Only parentheses and brackets disable newline separation. Braces
+    // hold statements, so an unmatched `}` closes the enclosing block
+    // and ends the search; inner balanced pairs ride through unchanged.
     if (c == '(' || c == '[') {
       depth++;
       saw_operand = true;
@@ -1533,6 +1537,25 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
         scanner->nested_operand_ok = saw_operand && operand_ok ? 1 : 0;
         return saw_operand && operand_ok;
       }
+      continue;
+    }
+    // A `{` opens an inner block whose `}` pairs with it below; a `}`
+    // with no opener closes the enclosing block, so the blank separated
+    // statements. Neither proves an operand the way `(` and `[` do.
+    if (c == '{') {
+      brace_depth++;
+      advance(lexer);
+      prev = c;
+      continue;
+    }
+    if (c == '}') {
+      if (brace_depth == 0) {
+        scanner->nested_ready = 0;
+        return false;
+      }
+      brace_depth--;
+      advance(lexer);
+      prev = c;
       continue;
     }
     if (c == ';' || c == '@') {
