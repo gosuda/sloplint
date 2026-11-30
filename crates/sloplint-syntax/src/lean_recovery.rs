@@ -88,20 +88,38 @@ impl RecoveryText {
             return self.blank_error_root(root);
         }
         let mut cursor = root.walk();
-        let mut bad: Vec<_> = root
-            .children(&mut cursor)
+        let children: Vec<_> = root.children(&mut cursor).collect();
+        // A stray top-level error token sharing its row with a healthy command
+        // (for example `;` before `def after ...`) loses only its own bytes.
+        // Row blanking would erase the healthy header with it and hide the
+        // body from rules.
+        let mut stray = Vec::new();
+        for (index, child) in children.iter().enumerate() {
+            if self.is_stray_error(*child, &children, index) {
+                stray.push((child.start_byte(), child.end_byte()));
+            }
+        }
+        let mut changed = false;
+        for &(from, to) in &stray {
+            changed |= self.blank_bytes(from, to);
+        }
+        let mut bad: Vec<_> = children
+            .iter()
             .filter(|child| {
-                child.has_error()
-                    || (is_command(*child) && !self.boundaries.is_top_level(child.start_byte()))
+                !stray
+                    .iter()
+                    .any(|&(from, to)| child.start_byte() == from && child.end_byte() == to)
+                    && (child.has_error()
+                        || (is_command(**child)
+                            && !self.boundaries.is_top_level(child.start_byte())))
             })
-            .map(row_span)
+            .map(|child| row_span(*child))
             .collect();
         bad.extend(gap_spans(root, &self.bytes, &self.line_starts));
         if bad.is_empty() {
-            return self.blank_fragments(root);
+            return changed | self.blank_fragments(root, &stray);
         }
         let groups = command_groups(root, &self.boundaries);
-        let mut changed = false;
         for (start, end) in bad {
             for &(group_start, group_end) in &groups {
                 if start <= group_end && end >= group_start {
@@ -114,6 +132,33 @@ impl RecoveryText {
             changed |= self.blank_rows(start, self.failed_end(start, end));
         }
         changed
+    }
+
+    /// A stray error token beside a healthy command: a non-empty top-level
+    /// ERROR child with no command descendants that starts on the same row as
+    /// a healthy top-level command sibling. Errors touching opaque text keep
+    /// row blanking so quoted text never becomes recovered code.
+    fn is_stray_error(&self, child: Node<'_>, siblings: &[Node<'_>], index: usize) -> bool {
+        if !child.is_error() || child.byte_range().is_empty() {
+            return false;
+        }
+        if !self
+            .boundaries
+            .is_top_level_range(child.start_byte()..child.end_byte())
+        {
+            return false;
+        }
+        if has_command_descendant(child) {
+            return false;
+        }
+        let row = child.start_position().row;
+        siblings.iter().enumerate().any(|(other, sibling)| {
+            other != index
+                && is_command(*sibling)
+                && !sibling.has_error()
+                && self.boundaries.is_top_level(sibling.start_byte())
+                && sibling.start_position().row == row
+        })
     }
 
     /// An error root can fold a later declaration into an expression fragment.
@@ -157,10 +202,16 @@ impl RecoveryText {
         self.blank_rows(start, end)
     }
 
-    fn blank_fragments(&mut self, root: Node<'_>) -> bool {
+    fn blank_fragments(&mut self, root: Node<'_>, stray: &[(usize, usize)]) -> bool {
         let mut changed = false;
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
+            if stray
+                .iter()
+                .any(|&(from, to)| child.start_byte() == from && child.end_byte() == to)
+            {
+                continue;
+            }
             if is_comment(child)
                 || (is_command(child) && self.boundaries.is_top_level(child.start_byte()))
             {
@@ -193,6 +244,27 @@ impl RecoveryText {
         self.next_declaration_row(start)
             .filter(|&next| next <= end)
             .map_or(end, |next| next - 1)
+    }
+
+    /// Blank an error's own bytes instead of its rows. Newlines survive so row
+    /// numbers hold; every other byte becomes a space, which keeps UTF-8
+    /// intact on token-aligned ranges and leaves the rest of each touched row
+    /// parsable. Callers pass only non-empty ranges.
+    fn blank_bytes(&mut self, from: usize, to: usize) -> bool {
+        let mut changed = false;
+        for byte in &mut self.bytes[from..to] {
+            if !matches!(*byte, b' ' | b'\n') {
+                *byte = b' ';
+                changed = true;
+            }
+        }
+        if changed {
+            self.tainted.push((
+                narrow(row_of(&self.line_starts, from)) + 1,
+                narrow(row_of(&self.line_starts, to - 1)) + 1,
+            ));
+        }
+        changed
     }
 
     fn blank_rows(&mut self, start: usize, end: usize) -> bool {
@@ -278,6 +350,22 @@ fn is_command(node: Node<'_>) -> bool {
 
 fn is_comment(node: Node<'_>) -> bool {
     COMMENT_KINDS.contains(&node.kind())
+}
+
+/// Whether any descendant of an error node is a command. Byte-precise
+/// blanking must not erase a declaration folded into the error.
+fn has_command_descendant(node: Node<'_>) -> bool {
+    let mut stack = vec![node];
+    while let Some(current) = stack.pop() {
+        let mut cursor = current.walk();
+        for child in current.children(&mut cursor) {
+            if is_command(child) {
+                return true;
+            }
+            stack.push(child);
+        }
+    }
+    false
 }
 
 fn has_substantive_command(root: Node<'_>) -> bool {
