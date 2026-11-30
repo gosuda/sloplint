@@ -456,3 +456,17 @@ fn comment_between_base_and_new_stays_in_the_callee() {
         "constructor callees: {callees:?}"
     );
 }
+
+#[test]
+fn comment_before_type_arguments_keeps_the_interface_name() {
+    // A comment between the implemented type and its arguments rides along
+    // in the type text; `cut_generics` skips the comment's `<` but keeps
+    // its words, so the name lookup must skip the comment instead of
+    // reading the comment's last word. Before the fix the implementation
+    // was recorded against `note`, corrupting the per-interface counts.
+    let analysis = run_clean(
+        "abstract interface class Iface<T> {}\nclass C implements Iface /* < note */ <int> {}\n",
+    );
+    let impls: Vec<&str> = analysis.facts.impls.iter().map(|i| i.name).collect();
+    assert_eq!(impls, vec!["Iface"], "implementation names: {impls:?}");
+}

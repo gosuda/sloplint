@@ -69,9 +69,14 @@ pub(crate) fn cut_generics(t: &str) -> &str {
 }
 
 pub(crate) fn last_ident(t: &str) -> &str {
+    // The trailing identifier of a type name: `cut_generics` skips a
+    // comment's `<` without removing its text, so a backward scan through
+    // `Interface /* < note */ ` would land on the comment's `note` and
+    // record the implementation against the wrong type. Trailing comments
+    // are removed first, and the scan then runs exactly as before.
     let base = cut_generics(t);
     let bytes = base.as_bytes();
-    let mut end = base.len();
+    let mut end = uncommented_end(bytes);
     while end > 0 && !(bytes[end - 1].is_ascii_alphanumeric() || bytes[end - 1] == b'_') {
         end -= 1;
     }
@@ -80,6 +85,72 @@ pub(crate) fn last_ident(t: &str) -> &str {
         start -= 1;
     }
     &base[start..end]
+}
+
+// The end of the longest comment-free prefix of `bytes`: trailing `//`
+// line comments and nestable `/* … */` block comments are removed (with
+// any whitespace before them) so a backward scan lands on code. Type
+// texts hold no string literals, so no string check is needed. An
+// unterminated `/*` is left alone, matching the old scan.
+fn uncommented_end(bytes: &[u8]) -> usize {
+    let mut end = bytes.len();
+    loop {
+        while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+            end -= 1;
+        }
+        if end >= 2 && bytes[end - 2] == b'*' && bytes[end - 1] == b'/' {
+            match block_comment_start(bytes, end - 2) {
+                Some(start) => end = start,
+                None => break,
+            }
+        } else if let Some(start) = line_comment_start(bytes, end) {
+            end = start;
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+// The offset of the `/*` opening the block comment whose `*/` ends at
+// `close` (the offset of its `/`), nesting included. `None` when no
+// opener precedes it.
+fn block_comment_start(bytes: &[u8], close: usize) -> Option<usize> {
+    let mut i = close as i64 - 1;
+    let mut depth = 1i64;
+    while i >= 1 {
+        let ui = i as usize;
+        if bytes[ui] == b'/' && bytes[ui - 1] == b'*' {
+            depth += 1;
+            i -= 2;
+        } else if bytes[ui] == b'*' && bytes[ui - 1] == b'/' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(ui - 1);
+            }
+            i -= 2;
+        } else {
+            i -= 1;
+        }
+    }
+    None
+}
+
+// The offset of a `//` opening a line comment that ends at or after
+// `end`, or `None` when the last line holds none.
+fn line_comment_start(bytes: &[u8], end: usize) -> Option<usize> {
+    let line_start = bytes[..end]
+        .iter()
+        .rposition(|&b| b == b'\n')
+        .map_or(0, |p| p + 1);
+    let mut i = line_start;
+    while i + 1 < end {
+        if bytes[i] == b'/' && bytes[i + 1] == b'/' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 pub(crate) fn annotation_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
