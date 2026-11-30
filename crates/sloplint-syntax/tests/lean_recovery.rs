@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
+use sloplint_core::{Confidence, CustomRuleSpec, Severity};
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
 
 static NO_CUSTOM: LazyLock<CustomRules> =
@@ -226,6 +227,40 @@ fn error_root_keeps_a_healthy_suffix() {
 }
 
 #[test]
+fn an_unclosed_bracket_does_not_swallow_later_commands() {
+    let source = "def good := 1\ndef bad (x : Nat := x\ndef after (y : Nat) : Nat := y\n";
+    let analysis = run(source);
+    assert_partial(&analysis, 3);
+    assert_eq!(functions(&analysis), [("good", 1), ("after", 3)]);
+    assert!(
+        analysis.tainted.contains(2),
+        "the broken declaration is removed"
+    );
+    assert!(
+        !analysis.tainted.contains(3),
+        "the command after the unbalanced bracket survives"
+    );
+}
+
+#[test]
+fn text_inside_unicode_term_brackets_is_not_a_declaration() {
+    let source = "def bad := ⟨\ndef after (x : Nat) : Nat := x\n⟩\ndef tail := 2\n";
+    let analysis = run(source);
+    assert_partial(&analysis, 2);
+    assert_eq!(functions(&analysis), [("tail", 4)]);
+    for line in [1, 2, 3] {
+        assert!(
+            analysis.tainted.contains(line),
+            "the broken bracket text is removed"
+        );
+    }
+    assert!(
+        !analysis.tainted.contains(4),
+        "the declaration after the brackets survives"
+    );
+}
+
+#[test]
 fn recovered_suffix_keeps_its_attributes_and_modifiers() {
     // The failed parse places a MISSING identifier in `@[simp]`; the other
     // prefixes expose no concrete error node before fragment recovery.
@@ -344,4 +379,53 @@ fn comments_alone_do_not_count_as_recovered_code() {
     assert!(analysis.facts.functions.is_empty());
     assert!(analysis.facts.imports.is_empty());
     assert_eq!(analysis.comments.len(), 1);
+}
+
+fn query_rule(language: &str, query: &str) -> CustomRuleSpec {
+    CustomRuleSpec {
+        id: format!("custom/{language}-hit"),
+        language: language.to_string(),
+        severity: Severity::Minor,
+        confidence: Confidence::Medium,
+        message: "hit".to_string(),
+        why: "test why".to_string(),
+        fix: "test fix".to_string(),
+        query: query.to_string(),
+        include: Vec::new(),
+        exclude: Vec::new(),
+    }
+}
+
+#[test]
+fn a_stray_token_keeps_the_declaration_on_its_row() {
+    let source = "; def after : True := by\n  sorry\n";
+    let rules = CustomRules::compile(&[query_rule("lean", "(sorry) @match")])
+        .expect("probe query compiles");
+    let input = FileInput {
+        lang: Lang::Lean,
+        path: "src/recovery.lean",
+        source,
+        role: CodeRole::Library,
+    };
+    let analysis = analyze(&mut Parsers::new(), &input, &rules);
+    assert_partial(&analysis, 1);
+    assert_eq!(
+        functions(&analysis),
+        [("after", 1)],
+        "the declaration beside the stray token survives"
+    );
+    assert!(
+        analysis.tainted.contains(1),
+        "the stray token row is marked"
+    );
+    assert!(
+        !analysis.tainted.contains(2),
+        "the declaration body is not blanked"
+    );
+    let hits: Vec<u32> = analysis
+        .custom_hits
+        .iter()
+        .map(|hit| hit.pos.line)
+        .collect();
+    assert_eq!(hits, [2], "the body stays available to rules");
 }
