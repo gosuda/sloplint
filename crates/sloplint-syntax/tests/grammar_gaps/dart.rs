@@ -483,3 +483,27 @@ fn line_opener_inside_a_block_comment_keeps_the_interface_name() {
     let impls: Vec<&str> = analysis.facts.impls.iter().map(|i| i.name).collect();
     assert_eq!(impls, vec!["Interface"], "implementation names: {impls:?}");
 }
+
+#[test]
+fn line_comment_with_block_closer_keeps_the_interface_name() {
+    // A `*/` inside a `//` line comment closes nothing, so the name
+    // lookup must honor the line comment instead of treating the closer
+    // as a block end. Before the fix the implementation was recorded
+    // against `note`, corrupting the per-interface counts.
+    let analysis = run_clean(
+        "abstract interface class Interface {}\nclass C implements Interface // < note */\n<int> {}\n",
+    );
+    let impls: Vec<&str> = analysis.facts.impls.iter().map(|i| i.name).collect();
+    assert_eq!(impls, vec!["Interface"], "implementation names: {impls:?}");
+}
+
+#[test]
+fn nested_block_comment_before_type_arguments_keeps_the_interface_name() {
+    // Dart nests block comments, so an opener inside one deepens it and
+    // the `<` inside the nested comment opens no type arguments.
+    let analysis = run_clean(
+        "abstract interface class Iface<T> {}\nclass C implements Iface /* outer /* inner < */ still */ <int> {}\n",
+    );
+    let impls: Vec<&str> = analysis.facts.impls.iter().map(|i| i.name).collect();
+    assert_eq!(impls, vec!["Iface"], "implementation names: {impls:?}");
+}
