@@ -53,12 +53,14 @@ fn names_type_parameter(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
     false
 }
 // Whether the `type_parameters` clause declares `name`. The clause carries
-// plain parameters as its own `name` fields (`f[A, B]`) and wrapped ones
-// on direct children (`+A` in `f[+A]`), so only those count. A bound never
-// declares (`type t` in `A <: { type t }` belongs to the bound, not the
-// clause), and a nested clause belongs to its own parameter (`t` in
-// `F[t]` is `F`'s, not the enclosing definition's), so the search never
-// descends past the clause's direct children.
+// plain parameters as its own `name` fields (`f[A, B]`) and variance
+// wrappers on direct children (`+A` in `f[+A]`), so only those count.
+// A bound never declares (`type t` in `A <: { type t }` belongs to the
+// bound, not the clause; the context-bound witness `t` in `A: Show as t`
+// names the term-level evidence parameter), and a nested clause belongs
+// to its own parameter (`t` in `F[t]` is `F`'s, not the enclosing
+// definition's), so the search never descends past the clause's direct
+// children.
 fn type_parameters_bind(params: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
     for c in named_children(params) {
         if c.kind() == "type_parameters" {
@@ -70,7 +72,10 @@ fn type_parameters_bind(params: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
             }
             continue;
         }
-        if let Some(id) = child_by_field(c, "name")
+        if matches!(
+            c.kind(),
+            "covariant_type_parameter" | "contravariant_type_parameter"
+        ) && let Some(id) = child_by_field(c, "name")
             && id.kind() != "wildcard"
             && unquote(text(cx, id)) == name
         {

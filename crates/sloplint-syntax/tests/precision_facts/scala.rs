@@ -403,6 +403,37 @@ fn higher_kinded_param_does_not_hide_given_extractor() {
 }
 
 #[test]
+fn context_bound_witness_is_not_a_type_parameter() {
+    // `t` in `def f[A: Show as t]` is the term-level evidence parameter,
+    // not a type parameter, so it is not a visible type where the body
+    // sits: `case given(t, Int)` is still an extractor application
+    // binding `t`, and the arm counts as a variant. Before the fix the
+    // witness name leaked through `type_parameters` and the arm read as
+    // a tuple-typed given.
+    const GIVEN_WITNESS: &str = r#"def f[A: Show as t](v: Any): Int = v match {
+  case given(t, Int) => 1
+  case Other() => 2
+  case _ => 0
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(&mut Parsers::new(), &custom, GIVEN_WITNESS, "src/M.scala");
+    assert!(analysis.parse_error.is_none(), "parses");
+    let arm = analysis
+        .facts
+        .wildcard_arms
+        .iter()
+        .find(|a| a.variant_count == 2)
+        .expect("given extractor arm counts as a variant");
+    assert_eq!(arm.scrutinee, ScrutineeKind::Ident, "identifier scrutinee");
+    assert!(
+        arm.enum_like,
+        "extractor plus constructor make it enum-like"
+    );
+    assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
+}
+
+#[test]
 fn bare_member_import_does_not_lend_member_types() {
     // `import Actual.Types` brings in only `Types`: the member types of
     // `object Types` are not aliases in scope, so `case given(x, y)`
