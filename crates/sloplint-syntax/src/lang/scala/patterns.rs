@@ -169,14 +169,25 @@ fn qualifier_path_declares_type(
     };
     let mut scope = import.parent();
     let mut container = None;
+    // A `class` or `trait` is not a term, so it never terminates term-name
+    // resolution: a local `class Types` before `import Types.*` leaves the
+    // outer `object Types` visible, and only the nearest such class fills
+    // in when no scope holds an object.
+    let mut fallback = None;
     while let Some(s) = scope {
         scope = s.parent();
-        container = term_container(named_children(s), cx, first);
-        if container.is_some() {
-            break;
+        match term_container(named_children(s), cx, first) {
+            Some(c) if c.kind() == "object_definition" => {
+                container = Some(c);
+                break;
+            }
+            Some(c) if fallback.is_none() => {
+                fallback = Some(c);
+            }
+            _ => {}
         }
     }
-    let mut container = container?;
+    let mut container = container.or(fallback)?;
     for level in rest {
         container = term_container(
             named_children(container)

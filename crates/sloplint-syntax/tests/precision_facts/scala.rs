@@ -520,6 +520,49 @@ def handle(v: Any): Int = {
 }
 
 #[test]
+fn local_class_does_not_shadow_outer_object_import() {
+    // `import Types.*` still reads the members of the outer `object Types`
+    // when the function holds a local `class Types` before the import: the
+    // qualifier is a term path, so a type-only declaration never terminates
+    // the outward search. Both aliases are therefore visible and `case
+    // given(x, y)` is a given of tuple type: it binds nothing and stays out
+    // of the variant count. Before the fix the lookup stopped at the local
+    // class, missed both aliases, and the arm read as an extractor with a
+    // variant count.
+    const GIVEN_LOCAL_CLASS_IMPORT: &str = r#"object Types {
+  type x = Int
+  type y = Int
+}
+def handle(v: Any): Int = {
+  class Types
+  import Types.*
+  v match {
+    case given(x, y) => 1
+    case Other() => 2
+    case _ => 0
+  }
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_LOCAL_CLASS_IMPORT,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    assert_eq!(
+        analysis.facts.wildcard_arms.len(),
+        1,
+        "one wildcard arm: {arms:?}",
+        arms = analysis.facts.wildcard_arms
+    );
+    let arm = &analysis.facts.wildcard_arms[0];
+    assert_eq!(arm.variant_count, 1, "only the constructor arm counts");
+    assert!(!arm.enum_like, "one constructor is not enum-like");
+}
+
+#[test]
 fn call_binding_and_assertion_shapes() {
     let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
     let analysis = analyze_src(&mut Parsers::new(), &custom, CALLS, "src/M.scala");
