@@ -150,8 +150,11 @@ Guard hunk (the one intentional difference from upstream HEAD):
 - The `given` using-clause probe no longer takes a `(` after `using` as
   proof of a clause on its own: the group runs through the balanced scan
   and the definition syntax after it decides, so `given(using(1))` keeps
-  the call's operand read. A `:` after a `using`-headed group still opens
-  the result type (`given (using (Int, Int)): String = ...`).
+  the call's operand read. A `:` after the group opens the result type
+  only when the group holds an actual clause — `using` followed by a
+  parenthesized type (`given (using (Int, Int)): String = ...`); a bare
+  `using` argument takes the call's type-ascription read instead
+  (`given(using): Int` stays infix).
 - The empty-state reset restores `statement_indent` to -1 with the other
   fields, so resetting a scanner equals creating a fresh one: a stale
   indent could otherwise insert an automatic semicolon before a continued
@@ -197,10 +200,11 @@ invalid-control guard only narrows the empty-body alternative.
   before `b` keeps `a +` postfix), an argument separator after a blank
   line (`f(a +` with a blank line before `, g(b))` keeps `a +` postfix),
   calls through `using` inside a `given` argument (`1 +` with
-  `given(using(1))` on the next line stays infix), and stacked
-  block-argument continuations (`g(1)` with a deeper `  { 2 }` line and
-  `  { 3 }` after it keeps both continuations instead of splitting
-  before `  { 3 }`).
+  `given(using(1))` on the next line stays infix) and ascribed ones
+  (`1 +` with `given(using): Int` on the next line stays infix), and
+  stacked block-argument continuations (`g(1)` with a deeper `  { 2 }`
+  line and `  { 3 }` after it keeps both continuations instead of
+  splitting before `  { 3 }`).
 
 ## Still failing (residual)
 

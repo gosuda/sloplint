@@ -918,3 +918,30 @@ fn newline_enum_match_after_operator_stays_infix() {
         "no postfix before the operand, sexp: {sexp}"
     );
 }
+
+#[test]
+fn type_ascribed_using_argument_stays_infix() {
+    // `given(using)` passes the Scala 2 value `using` as an ordinary
+    // argument and the colon ascribes the call, so the `+` on the line
+    // above keeps its infix reading. Before the fix a `:` after any
+    // `using`-headed group opened the given's result type and forced
+    // the postfix reading.
+    let source = concat!(
+        "object T {\n",
+        "  def using(x: Int): Int = x\n",
+        "  def given(x: Int): Int = x\n",
+        "  val n = 1 +\n",
+        "    given(using): Int\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(infix_expression"),
+        "the ascribed call is still the right operand, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(postfix_expression"),
+        "`+` stays infix before the ascribed call, sexp: {sexp}"
+    );
+}

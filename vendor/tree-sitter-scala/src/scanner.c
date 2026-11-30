@@ -3455,10 +3455,13 @@ static bool scan_impl(void *payload, TSLexer *lexer,
           advance(lexer);
           c = peek_past_blanks_comments(lexer);
           int32_t inner_last = c;
-          // Whether the group opens a `using` clause: only the word
-          // `using` first proves it, and a parenthesized type after it
-          // (`using (Int, Int)`) still needs the balanced scan below to
-          // rule out the Scala 2 call `using(1)`.
+          // A `:` after the group opens the given's result type only when
+          // the group holds an actual using clause — `using` followed by
+          // a parenthesized type (`using (Int, Int)`). A bare `using`
+          // (`given(using)`) or a named argument (`given(using = 2)`) is
+          // an ordinary argument, so a `:` after the group ascribes the
+          // call instead.
+          bool using_clause = false;
           bool using_head = false;
           if (c >= 'a' && c <= 'z') {
             char inner[sizeof "using"];
@@ -3485,6 +3488,11 @@ static bool scan_impl(void *payload, TSLexer *lexer,
               lexer->result_symbol = postfix_sym;
               return true;
             }
+            // Only a parenthesized type after `using` still needs the
+            // balanced scan to rule out the Scala 2 call `using(1)`: any
+            // other shape without a type proves `using` is an ordinary
+            // argument, so the `:` check below must not read a declaration.
+            using_clause = using_head && after_using == '(';
           }
           // `prev` is the last consumed character: the using-check above
           // may already have read a word, so the interpolator detection in
@@ -3509,12 +3517,13 @@ static bool scan_impl(void *payload, TSLexer *lexer,
             int32_t f = peek_past_blanks_comments(lexer);
             // A lone `=` opens an anonymous given of tuple or function
             // type; `=` continuing into an operator stays infix
-            // (`given(2) == 3` compares). A `:` after a `using`-headed
-            // group opens the given's result type (`given (using (Int,
-            // Int)): String = ...`); after any other group it is the
-            // call's type ascription (`given(x): T`), not a declaration
-            // marker, so it keeps the operand read.
-            if (using_head && f == ':') {
+            // (`given(2) == 3` compares). A `:` after a group holding an
+            // actual using clause opens the given's result type (`given
+            // (using (Int, Int)): String = ...`); after any other group —
+            // including a bare `using` argument (`given(using): T`) — it
+            // is the call's type ascription, not a declaration marker,
+            // so it keeps the operand read.
+            if (using_clause && f == ':') {
               lexer->result_symbol = postfix_sym;
               return true;
             }
