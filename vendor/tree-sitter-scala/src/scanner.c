@@ -1871,11 +1871,16 @@ static void skip_xml_standalone(TSLexer *lexer, int32_t *prev) {
 // holes), character literals and XML literals (whose text can hold any
 // delimiter). The first unmatched closing parenthesis
 // or bracket proves nesting: balanced code cannot close what it never
-// opened. A `}` with no opener in the walk closes the enclosing block,
-// which holds statements, so it proves statement level instead. End of
-// input or `;` proves statement level too. An `@` proves a definition
-// follows, which is postfix even inside brackets, since annotations never
-// start operands.
+// opened, unless the post-blank line sits at the statement's own level
+// inside the active indentation region while the closer sits below that
+// region. Then the region closed first and the blank separated its
+// statements: an indented block holds statements even as a call argument.
+// A deeper operand line still continues past the blank, as does a closer
+// at the region's own width. A `}` with no opener in the walk closes the
+// enclosing block, which holds statements, so it proves statement level
+// instead. End of input or `;` proves statement level too. An `@` proves
+// a definition follows, which is postfix even inside brackets, since
+// annotations never start operands.
 // Returns whether the operand search continues, and records the verdict
 // for the caller: the walk consumed the lexer, so the caller must use
 // `nested_operand_ok` instead of re-reading the new position.
@@ -1885,6 +1890,25 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
   int32_t prev = '\n';
   bool saw_operand = false;
   bool operand_ok = false;
+  // The indentation region active where the blank sits, if any, with the
+  // current statement's column and the next significant line's column. A
+  // blank at the statement's own level inside the region starts a new
+  // statement there; a deeper line continues the operand past the blank.
+  int16_t region = scanner->indents.size == 0
+                       ? -1
+                       : indent_width(scanner->indents.contents[scanner->indents.size - 1]);
+  int16_t statement = scanner->statement_indent;
+  int16_t next_column = -1;
+  if (region != -1) {
+    while (is_space(lexer->lookahead)) {
+      advance(lexer);
+    }
+    if (lexer->eof(lexer)) {
+      scanner->nested_ready = 0;
+      return false;
+    }
+    next_column = (int16_t)lexer->get_column(lexer);
+  }
   for (;;) {
     if (lexer->eof(lexer)) {
       scanner->nested_ready = 0;
@@ -1903,10 +1927,30 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
       continue;
     }
     if (c == ')' || c == ']') {
+      // The columns are only needed for the unmatched closer, and
+      // get_column rescans, so read the closer's only when no opener in
+      // the walk pairs it.
+      int16_t closer_column = -1;
+      if (depth == 0 && region != -1) {
+        closer_column = (int16_t)lexer->get_column(lexer);
+      }
       depth--;
       advance(lexer);
       prev = c;
       if (depth < 0) {
+        // An indented block holds statements even as a call argument: when
+        // the post-blank line sits at the statement's own level inside the
+        // region yet the closer sits below that region, the blank separated
+        // the region's statements (`identity(\n  if true then\n    a +\n\n
+        // b\n)` leaves `a +` postfix). A deeper operand line still
+        // continues past the blank (`g(a +\n\n      b\n)` stays infix even
+        // with the `)` at column zero), as does a closer met at the
+        // region's own width.
+        if (region != -1 && next_column >= region && next_column <= statement &&
+            closer_column < region) {
+          scanner->nested_ready = 0;
+          return false;
+        }
         scanner->nested_ready = 1;
         scanner->nested_operand_ok = saw_operand && operand_ok ? 1 : 0;
         return saw_operand && operand_ok;

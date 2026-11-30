@@ -19,7 +19,7 @@
   `Cargo.lock`, `LICENSE`, `README.md`, `bindings/`, `queries/`,
   `tree-sitter.json`, and `test/corpus/*.txt` (10 files).
 - Changed: `grammar.js` and `src/scanner.c` (see `sloplint-grammar.patch`,
-  2883 lines, 73 hunks), and `src/` regenerated.
+  2925 lines, 73 hunks), and `src/` regenerated.
 - Added: `test/corpus/sloplint_endnew.txt`, `sloplint_parenif.txt`,
   `sloplint_instar.txt`, `sloplint_oplam.txt`, `sloplint_multipat.txt`,
   `sloplint_softkw.txt`, `sloplint_enum.txt`, `sloplint_opcmt.txt`.
@@ -158,7 +158,15 @@ Guard hunk (the one intentional difference from upstream HEAD):
   so `a +` blank-separated from `foo(<x>)</x>)` or `foo(<!-- ) -->)`
   keeps `a +` postfix. `<` opens a node only where an operand can start;
   after an operand it stays the less-than operator (`f(a<b)`), and `<=`,
-  `<-`, `<:` never open one.
+  `<-`, `<:` never open one. An unmatched `)` or `]` still proves nesting
+  unless the post-blank line sits at the statement's own level inside the
+  active indentation region while the closer sits below that region: then
+  the region closed first and the blank separated its statements — an
+  indented block holds statements even as a call argument, so
+  `identity(\n  if true then\n    a +\n\n    b\n)` keeps `a +` postfix —
+  while a deeper operand line still continues (`g(a +\n\n      b\n)` stays
+  infix even with the `)` at column zero), as does a closer met at the
+  region's own width.
 - The `given` using-clause probe no longer takes a `(` after `using` as
   proof of a clause on its own: the group runs through the balanced scan
   and the definition syntax after it decides, so `given(using(1))` keeps

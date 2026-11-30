@@ -644,9 +644,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      // XML literals (SLS §10). The external token $._xml_tag_start decides
      // where markup starts. Comment, CDATA and processing instruction
 diff --git a/src/scanner.c b/src/scanner.c
-index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a51800032 100644
---- a/src/scanner.c
-+++ b/src/scanner.c
+index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d2bfc6ce5 100644
 @@ -69,13 +69,39 @@
    OP_LEFT_MUL,
    OP_LEFT_OTHER,
@@ -1436,7 +1434,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
  // Reads the run of opchars at the lookahead into `op`. Only the first 3 are
  // kept, since a longer run is never a symbolic keyword. Returns the full
  // length and advances the lexer past the run.
-@@ -938,11 +1497,547 @@
+@@ -938,11 +1497,591 @@
           (op[0] == '-' || op[0] == '+' || op[0] == '~' || op[0] == '!');
  }
  
@@ -1814,11 +1812,16 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
 +// holes), character literals and XML literals (whose text can hold any
 +// delimiter). The first unmatched closing parenthesis
 +// or bracket proves nesting: balanced code cannot close what it never
-+// opened. A `}` with no opener in the walk closes the enclosing block,
-+// which holds statements, so it proves statement level instead. End of
-+// input or `;` proves statement level too. An `@` proves a definition
-+// follows, which is postfix even inside brackets, since annotations never
-+// start operands.
++// opened, unless the post-blank line sits at the statement's own level
++// inside the active indentation region while the closer sits below that
++// region. Then the region closed first and the blank separated its
++// statements: an indented block holds statements even as a call argument.
++// A deeper operand line still continues past the blank, as does a closer
++// at the region's own width. A `}` with no opener in the walk closes the
++// enclosing block, which holds statements, so it proves statement level
++// instead. End of input or `;` proves statement level too. An `@` proves
++// a definition follows, which is postfix even inside brackets, since
++// annotations never start operands.
 +// Returns whether the operand search continues, and records the verdict
 +// for the caller: the walk consumed the lexer, so the caller must use
 +// `nested_operand_ok` instead of re-reading the new position.
@@ -1828,6 +1831,25 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
 +  int32_t prev = '\n';
 +  bool saw_operand = false;
 +  bool operand_ok = false;
++  // The indentation region active where the blank sits, if any, with the
++  // current statement's column and the next significant line's column. A
++  // blank at the statement's own level inside the region starts a new
++  // statement there; a deeper line continues the operand past the blank.
++  int16_t region = scanner->indents.size == 0
++                       ? -1
++                       : indent_width(scanner->indents.contents[scanner->indents.size - 1]);
++  int16_t statement = scanner->statement_indent;
++  int16_t next_column = -1;
++  if (region != -1) {
++    while (is_space(lexer->lookahead)) {
++      advance(lexer);
++    }
++    if (lexer->eof(lexer)) {
++      scanner->nested_ready = 0;
++      return false;
++    }
++    next_column = (int16_t)lexer->get_column(lexer);
++  }
 +  for (;;) {
 +    if (lexer->eof(lexer)) {
 +      scanner->nested_ready = 0;
@@ -1846,10 +1868,30 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
 +      continue;
 +    }
 +    if (c == ')' || c == ']') {
++      // The columns are only needed for the unmatched closer, and
++      // get_column rescans, so read the closer's only when no opener in
++      // the walk pairs it.
++      int16_t closer_column = -1;
++      if (depth == 0 && region != -1) {
++        closer_column = (int16_t)lexer->get_column(lexer);
++      }
 +      depth--;
 +      advance(lexer);
 +      prev = c;
 +      if (depth < 0) {
++        // An indented block holds statements even as a call argument: when
++        // the post-blank line sits at the statement's own level inside the
++        // region yet the closer sits below that region, the blank separated
++        // the region's statements (`identity(\n  if true then\n    a +\n\n
++        // b\n)` leaves `a +` postfix). A deeper operand line still
++        // continues past the blank (`g(a +\n\n      b\n)` stays infix even
++        // with the `)` at column zero), as does a closer met at the
++        // region's own width.
++        if (region != -1 && next_column >= region && next_column <= statement &&
++            closer_column < region) {
++          scanner->nested_ready = 0;
++          return false;
++        }
 +        scanner->nested_ready = 1;
 +        scanner->nested_operand_ok = saw_operand && operand_ok ? 1 : 0;
 +        return saw_operand && operand_ok;
@@ -1986,7 +2028,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -956,7 +2051,7 @@
+@@ -956,7 +2095,7 @@
  // `op_column`. As in scalac's isLeadingInfixOperator, the next line must not
  // be blank, must be at least as deep as the operator, and must start an
  // operand.
@@ -1995,7 +2037,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
    if (lexer->lookahead == '\r') {
      advance(lexer);
    }
-@@ -969,9 +2064,13 @@
+@@ -969,9 +2108,13 @@
      width++;
    }
    if (lexer->eof(lexer) || lexer->lookahead == '\n' ||
@@ -2010,7 +2052,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -988,7 +2087,7 @@
+@@ -988,7 +2131,7 @@
  // characters is one too, but it is left out here because the OUTDENT caller
  // reads a word of its own right after this call. `alone`, when asked for,
  // reports an operator alone on its line, whose operand is on the next one.
@@ -2019,7 +2061,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
    if (alone != NULL) {
      *alone = false;
    }
-@@ -1004,9 +2103,9 @@
+@@ -1004,9 +2147,9 @@
        if (alone != NULL) {
          *alone = true;
        }
@@ -2031,7 +2073,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
    }
    if (lexer->lookahead == '`') {
      advance(lexer);
-@@ -1017,7 +2116,7 @@
+@@ -1017,7 +2160,7 @@
        return false;
      }
      advance(lexer);
@@ -2040,7 +2082,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
    }
    return false;
  }
-@@ -1212,7 +2311,10 @@
+@@ -1212,7 +2355,10 @@
    // Track whether the last returned token was a fewer-braces colon. Comments
    // in between keep the flag. A false return does not persist state anyway.
    if (res) {
@@ -2052,7 +2094,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
        scanner->after_colon_eol = 1;
      } else if (lexer->result_symbol != BLOCK_COMMENT) {
        scanner->after_colon_eol = 0;
-@@ -1534,7 +2636,7 @@
+@@ -1534,7 +2680,7 @@
          // Nor with a leading `|`/`&` infix operator, which continues the
          // previous expression. Only these two run here, and not after a colon,
          // where the line can only be the body.
@@ -2061,7 +2103,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
            return false;
          }
          break;
-@@ -1622,7 +2724,7 @@
+@@ -1622,7 +2768,7 @@
      // ending in depth-0 `then`/`do` closes the regions up to its conditional.
      bool alone = false;
      bool infix = lexer->lookahead != 0 &&
@@ -2070,7 +2112,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
                   !scan_rest_of_line(lexer).ends_conditional;
      uint32_t top = scanner->indents.size - 1;
      if (infix && region_keeps_operator(scanner, top, indentation_size, alone)) {
-@@ -1846,14 +2948,14 @@
+@@ -1846,14 +2992,14 @@
        }
        if (newline_count == 1 &&
            (lexer->lookahead == '\n' || lexer->lookahead == '\r'
@@ -2088,7 +2130,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
          return false;
        }
        return true;
-@@ -1873,7 +2975,7 @@
+@@ -1873,7 +3019,7 @@
          while (is_op_char(lexer->lookahead)) {
            advance(lexer);
          }
@@ -2097,7 +2139,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
            return false;
          }
          return true;
-@@ -2071,6 +3173,53 @@
+@@ -2071,6 +3217,53 @@
      return scan_float_with_separator(lexer);
    }
  
@@ -2151,7 +2193,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
    // Right after `enum`, a symbolic word may be the definition's name. The
    // Scala 2 reading of `enum` as an identifier also admits an infix operator
    // there, which the internal lexer would pick. The name wins only when an
-@@ -2126,35 +3275,118 @@
+@@ -2126,35 +3319,118 @@
    // tokens: since the postfix reading only exists through this branch, the
    // internal tokens admit no statement split after `left op`.
    // COLON_EOL only ever lexes a lone `:`, so that leg needs a colon first.
@@ -2282,7 +2324,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
          lexer->result_symbol = COLON_EOL;
          return true;
        }
-@@ -2165,14 +3397,29 @@
+@@ -2165,14 +3441,29 @@
      // and the first character alone fixes the SLS 6.12.3 precedence class.
      // `#!` opens a script header, whose path is not part of an operator.
      bool shebang = op_len >= 2 && op[0] == '#' && op[1] == '!';
@@ -2317,7 +2359,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
        while (!at_comment) {
          int32_t c = lexer->lookahead;
          if (c == '/') {
-@@ -2183,22 +3430,217 @@
+@@ -2183,22 +3474,217 @@
          } else {
            break;
          }
@@ -2542,7 +2584,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
        return false;
      }
      // These sequences are not infix operators, so the line does not
-@@ -2207,8 +3649,6 @@
+@@ -2207,8 +3693,6 @@
      // first-character gate skips the scan for the common operators.
      if (op[0] == '=' || op[0] == '<' || op[0] == '>' || op[0] == '#' ||
          op[0] == '@' || op[0] == '?') {
@@ -2551,7 +2593,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
        if (op_len <= 3 &&
            word_in(op, reserved, sizeof(reserved) / sizeof(reserved[0]))) {
          return false;
-@@ -2237,16 +3677,36 @@
+@@ -2237,16 +3721,36 @@
            return true;
          }
        }
@@ -2590,7 +2632,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
      if (lexer->lookahead == '.' || lexer->lookahead == '=') {
        return false;
      }
-@@ -2265,8 +3725,8 @@
+@@ -2265,8 +3769,8 @@
        // (`inline`, `open`, `opaque`, `transparent`, `infix`) stay out: they
        // are ordinary identifiers, so such a line can be the right operand.
        static const char *const definition_words[] = {
@@ -2601,7 +2643,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
            "package",  "private", "protected", "sealed", "trait", "type",
            "val",      "var",
        };
-@@ -2280,9 +3740,253 @@
+@@ -2280,9 +3784,253 @@
          lexer->result_symbol = postfix_sym;
          return true;
        }
@@ -2855,7 +2897,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
      return false;
    }
  
-@@ -2511,7 +4215,16 @@
+@@ -2511,7 +4259,16 @@
          lexer->lookahead == '\r' || width < prev_width) {
        return false;
      }
@@ -2873,7 +2915,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..a7fbfbac745e85bc8bb1efd4ea22a01a
          lexer->lookahead == '=' || lexer->lookahead == '@') {
        return false;
      }
-@@ -2533,6 +4246,7 @@
+@@ -2533,6 +4290,7 @@
          return false;
        }
      }

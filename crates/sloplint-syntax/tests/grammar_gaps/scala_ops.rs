@@ -1081,3 +1081,89 @@ fn blank_line_before_quoted_type_argument_stays_postfix() {
         );
     }
 }
+
+#[test]
+fn blank_line_in_indented_block_inside_parens_still_separates() {
+    // An indented block holds statements even as a call argument, so a
+    // blank line inside it stays a separator: the call's `)` must not
+    // override the separation the way it does for its own operands.
+    // Before the fix the walk treated the outer `)` as nesting proof and
+    // misread `a +` as infix.
+    let source = concat!(
+        "object T {\n",
+        "  def identity(x: Int): Int = x\n",
+        "  def f(a: Int, b: Int): Int = identity(\n",
+        "    if true then\n",
+        "      a +\n",
+        "\n",
+        "      b\n",
+        "  )\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("postfix_expression"),
+        "`a +` stays postfix before the blank line, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("infix_expression"),
+        "the blank line keeps the operand from attaching, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn dedented_closer_after_deeper_operand_stays_infix() {
+    // Brackets still disable newline separation: the operand line dives
+    // deeper than the statement, so the blank is transparent even though
+    // the call's `)` outdents to column zero. Judging by the closer alone
+    // misread `a +` as postfix here.
+    let source = concat!(
+        "object T {\n",
+        "  def g(x: Int): Int = x\n",
+        "  def f(a: Int, b: Int): Int =\n",
+        "    g(a +\n",
+        "\n",
+        "      b\n",
+        ")\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("infix_expression"),
+        "`a + b` stays infix across the blank in parens, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "no postfix reading where the operand continues, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn blank_at_region_width_inside_parens_stays_infix() {
+    // The blank sits at the `=` region's own width, but the closer meets
+    // the region instead of dropping below it: nothing proves the region
+    // closed first, so the parens keep the operand attached.
+    let source = concat!(
+        "object T {\n",
+        "  def foo(x: Int): Int = x\n",
+        "  def f(a: Int, b: Int): Int =\n",
+        "    foo(\n",
+        "      a +\n",
+        "\n",
+        "      b\n",
+        "    )\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("infix_expression"),
+        "`a + b` stays infix across the blank in parens, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "no postfix reading where the operand continues, sexp: {sexp}"
+    );
+}
