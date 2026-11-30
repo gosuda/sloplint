@@ -1508,11 +1508,283 @@ static const char *const statement_words[] = {
     "import",   "lazy",     "object",  "override", "package", "private",
     "protected", "sealed",  "trait",   "type",  "val",   "var"};
 
+// XML name-continue characters, mirroring XML_NAME in grammar.js
+// (`[_\p{L}][-.:_\p{L}\p{Nd}]*`): ASCII letters and digits plus `_`,
+// `-`, `.`, `:` and non-ASCII identifier starts.
+static bool is_xml_name_continue(int32_t c) {
+  return is_alnum(c) || c == '_' || c == '-' || c == '.' || c == ':' ||
+         nonascii_id_start(c);
+}
+
+// Whether the character before a `<` in the blank-line walk ends an
+// operand, which rules out an XML literal: after an operand `<` is the
+// less-than operator (`f(a<b)`), while an XML literal only opens where
+// an operand can start.
+static bool walk_lt_ends_operand(int32_t prev) {
+  return is_id_continue(prev) || prev == ')' || prev == ']' ||
+         prev == '}' || prev == '"' || prev == '\'' || prev == '`' ||
+         prev == '.';
+}
+
+// Skips a `{...}` block embedded in XML markup or content (attribute
+// values and element holes hold ordinary Scala). Only the braces nest:
+// strings, comments and character literals ride through
+// `skip_group_char`, so a brace inside them never changes the depth and
+// every delimiter inside the block stays balanced there.
+static void skip_xml_hole(TSLexer *lexer, int32_t *prev) {
+  int depth = 1;
+  advance(lexer);
+  *prev = '{';
+  while (!lexer->eof(lexer) && depth > 0) {
+    if (lexer->lookahead == '{') {
+      depth++;
+      advance(lexer);
+      *prev = '{';
+    } else if (lexer->lookahead == '}') {
+      depth--;
+      advance(lexer);
+      *prev = '}';
+    } else {
+      skip_group_char(lexer, prev);
+    }
+  }
+}
+
+// Reads an XML open-tag head after `<name` (the name is already
+// consumed): attributes with quoted or `{...}` values, through the
+// closing `>`. Returns 1 for `>` (content follows), 0 for `/>`
+// (self-closed) and -1 when the head is not well-formed XML. Either way
+// the lexer sits past what was consumed, which is safe to resume the
+// walk from: names, blanks, `=` and quoted values never change the
+// bracket depth, and a `{...}` hole stays balanced.
+static int skip_xml_tag_head(TSLexer *lexer, int32_t *prev) {
+  for (;;) {
+    while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
+           lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+      advance(lexer);
+    }
+    *prev = ' ';
+    if (lexer->eof(lexer)) {
+      return -1;
+    }
+    int32_t c = lexer->lookahead;
+    if (c == '>') {
+      advance(lexer);
+      *prev = '>';
+      return 1;
+    }
+    if (c == '/') {
+      advance(lexer);
+      if (lexer->lookahead == '>') {
+        advance(lexer);
+        *prev = '>';
+        return 0;
+      }
+      *prev = '/';
+      return -1;
+    }
+    if (!is_xml_name_start(c)) {
+      return -1;
+    }
+    while (is_xml_name_continue(lexer->lookahead)) {
+      advance(lexer);
+    }
+    *prev = 'a';
+    while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
+           lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+      advance(lexer);
+    }
+    if (lexer->lookahead != '=') {
+      continue;
+    }
+    advance(lexer);
+    *prev = '=';
+    while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
+           lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+      advance(lexer);
+    }
+    int32_t q = lexer->lookahead;
+    if (q == '"' || q == '\'') {
+      advance(lexer);
+      while (!lexer->eof(lexer) && lexer->lookahead != q) {
+        advance(lexer);
+      }
+      if (!lexer->eof(lexer)) {
+        advance(lexer);
+      }
+      *prev = q;
+    } else if (q == '{') {
+      skip_xml_hole(lexer, prev);
+    } else {
+      return -1;
+    }
+  }
+}
+
+// Skips an XML literal whose `<` is already consumed and whose lookahead
+// starts the element name, so the blank-line walk never mistakes content
+// for Scala delimiters: a `)` in element text (`<x>)</x>`) proves no
+// nesting, and delimiters inside `{...}` holes or quoted attribute values
+// stay balanced there. Stops past the matching end tag; on malformed
+// markup it simply stops early and the walk resumes, which matches the
+// old behavior for the span consumed so far. Element text follows
+// grammar.js `xml_text` (no bare `<`, `{` or `}`): `<` opens markup, a
+// `{` hole or an `&` entity, and anything else is literal content.
+static void skip_xml_literal(TSLexer *lexer, int32_t *prev) {
+  while (is_xml_name_continue(lexer->lookahead)) {
+    advance(lexer);
+  }
+  *prev = 'a';
+  if (skip_xml_tag_head(lexer, prev) != 1) {
+    return;
+  }
+  int elem_depth = 1;
+  for (;;) {
+    if (lexer->eof(lexer)) {
+      *prev = ' ';
+      return;
+    }
+    int32_t c = lexer->lookahead;
+    if (c == '{') {
+      skip_xml_hole(lexer, prev);
+      continue;
+    }
+    if (c == '&') {
+      advance(lexer);
+      while (!lexer->eof(lexer) && lexer->lookahead != ';' &&
+             lexer->lookahead != '<') {
+        advance(lexer);
+      }
+      if (!lexer->eof(lexer) && lexer->lookahead == ';') {
+        advance(lexer);
+        *prev = ';';
+      } else {
+        *prev = '&';
+      }
+      continue;
+    }
+    if (c != '<') {
+      advance(lexer);
+      *prev = c;
+      continue;
+    }
+    advance(lexer);
+    int32_t n = lexer->lookahead;
+    if (n == '/') {
+      advance(lexer);
+      while (is_xml_name_continue(lexer->lookahead)) {
+        advance(lexer);
+      }
+      while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
+             lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+        advance(lexer);
+      }
+      if (lexer->lookahead == '>') {
+        advance(lexer);
+      }
+      *prev = '>';
+      if (--elem_depth == 0) {
+        return;
+      }
+      continue;
+    }
+    if (n == '?') {
+      advance(lexer);
+      bool saw_q = false;
+      while (!lexer->eof(lexer)) {
+        if (lexer->lookahead == '?') {
+          saw_q = true;
+          advance(lexer);
+        } else if (lexer->lookahead == '>' && saw_q) {
+          advance(lexer);
+          break;
+        } else {
+          saw_q = false;
+          advance(lexer);
+        }
+      }
+      *prev = '>';
+      continue;
+    }
+    if (n == '!') {
+      advance(lexer);
+      if (lexer->lookahead == '-') {
+        advance(lexer);
+        if (lexer->lookahead == '-') {
+          advance(lexer);
+          int dashes = 0;
+          while (!lexer->eof(lexer)) {
+            if (lexer->lookahead == '-') {
+              dashes++;
+              advance(lexer);
+            } else if (lexer->lookahead == '>' && dashes >= 2) {
+              advance(lexer);
+              break;
+            } else {
+              dashes = 0;
+              advance(lexer);
+            }
+          }
+          *prev = '>';
+          continue;
+        }
+        *prev = '-';
+        continue;
+      }
+      if (lexer->lookahead == '[') {
+        static const char cdata[] = "CDATA[";
+        advance(lexer);
+        int i = 0;
+        while (i < 6 && lexer->lookahead == cdata[i]) {
+          advance(lexer);
+          i++;
+        }
+        if (i == 6) {
+          int brackets = 0;
+          while (!lexer->eof(lexer)) {
+            if (lexer->lookahead == ']') {
+              brackets++;
+              advance(lexer);
+            } else if (lexer->lookahead == '>' && brackets >= 2) {
+              advance(lexer);
+              break;
+            } else {
+              brackets = 0;
+              advance(lexer);
+            }
+          }
+          *prev = '>';
+          continue;
+        }
+        *prev = '[';
+        continue;
+      }
+      *prev = '!';
+      continue;
+    }
+    if (is_xml_name_start(n)) {
+      while (is_xml_name_continue(lexer->lookahead)) {
+        advance(lexer);
+      }
+      *prev = 'a';
+      int head = skip_xml_tag_head(lexer, prev);
+      if (head == 1) {
+        elem_depth++;
+      } else if (head == -1) {
+        return;
+      }
+      continue;
+    }
+    continue;
+  }
+}
+
 // Whether a blank line inside the operand search sits inside brackets.
 // The scanner keeps no bracket depth across tokens, so the walk looks
 // ahead instead, tracking parenthesis and brace depth over subsequent
 // lines while skipping whitespace, comments, strings (with interpolation
-// holes) and character literals. The first unmatched closing parenthesis
+// holes), character literals and XML literals (whose text can hold any
+// delimiter). The first unmatched closing parenthesis
 // or bracket proves nesting: balanced code cannot close what it never
 // opened. A `}` with no opener in the walk closes the enclosing block,
 // which holds statements, so it proves statement level instead. End of
@@ -1616,6 +1888,19 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
           scanner->nested_ready = 0;
           return false;
         }
+      }
+      continue;
+    }
+    // An XML literal is opaque to the nesting proof: a `)` in its text
+    // (`<x>)</x>`) or inside an embedded hole pairs nothing in Scala,
+    // so only a delimiter outside markup proves nesting. `<` opens one
+    // only where an operand can start; after an operand it is the
+    // less-than operator (`f(a<b)`), and `<=`, `<-`, `<:` never open one.
+    if (c == '<' && !walk_lt_ends_operand(prev)) {
+      advance(lexer);
+      prev = '<';
+      if (is_xml_name_start(lexer->lookahead)) {
+        skip_xml_literal(lexer, &prev);
       }
       continue;
     }

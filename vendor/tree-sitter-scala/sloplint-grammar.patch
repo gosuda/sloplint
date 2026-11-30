@@ -1435,7 +1435,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  // Reads the run of opchars at the lookahead into `op`. Only the first 3 are
  // kept, since a longer run is never a symbolic keyword. Returns the full
  // length and advances the lexer past the run.
-@@ -938,11 +1497,143 @@
+@@ -938,11 +1497,428 @@
           (op[0] == '-' || op[0] == '+' || op[0] == '~' || op[0] == '!');
  }
  
@@ -1450,11 +1450,283 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    "import",   "lazy",     "object",  "override", "package", "private",
 +    "protected", "sealed",  "trait",   "type",  "val",   "var"};
 +
++// XML name-continue characters, mirroring XML_NAME in grammar.js
++// (`[_\p{L}][-.:_\p{L}\p{Nd}]*`): ASCII letters and digits plus `_`,
++// `-`, `.`, `:` and non-ASCII identifier starts.
++static bool is_xml_name_continue(int32_t c) {
++  return is_alnum(c) || c == '_' || c == '-' || c == '.' || c == ':' ||
++         nonascii_id_start(c);
++}
++
++// Whether the character before a `<` in the blank-line walk ends an
++// operand, which rules out an XML literal: after an operand `<` is the
++// less-than operator (`f(a<b)`), while an XML literal only opens where
++// an operand can start.
++static bool walk_lt_ends_operand(int32_t prev) {
++  return is_id_continue(prev) || prev == ')' || prev == ']' ||
++         prev == '}' || prev == '"' || prev == '\'' || prev == '`' ||
++         prev == '.';
++}
++
++// Skips a `{...}` block embedded in XML markup or content (attribute
++// values and element holes hold ordinary Scala). Only the braces nest:
++// strings, comments and character literals ride through
++// `skip_group_char`, so a brace inside them never changes the depth and
++// every delimiter inside the block stays balanced there.
++static void skip_xml_hole(TSLexer *lexer, int32_t *prev) {
++  int depth = 1;
++  advance(lexer);
++  *prev = '{';
++  while (!lexer->eof(lexer) && depth > 0) {
++    if (lexer->lookahead == '{') {
++      depth++;
++      advance(lexer);
++      *prev = '{';
++    } else if (lexer->lookahead == '}') {
++      depth--;
++      advance(lexer);
++      *prev = '}';
++    } else {
++      skip_group_char(lexer, prev);
++    }
++  }
++}
++
++// Reads an XML open-tag head after `<name` (the name is already
++// consumed): attributes with quoted or `{...}` values, through the
++// closing `>`. Returns 1 for `>` (content follows), 0 for `/>`
++// (self-closed) and -1 when the head is not well-formed XML. Either way
++// the lexer sits past what was consumed, which is safe to resume the
++// walk from: names, blanks, `=` and quoted values never change the
++// bracket depth, and a `{...}` hole stays balanced.
++static int skip_xml_tag_head(TSLexer *lexer, int32_t *prev) {
++  for (;;) {
++    while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
++           lexer->lookahead == '\n' || lexer->lookahead == '\r') {
++      advance(lexer);
++    }
++    *prev = ' ';
++    if (lexer->eof(lexer)) {
++      return -1;
++    }
++    int32_t c = lexer->lookahead;
++    if (c == '>') {
++      advance(lexer);
++      *prev = '>';
++      return 1;
++    }
++    if (c == '/') {
++      advance(lexer);
++      if (lexer->lookahead == '>') {
++        advance(lexer);
++        *prev = '>';
++        return 0;
++      }
++      *prev = '/';
++      return -1;
++    }
++    if (!is_xml_name_start(c)) {
++      return -1;
++    }
++    while (is_xml_name_continue(lexer->lookahead)) {
++      advance(lexer);
++    }
++    *prev = 'a';
++    while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
++           lexer->lookahead == '\n' || lexer->lookahead == '\r') {
++      advance(lexer);
++    }
++    if (lexer->lookahead != '=') {
++      continue;
++    }
++    advance(lexer);
++    *prev = '=';
++    while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
++           lexer->lookahead == '\n' || lexer->lookahead == '\r') {
++      advance(lexer);
++    }
++    int32_t q = lexer->lookahead;
++    if (q == '"' || q == '\'') {
++      advance(lexer);
++      while (!lexer->eof(lexer) && lexer->lookahead != q) {
++        advance(lexer);
++      }
++      if (!lexer->eof(lexer)) {
++        advance(lexer);
++      }
++      *prev = q;
++    } else if (q == '{') {
++      skip_xml_hole(lexer, prev);
++    } else {
++      return -1;
++    }
++  }
++}
++
++// Skips an XML literal whose `<` is already consumed and whose lookahead
++// starts the element name, so the blank-line walk never mistakes content
++// for Scala delimiters: a `)` in element text (`<x>)</x>`) proves no
++// nesting, and delimiters inside `{...}` holes or quoted attribute values
++// stay balanced there. Stops past the matching end tag; on malformed
++// markup it simply stops early and the walk resumes, which matches the
++// old behavior for the span consumed so far. Element text follows
++// grammar.js `xml_text` (no bare `<`, `{` or `}`): `<` opens markup, a
++// `{` hole or an `&` entity, and anything else is literal content.
++static void skip_xml_literal(TSLexer *lexer, int32_t *prev) {
++  while (is_xml_name_continue(lexer->lookahead)) {
++    advance(lexer);
++  }
++  *prev = 'a';
++  if (skip_xml_tag_head(lexer, prev) != 1) {
++    return;
++  }
++  int elem_depth = 1;
++  for (;;) {
++    if (lexer->eof(lexer)) {
++      *prev = ' ';
++      return;
++    }
++    int32_t c = lexer->lookahead;
++    if (c == '{') {
++      skip_xml_hole(lexer, prev);
++      continue;
++    }
++    if (c == '&') {
++      advance(lexer);
++      while (!lexer->eof(lexer) && lexer->lookahead != ';' &&
++             lexer->lookahead != '<') {
++        advance(lexer);
++      }
++      if (!lexer->eof(lexer) && lexer->lookahead == ';') {
++        advance(lexer);
++        *prev = ';';
++      } else {
++        *prev = '&';
++      }
++      continue;
++    }
++    if (c != '<') {
++      advance(lexer);
++      *prev = c;
++      continue;
++    }
++    advance(lexer);
++    int32_t n = lexer->lookahead;
++    if (n == '/') {
++      advance(lexer);
++      while (is_xml_name_continue(lexer->lookahead)) {
++        advance(lexer);
++      }
++      while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
++             lexer->lookahead == '\n' || lexer->lookahead == '\r') {
++        advance(lexer);
++      }
++      if (lexer->lookahead == '>') {
++        advance(lexer);
++      }
++      *prev = '>';
++      if (--elem_depth == 0) {
++        return;
++      }
++      continue;
++    }
++    if (n == '?') {
++      advance(lexer);
++      bool saw_q = false;
++      while (!lexer->eof(lexer)) {
++        if (lexer->lookahead == '?') {
++          saw_q = true;
++          advance(lexer);
++        } else if (lexer->lookahead == '>' && saw_q) {
++          advance(lexer);
++          break;
++        } else {
++          saw_q = false;
++          advance(lexer);
++        }
++      }
++      *prev = '>';
++      continue;
++    }
++    if (n == '!') {
++      advance(lexer);
++      if (lexer->lookahead == '-') {
++        advance(lexer);
++        if (lexer->lookahead == '-') {
++          advance(lexer);
++          int dashes = 0;
++          while (!lexer->eof(lexer)) {
++            if (lexer->lookahead == '-') {
++              dashes++;
++              advance(lexer);
++            } else if (lexer->lookahead == '>' && dashes >= 2) {
++              advance(lexer);
++              break;
++            } else {
++              dashes = 0;
++              advance(lexer);
++            }
++          }
++          *prev = '>';
++          continue;
++        }
++        *prev = '-';
++        continue;
++      }
++      if (lexer->lookahead == '[') {
++        static const char cdata[] = "CDATA[";
++        advance(lexer);
++        int i = 0;
++        while (i < 6 && lexer->lookahead == cdata[i]) {
++          advance(lexer);
++          i++;
++        }
++        if (i == 6) {
++          int brackets = 0;
++          while (!lexer->eof(lexer)) {
++            if (lexer->lookahead == ']') {
++              brackets++;
++              advance(lexer);
++            } else if (lexer->lookahead == '>' && brackets >= 2) {
++              advance(lexer);
++              break;
++            } else {
++              brackets = 0;
++              advance(lexer);
++            }
++          }
++          *prev = '>';
++          continue;
++        }
++        *prev = '[';
++        continue;
++      }
++      *prev = '!';
++      continue;
++    }
++    if (is_xml_name_start(n)) {
++      while (is_xml_name_continue(lexer->lookahead)) {
++        advance(lexer);
++      }
++      *prev = 'a';
++      int head = skip_xml_tag_head(lexer, prev);
++      if (head == 1) {
++        elem_depth++;
++      } else if (head == -1) {
++        return;
++      }
++      continue;
++    }
++    continue;
++  }
++}
++
 +// Whether a blank line inside the operand search sits inside brackets.
 +// The scanner keeps no bracket depth across tokens, so the walk looks
 +// ahead instead, tracking parenthesis and brace depth over subsequent
 +// lines while skipping whitespace, comments, strings (with interpolation
-+// holes) and character literals. The first unmatched closing parenthesis
++// holes), character literals and XML literals (whose text can hold any
++// delimiter). The first unmatched closing parenthesis
 +// or bracket proves nesting: balanced code cannot close what it never
 +// opened. A `}` with no opener in the walk closes the enclosing block,
 +// which holds statements, so it proves statement level instead. End of
@@ -1561,6 +1833,19 @@ diff --git a/src/scanner.c b/src/scanner.c
 +      }
 +      continue;
 +    }
++    // An XML literal is opaque to the nesting proof: a `)` in its text
++    // (`<x>)</x>`) or inside an embedded hole pairs nothing in Scala,
++    // so only a delimiter outside markup proves nesting. `<` opens one
++    // only where an operand can start; after an operand it is the
++    // less-than operator (`f(a<b)`), and `<=`, `<-`, `<:` never open one.
++    if (c == '<' && !walk_lt_ends_operand(prev)) {
++      advance(lexer);
++      prev = '<';
++      if (is_xml_name_start(lexer->lookahead)) {
++        skip_xml_literal(lexer, &prev);
++      }
++      continue;
++    }
 +    skip_group_char(lexer, &prev);
 +  }
 +}
@@ -1581,7 +1866,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -956,7 +1647,7 @@
+@@ -956,7 +1932,7 @@
  // `op_column`. As in scalac's isLeadingInfixOperator, the next line must not
  // be blank, must be at least as deep as the operator, and must start an
  // operand.
@@ -1590,7 +1875,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (lexer->lookahead == '\r') {
      advance(lexer);
    }
-@@ -969,9 +1660,13 @@
+@@ -969,9 +1945,13 @@
      width++;
    }
    if (lexer->eof(lexer) || lexer->lookahead == '\n' ||
@@ -1605,7 +1890,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -988,7 +1683,7 @@
+@@ -988,7 +1968,7 @@
  // characters is one too, but it is left out here because the OUTDENT caller
  // reads a word of its own right after this call. `alone`, when asked for,
  // reports an operator alone on its line, whose operand is on the next one.
@@ -1614,7 +1899,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (alone != NULL) {
      *alone = false;
    }
-@@ -1004,9 +1699,9 @@
+@@ -1004,9 +1984,9 @@
        if (alone != NULL) {
          *alone = true;
        }
@@ -1626,7 +1911,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    }
    if (lexer->lookahead == '`') {
      advance(lexer);
-@@ -1017,7 +1712,7 @@
+@@ -1017,7 +1997,7 @@
        return false;
      }
      advance(lexer);
@@ -1635,7 +1920,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    }
    return false;
  }
-@@ -1212,7 +1907,10 @@
+@@ -1212,7 +2192,10 @@
    // Track whether the last returned token was a fewer-braces colon. Comments
    // in between keep the flag. A false return does not persist state anyway.
    if (res) {
@@ -1647,7 +1932,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        scanner->after_colon_eol = 1;
      } else if (lexer->result_symbol != BLOCK_COMMENT) {
        scanner->after_colon_eol = 0;
-@@ -1534,7 +2232,7 @@
+@@ -1534,7 +2517,7 @@
          // Nor with a leading `|`/`&` infix operator, which continues the
          // previous expression. Only these two run here, and not after a colon,
          // where the line can only be the body.
@@ -1656,7 +1941,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            return false;
          }
          break;
-@@ -1622,7 +2320,7 @@
+@@ -1622,7 +2605,7 @@
      // ending in depth-0 `then`/`do` closes the regions up to its conditional.
      bool alone = false;
      bool infix = lexer->lookahead != 0 &&
@@ -1665,7 +1950,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                   !scan_rest_of_line(lexer).ends_conditional;
      uint32_t top = scanner->indents.size - 1;
      if (infix && region_keeps_operator(scanner, top, indentation_size, alone)) {
-@@ -1846,14 +2544,14 @@
+@@ -1846,14 +2829,14 @@
        }
        if (newline_count == 1 &&
            (lexer->lookahead == '\n' || lexer->lookahead == '\r'
@@ -1683,7 +1968,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          return false;
        }
        return true;
-@@ -1873,7 +2571,7 @@
+@@ -1873,7 +2856,7 @@
          while (is_op_char(lexer->lookahead)) {
            advance(lexer);
          }
@@ -1692,7 +1977,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            return false;
          }
          return true;
-@@ -2071,6 +2769,53 @@
+@@ -2071,6 +3054,53 @@
      return scan_float_with_separator(lexer);
    }
  
@@ -1746,7 +2031,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    // Right after `enum`, a symbolic word may be the definition's name. The
    // Scala 2 reading of `enum` as an identifier also admits an infix operator
    // there, which the internal lexer would pick. The name wins only when an
-@@ -2126,35 +2871,118 @@
+@@ -2126,35 +3156,118 @@
    // tokens: since the postfix reading only exists through this branch, the
    // internal tokens admit no statement split after `left op`.
    // COLON_EOL only ever lexes a lone `:`, so that leg needs a colon first.
@@ -1877,7 +2162,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          lexer->result_symbol = COLON_EOL;
          return true;
        }
-@@ -2165,14 +2993,29 @@
+@@ -2165,14 +3278,29 @@
      // and the first character alone fixes the SLS 6.12.3 precedence class.
      // `#!` opens a script header, whose path is not part of an operator.
      bool shebang = op_len >= 2 && op[0] == '#' && op[1] == '!';
@@ -1912,7 +2197,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        while (!at_comment) {
          int32_t c = lexer->lookahead;
          if (c == '/') {
-@@ -2183,22 +3026,217 @@
+@@ -2183,22 +3311,217 @@
          } else {
            break;
          }
@@ -2137,7 +2422,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        return false;
      }
      // These sequences are not infix operators, so the line does not
-@@ -2207,8 +3245,6 @@
+@@ -2207,8 +3530,6 @@
      // first-character gate skips the scan for the common operators.
      if (op[0] == '=' || op[0] == '<' || op[0] == '>' || op[0] == '#' ||
          op[0] == '@' || op[0] == '?') {
@@ -2146,7 +2431,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        if (op_len <= 3 &&
            word_in(op, reserved, sizeof(reserved) / sizeof(reserved[0]))) {
          return false;
-@@ -2237,16 +3273,36 @@
+@@ -2237,16 +3558,36 @@
            return true;
          }
        }
@@ -2185,7 +2470,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      if (lexer->lookahead == '.' || lexer->lookahead == '=') {
        return false;
      }
-@@ -2265,8 +3321,8 @@
+@@ -2265,8 +3606,8 @@
        // (`inline`, `open`, `opaque`, `transparent`, `infix`) stay out: they
        // are ordinary identifiers, so such a line can be the right operand.
        static const char *const definition_words[] = {
@@ -2196,7 +2481,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            "package",  "private", "protected", "sealed", "trait", "type",
            "val",      "var",
        };
-@@ -2280,9 +3336,236 @@
+@@ -2280,9 +3621,236 @@
          lexer->result_symbol = postfix_sym;
          return true;
        }
@@ -2433,7 +2718,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      return false;
    }
  
-@@ -2511,7 +3794,16 @@
+@@ -2511,7 +4079,16 @@
          lexer->lookahead == '\r' || width < prev_width) {
        return false;
      }
@@ -2451,7 +2736,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          lexer->lookahead == '=' || lexer->lookahead == '@') {
        return false;
      }
-@@ -2533,6 +3825,7 @@
+@@ -2533,6 +4110,7 @@
          return false;
        }
      }

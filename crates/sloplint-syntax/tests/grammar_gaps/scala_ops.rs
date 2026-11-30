@@ -945,3 +945,33 @@ fn type_ascribed_using_argument_stays_infix() {
         "`+` stays infix before the ascribed call, sexp: {sexp}"
     );
 }
+
+#[test]
+fn blank_line_before_xml_argument_stays_postfix() {
+    // The blank line separates the postfix expression from the call even
+    // though the call's XML argument holds a `)` in its text: the walk
+    // must not count a delimiter inside `<x>)</x>` as Scala nesting
+    // proof. Before the fix that `)` paired with the call's closer and
+    // misread `a +` as infix.
+    let source = concat!(
+        "object T {\n",
+        "  def foo(x: Any): Int = 1\n",
+        "  def m(a: Int): Int = {\n",
+        "    a +\n",
+        "\n",
+        "    foo(<x>)</x>)\n",
+        "    a\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(postfix_expression"),
+        "`a +` stays postfix across the blank line, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(infix_expression"),
+        "no infix continuation into the next call, sexp: {sexp}"
+    );
+}
