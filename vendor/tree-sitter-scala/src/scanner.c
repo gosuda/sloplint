@@ -1976,6 +1976,37 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
       }
       continue;
     }
+    // A quotation's brackets are real nesting delimiters: grammar.js reads
+    // `'[...]` and `'{...}` as quote_expressions, so the `[` or `{` after
+    // a `'` must reach the depth proof instead of being swallowed as a
+    // quote tail. Before, the quotation's `]` paired with the call's `(`,
+    // and the call's real `)` misproved an infix continuation
+    // (`a +\n\n foo('[Int])` lost its postfix read). A character literal
+    // (`'['`, `'{'`) stays opaque: its bracket is content, so only a
+    // bracket with no immediate closer counts.
+    if (c == '\'') {
+      advance(lexer);
+      int32_t quoted = lexer->lookahead;
+      if (quoted == '[' || quoted == '{') {
+        advance(lexer);
+        if (lexer->lookahead == '\'') {
+          advance(lexer);
+          prev = '\'';
+        } else if (quoted == '[') {
+          depth++;
+          saw_operand = true;
+          operand_ok = true;
+          prev = '[';
+        } else {
+          brace_depth++;
+          prev = '{';
+        }
+        continue;
+      }
+      skip_char_or_quote_tail(lexer);
+      prev = c;
+      continue;
+    }
     // An XML node is opaque to the nesting proof: a `)` in element text
     // (`<x>)</x>`) or in a standalone comment, CDATA section, or
     // processing instruction (`<!-- ) -->`) pairs nothing in Scala, so

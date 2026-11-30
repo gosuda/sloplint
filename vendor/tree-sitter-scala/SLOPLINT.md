@@ -19,7 +19,7 @@
   `Cargo.lock`, `LICENSE`, `README.md`, `bindings/`, `queries/`,
   `tree-sitter.json`, and `test/corpus/*.txt` (10 files).
 - Changed: `grammar.js` and `src/scanner.c` (see `sloplint-grammar.patch`,
-  2361 lines, 72 hunks), and `src/` regenerated.
+  2865 lines, 73 hunks), and `src/` regenerated.
 - Added: `test/corpus/sloplint_endnew.txt`, `sloplint_parenif.txt`,
   `sloplint_instar.txt`, `sloplint_oplam.txt`, `sloplint_multipat.txt`,
   `sloplint_softkw.txt`, `sloplint_enum.txt`, `sloplint_opcmt.txt`.
@@ -146,14 +146,19 @@ Guard hunk (the one intentional difference from upstream HEAD):
   also keeps stacked blank-separated declarations linear instead of
   walking the rest of the block per operator. A separated statement never
   continues a slash operator either, so a failed walk ends the slash probe
-  with postfix directly instead of re-reading past the walk. The walk
-  skips XML nodes, whose text can hold any delimiter: a `)` inside
-  `<x>)</x>` or a standalone comment, CDATA section, or processing
-  instruction (`<!-- ) -->`) cannot pair the call's closer, so `a +`
-  blank-separated from `foo(<x>)</x>)` or `foo(<!-- ) -->)` keeps `a +`
-  postfix. `<` opens a node only where an operand can start; after an
-  operand it stays the less-than operator (`f(a<b)`), and `<=`, `<-`,
-  `<:` never open one.
+  with postfix directly instead of re-reading past the walk. A quotation's
+  brackets are real nesting delimiters, not a quote tail: the `[` or `{`
+  after a `'` counts toward the depth proof (`'[...]` and `'{...}` are
+  quote_expressions), so `a +` blank-separated from `foo('[Int])` keeps
+  `a +` postfix instead of pairing the quotation's `]` with the call's
+  `(`. A character literal (`'['`, `'{'`) stays opaque — its bracket is
+  content. The walk skips XML nodes, whose text can hold any delimiter:
+  a `)` inside `<x>)</x>` or a standalone comment, CDATA section, or
+  processing instruction (`<!-- ) -->`) cannot pair the call's closer,
+  so `a +` blank-separated from `foo(<x>)</x>)` or `foo(<!-- ) -->)`
+  keeps `a +` postfix. `<` opens a node only where an operand can start;
+  after an operand it stays the less-than operator (`f(a<b)`), and `<=`,
+  `<-`, `<:` never open one.
 - The `given` using-clause probe no longer takes a `(` after `using` as
   proof of a clause on its own: the group runs through the balanced scan
   and the definition syntax after it decides, so `given(using(1))` keeps
@@ -212,7 +217,10 @@ invalid-control guard only narrows the empty-body alternative.
   blank-separated calls whose XML argument holds a delimiter (`a +`
   with a blank line before `foo(<x>)</x>)` or a standalone
   `foo(<!-- ) -->)`, `foo(<![CDATA[)]]>)`, `foo(<?pi )?>)` keeps `a +`
-  postfix), and stacked block-argument continuations (`g(1)` with a deeper `  { 2 }`
+  postfix), blank-separated calls whose argument holds a quotation
+  (`a +` with a blank line before `foo('[Int])` or `foo('{1})` keeps
+  `a +` postfix; a `'['` character literal stays opaque), and stacked
+  block-argument continuations (`g(1)` with a deeper `  { 2 }`
   line and `  { 3 }` after it keeps both continuations instead of
   splitting before `  { 3 }`).
 

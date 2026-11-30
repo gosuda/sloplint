@@ -1435,7 +1435,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  // Reads the run of opchars at the lookahead into `op`. Only the first 3 are
  // kept, since a longer run is never a symbolic keyword. Returns the full
  // length and advances the lexer past the run.
-@@ -938,11 +1497,516 @@
+@@ -938,11 +1497,547 @@
           (op[0] == '-' || op[0] == '+' || op[0] == '~' || op[0] == '!');
  }
  
@@ -1918,6 +1918,37 @@ diff --git a/src/scanner.c b/src/scanner.c
 +      }
 +      continue;
 +    }
++    // A quotation's brackets are real nesting delimiters: grammar.js reads
++    // `'[...]` and `'{...}` as quote_expressions, so the `[` or `{` after
++    // a `'` must reach the depth proof instead of being swallowed as a
++    // quote tail. Before, the quotation's `]` paired with the call's `(`,
++    // and the call's real `)` misproved an infix continuation
++    // (`a +\n\n foo('[Int])` lost its postfix read). A character literal
++    // (`'['`, `'{'`) stays opaque: its bracket is content, so only a
++    // bracket with no immediate closer counts.
++    if (c == '\'') {
++      advance(lexer);
++      int32_t quoted = lexer->lookahead;
++      if (quoted == '[' || quoted == '{') {
++        advance(lexer);
++        if (lexer->lookahead == '\'') {
++          advance(lexer);
++          prev = '\'';
++        } else if (quoted == '[') {
++          depth++;
++          saw_operand = true;
++          operand_ok = true;
++          prev = '[';
++        } else {
++          brace_depth++;
++          prev = '{';
++        }
++        continue;
++      }
++      skip_char_or_quote_tail(lexer);
++      prev = c;
++      continue;
++    }
 +    // An XML node is opaque to the nesting proof: a `)` in element text
 +    // (`<x>)</x>`) or in a standalone comment, CDATA section, or
 +    // processing instruction (`<!-- ) -->`) pairs nothing in Scala, so
@@ -1954,7 +1985,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -956,7 +2020,7 @@
+@@ -956,7 +2051,7 @@
  // `op_column`. As in scalac's isLeadingInfixOperator, the next line must not
  // be blank, must be at least as deep as the operator, and must start an
  // operand.
@@ -1963,7 +1994,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (lexer->lookahead == '\r') {
      advance(lexer);
    }
-@@ -969,9 +2033,13 @@
+@@ -969,9 +2064,13 @@
      width++;
    }
    if (lexer->eof(lexer) || lexer->lookahead == '\n' ||
@@ -1978,7 +2009,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -988,7 +2056,7 @@
+@@ -988,7 +2087,7 @@
  // characters is one too, but it is left out here because the OUTDENT caller
  // reads a word of its own right after this call. `alone`, when asked for,
  // reports an operator alone on its line, whose operand is on the next one.
@@ -1987,7 +2018,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    if (alone != NULL) {
      *alone = false;
    }
-@@ -1004,9 +2072,9 @@
+@@ -1004,9 +2103,9 @@
        if (alone != NULL) {
          *alone = true;
        }
@@ -1999,7 +2030,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    }
    if (lexer->lookahead == '`') {
      advance(lexer);
-@@ -1017,7 +2085,7 @@
+@@ -1017,7 +2116,7 @@
        return false;
      }
      advance(lexer);
@@ -2008,7 +2039,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    }
    return false;
  }
-@@ -1212,7 +2280,10 @@
+@@ -1212,7 +2311,10 @@
    // Track whether the last returned token was a fewer-braces colon. Comments
    // in between keep the flag. A false return does not persist state anyway.
    if (res) {
@@ -2020,7 +2051,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        scanner->after_colon_eol = 1;
      } else if (lexer->result_symbol != BLOCK_COMMENT) {
        scanner->after_colon_eol = 0;
-@@ -1534,7 +2605,7 @@
+@@ -1534,7 +2636,7 @@
          // Nor with a leading `|`/`&` infix operator, which continues the
          // previous expression. Only these two run here, and not after a colon,
          // where the line can only be the body.
@@ -2029,7 +2060,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            return false;
          }
          break;
-@@ -1622,7 +2693,7 @@
+@@ -1622,7 +2724,7 @@
      // ending in depth-0 `then`/`do` closes the regions up to its conditional.
      bool alone = false;
      bool infix = lexer->lookahead != 0 &&
@@ -2038,7 +2069,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                   !scan_rest_of_line(lexer).ends_conditional;
      uint32_t top = scanner->indents.size - 1;
      if (infix && region_keeps_operator(scanner, top, indentation_size, alone)) {
-@@ -1846,14 +2917,14 @@
+@@ -1846,14 +2948,14 @@
        }
        if (newline_count == 1 &&
            (lexer->lookahead == '\n' || lexer->lookahead == '\r'
@@ -2056,7 +2087,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          return false;
        }
        return true;
-@@ -1873,7 +2944,7 @@
+@@ -1873,7 +2975,7 @@
          while (is_op_char(lexer->lookahead)) {
            advance(lexer);
          }
@@ -2065,7 +2096,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            return false;
          }
          return true;
-@@ -2071,6 +3142,53 @@
+@@ -2071,6 +3173,53 @@
      return scan_float_with_separator(lexer);
    }
  
@@ -2119,7 +2150,7 @@ diff --git a/src/scanner.c b/src/scanner.c
    // Right after `enum`, a symbolic word may be the definition's name. The
    // Scala 2 reading of `enum` as an identifier also admits an infix operator
    // there, which the internal lexer would pick. The name wins only when an
-@@ -2126,35 +3244,118 @@
+@@ -2126,35 +3275,118 @@
    // tokens: since the postfix reading only exists through this branch, the
    // internal tokens admit no statement split after `left op`.
    // COLON_EOL only ever lexes a lone `:`, so that leg needs a colon first.
@@ -2250,7 +2281,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          lexer->result_symbol = COLON_EOL;
          return true;
        }
-@@ -2165,14 +3366,29 @@
+@@ -2165,14 +3397,29 @@
      // and the first character alone fixes the SLS 6.12.3 precedence class.
      // `#!` opens a script header, whose path is not part of an operator.
      bool shebang = op_len >= 2 && op[0] == '#' && op[1] == '!';
@@ -2285,7 +2316,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        while (!at_comment) {
          int32_t c = lexer->lookahead;
          if (c == '/') {
-@@ -2183,22 +3399,217 @@
+@@ -2183,22 +3430,217 @@
          } else {
            break;
          }
@@ -2510,7 +2541,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        return false;
      }
      // These sequences are not infix operators, so the line does not
-@@ -2207,8 +3618,6 @@
+@@ -2207,8 +3649,6 @@
      // first-character gate skips the scan for the common operators.
      if (op[0] == '=' || op[0] == '<' || op[0] == '>' || op[0] == '#' ||
          op[0] == '@' || op[0] == '?') {
@@ -2519,7 +2550,7 @@ diff --git a/src/scanner.c b/src/scanner.c
        if (op_len <= 3 &&
            word_in(op, reserved, sizeof(reserved) / sizeof(reserved[0]))) {
          return false;
-@@ -2237,16 +3646,36 @@
+@@ -2237,16 +3677,36 @@
            return true;
          }
        }
@@ -2558,7 +2589,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      if (lexer->lookahead == '.' || lexer->lookahead == '=') {
        return false;
      }
-@@ -2265,8 +3694,8 @@
+@@ -2265,8 +3725,8 @@
        // (`inline`, `open`, `opaque`, `transparent`, `infix`) stay out: they
        // are ordinary identifiers, so such a line can be the right operand.
        static const char *const definition_words[] = {
@@ -2569,7 +2600,7 @@ diff --git a/src/scanner.c b/src/scanner.c
            "package",  "private", "protected", "sealed", "trait", "type",
            "val",      "var",
        };
-@@ -2280,9 +3709,236 @@
+@@ -2280,9 +3740,236 @@
          lexer->result_symbol = postfix_sym;
          return true;
        }
@@ -2806,7 +2837,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      return false;
    }
  
-@@ -2511,7 +4167,16 @@
+@@ -2511,7 +4198,16 @@
          lexer->lookahead == '\r' || width < prev_width) {
        return false;
      }
@@ -2824,7 +2855,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          lexer->lookahead == '=' || lexer->lookahead == '@') {
        return false;
      }
-@@ -2533,6 +4198,7 @@
+@@ -2533,6 +4229,7 @@
          return false;
        }
      }

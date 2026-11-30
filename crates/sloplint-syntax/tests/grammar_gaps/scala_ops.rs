@@ -1014,3 +1014,44 @@ fn blank_line_before_standalone_xml_nodes_stays_postfix() {
         );
     }
 }
+
+#[test]
+fn blank_line_before_quoted_type_argument_stays_postfix() {
+    // `'[Int]` is a quote_expression whose brackets are real nesting
+    // delimiters, so the walk must count the quotation's `[` instead of
+    // letting `skip_char_or_quote_tail` swallow it as a quote tail.
+    // Before the fix the quotation's `]` paired with the call's `(`, and
+    // the call's real `)` misproved an infix continuation for `a +`.
+    // `'{'` shares the shape, so the quoted block form is pinned too; a
+    // `'['` character literal stays opaque in both directions.
+    for (label, arg) in [
+        ("quoted type", "'[Int]"),
+        ("quoted block", "'{1}"),
+        ("character literal", "'['"),
+    ] {
+        let source = format!(
+            concat!(
+                "object T {{\n",
+                "  def foo(x: Any): Int = 1\n",
+                "  def m(a: Int): Int = {{\n",
+                "    a +\n",
+                "\n",
+                "    foo({arg})\n",
+                "    a\n",
+                "  }}\n",
+                "}}\n",
+            ),
+            arg = arg,
+        );
+        run_clean(&source);
+        let sexp = sexp_of(&source);
+        assert!(
+            sexp.contains("(postfix_expression"),
+            "`a +` stays postfix before a {label} argument, sexp: {sexp}"
+        );
+        assert!(
+            !sexp.contains("(infix_expression"),
+            "no infix continuation into the {label} call, sexp: {sexp}"
+        );
+    }
+}
