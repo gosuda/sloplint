@@ -975,3 +975,42 @@ fn blank_line_before_xml_argument_stays_postfix() {
         "no infix continuation into the next call, sexp: {sexp}"
     );
 }
+
+#[test]
+fn blank_line_before_standalone_xml_nodes_stays_postfix() {
+    // Standalone XML comments, CDATA sections, and processing
+    // instructions are `_xml_node`s too, so a `)` in their text proves no
+    // Scala nesting either: the walk must skip them like element
+    // literals. Before the fix the `)` inside `<!-- ) -->` paired with
+    // the call's closer and misread `a +` as infix.
+    for (label, arg) in [
+        ("comment", "<!-- ) -->"),
+        ("cdata", "<![CDATA[)]]>"),
+        ("processing instruction", "<?pi )?>"),
+    ] {
+        let source = format!(
+            concat!(
+                "object T {{\n",
+                "  def foo(x: Any): Int = 1\n",
+                "  def m(a: Int): Int = {{\n",
+                "    a +\n",
+                "\n",
+                "    foo({arg})\n",
+                "    a\n",
+                "  }}\n",
+                "}}\n",
+            ),
+            arg = arg,
+        );
+        run_clean(&source);
+        let sexp = sexp_of(&source);
+        assert!(
+            sexp.contains("(postfix_expression"),
+            "`a +` stays postfix before a standalone XML {label}, sexp: {sexp}"
+        );
+        assert!(
+            !sexp.contains("(infix_expression"),
+            "no infix continuation into the XML {label} call, sexp: {sexp}"
+        );
+    }
+}

@@ -146,12 +146,14 @@ Guard hunk (the one intentional difference from upstream HEAD):
   also keeps stacked blank-separated declarations linear instead of
   walking the rest of the block per operator. A separated statement never
   continues a slash operator either, so a failed walk ends the slash probe
-  with postfix directly instead of re-reading past the walk. The walk also
-  skips XML literals, whose text can hold any delimiter: a `)` inside
-  `<x>)</x>` cannot pair the call's closer, so `a +` blank-separated from
-  `foo(<x>)</x>)` keeps `a +` postfix. `<` opens a literal only where an
-  operand can start; after an operand it stays the less-than operator
-  (`f(a<b)`), and `<=`, `<-`, `<:` never open one.
+  with postfix directly instead of re-reading past the walk. The walk
+  skips XML nodes, whose text can hold any delimiter: a `)` inside
+  `<x>)</x>` or a standalone comment, CDATA section, or processing
+  instruction (`<!-- ) -->`) cannot pair the call's closer, so `a +`
+  blank-separated from `foo(<x>)</x>)` or `foo(<!-- ) -->)` keeps `a +`
+  postfix. `<` opens a node only where an operand can start; after an
+  operand it stays the less-than operator (`f(a<b)`), and `<=`, `<-`,
+  `<:` never open one.
 - The `given` using-clause probe no longer takes a `(` after `using` as
   proof of a clause on its own: the group runs through the balanced scan
   and the definition syntax after it decides, so `given(using(1))` keeps
@@ -208,8 +210,9 @@ invalid-control guard only narrows the empty-body alternative.
   `given(using(1))` on the next line stays infix) and ascribed ones
   (`1 +` with `given(using): Int` on the next line stays infix),
   blank-separated calls whose XML argument holds a delimiter (`a +`
-  with a blank line before `foo(<x>)</x>)` keeps `a +` postfix), and
-  stacked block-argument continuations (`g(1)` with a deeper `  { 2 }`
+  with a blank line before `foo(<x>)</x>)` or a standalone
+  `foo(<!-- ) -->)`, `foo(<![CDATA[)]]>)`, `foo(<?pi )?>)` keeps `a +`
+  postfix), and stacked block-argument continuations (`g(1)` with a deeper `  { 2 }`
   line and `  { 3 }` after it keeps both continuations instead of
   splitting before `  { 3 }`).
 

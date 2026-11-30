@@ -1779,6 +1779,91 @@ static void skip_xml_literal(TSLexer *lexer, int32_t *prev) {
   }
 }
 
+// Skips a standalone XML comment, CDATA section, or processing
+// instruction whose `<` is already consumed, so the blank-line walk never
+// mistakes their text for Scala delimiters: a `)` in `<!-- ) -->` proves
+// no nesting, exactly like one in `<x>)</x>`. Grammar.js `_xml_node`
+// accepts each outside any element. On markup that is none of the three
+// the lexer sits past the consumed opener and the walk resumes there,
+// like `skip_xml_literal` on a malformed head; in valid code an immediate
+// `<!` or `<?` where an operand can start is always such markup.
+static void skip_xml_standalone(TSLexer *lexer, int32_t *prev) {
+  if (lexer->lookahead == '?') {
+    advance(lexer);
+    bool saw_q = false;
+    while (!lexer->eof(lexer)) {
+      if (lexer->lookahead == '?') {
+        saw_q = true;
+        advance(lexer);
+      } else if (lexer->lookahead == '>' && saw_q) {
+        advance(lexer);
+        break;
+      } else {
+        saw_q = false;
+        advance(lexer);
+      }
+    }
+    *prev = '>';
+    return;
+  }
+  if (lexer->lookahead != '!') {
+    return;
+  }
+  advance(lexer);
+  if (lexer->lookahead == '-') {
+    advance(lexer);
+    if (lexer->lookahead != '-') {
+      *prev = '-';
+      return;
+    }
+    advance(lexer);
+    int dashes = 0;
+    while (!lexer->eof(lexer)) {
+      if (lexer->lookahead == '-') {
+        dashes++;
+        advance(lexer);
+      } else if (lexer->lookahead == '>' && dashes >= 2) {
+        advance(lexer);
+        break;
+      } else {
+        dashes = 0;
+        advance(lexer);
+      }
+    }
+    *prev = '>';
+    return;
+  }
+  if (lexer->lookahead == '[') {
+    static const char cdata[] = "CDATA[";
+    advance(lexer);
+    int i = 0;
+    while (i < 6 && lexer->lookahead == cdata[i]) {
+      advance(lexer);
+      i++;
+    }
+    if (i == 6) {
+      int brackets = 0;
+      while (!lexer->eof(lexer)) {
+        if (lexer->lookahead == ']') {
+          brackets++;
+          advance(lexer);
+        } else if (lexer->lookahead == '>' && brackets >= 2) {
+          advance(lexer);
+          break;
+        } else {
+          brackets = 0;
+          advance(lexer);
+        }
+      }
+      *prev = '>';
+      return;
+    }
+    *prev = '[';
+    return;
+  }
+  *prev = '!';
+}
+
 // Whether a blank line inside the operand search sits inside brackets.
 // The scanner keeps no bracket depth across tokens, so the walk looks
 // ahead instead, tracking parenthesis and brace depth over subsequent
@@ -1891,9 +1976,10 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
       }
       continue;
     }
-    // An XML literal is opaque to the nesting proof: a `)` in its text
-    // (`<x>)</x>`) or inside an embedded hole pairs nothing in Scala,
-    // so only a delimiter outside markup proves nesting. `<` opens one
+    // An XML node is opaque to the nesting proof: a `)` in element text
+    // (`<x>)</x>`) or in a standalone comment, CDATA section, or
+    // processing instruction (`<!-- ) -->`) pairs nothing in Scala, so
+    // only a delimiter outside markup proves nesting. `<` opens one
     // only where an operand can start; after an operand it is the
     // less-than operator (`f(a<b)`), and `<=`, `<-`, `<:` never open one.
     if (c == '<' && !walk_lt_ends_operand(prev)) {
@@ -1901,6 +1987,8 @@ static bool blank_nested_operand(TSLexer *lexer, Scanner *scanner) {
       prev = '<';
       if (is_xml_name_start(lexer->lookahead)) {
         skip_xml_literal(lexer, &prev);
+      } else {
+        skip_xml_standalone(lexer, &prev);
       }
       continue;
     }
