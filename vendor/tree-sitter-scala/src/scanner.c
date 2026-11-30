@@ -3862,11 +3862,12 @@ static bool scan_impl(void *payload, TSLexer *lexer,
           // A `:` after the group opens the given's result type only when
           // the group holds an actual using clause — `using` followed by
           // a parenthesized type (`using (Int, Int)`). A bare `using`
-          // (`given(using)`) or a named argument (`given(using = 2)`) is
-          // an ordinary argument, so a `:` after the group ascribes the
-          // call instead.
+          // (`given(using)`), a named argument (`given(using = 2)`), or a
+          // call through `using` (`given(using(1))`) is an ordinary
+          // argument, so a `:` after the group ascribes the call instead.
           bool using_clause = false;
           bool using_head = false;
+          bool inner_open = false;
           if (c >= 'a' && c <= 'z') {
             char inner[sizeof "using"];
             int inner_len =
@@ -3877,11 +3878,13 @@ static bool scan_impl(void *payload, TSLexer *lexer,
             using_head = inner_len == 5 && strcmp(inner, "using") == 0;
             // `using` opens a clause when a type follows it: a name
             // (`using Ord[T]`) or a literal singleton type (`using 42`,
-            // `using "lit"`). A parenthesized type runs through the
-            // balanced scan below, where the definition syntax after the
-            // group decides. `given(using)` passes the Scala 2 value
-            // `using` as an ordinary argument, and `given(using = 2)` is
-            // a named argument. Both keep the call's operand read.
+            // `using "lit"`). A parenthesized group runs through the
+            // balanced scan below: the first token inside tells a type
+            // (`using (Int, Int)`) from a call's argument (`using(1)`),
+            // and the definition syntax after the group decides the rest.
+            // `given(using)` passes the Scala 2 value `using` as an
+            // ordinary argument, and `given(using = 2)` is a named
+            // argument. Both keep the call's operand read.
             int32_t after_using = peek_past_blanks_comments(lexer);
             if (using_head &&
                 (is_alpha(after_using) || after_using == '_' ||
@@ -3892,18 +3895,31 @@ static bool scan_impl(void *payload, TSLexer *lexer,
               lexer->result_symbol = postfix_sym;
               return true;
             }
-            // Only a parenthesized type after `using` still needs the
-            // balanced scan to rule out the Scala 2 call `using(1)`: any
-            // other shape without a type proves `using` is an ordinary
-            // argument, so the `:` check below must not read a declaration.
-            using_clause = using_head && after_using == '(';
+            // Only a parenthesized group after `using` still needs the
+            // balanced scan below, and only a parenthesized type proves a
+            // clause: the first token inside decides. A value head — a
+            // literal, a lowercase name, a wildcard, or an empty list —
+            // proves the Scala 2 call `using(...)`, so the `:` check below
+            // must not read a declaration. Anything else (`using (Int,
+            // Int)`) keeps the clause read.
+            if (using_head && after_using == '(') {
+              advance(lexer);
+              int32_t head = peek_past_blanks_comments(lexer);
+              using_clause =
+                  !((head >= '0' && head <= '9') || head == '"' ||
+                    head == '\'' || head == '_' || head == ')' ||
+                    (head >= 'a' && head <= 'z'));
+              inner_open = true;
+            }
           }
           // `prev` is the last consumed character: the using-check above
           // may already have read a word, so the interpolator detection in
           // skip_group_char needs the real predecessor of the first
-          // unscanned character, not the group's opening paren.
-          int32_t prev = inner_last;
-          int pdepth = 1;
+          // unscanned character, not the group's opening paren. Stepping
+          // into the inner group leaves its paren behind instead, one
+          // depth deeper.
+          int32_t prev = inner_open ? '(' : inner_last;
+          int pdepth = inner_open ? 2 : 1;
           while (!lexer->eof(lexer) && pdepth > 0) {
             if (lexer->lookahead == '(') {
               pdepth++;
@@ -3924,9 +3940,10 @@ static bool scan_impl(void *payload, TSLexer *lexer,
             // (`given(2) == 3` compares). A `:` after a group holding an
             // actual using clause opens the given's result type (`given
             // (using (Int, Int)): String = ...`); after any other group —
-            // including a bare `using` argument (`given(using): T`) — it
-            // is the call's type ascription, not a declaration marker,
-            // so it keeps the operand read.
+            // including a bare `using` argument (`given(using): T`) or a
+            // call through `using` (`given(using(1)): T`) — it is the
+            // call's type ascription, not a declaration marker, so it
+            // keeps the operand read.
             if (using_clause && f == ':') {
               lexer->result_symbol = postfix_sym;
               return true;

@@ -19,7 +19,7 @@
   `Cargo.lock`, `LICENSE`, `README.md`, `bindings/`, `queries/`,
   `tree-sitter.json`, and `test/corpus/*.txt` (10 files).
 - Changed: `grammar.js` and `src/scanner.c` (see `sloplint-grammar.patch`,
-  2865 lines, 73 hunks), and `src/` regenerated.
+  2883 lines, 73 hunks), and `src/` regenerated.
 - Added: `test/corpus/sloplint_endnew.txt`, `sloplint_parenif.txt`,
   `sloplint_instar.txt`, `sloplint_oplam.txt`, `sloplint_multipat.txt`,
   `sloplint_softkw.txt`, `sloplint_enum.txt`, `sloplint_opcmt.txt`.
@@ -164,9 +164,11 @@ Guard hunk (the one intentional difference from upstream HEAD):
   and the definition syntax after it decides, so `given(using(1))` keeps
   the call's operand read. A `:` after the group opens the result type
   only when the group holds an actual clause — `using` followed by a
-  parenthesized type (`given (using (Int, Int)): String = ...`); a bare
-  `using` argument takes the call's type-ascription read instead
-  (`given(using): Int` stays infix).
+  parenthesized type (`given (using (Int, Int)): String = ...`), told
+  from a call's argument list by the first token inside the inner group
+  (a value head proves `using(...)` is a call); a bare `using` argument
+  or a call through `using` takes the call's type-ascription read instead
+  (`given(using): Int` and `given(using(1)): Int` stay infix).
 - The empty-state reset restores `statement_indent` to -1 with the other
   fields, so resetting a scanner equals creating a fresh one: a stale
   indent could otherwise insert an automatic semicolon before a continued
@@ -213,7 +215,8 @@ invalid-control guard only narrows the empty-body alternative.
   line (`f(a +` with a blank line before `, g(b))` keeps `a +` postfix),
   calls through `using` inside a `given` argument (`1 +` with
   `given(using(1))` on the next line stays infix) and ascribed ones
-  (`1 +` with `given(using): Int` on the next line stays infix),
+  (`1 +` with `given(using): Int` or `given(using(1)): Int` on the next
+  line stays infix),
   blank-separated calls whose XML argument holds a delimiter (`a +`
   with a blank line before `foo(<x>)</x>)` or a standalone
   `foo(<!-- ) -->)`, `foo(<![CDATA[)]]>)`, `foo(<?pi )?>)` keeps `a +`

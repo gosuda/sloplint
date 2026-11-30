@@ -947,6 +947,32 @@ fn type_ascribed_using_argument_stays_infix() {
 }
 
 #[test]
+fn ascribed_call_through_using_stays_infix() {
+    // `given(using(1))` calls the function `using` with `1`, and the colon
+    // ascribes the call result, so the `+` on the line above keeps its
+    // infix reading. Before the fix a `(` after `using` alone proved a
+    // using clause and the colon forced the postfix reading.
+    let source = concat!(
+        "object T {\n",
+        "  def using(x: Int): Int = x\n",
+        "  def given(x: Int): Int = x\n",
+        "  val n = 1 +\n",
+        "    given(using(1)): Int\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(infix_expression"),
+        "the ascribed call is still the right operand, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(postfix_expression"),
+        "`+` stays infix before the ascribed call, sexp: {sexp}"
+    );
+}
+
+#[test]
 fn blank_line_before_xml_argument_stays_postfix() {
     // The blank line separates the postfix expression from the call even
     // though the call's XML argument holds a `)` in its text: the walk
