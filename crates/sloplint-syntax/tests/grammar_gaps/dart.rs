@@ -470,3 +470,16 @@ fn comment_before_type_arguments_keeps_the_interface_name() {
     let impls: Vec<&str> = analysis.facts.impls.iter().map(|i| i.name).collect();
     assert_eq!(impls, vec!["Iface"], "implementation names: {impls:?}");
 }
+
+#[test]
+fn line_opener_inside_a_block_comment_keeps_the_interface_name() {
+    // A `//` inside a block comment opens no line comment, so the name
+    // lookup must skip the block comment instead of discarding everything
+    // after it. Before the fix the implementation was recorded against
+    // `lib`, corrupting the per-interface counts.
+    let analysis = run_clean(
+        "abstract interface class Interface {}\nclass C implements lib /* // */ .Interface {}\n",
+    );
+    let impls: Vec<&str> = analysis.facts.impls.iter().map(|i| i.name).collect();
+    assert_eq!(impls, vec!["Interface"], "implementation names: {impls:?}");
+}
