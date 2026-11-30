@@ -461,3 +461,709 @@ fn export_declaration_lookahead_is_comment_and_name_aware() {
         "each `/` before a declaration reads as postfix, sexp: {sexp}"
     );
 }
+
+#[test]
+fn comment_only_line_does_not_end_an_infix_operand() {
+    // A line holding only a comment is content to scalac, not a blank
+    // line, so `&&` still takes its operand from the next line — in a
+    // block and inside an `if` condition alike.
+    let source = concat!(
+        "object T {\n",
+        "  def f(a: Boolean, b: Boolean): Boolean = {\n",
+        "    val ok = a &&\n",
+        "      // b must hold too\n",
+        "      b\n",
+        "    if (a &&\n",
+        "      // c\n",
+        "      b) 1 else 0\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "neither `&&` turns postfix across the comment-only line, sexp: {sexp}"
+    );
+    assert_eq!(
+        sexp.matches("(infix_expression").count(),
+        2,
+        "both `&&` keep an infix right operand, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn slash_operator_before_annotation_and_enum_stays_postfix() {
+    // `@` starts a definition, never an operand, and `enum Name` opens
+    // one when a name follows — with or without a line comment after the
+    // slash-tailed operator.
+    let source = concat!(
+        "object T {\n",
+        "  val x = 2\n",
+        "  val a = x / // note\n",
+        "  @deprecated val y = 0\n",
+        "  val b = x /\n",
+        "  enum E { case A }\n",
+        "  val z = a\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.matches("(postfix_expression").count() >= 2,
+        "both slashes read as postfix before the definitions, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(infix_expression"),
+        "no slash takes the definition as its operand, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn export_before_expression_tail_stays_infix() {
+    // `export` is a plain Scala 2 identifier, but `match` continues the
+    // operand instead of opening an export path — with or without a block
+    // comment between them.
+    let source = concat!(
+        "object T {\n",
+        "  def m: Int = {\n",
+        "    val a = 10 / export /* note */ match { case 2 => 1; case _ => 0 }\n",
+        "    val b = 10 / export match { case 2 => 1; case _ => 0 }\n",
+        "    a + b\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        !sexp.contains("(export_declaration"),
+        "no `export` opens a declaration before `match`, sexp: {sexp}"
+    );
+    assert_eq!(
+        sexp.matches("(infix_expression").count(),
+        3,
+        "both divisions and the final sum stay infix, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn using_clause_with_tuple_type_after_postfix() {
+    // A `using` clause with tuple context parameters is a definition even
+    // when it follows a line-ending postfix operator.
+    let source = concat!(
+        "object T {\n",
+        "  val flags = \"x\"\n",
+        "  val cached = flags !\n",
+        "  given (using (Int, Int)): String = \"a\"\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(postfix_expression"),
+        "`!` stays postfix before the given definition, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn using_clause_with_parenthesized_and_literal_types_after_postfix() {
+    // Parenthesized and literal singleton types open a `using` clause the
+    // same way a plain type name does.
+    let source = concat!(
+        "object T {\n",
+        "  val flags = \"x\"\n",
+        "  val cached = flags !\n",
+        "  given (using (Int, String)): String = \"v\"\n",
+        "  val other = flags !\n",
+        "  given (using 42): Int = 1\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert_eq!(
+        sexp.matches("(postfix_expression").count(),
+        2,
+        "both `!` stay postfix before the given definitions, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn blank_line_inside_call_parens_keeps_the_infix() {
+    // Newlines — blank or not — never separate statements inside
+    // parentheses, so the operator still takes its operand from the
+    // next line.
+    let source = concat!(
+        "object T {\n",
+        "  def f(a: Int, b: Int): Int = g(a +\n",
+        "\n",
+        "    b)\n",
+        "  def g(x: Int): Int = x\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "`+` stays infix across the blank line in parens, sexp: {sexp}"
+    );
+    assert!(
+        sexp.contains("right: (identifier)"),
+        "`b` is still the right operand, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn blank_line_inside_grouped_parens_keeps_the_infix() {
+    // The same transparency holds for a parenthesized group: the blank
+    // line must not turn the operator postfix.
+    let source = concat!("object T {\n", "  val n = (1 +\n", "\n", "    2)\n", "}\n",);
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "`+` stays infix across the blank line in the group, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn slash_inside_call_parens_keeps_the_infix() {
+    // The slash-tail probe needs the same bracket transparency: the
+    // blank line must not turn the trailing slash postfix.
+    let source = concat!(
+        "object T {\n",
+        "  def f(a: Int, b: Int): Int = g(a /\n",
+        "\n",
+        "    b)\n",
+        "  def g(x: Int): Int = x\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "`/` stays infix across the blank line in parens, sexp: {sexp}"
+    );
+    assert!(
+        sexp.contains("right: (identifier)"),
+        "`b` is still the right operand, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn multiline_operand_after_blank_inside_parens_keeps_the_infix() {
+    // The operand may run past the blank line: only an unmatched
+    // closing bracket proves nesting, and it arrives at the end.
+    let source = concat!(
+        "object T {\n",
+        "  def f(a: Int, b: Int, c: Int): Int = g(a +\n",
+        "\n",
+        "    b +\n",
+        "    c)\n",
+        "  def g(x: Int): Int = x\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "`+` stays infix across the blank line in parens, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn blank_line_before_a_block_close_still_separates() {
+    // Braces hold statements, so a blank line stays a separator even
+    // when a closing brace follows: only parentheses and brackets
+    // disable separation.
+    let source = concat!(
+        "object T {\n",
+        "  def f(a: Int, b: Int): Int = {\n",
+        "    a +\n",
+        "\n",
+        "    b\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("postfix_expression"),
+        "`a +` stays postfix before the blank line, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("infix_expression"),
+        "the blank line keeps the operand from attaching, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn blank_line_inside_a_block_argument_still_separates() {
+    // A block holds statements even as a call argument, so a blank line
+    // inside it stays a separator: the outer call parentheses must not
+    // override the separation the way they do for their own operands.
+    // Before the fix the walk rode through the block's `}` and used the
+    // call's `)` as nesting proof, misreading `a +` as infix.
+    let source = concat!(
+        "object T {\n",
+        "  def identity(x: Int): Int = x\n",
+        "  def f(a: Int, b: Int): Int = identity({\n",
+        "    a +\n",
+        "\n",
+        "    b\n",
+        "  })\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("postfix_expression"),
+        "`a +` stays postfix before the blank line, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("infix_expression"),
+        "the blank line keeps the operand from attaching, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn call_to_using_inside_a_given_argument_stays_infix() {
+    // `given(using(1))` calls the function `using` with `1`, so the `+`
+    // on the line above keeps its infix reading with the call as its
+    // operand. Before the fix a `(` after `using` alone proved a
+    // contextual clause and forced the postfix reading.
+    let source = concat!(
+        "object T {\n",
+        "  def using(x: Int): Int = x\n",
+        "  def given(x: Int): Int = x\n",
+        "  val n = 1 +\n",
+        "    given(using(1))\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "`+` stays infix before the call, sexp: {sexp}"
+    );
+    assert!(
+        sexp.contains("infix_expression"),
+        "the call is still the right operand, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn empty_scanner_reset_clears_statement_indent() {
+    // Deserializing an empty scanner state must restore
+    // `statement_indent` to -1 like a fresh scanner. The deeper-indented
+    // `  { 2 }` line proves a bracketed operand without emitting a token,
+    // leaving 8 behind; the following `  { 3 }` line must still read as a
+    // block-argument continuation, not a new statement. Before the fix the
+    // stale 8 failed the `line_indent > statement_indent` check and an
+    // automatic semicolon split `{ 3 }` into its own block statement.
+    let source = "def f(): Unit = {\n  twice(1)\n        { 2 }\n  { 3 }\n}\n";
+    let language: tree_sitter::Language = tree_sitter_scala::LANGUAGE.into();
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&language)
+        .expect("scala language loads");
+    let tree = parser.parse(source, None).expect("parser returns a tree");
+    let root = tree.root_node();
+    assert!(
+        !root.has_error() && !root.to_sexp().contains("MISSING"),
+        "continuations must parse cleanly, sexp: {}",
+        root.to_sexp()
+    );
+    let body = root
+        .named_child(0)
+        .and_then(|def| def.child_by_field_name("body"))
+        .expect("function body parses");
+    assert_eq!(
+        body.named_child_count(),
+        1,
+        "both blocks continue the one call, sexp: {}",
+        root.to_sexp()
+    );
+    let mut call = body.named_child(0).expect("one statement parses");
+    for _ in 0..3 {
+        assert_eq!(
+            call.kind(),
+            "call_expression",
+            "stays one call, sexp: {}",
+            root.to_sexp()
+        );
+        call = call
+            .child_by_field_name("function")
+            .expect("call has a function");
+    }
+    assert_eq!(
+        call.kind(),
+        "identifier",
+        "the triple application reaches the callee"
+    );
+    assert_eq!(
+        &source[call.start_byte()..call.end_byte()],
+        "twice",
+        "the triple application reaches `twice`"
+    );
+}
+
+#[test]
+fn comma_after_blank_line_ends_the_first_argument() {
+    // The comma ends the first argument, so `+` stays postfix: the operand
+    // search rejects the comma and no later parenthesis may revive an infix
+    // continuation across it. Before the fix the lookahead reset its verdict
+    // at `g(b)` and the outer paren proved an infix continuation, leaving
+    // an ERROR behind.
+    let source = concat!(
+        "object T {\n",
+        "  def f(a: Int, b: Int): Int = a\n",
+        "  def g(x: Int): Int = x\n",
+        "  def m: Int = {\n",
+        "    val n = f(a +\n",
+        "\n",
+        " , g(b))\n",
+        "    n\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(postfix_expression"),
+        "`a +` stays postfix before the comma, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(infix_expression"),
+        "no infix continuation crosses the comma, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn stacked_blank_separated_postfix_declarations_stay_linear() {
+    // Each `val xN = a +` operand search used to walk every remaining
+    // declaration hunting a nesting proof, making parse time quadratic in
+    // the block size; the search now ends at the next declaration. The
+    // shared 10 s parse budget backstops the shape: with the walk
+    // unrepaired this fixture exhausts it.
+    let mut source = String::from("object T {\n");
+    for i in 0..8000 {
+        source.push_str(&format!("  val x{i} = a +\n\n"));
+    }
+    source.push_str("  val last = a\n}\n");
+    let analysis = run(&source);
+    assert!(
+        !analysis.timed_out,
+        "stacked postfix declarations parse inside the budget"
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "stacked postfix declarations parse cleanly"
+    );
+    assert_eq!(
+        sexp_of(&source).matches("(postfix_expression").count(),
+        8000,
+        "every blank-separated `+` stays postfix"
+    );
+}
+
+#[test]
+fn slash_before_enum_match_stays_infix() {
+    // `enum` is a plain Scala 2 identifier here and `match` continues the
+    // operand instead of naming an enum declaration, so the slash keeps
+    // its infix reading. Before the fix the probe took the `m` of `match`
+    // as a declaration name and emitted postfix, leaving an ERROR behind.
+    let source = concat!(
+        "object T {\n",
+        "  def m: Int = {\n",
+        "    val n = 10 / enum match { case _ => 0 }\n",
+        "    n\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(infix_expression"),
+        "the division keeps its right operand, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(postfix_expression"),
+        "no postfix before the operand, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn newline_enum_match_after_operator_stays_infix() {
+    // The same tail-keyword split on the postfix path: `1 +` with `enum`
+    // on the next line still takes `enum match {…}` as its operand.
+    // Before the fix the probe read `enum` plus its `m` as a declaration
+    // and kept the operator postfix.
+    let source = concat!(
+        "object T {\n",
+        "  def m: Int = {\n",
+        "    val a = 1 +\n",
+        "      enum match { case _ => 0 }\n",
+        "    a\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(infix_expression"),
+        "the sum keeps its right operand, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(postfix_expression"),
+        "no postfix before the operand, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn type_ascribed_using_argument_stays_infix() {
+    // `given(using)` passes the Scala 2 value `using` as an ordinary
+    // argument and the colon ascribes the call, so the `+` on the line
+    // above keeps its infix reading. Before the fix a `:` after any
+    // `using`-headed group opened the given's result type and forced
+    // the postfix reading.
+    let source = concat!(
+        "object T {\n",
+        "  def using(x: Int): Int = x\n",
+        "  def given(x: Int): Int = x\n",
+        "  val n = 1 +\n",
+        "    given(using): Int\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(infix_expression"),
+        "the ascribed call is still the right operand, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(postfix_expression"),
+        "`+` stays infix before the ascribed call, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn ascribed_call_through_using_stays_infix() {
+    // `given(using(1))` calls the function `using` with `1`, and the colon
+    // ascribes the call result, so the `+` on the line above keeps its
+    // infix reading. Before the fix a `(` after `using` alone proved a
+    // using clause and the colon forced the postfix reading.
+    let source = concat!(
+        "object T {\n",
+        "  def using(x: Int): Int = x\n",
+        "  def given(x: Int): Int = x\n",
+        "  val n = 1 +\n",
+        "    given(using(1)): Int\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(infix_expression"),
+        "the ascribed call is still the right operand, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(postfix_expression"),
+        "`+` stays infix before the ascribed call, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn blank_line_before_xml_argument_stays_postfix() {
+    // The blank line separates the postfix expression from the call even
+    // though the call's XML argument holds a `)` in its text: the walk
+    // must not count a delimiter inside `<x>)</x>` as Scala nesting
+    // proof. Before the fix that `)` paired with the call's closer and
+    // misread `a +` as infix.
+    let source = concat!(
+        "object T {\n",
+        "  def foo(x: Any): Int = 1\n",
+        "  def m(a: Int): Int = {\n",
+        "    a +\n",
+        "\n",
+        "    foo(<x>)</x>)\n",
+        "    a\n",
+        "  }\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("(postfix_expression"),
+        "`a +` stays postfix across the blank line, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("(infix_expression"),
+        "no infix continuation into the next call, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn blank_line_before_standalone_xml_nodes_stays_postfix() {
+    // Standalone XML comments, CDATA sections, and processing
+    // instructions are `_xml_node`s too, so a `)` in their text proves no
+    // Scala nesting either: the walk must skip them like element
+    // literals. Before the fix the `)` inside `<!-- ) -->` paired with
+    // the call's closer and misread `a +` as infix.
+    for (label, arg) in [
+        ("comment", "<!-- ) -->"),
+        ("cdata", "<![CDATA[)]]>"),
+        ("processing instruction", "<?pi )?>"),
+    ] {
+        let source = format!(
+            concat!(
+                "object T {{\n",
+                "  def foo(x: Any): Int = 1\n",
+                "  def m(a: Int): Int = {{\n",
+                "    a +\n",
+                "\n",
+                "    foo({arg})\n",
+                "    a\n",
+                "  }}\n",
+                "}}\n",
+            ),
+            arg = arg,
+        );
+        run_clean(&source);
+        let sexp = sexp_of(&source);
+        assert!(
+            sexp.contains("(postfix_expression"),
+            "`a +` stays postfix before a standalone XML {label}, sexp: {sexp}"
+        );
+        assert!(
+            !sexp.contains("(infix_expression"),
+            "no infix continuation into the XML {label} call, sexp: {sexp}"
+        );
+    }
+}
+
+#[test]
+fn blank_line_before_quoted_type_argument_stays_postfix() {
+    // `'[Int]` is a quote_expression whose brackets are real nesting
+    // delimiters, so the walk must count the quotation's `[` instead of
+    // letting `skip_char_or_quote_tail` swallow it as a quote tail.
+    // Before the fix the quotation's `]` paired with the call's `(`, and
+    // the call's real `)` misproved an infix continuation for `a +`.
+    // `'{'` shares the shape, so the quoted block form is pinned too; a
+    // `'['` character literal stays opaque in both directions.
+    for (label, arg) in [
+        ("quoted type", "'[Int]"),
+        ("quoted block", "'{1}"),
+        ("character literal", "'['"),
+    ] {
+        let source = format!(
+            concat!(
+                "object T {{\n",
+                "  def foo(x: Any): Int = 1\n",
+                "  def m(a: Int): Int = {{\n",
+                "    a +\n",
+                "\n",
+                "    foo({arg})\n",
+                "    a\n",
+                "  }}\n",
+                "}}\n",
+            ),
+            arg = arg,
+        );
+        run_clean(&source);
+        let sexp = sexp_of(&source);
+        assert!(
+            sexp.contains("(postfix_expression"),
+            "`a +` stays postfix before a {label} argument, sexp: {sexp}"
+        );
+        assert!(
+            !sexp.contains("(infix_expression"),
+            "no infix continuation into the {label} call, sexp: {sexp}"
+        );
+    }
+}
+
+#[test]
+fn blank_line_in_indented_block_inside_parens_still_separates() {
+    // An indented block holds statements even as a call argument, so a
+    // blank line inside it stays a separator: the call's `)` must not
+    // override the separation the way it does for its own operands.
+    // Before the fix the walk treated the outer `)` as nesting proof and
+    // misread `a +` as infix.
+    let source = concat!(
+        "object T {\n",
+        "  def identity(x: Int): Int = x\n",
+        "  def f(a: Int, b: Int): Int = identity(\n",
+        "    if true then\n",
+        "      a +\n",
+        "\n",
+        "      b\n",
+        "  )\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("postfix_expression"),
+        "`a +` stays postfix before the blank line, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("infix_expression"),
+        "the blank line keeps the operand from attaching, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn dedented_closer_after_deeper_operand_stays_infix() {
+    // Brackets still disable newline separation: the operand line dives
+    // deeper than the statement, so the blank is transparent even though
+    // the call's `)` outdents to column zero. Judging by the closer alone
+    // misread `a +` as postfix here.
+    let source = concat!(
+        "object T {\n",
+        "  def g(x: Int): Int = x\n",
+        "  def f(a: Int, b: Int): Int =\n",
+        "    g(a +\n",
+        "\n",
+        "      b\n",
+        ")\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("infix_expression"),
+        "`a + b` stays infix across the blank in parens, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "no postfix reading where the operand continues, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn blank_at_region_width_inside_parens_stays_infix() {
+    // The blank sits at the `=` region's own width, but the closer meets
+    // the region instead of dropping below it: nothing proves the region
+    // closed first, so the parens keep the operand attached.
+    let source = concat!(
+        "object T {\n",
+        "  def foo(x: Int): Int = x\n",
+        "  def f(a: Int, b: Int): Int =\n",
+        "    foo(\n",
+        "      a +\n",
+        "\n",
+        "      b\n",
+        "    )\n",
+        "}\n",
+    );
+    run_clean(source);
+    let sexp = sexp_of(source);
+    assert!(
+        sexp.contains("infix_expression"),
+        "`a + b` stays infix across the blank in parens, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("postfix_expression"),
+        "no postfix reading where the operand continues, sexp: {sexp}"
+    );
+}

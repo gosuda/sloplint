@@ -19,7 +19,7 @@
   `Cargo.lock`, `LICENSE`, `README.md`, `bindings/`, `queries/`,
   `tree-sitter.json`, and `test/corpus/*.txt` (10 files).
 - Changed: `grammar.js` and `src/scanner.c` (see `sloplint-grammar.patch`,
-  1978 lines, 54 hunks), and `src/` regenerated.
+  2925 lines, 73 hunks), and `src/` regenerated.
 - Added: `test/corpus/sloplint_endnew.txt`, `sloplint_parenif.txt`,
   `sloplint_instar.txt`, `sloplint_oplam.txt`, `sloplint_multipat.txt`,
   `sloplint_softkw.txt`, `sloplint_enum.txt`, `sloplint_opcmt.txt`.
@@ -72,7 +72,11 @@ on pristine HEAD):
 - SC-OPCMT / SC-OPRIGHT: operators cut short by a comment keep their
   class (`_op_right_*`, `_op_assign` externals); slash-tail operand and
   postfix probes with comment transparency and blank-line termination;
-  `export`/`given` soft-keyword operand lookaheads.
+  `export`/`given` soft-keyword operand lookaheads. A comment-only line
+  is content, not a blank line, so it resets the operand-search break
+  count; the slash probe treats `@` and `enum Name` as declaration
+  starts; `export` rejects expression-tail continuations (`match`);
+  `using` accepts parenthesized, tuple, and literal singleton types.
 - SC-WILDLAMBDA: `{ _: Any => () }` (kept; upstream covers it too, but
   the hunk is load-bearing for the exercised shapes).
 - SC-SELFWILD: `new T { _: (A, B) => … }` reads as a wildcard self-type
@@ -131,6 +135,53 @@ Guard hunk (the one intentional difference from upstream HEAD):
   of the line holds same-line content, so the braced typed lambda's
   parameter colon cannot be the fewer-braces colon argument's
   end-of-line colon.
+- The blank-line nesting walk tracks brace depth: a `}` with no opener in
+  the walk closes the enclosing block (which holds statements) and ends
+  the search, so outer call parentheses cannot override separation inside
+  a block argument (`identity({ a +\n\n b\n})` keeps `a +` postfix).
+  Inner balanced pairs ride through unchanged. A rejected first word ends
+  the search at once: a `,` ends the argument (`f(a +\n\n, g(b))` keeps
+  `+` postfix across it) and a definition word opens a new statement, so
+  no later bracket can prove an infix continuation across them — which
+  also keeps stacked blank-separated declarations linear instead of
+  walking the rest of the block per operator. A separated statement never
+  continues a slash operator either, so a failed walk ends the slash probe
+  with postfix directly instead of re-reading past the walk. A quotation's
+  brackets are real nesting delimiters, not a quote tail: the `[` or `{`
+  after a `'` counts toward the depth proof (`'[...]` and `'{...}` are
+  quote_expressions), so `a +` blank-separated from `foo('[Int])` keeps
+  `a +` postfix instead of pairing the quotation's `]` with the call's
+  `(`. A character literal (`'['`, `'{'`) stays opaque — its bracket is
+  content. The walk skips XML nodes, whose text can hold any delimiter:
+  a `)` inside `<x>)</x>` or a standalone comment, CDATA section, or
+  processing instruction (`<!-- ) -->`) cannot pair the call's closer,
+  so `a +` blank-separated from `foo(<x>)</x>)` or `foo(<!-- ) -->)`
+  keeps `a +` postfix. `<` opens a node only where an operand can start;
+  after an operand it stays the less-than operator (`f(a<b)`), and `<=`,
+  `<-`, `<:` never open one. An unmatched `)` or `]` still proves nesting
+  unless the post-blank line sits at the statement's own level inside the
+  active indentation region while the closer sits below that region: then
+  the region closed first and the blank separated its statements — an
+  indented block holds statements even as a call argument, so
+  `identity(\n  if true then\n    a +\n\n    b\n)` keeps `a +` postfix —
+  while a deeper operand line still continues (`g(a +\n\n      b\n)` stays
+  infix even with the `)` at column zero), as does a closer met at the
+  region's own width.
+- The `given` using-clause probe no longer takes a `(` after `using` as
+  proof of a clause on its own: the group runs through the balanced scan
+  and the definition syntax after it decides, so `given(using(1))` keeps
+  the call's operand read. A `:` after the group opens the result type
+  only when the group holds an actual clause — `using` followed by a
+  parenthesized type (`given (using (Int, Int)): String = ...`), told
+  from a call's argument list by the first token inside the inner group
+  (a value head proves `using(...)` is a call); a bare `using` argument
+  or a call through `using` takes the call's type-ascription read instead
+  (`given(using): Int` and `given(using(1)): Int` stay infix).
+- The empty-state reset restores `statement_indent` to -1 with the other
+  fields, so resetting a scanner equals creating a fresh one: a stale
+  indent could otherwise insert an automatic semicolon before a continued
+  block argument (`g(1)` with a deeper `  { 2 }` line and `  { 3 }` after
+  it keeps both continuations).
 - Upstream scanner work (perf lexing, trivial-end semicolon, continuing
   paren lines, NAME_GATE, word-operator EOL, case-body indent) is taken
   verbatim.
@@ -158,14 +209,40 @@ invalid-control guard only narrows the empty-body alternative.
 - SC-POLYARG (`[X] => (_: List[X]).headOption`, cats
   FunctionKLiftSuite; `[t] => _ match`, tests/pos/i23774typeclass):
   fixed upstream by #753, now clean.
+- SC-OPCMT comment-line operands (`a &&` with a `//`-only line before
+  the operand, including inside `if` conditions), slash-tailed
+  operators before annotations and `enum` definitions
+  (`x /` with `@deprecated val y` or `enum E` on the next line),
+  `export` before an expression tail (`10 / export match {…}` stays
+  division), `enum` before an expression tail (`10 / enum match {…}`
+  and `1 +` with `enum match {…}` on the next line stay infix),
+  `using` clauses with tuple, parenthesized, or literal types after a
+  postfix line (`given (using (Int, Int)): String`), blank-line
+  separation inside a block argument (`identity({ a +` with a blank line
+  before `b` keeps `a +` postfix), an argument separator after a blank
+  line (`f(a +` with a blank line before `, g(b))` keeps `a +` postfix),
+  calls through `using` inside a `given` argument (`1 +` with
+  `given(using(1))` on the next line stays infix) and ascribed ones
+  (`1 +` with `given(using): Int` or `given(using(1)): Int` on the next
+  line stays infix),
+  blank-separated calls whose XML argument holds a delimiter (`a +`
+  with a blank line before `foo(<x>)</x>)` or a standalone
+  `foo(<!-- ) -->)`, `foo(<![CDATA[)]]>)`, `foo(<?pi )?>)` keeps `a +`
+  postfix), blank-separated calls whose argument holds a quotation
+  (`a +` with a blank line before `foo('[Int])` or `foo('{1})` keeps
+  `a +` postfix; a `'['` character literal stays opaque), and stacked
+  block-argument continuations (`g(1)` with a deeper `  { 2 }`
+  line and `  { 3 }` after it keeps both continuations instead of
+  splitting before `  { 3 }`).
 
 ## Still failing (residual)
 
-- Experimental-flag and spec-string constructs (modularity,
-  subCases, singleton-ctx-bound, spec-strings): upstream will not fix
-  these; out of scope.
 - End-marker alignment is not checked (pre-existing; upstream also
   unchecked): a misaligned `end` marker still parses.
+- Blank-line termination does not apply inside brackets: `f(a +` with a
+  blank line before the operand still misreads the operator as postfix.
+  The external scanner carries no bracket depth, so the cutoff cannot
+  tell a parenthesized break from a statement separator.
 - Out of scope: `tests/pos/i19642/i19642.java` (Java).
 - Invalid shapes checked to stay errors: the marker-less empty `new:`
   template above; dangling `[X] =>`; spaced `' +`; bare infix in

@@ -373,6 +373,196 @@ def handle(x: Any): Int = {
 }
 
 #[test]
+fn higher_kinded_param_does_not_hide_given_extractor() {
+    // `t` in `def f[F[t]]` belongs to `F`'s clause, not `f`'s, so it is
+    // not a visible type where the body sits: `case given(t, Int)` is
+    // still an extractor application binding `t`, and the arm counts as
+    // a variant. Before the fix the nested clause leaked `t` into scope
+    // and the arm read as a tuple-typed given.
+    const GIVEN_HKT: &str = r#"def f[F[t]](v: Any): Int = v match {
+  case given(t, Int) => 1
+  case Other() => 2
+  case _ => 0
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(&mut Parsers::new(), &custom, GIVEN_HKT, "src/M.scala");
+    assert!(analysis.parse_error.is_none(), "parses");
+    let arm = analysis
+        .facts
+        .wildcard_arms
+        .iter()
+        .find(|a| a.variant_count == 2)
+        .expect("given extractor arm counts as a variant");
+    assert_eq!(arm.scrutinee, ScrutineeKind::Ident, "identifier scrutinee");
+    assert!(
+        arm.enum_like,
+        "extractor plus constructor make it enum-like"
+    );
+    assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
+}
+
+#[test]
+fn context_bound_witness_is_not_a_type_parameter() {
+    // `t` in `def f[A: Show as t]` is the term-level evidence parameter,
+    // not a type parameter, so it is not a visible type where the body
+    // sits: `case given(t, Int)` is still an extractor application
+    // binding `t`, and the arm counts as a variant. Before the fix the
+    // witness name leaked through `type_parameters` and the arm read as
+    // a tuple-typed given.
+    const GIVEN_WITNESS: &str = r#"def f[A: Show as t](v: Any): Int = v match {
+  case given(t, Int) => 1
+  case Other() => 2
+  case _ => 0
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(&mut Parsers::new(), &custom, GIVEN_WITNESS, "src/M.scala");
+    assert!(analysis.parse_error.is_none(), "parses");
+    let arm = analysis
+        .facts
+        .wildcard_arms
+        .iter()
+        .find(|a| a.variant_count == 2)
+        .expect("given extractor arm counts as a variant");
+    assert_eq!(arm.scrutinee, ScrutineeKind::Ident, "identifier scrutinee");
+    assert!(
+        arm.enum_like,
+        "extractor plus constructor make it enum-like"
+    );
+    assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
+}
+
+#[test]
+fn bare_member_import_does_not_lend_member_types() {
+    // `import Actual.Types` brings in only `Types`: the member types of
+    // `object Types` are not aliases in scope, so `case given(x, y)`
+    // still binds both names as an extractor application and counts as
+    // a variant. Before the fix the whole path resolved as the container
+    // and the arm read as a tuple-typed given.
+    const GIVEN_BARE_IMPORT: &str = r#"object Actual {
+  object Types {
+    type x = Int
+    type y = Int
+  }
+}
+def handle(v: Any): Int = {
+  import Actual.Types
+  v match {
+    case given(x, y) => 1
+    case Other() => 2
+    case _ => 0
+  }
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_BARE_IMPORT,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    let arm = analysis
+        .facts
+        .wildcard_arms
+        .iter()
+        .find(|a| a.variant_count == 2)
+        .expect("given extractor arm counts as a variant");
+    assert_eq!(arm.scrutinee, ScrutineeKind::Ident, "identifier scrutinee");
+    assert!(
+        arm.enum_like,
+        "extractor plus constructor make it enum-like"
+    );
+    assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
+}
+
+#[test]
+fn companion_object_import_resolves_through_term_namespace() {
+    // `import Types.*` reads the members of `object Types` even when
+    // `class Types` precedes it: the qualifier is a term path, so the
+    // companion object wins over the same-named class. Both aliases are
+    // therefore visible and `case given(x, y)` is a given of tuple type:
+    // it binds nothing and stays out of the variant count. Before the
+    // fix the lookup stopped at the class, missed both aliases, and the
+    // arm read as an extractor with a variant count.
+    const GIVEN_COMPANION_IMPORT: &str = r#"class Types
+object Types {
+  type x = Int
+  type y = Int
+}
+def handle(v: Any): Int = {
+  import Types.*
+  v match {
+    case given(x, y) => 1
+    case Other() => 2
+    case _ => 0
+  }
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_COMPANION_IMPORT,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    assert_eq!(
+        analysis.facts.wildcard_arms.len(),
+        1,
+        "one wildcard arm: {arms:?}",
+        arms = analysis.facts.wildcard_arms
+    );
+    let arm = &analysis.facts.wildcard_arms[0];
+    assert_eq!(arm.variant_count, 1, "only the constructor arm counts");
+    assert!(!arm.enum_like, "one constructor is not enum-like");
+}
+
+#[test]
+fn local_class_does_not_shadow_outer_object_import() {
+    // `import Types.*` still reads the members of the outer `object Types`
+    // when the function holds a local `class Types` before the import: the
+    // qualifier is a term path, so a type-only declaration never terminates
+    // the outward search. Both aliases are therefore visible and `case
+    // given(x, y)` is a given of tuple type: it binds nothing and stays out
+    // of the variant count. Before the fix the lookup stopped at the local
+    // class, missed both aliases, and the arm read as an extractor with a
+    // variant count.
+    const GIVEN_LOCAL_CLASS_IMPORT: &str = r#"object Types {
+  type x = Int
+  type y = Int
+}
+def handle(v: Any): Int = {
+  class Types
+  import Types.*
+  v match {
+    case given(x, y) => 1
+    case Other() => 2
+    case _ => 0
+  }
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_LOCAL_CLASS_IMPORT,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    assert_eq!(
+        analysis.facts.wildcard_arms.len(),
+        1,
+        "one wildcard arm: {arms:?}",
+        arms = analysis.facts.wildcard_arms
+    );
+    let arm = &analysis.facts.wildcard_arms[0];
+    assert_eq!(arm.variant_count, 1, "only the constructor arm counts");
+    assert!(!arm.enum_like, "one constructor is not enum-like");
+}
+
+#[test]
 fn call_binding_and_assertion_shapes() {
     let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
     let analysis = analyze_src(&mut Parsers::new(), &custom, CALLS, "src/M.scala");
@@ -596,4 +786,72 @@ fn main_with_array_string_param_is_entry_point() {
         .find(|f| f.name == "run")
         .expect("has run");
     assert!(!run.entry_point, "ordinary method stays non-entry");
+}
+
+#[test]
+fn bound_local_type_does_not_hide_given_extractor() {
+    // `t` in `def f[A <: { type t }]` belongs to the bound's structural
+    // type, not to `f`'s type parameters, so it is not a visible type
+    // where the body sits: `case given(t, Int)` is still an extractor
+    // application binding `t`, and the arm counts as a variant. Before
+    // the fix the lookup descended into the bound and the arm read as a
+    // tuple-typed given.
+    const GIVEN_BOUND_LOCAL: &str = r#"def f[A <: { type t }](v: Any): Int = v match {
+  case given(t, Int) => 1
+  case Other() => 2
+  case _ => 0
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_BOUND_LOCAL,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    let arm = analysis
+        .facts
+        .wildcard_arms
+        .iter()
+        .find(|a| a.variant_count == 2)
+        .expect("given extractor arm counts as a variant");
+    assert_eq!(arm.scrutinee, ScrutineeKind::Ident, "identifier scrutinee");
+    assert!(
+        arm.enum_like,
+        "extractor plus constructor make it enum-like"
+    );
+    assert!(!arm.has_nullable_ctor, "no Some/None/Ok/Err siblings");
+}
+#[test]
+fn second_type_parameter_still_reads_as_type() {
+    // Both names in `def f[a, b]` are type parameters of `f` (kept
+    // lowercase so capitalization alone cannot decide), so `case
+    // given(b, Int)` matches a tuple-typed given instance: it binds
+    // nothing and stays out of the variant count. Before the fix the
+    // lookup only read the clause's first name and the arm misread as
+    // an extractor application binding `b`.
+    const GIVEN_SECOND_PARAM: &str = r#"def f[a, b](v: Any): Int = v match {
+  case given(b, Int) => 1
+  case Other() => 2
+  case _ => 0
+}
+"#;
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let analysis = analyze_src(
+        &mut Parsers::new(),
+        &custom,
+        GIVEN_SECOND_PARAM,
+        "src/M.scala",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    assert_eq!(
+        analysis.facts.wildcard_arms.len(),
+        1,
+        "one wildcard arm: {arms:?}",
+        arms = analysis.facts.wildcard_arms
+    );
+    let arm = &analysis.facts.wildcard_arms[0];
+    assert_eq!(arm.variant_count, 1, "only the constructor arm counts");
+    assert!(!arm.enum_like, "one constructor is not enum-like");
 }

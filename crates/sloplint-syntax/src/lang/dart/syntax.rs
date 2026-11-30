@@ -17,17 +17,66 @@ pub(crate) fn has_anon(n: Node<'_>, kind: &str) -> bool {
         .any(|c| !c.is_named() && c.kind() == kind)
 }
 
+/// Cut a trailing generic argument list: the first `<` that is code, not
+/// inside a comment or a string. A `<` inside `/* … */`, `// …` or quotes
+/// belongs to the comment or string, so `log /* size < limit */ .flush`
+/// keeps its member suffix and only a bare `<` opens type arguments.
+/// Dart nests block comments, so an opener inside one deepens it.
 pub(crate) fn cut_generics(t: &str) -> &str {
-    match t.find('<') {
-        Some(i) => &t[..i],
-        None => t,
+    let bytes = t.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' | b'\'' | b'`' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                    } else {
+                        i += 1;
+                        if bytes[i - 1] == quote {
+                            break;
+                        }
+                    }
+                }
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                let mut depth = 1;
+                i += 2;
+                while i < bytes.len() && depth > 0 {
+                    if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                        depth += 1;
+                        i += 2;
+                    } else if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                        depth -= 1;
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'<' => return &t[..i],
+            _ => i += 1,
+        }
     }
+    t
 }
 
 pub(crate) fn last_ident(t: &str) -> &str {
+    // The trailing identifier of a type name: `cut_generics` skips a
+    // comment's `<` without removing its text, so a backward scan through
+    // `Interface /* < note */ ` would land on the comment's `note` and
+    // record the implementation against the wrong type. Comments are
+    // skipped first, and the scan then runs exactly as before.
     let base = cut_generics(t);
     let bytes = base.as_bytes();
-    let mut end = base.len();
+    let mut end = code_end(bytes);
     while end > 0 && !(bytes[end - 1].is_ascii_alphanumeric() || bytes[end - 1] == b'_') {
         end -= 1;
     }
@@ -36,6 +85,44 @@ pub(crate) fn last_ident(t: &str) -> &str {
         start -= 1;
     }
     &base[start..end]
+}
+
+// One past the last code byte of `bytes`: a single left-to-right scan
+// skips nestable `/* … */` block comments and `// …` line comments and
+// keeps everything else, so a `//` inside a block comment cannot hide
+// the code after it. Dart nests block comments, so an opener inside one
+// deepens it. Type texts hold no string literals, so no string check is
+// needed. An unterminated `/*` swallows the rest, matching the lexer.
+fn code_end(bytes: &[u8]) -> usize {
+    let mut end = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+            let mut depth = 1;
+            i += 2;
+            while i < bytes.len() && depth > 0 {
+                if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+        } else if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+        } else {
+            if !bytes[i].is_ascii_whitespace() {
+                end = i + 1;
+            }
+            i += 1;
+        }
+    }
+    end
 }
 
 pub(crate) fn annotation_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
