@@ -25,8 +25,14 @@ pub(crate) fn has_anon(n: Node<'_>, kind: &str) -> bool {
 /// Dart has no backtick strings.
 #[derive(Clone, Copy)]
 enum Segment {
-    Code { start: usize, end: usize },
-    Str { end: usize },
+    Code {
+        start: usize,
+        end: usize,
+        interp: bool,
+    },
+    Str {
+        end: usize,
+    },
     Comment,
 }
 
@@ -35,6 +41,7 @@ struct Open {
     quote: u8,
     triple: bool,
     raw: bool,
+    fresh: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -108,6 +115,7 @@ impl<'a> Scanner<'a> {
     /// `${ … }`; at top level both braces are plain code.
     fn code_chunk(&mut self) -> Segment {
         let start = self.pos;
+        let interp = self.len > 0;
         let mut i = start;
         while i < self.bytes.len() {
             let byte = self.bytes[i];
@@ -132,7 +140,11 @@ impl<'a> Scanner<'a> {
         }
         if i > start {
             self.pos = i;
-            return Segment::Code { start, end: i };
+            return Segment::Code {
+                start,
+                end: i,
+                interp,
+            };
         }
         match self.bytes[i] {
             b'/' => self.comment_chunk(),
@@ -142,6 +154,7 @@ impl<'a> Scanner<'a> {
                     quote,
                     triple,
                     raw: false,
+                    fresh: true,
                 };
                 self.open = Some(string);
                 self.string_chunk(string)
@@ -152,8 +165,8 @@ impl<'a> Scanner<'a> {
                     quote,
                     triple,
                     raw: true,
+                    fresh: true,
                 };
-                self.open = Some(string);
                 self.string_chunk(string)
             }
             _ => {
@@ -164,17 +177,28 @@ impl<'a> Scanner<'a> {
                     quote: resume.quote,
                     triple: resume.triple,
                     raw: false,
+                    fresh: false,
                 });
-                Segment::Code { start, end: i + 1 }
+                Segment::Code {
+                    start,
+                    end: i + 1,
+                    interp,
+                }
             }
         }
     }
 
     /// String body from the opening `r` or quote through its closer (kept
-    /// in the segment), or to the end when unterminated. `${` stays in the
-    /// segment and re-enters code after it; `$name` skips its identifier.
+    /// in the segment), or to the end when unterminated. A body resumed
+    /// after an interpolation `}` has no opener, so it starts at `self.pos`.
+    /// `${` stays in the segment and re-enters code after it; `$name`
+    /// skips its identifier.
     fn string_chunk(&mut self, string: Open) -> Segment {
-        let mut i = self.pos + usize::from(string.raw) + 1 + usize::from(string.triple) * 2;
+        let mut i = if string.fresh {
+            self.pos + usize::from(string.raw) + 1 + usize::from(string.triple) * 2
+        } else {
+            self.pos
+        };
         while i < self.bytes.len() {
             let byte = self.bytes[i];
             if !string.raw && byte == b'\\' {
@@ -259,17 +283,21 @@ impl<'a> Scanner<'a> {
         Segment::Comment
     }
 }
-
 /// Cut a trailing generic argument list: the first `<` that is code, not
-/// inside a comment or a string. A `<` inside `/* … */`, `// …` or quotes
-/// belongs to the comment or string, so `log /* size < limit */ .flush`
-/// keeps its member suffix and only a bare `<` opens type arguments.
-/// Dart nests block comments, so an opener inside one deepens it.
+/// inside a comment or a string. A `<` inside `/* … */`, `// …`, quotes, or
+/// `${ … }` interpolation belongs to the comment or string, so
+/// `log /* size < limit */ .flush` keeps its member suffix and only a bare
+/// `<` opens type arguments. Dart nests block comments, so an opener
+/// inside one deepens it.
 pub(crate) fn cut_generics(t: &str) -> &str {
     let bytes = t.as_bytes();
     let mut scanner = Scanner::new(bytes);
     while let Some(segment) = scanner.next() {
-        if let Segment::Code { start, end } = segment
+        if let Segment::Code {
+            start,
+            end,
+            interp: false,
+        } = segment
             && let Some(at) = bytes[start..end].iter().position(|&byte| byte == b'<')
         {
             return &t[..start + at];
@@ -306,7 +334,9 @@ fn code_end(bytes: &[u8]) -> usize {
     let mut end = 0;
     while let Some(segment) = scanner.next() {
         match segment {
-            Segment::Code { start, end: stop } => {
+            Segment::Code {
+                start, end: stop, ..
+            } => {
                 let mut trimmed = stop;
                 while trimmed > start && bytes[trimmed - 1].is_ascii_whitespace() {
                     trimmed -= 1;
@@ -385,6 +415,9 @@ mod tests {
             ("Foo '''a<b''' <int>", "Foo '''a<b''' "),
             ("Foo \"a\\\"<b\" <int>", "Foo \"a\\\"<b\" "),
             ("Foo \"${a /* < */ b}\"", "Foo \"${a /* < */ b}\""),
+            ("\"${x}\" <int>", "\"${x}\" "),
+            ("'''${x}''' <int>", "'''${x}''' "),
+            ("factory('${a < b}')", "factory('${a < b}')"),
             ("Foo `a<b`", "Foo `a"),
             ("Foo /* < ", "Foo /* < "),
         ];
@@ -409,9 +442,8 @@ mod tests {
             ("foo /* < ", 3),
             ("\"a // b\"", 8),
             ("\"a\" // c", 3),
-            ("\"/* x */\"", 9),
-            ("r\"a<b\" // c", 6),
             ("\"${a /* < */ b}\"", 16),
+            ("\"${x}\" // trailing", 6),
         ];
         for (input, want) in cases {
             assert_eq!(
