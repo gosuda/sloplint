@@ -947,7 +947,7 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "sloplint"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "annotate-snippets",
  "anstream",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "globset",
@@ -984,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-alloy"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-bash"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-c"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1008,7 +1008,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-c-sharp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-cpp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "ruzstd",
@@ -1025,7 +1025,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-dafny"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-dart"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-go"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-java"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-javascript"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1065,7 +1065,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-kotlin-ng"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1073,7 +1073,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-lean"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "ruzstd",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-logos"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1090,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-objc"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-ocaml"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-odin"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-php"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-powershell"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1130,7 +1130,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-python"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1138,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-quint"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1146,7 +1146,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-racket"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-ruby"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-rust"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-scala"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1178,7 +1178,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-starlark"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-swift"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-tlaplus"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-typescript"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1210,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-grammar-zig"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -1218,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "sloplint-syntax"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "regex",
  "sloplint-core",
