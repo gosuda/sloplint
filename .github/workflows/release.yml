@@ -3,6 +3,8 @@ name: release
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  # Run on main to release the workspace version: the run tags the commit.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,12 +26,35 @@ jobs:
   verify-tag:
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - run: bash scripts/verify-release.sh tag "$GITHUB_REF_NAME"
+      - id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [ "$GITHUB_REF" = refs/heads/main ] || { printf '%s\n' "release: dispatch the release from main" >&2; exit 1; }
+            version="$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "sloplint") | .version')"
+            tag="v$version"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          bash scripts/verify-release.sh tag "$tag"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null; then
+              target="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)"
+              [ "$target" = "$GITHUB_SHA" ] || { printf '%s\n' "release: $tag exists at $target, not $GITHUB_SHA" >&2; exit 1; }
+            fi
+          fi
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: verify-tag
@@ -56,6 +81,7 @@ jobs:
           # Depot has no Windows ARM64 host. Build this target without runtime proof.
           - { runner: depot-windows-2025-4, target: aarch64-pc-windows-msvc, smoke: false }
     env:
+      RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -78,7 +104,7 @@ jobs:
           bin="target/${{ matrix.target }}/release/sloplint"
           if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; fi
           reported="$("$bin" --version | tr -d '\r')"
-          test "$reported" = "sloplint ${GITHUB_REF_NAME#v}"
+          test "$reported" = "sloplint ${RELEASE_TAG#v}"
           "$bin" check crates --format agent --strictness standard --mode threshold --fail-on minor
       - name: Report cross-compiled Windows ARM64 artifact
         if: ${{ !matrix.smoke }}
@@ -86,14 +112,14 @@ jobs:
       - name: Archive Unix
         if: runner.os != 'Windows'
         run: |
-          name="sloplint-$GITHUB_REF_NAME-${{ matrix.target }}"
+          name="sloplint-$RELEASE_TAG-${{ matrix.target }}"
           tar -czf "$name.tar.gz" -C "target/${{ matrix.target }}/release" sloplint -C "$GITHUB_WORKSPACE" LICENSE
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - name: Archive Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $name = "sloplint-$env:GITHUB_REF_NAME-${{ matrix.target }}"
+          $name = "sloplint-$env:RELEASE_TAG-${{ matrix.target }}"
           Compress-Archive -Path "target/${{ matrix.target }}/release/sloplint.exe", "LICENSE" -DestinationPath "$name.zip"
           $hash = (Get-FileHash "$name.zip").Hash.ToLower()
           "$hash  $name.zip" | Out-File -FilePath "$name.zip.sha256" -Encoding ascii -NoNewline
@@ -101,10 +127,10 @@ jobs:
         with:
           name: dist-${{ matrix.target }}
           path: |
-            sloplint-${{ github.ref_name }}-${{ matrix.target }}.tar.gz
-            sloplint-${{ github.ref_name }}-${{ matrix.target }}.tar.gz.sha256
-            sloplint-${{ github.ref_name }}-${{ matrix.target }}.zip
-            sloplint-${{ github.ref_name }}-${{ matrix.target }}.zip.sha256
+            sloplint-${{ needs.verify-tag.outputs.tag }}-${{ matrix.target }}.tar.gz
+            sloplint-${{ needs.verify-tag.outputs.tag }}-${{ matrix.target }}.tar.gz.sha256
+            sloplint-${{ needs.verify-tag.outputs.tag }}-${{ matrix.target }}.zip
+            sloplint-${{ needs.verify-tag.outputs.tag }}-${{ matrix.target }}.zip.sha256
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -115,6 +141,7 @@ jobs:
     runs-on: depot-ubuntu-24.04
     timeout-minutes: 30
     env:
+      RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
       CARGO_CYCLONEDX_VERSION: 0.5.9
       CARGO_CYCLONEDX_SHA256: fb8dbee9f182173e062a64a387b21a0badc6fab8b2abf9294973f012972bf6d8
     steps:
@@ -145,7 +172,7 @@ jobs:
             expected="crates/sloplint/${binary}_bin_${target}.cdx.json"
             found="$(find . -name '*.cdx.json' -not -path './.git/*' -not -path './sbom/*')"
             [ "$found" = "./$expected" ] || { printf '%s\n' "expected exactly $expected, found: $found" >&2; exit 1; }
-            mv -- "$expected" "sbom/sloplint-$GITHUB_REF_NAME-$target.cdx.json"
+            mv -- "$expected" "sbom/sloplint-$RELEASE_TAG-$target.cdx.json"
           done
           git diff --exit-code -- Cargo.lock
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -164,6 +191,8 @@ jobs:
       contents: read
       id-token: write
       attestations: write
+    env:
+      RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -177,7 +206,7 @@ jobs:
       - name: Verify packaging
         run: |
           read -ra targets <<<"$RELEASE_TARGETS"
-          bash scripts/verify-release.sh dist "$GITHUB_REF_NAME" dist "${targets[@]}"
+          bash scripts/verify-release.sh dist "$RELEASE_TAG" dist "${targets[@]}"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
@@ -192,6 +221,8 @@ jobs:
     permissions:
       contents: write
       attestations: read
+    env:
+      RELEASE_TAG: ${{ needs.verify-tag.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,7 +236,7 @@ jobs:
       - name: Verify packaging
         run: |
           read -ra targets <<<"$RELEASE_TARGETS"
-          bash scripts/verify-release.sh dist "$GITHUB_REF_NAME" dist "${targets[@]}"
+          bash scripts/verify-release.sh dist "$RELEASE_TAG" dist "${targets[@]}"
       # Depot is an ephemeral self-hosted runner. Verify the artifact and
       # exact repository/workflow/tag/commit identity instead of host ownership.
       - name: Verify attestations
@@ -230,7 +261,7 @@ jobs:
           trap 'exit 143' TERM
           trap 'status=$?; [ "$status" -eq 0 ] || printf "%s\n" "publish: exiting with status $status" >&2' EXIT
 
-          tag="$GITHUB_REF_NAME"
+          tag="$RELEASE_TAG"
           dir="$RELEASE_DIST_DIR"
           die() { printf '%s\n' "publish: $*" >&2; exit 1; }
 

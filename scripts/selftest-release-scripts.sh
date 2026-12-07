@@ -319,7 +319,7 @@ yq '.jobs.publish.steps[] | select(.name == "Publish release") | .run' "$workflo
 [ -s "$work/publish.sh" ] || { printf '%s\n' "selftest-release-scripts: Publish release step not found in $workflow" >&2; exit 1; }
 
 publish() {
-  GITHUB_REF_NAME=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash "$work/publish.sh"
+  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash "$work/publish.sh"
 }
 
 scenario() {
