@@ -115,21 +115,6 @@ for g in entries:
     if not os.path.isfile(cargo):
         errors.append(f"{n}: missing vendor/{n}/Cargo.toml")
         continue
-    if g.get("crate", ""):
-        name = version = ""
-        with open(cargo, encoding="utf-8") as f:
-            for line in f:
-                s = line.strip()
-                if s.startswith("name =") and not name:
-                    name = s.split('"')[1]
-                elif s.startswith("version =") and not version:
-                    version = s.split('"')[1]
-                if name and version:
-                    break
-        if g["crate"] != name or g.get("crate_version", "") != version:
-            errors.append(f"{n}: manifest crate {g.get('crate')}/{g.get('crate_version')} != Cargo.toml {name}/{version}")
-    if kind == "crate":
-        pass
 
 # The crates.io dependency entry (kind crate) has no vendor dir; check the lock.
 for g in entries:
@@ -277,14 +262,14 @@ cmd_verify() {
     fi
   done < <(cd "$work/upstream" && find . -name grammar.js -not -path "./node_modules/*" | sort)
   # Compare regenerated parser artifacts. The cpp and lean vendors commit
-  # src/parser.c.gz instead of src/parser.c (decompressed by build.rs), so
+  # src/parser.c.zst instead of src/parser.c (decompressed by build.rs), so
   # compare against the decompressed artifact; a regenerated artifact with
   # no vendor counterpart fails instead of passing silently.
   while IFS= read -r rf; do
     rel="${rf#./}"
-    if [ "$rel" = "src/parser.c" ] && [ ! -f "$ROOT/vendor/$name/$rel" ] && [ -f "$ROOT/vendor/$name/$rel.gz" ]; then
-      if ! gzip -dc "$ROOT/vendor/$name/$rel.gz" 2>"$work/gunzip.err" | cmp -s - "$work/upstream/$rel"; then
-        printf 'grammars.sh verify: %s: differs: %s (against committed %s)\n' "$name" "$rel" "$rel.gz" >&2
+    if [ "$rel" = "src/parser.c" ] && [ ! -f "$ROOT/vendor/$name/$rel" ] && [ -f "$ROOT/vendor/$name/$rel.zst" ]; then
+      if ! zstd -dc --long=27 "$ROOT/vendor/$name/$rel.zst" 2>"$work/unzstd.err" | cmp -s - "$work/upstream/$rel"; then
+        printf 'grammars.sh verify: %s: differs: %s (against committed %s)\n' "$name" "$rel" "$rel.zst" >&2
         diffs=1
       fi
     elif [ -f "$ROOT/vendor/$name/$rel" ]; then

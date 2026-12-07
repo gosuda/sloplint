@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Rule engine, configuration, and finding model of the sloplint linter"
 
 [lints]
 workspace = true

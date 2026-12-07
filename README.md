@@ -44,15 +44,16 @@ Exit code `0` means the gate passed: the run can still list below-`fail_on` find
 
 ## Install
 
-Install from source with the command below. There is no registry install: the `sloplint` name on crates.io is a reserved stub, and no release binaries or npm wrapper have been published.
+Download a prebuilt archive from [GitHub Releases](https://github.com/gosuda/sloplint/releases) for x86_64 or aarch64 on Linux, macOS, or Windows. Each archive has a `.sha256` file, a CycloneDX SBOM, and a build provenance attestation (`gh attestation verify <archive> --repo gosuda/sloplint`). Windows ARM64 is cross-compiled without native runtime verification. See [CI and release guarantees](docs/ci.md).
 
-Prerequisites: Git, [rustup](https://rustup.rs/), and a C/C++ toolchain for the target platform (the tree-sitter parsers and scanners compile native sources). The checked-in `rust-toolchain.toml` pins Rust 1.100.0, which `cargo` selects automatically.
+To build from crates.io or from source instead, you need [rustup](https://rustup.rs/) and a C/C++ toolchain for the target platform (the tree-sitter parsers and scanners compile native sources). The vendored grammars are published as `sloplint-grammar-*` crates.
 
 ```bash
+cargo install sloplint --locked
 cargo install --git https://github.com/gosuda/sloplint --locked
 ```
 
-This places the `sloplint` binary in `~/.cargo/bin`; make sure that directory is on your `PATH`. The release workflow builds archives for six targets (x86_64 and aarch64 on Linux, macOS, and Windows), but no release has been published yet. All runners use Depot. Windows ARM64 is cross-compiled without native runtime verification, and macOS x86_64 smoke tests use Rosetta. See [CI and release guarantees](docs/ci.md).
+Either command places the `sloplint` binary in `~/.cargo/bin`; make sure that directory is on your `PATH`.
 
 ## Usage
 

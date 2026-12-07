@@ -9,22 +9,22 @@ fn main() {
     c_config.flag("-utf-8");
 
     // The generated parser exceeds GitHub's 100MB blob limit, so the
-    // committed artifact is parser.c.gz. A fresh regen produces src/parser.c
-    // (gitignored); builds decompress the packed copy into OUT_DIR when the
-    // plain file is absent.
+    // committed artifact is parser.c.zst (`zstd -19 --long=27`). A fresh
+    // regen produces src/parser.c (gitignored); builds decompress the packed
+    // copy into OUT_DIR when the plain file is absent.
     let parser_path = src_dir.join("parser.c");
-    let parser_gz = src_dir.join("parser.c.gz");
+    let parser_zst = src_dir.join("parser.c.zst");
     let parser_path = if parser_path.exists() {
         parser_path
     } else {
-        // Re-inflate on every run: parser.c.gz is a watched input, so
+        // Re-inflate on every run: parser.c.zst is a watched input, so
         // reaching this branch means it changed (or the OUT_DIR copy is
-        // missing). Caching the inflated copy across a .gz change would
+        // missing). Caching the inflated copy across a .zst change would
         // keep compiling the old parser.
         let out = out_dir.join("parser.c");
-        let packed = std::fs::File::open(&parser_gz)
-            .expect("src/parser.c.gz missing: regenerate the vendored grammar");
-        let mut dec = flate2::read::GzDecoder::new(packed);
+        let packed = std::fs::File::open(&parser_zst)
+            .expect("src/parser.c.zst missing: regenerate the vendored grammar");
+        let mut dec = ruzstd::decoding::StreamingDecoder::new(packed).unwrap();
         let tmp = out_dir.join("parser.c.tmp");
         {
             let mut f = std::fs::File::create(&tmp).unwrap();
@@ -39,7 +39,7 @@ fn main() {
     // every build — each rerun recompiles the ~80MB parser. The existing
     // directory still notices a `tree-sitter generate` creating it.
     println!("cargo:rerun-if-changed=src");
-    println!("cargo:rerun-if-changed={}", parser_gz.to_str().unwrap());
+    println!("cargo:rerun-if-changed={}", parser_zst.to_str().unwrap());
     println!("cargo:rerun-if-changed=grammar.js");
 
     let scanner_path = src_dir.join("scanner.c");

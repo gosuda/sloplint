@@ -26,6 +26,19 @@ a cross-target Clippy check from the x64 Windows job. Depot does not offer
 a Windows ARM64 host, so this matrix no longer certifies ARM64 Windows
 runtime behavior.
 
+## Release procedure
+
+1. Set `workspace.package.version` in `Cargo.toml`, the workspace
+   dependency versions, and the version of every
+   `vendor/tree-sitter-*/Cargo.toml` to the new version. Merge it to main.
+2. Run `gh workflow run release.yml --ref main`. The run tags main as
+   `v<version>`, builds and attests the six archives, and publishes the
+   GitHub release. A pushed `v<version>` tag on main starts the same run.
+3. From a checkout of the tag, run `scripts/publish-crates.sh`. It
+   publishes each `sloplint-grammar-*` crate, then `sloplint-core`,
+   `sloplint-syntax`, and `sloplint`. It skips published versions and
+   paces new crates to the crates.io rate limit, so a rerun resumes.
+
 ## Release artifacts and provenance
 
 The release workflow retains archives and SBOMs for all six target triples.

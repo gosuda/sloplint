@@ -44,7 +44,7 @@ the sloplint adapter deliberately leaves unmapped.
   `#define LANGUAGE_VERSION 15` and `EXTERNAL_TOKEN_COUNT 15`; the
   tree-sitter 0.27 runtime used by sloplint loads ABI 15.
 - `src/parser.c` is 48,006,461 bytes (`STATE_COUNT 21367`), below GitHub's
-  100 MB blob limit, so it is committed plain (no `parser.c.gz` packing,
+  100 MB blob limit, so it is committed plain (no `parser.c.zst` packing,
   no `.gitignore`).
 - `src/scanner.c` is upstream's external scanner for context-sensitive
   tokens (generic brackets, `|` cardinality/comprehension families, `>>`

@@ -11,11 +11,11 @@
 
 [package]
 edition = "2021"
-name = "tree-sitter-odin"
-version = "1.3.0"
+name = "sloplint-grammar-odin"
+version = "0.1.1"
 authors = ["Amaan Qureshi <amaanq12@gmail.com>"]
 build = "bindings/rust/build.rs"
-include = [
+include = ["LICENSE", 
     "bindings/rust/*",
     "grammar.js",
     "queries/*",
@@ -27,7 +27,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Odin grammar for tree-sitter"
+description = "Odin grammar for tree-sitter, patched for sloplint"
 readme = "README.md"
 keywords = [
     "incremental",
@@ -40,7 +40,7 @@ categories = [
     "text-editors",
 ]
 license = "MIT"
-repository = "https://github.com/tree-sitter-grammars/tree-sitter-odin"
+repository = "https://github.com/gosuda/sloplint"
 
 [lib]
 name = "tree_sitter_odin"

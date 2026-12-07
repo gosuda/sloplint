@@ -11,8 +11,8 @@
 
 [package]
 edition = "2021"
-name = "tree-sitter-powershell"
-version = "0.26.6"
+name = "sloplint-grammar-powershell"
+version = "0.1.1"
 authors = ["Airbus CERT <cert@airbus.com>"]
 build = "bindings/rust/build.rs"
 include = [
@@ -28,7 +28,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "A Powershell grammar for tree-sitter"
+description = "A Powershell grammar for tree-sitter, patched for sloplint"
 readme = "README.md"
 keywords = [
     "incremental",
@@ -42,7 +42,7 @@ categories = [
     "text-editors",
 ]
 license = "MIT"
-repository = "https://github.com/airbus-cert/tree-sitter-powershell"
+repository = "https://github.com/gosuda/sloplint"
 
 [lib]
 name = "tree_sitter_powershell"

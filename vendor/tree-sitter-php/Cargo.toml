@@ -11,8 +11,8 @@
 
 [package]
 edition = "2021"
-name = "tree-sitter-php"
-version = "0.25.2"
+name = "sloplint-grammar-php"
+version = "0.1.1"
 authors = [
     "Max Brunsfeld <maxbrunsfeld@gmail.com>",
     "Amaan Qureshi <amaanq12@gmail.com>",
@@ -34,7 +34,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "PHP grammar for tree-sitter"
+description = "PHP grammar for tree-sitter, patched for sloplint"
 readme = "README.md"
 keywords = [
     "incremental",
@@ -47,7 +47,7 @@ categories = [
     "text-editors",
 ]
 license = "MIT"
-repository = "https://github.com/tree-sitter/tree-sitter-php"
+repository = "https://github.com/gosuda/sloplint"
 
 [lib]
 name = "tree_sitter_php"

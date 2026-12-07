@@ -11,14 +11,14 @@
 
 [package]
 edition = "2021"
-name = "tree-sitter-typescript"
-version = "0.23.2"
+name = "sloplint-grammar-typescript"
+version = "0.1.1"
 authors = [
     "Max Brunsfeld <maxbrunsfeld@gmail.com>",
     "Amaan Qureshi <amaanq12@gmail.com>",
 ]
 build = "bindings/rust/build.rs"
-include = [
+include = ["LICENSE", 
     "common",
     "bindings/rust",
     "typescript/grammar.js",
@@ -32,7 +32,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "TypeScript and TSX grammars for tree-sitter"
+description = "TypeScript and TSX grammars for tree-sitter, patched for sloplint"
 readme = "README.md"
 keywords = [
     "incremental",
@@ -46,7 +46,7 @@ categories = [
     "text-editors",
 ]
 license = "MIT"
-repository = "https://github.com/tree-sitter/tree-sitter-typescript"
+repository = "https://github.com/gosuda/sloplint"
 
 [lib]
 name = "tree_sitter_typescript"

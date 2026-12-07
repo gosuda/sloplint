@@ -11,14 +11,14 @@
 
 [package]
 edition = "2021"
-name = "tree-sitter-cpp"
-version = "0.23.4"
+name = "sloplint-grammar-cpp"
+version = "0.1.1"
 authors = [
     "Max Brunsfeld <maxbrunsfeld@gmail.com>",
     "Amaan Qureshi <amaanq12@gmail.com>",
 ]
 build = "bindings/rust/build.rs"
-include = [
+include = ["LICENSE", 
     "bindings/rust/*",
     "./grammar.js",
     "queries/*",
@@ -29,7 +29,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "C++ grammar for tree-sitter"
+description = "C++ grammar for tree-sitter, patched for sloplint"
 readme = "README.md"
 keywords = [
     "incremental",
@@ -42,7 +42,7 @@ categories = [
     "text-editors",
 ]
 license = "MIT"
-repository = "https://github.com/tree-sitter/tree-sitter-cpp"
+repository = "https://github.com/gosuda/sloplint"
 
 [lib]
 name = "tree_sitter_cpp"
@@ -57,5 +57,5 @@ version = "0.24"
 [build-dependencies.cc]
 version = "1.1"
 
-[build-dependencies.flate2]
-version = "1"
+[build-dependencies.ruzstd]
+version = "0.9.1"
