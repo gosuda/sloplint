@@ -213,3 +213,7 @@ comparison between the published parser and this one on 1290 Swift files
   addressor accessors now parse as accessors instead of misparsed calls with
   trailing closures (6 files); `unsafe:` gains its `expr:` field (5 files,
   adapter-neutral); `class func` loses `property_modifier` (2 files, see above).
+
+## Compiler warnings
+
+The `cc` build (`-Wall -Wextra`) reported warnings here. `src/scanner.c` drops the unused `valid_symbols` parameter from `eat_comment` and its two calls. This removes `-Wunused-parameter`. `sloplint-grammar.patch` carries the change.

@@ -77,3 +77,7 @@ named-child access throughout.
 
 - `src/parser.c`: 48,006,461 bytes (`STATE_COUNT 21367`).
 - `src/scanner.c`: 15,013 bytes.
+
+## Compiler warnings
+
+The `cc` build (`-Wall -Wextra`) reported warnings here. `src/scanner.c` drops `is_type_keyword` and `is_cardinality_expression`. Upstream defines both and calls neither, so `-Wunused-function` fired. `sloplint-grammar.patch` carries the change.

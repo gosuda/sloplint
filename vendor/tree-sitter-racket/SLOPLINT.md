@@ -135,3 +135,7 @@ themselves parse as `extension`/`lang_name` and stay transparent.
 - `#lang` dialects and reader extensions parse as generic
   `list`/`symbol` soup or `ERROR`, which bounds what the linter can
   claim about non-default readtables.
+
+## Compiler warnings
+
+The `cc` build (`-Wall -Wextra`) reported warnings here. `src/scanner.c` casts the unused parameters of the fixed tree-sitter entry points to `void`. This removes every `-Wunused-parameter` warning. `sloplint-grammar.patch` carries the change.

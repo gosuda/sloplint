@@ -167,7 +167,7 @@ static bool scan_commented_redirect(TSLexer *lexer)
     return true;
 }
 
-static bool scan_statement_terminator(void *payload, TSLexer *lexer, const bool *valid_symbols, bool comment_at_entry)
+static bool scan_statement_terminator(TSLexer *lexer, const bool *valid_symbols, bool comment_at_entry)
 {
     bool terminator_valid = valid_symbols[STATEMENT_TERMINATOR];
     bool branch_valid = valid_symbols[ELSE_BRANCH] || valid_symbols[ELSEIF_BRANCH];
@@ -261,7 +261,7 @@ static bool scan_statement_terminator(void *payload, TSLexer *lexer, const bool 
 // recognised only when the dashes are followed by whitespace, `(` or `{`,
 // a command separator, or the end of the command.
 // Use the native whitespace set on both sides; format marks remain word text.
-static bool scan_bare_dashes(void *payload, TSLexer *lexer, const bool *valid_symbols)
+static bool scan_bare_dashes(TSLexer *lexer, const bool *valid_symbols)
 {
     if (!valid_symbols[BARE_DASHES]) return false;
 
@@ -324,7 +324,7 @@ static bool scan_method_block_head(TSLexer *lexer)
 // as PowerShell does. Variables and sub-expressions stay with the internal
 // lexer. A plain dollar before whitespace, a backslash or a backtick ends
 // here, leaving the following here-string closing newline untouched.
-static bool scan_loose_dollar(void *payload, TSLexer *lexer, const bool *valid_symbols)
+static bool scan_loose_dollar(TSLexer *lexer, const bool *valid_symbols)
 {
     if (!valid_symbols[LOOSE_DOLLAR]) return false;
     if (lexer->lookahead != '$') return false;
@@ -359,6 +359,7 @@ static bool scan_here_string_newline(TSLexer *lexer)
 
 bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols)
 {
+    (void)payload;
     if (valid_symbols[HERE_STRING_NEWLINE] &&
         (lexer->lookahead == '\r' || lexer->lookahead == '\n')) {
         return scan_here_string_newline(lexer);
@@ -368,7 +369,7 @@ bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer,
         return scan_method_block_head(lexer);
     }
     if (valid_symbols[LOOSE_DOLLAR] && lexer->lookahead == '$') {
-        return scan_loose_dollar(payload, lexer, valid_symbols);
+        return scan_loose_dollar(lexer, valid_symbols);
     }
     // Keep empty boundary tokens at callback entry, before shared lookahead.
     bool comment_at_entry = lexer->lookahead == '<';
@@ -376,9 +377,9 @@ bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer,
     while (is_powershell_space(lexer->lookahead)) skip(lexer);
     // A failed consuming probe must return to tree-sitter before another probe.
     if (valid_symbols[BARE_DASHES] && lexer->lookahead == '-') {
-        return scan_bare_dashes(payload, lexer, valid_symbols);
+        return scan_bare_dashes(lexer, valid_symbols);
     }
-    return scan_statement_terminator(payload, lexer, valid_symbols, comment_at_entry);
+    return scan_statement_terminator(lexer, valid_symbols, comment_at_entry);
 }
 
 void *tree_sitter_powershell_external_scanner_create()
@@ -386,15 +387,21 @@ void *tree_sitter_powershell_external_scanner_create()
     return NULL;
 }
 
-void tree_sitter_powershell_external_scanner_destroy(void *p)
+void tree_sitter_powershell_external_scanner_destroy(void *payload)
 {
+    (void)payload;
 }
 
 unsigned tree_sitter_powershell_external_scanner_serialize(void *payload, char *buffer)
 {
+    (void)payload;
+    (void)buffer;
     return 0;
 }
 
 void tree_sitter_powershell_external_scanner_deserialize(void *payload, const char *buffer, unsigned length)
 {
+    (void)payload;
+    (void)buffer;
+    (void)length;
 }

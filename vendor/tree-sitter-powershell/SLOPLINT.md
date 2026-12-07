@@ -547,3 +547,7 @@ The tests in `crates/sloplint-syntax/tests/grammar_gaps/powershell.rs` and
 `powershell_syntax.rs` check both parse health and the adapter's facts. The
 original 0.26.4 comparison had 29 failures out of 30 tests. The one test that
 passed checked that invalid snippets still report a parse error.
+
+## Compiler warnings
+
+The `cc` build (`-Wall -Wextra`) reported warnings here. `src/scanner.c` drops the unused `payload` parameter from `scan_statement_terminator`, `scan_bare_dashes`, and `scan_loose_dollar`, and casts the unused parameters of the fixed tree-sitter entry points to `void`. This removes every `-Wunused-parameter` warning. `sloplint-grammar.patch` carries the change.

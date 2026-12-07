@@ -1,35 +1,34 @@
 diff --git a/bindings/rust/build.rs b/bindings/rust/build.rs
-index cbc9120..0e671e1 100644
 --- a/bindings/rust/build.rs
 +++ b/bindings/rust/build.rs
 @@ -1,5 +1,6 @@
  fn main() {
      let src_dir = std::path::Path::new("src");
 +    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-
+ 
      let mut c_config = cc::Build::new();
      c_config.std("c11").include(src_dir);
-@@ -7,9 +8,39 @@ fn main() {
+@@ -7,9 +8,39 @@
      #[cfg(target_env = "msvc")]
      c_config.flag("-utf-8");
-
+ 
 +    // The generated parser exceeds GitHub's 100MB blob limit, so the
-+    // committed artifact is parser.c.gz. A fresh regen produces src/parser.c
-+    // (gitignored); builds decompress the packed copy into OUT_DIR when the
-+    // plain file is absent.
++    // committed artifact is parser.c.zst (`zstd -19 --long=27`). A fresh
++    // regen produces src/parser.c (gitignored); builds decompress the packed
++    // copy into OUT_DIR when the plain file is absent.
      let parser_path = src_dir.join("parser.c");
-+    let parser_gz = src_dir.join("parser.c.gz");
++    let parser_zst = src_dir.join("parser.c.zst");
 +    let parser_path = if parser_path.exists() {
 +        parser_path
 +    } else {
-+        // Re-inflate on every run: parser.c.gz is a watched input, so
++        // Re-inflate on every run: parser.c.zst is a watched input, so
 +        // reaching this branch means it changed (or the OUT_DIR copy is
-+        // missing). Caching the inflated copy across a .gz change would
++        // missing). Caching the inflated copy across a .zst change would
 +        // keep compiling the old parser.
 +        let out = out_dir.join("parser.c");
-+        let packed = std::fs::File::open(&parser_gz)
-+            .expect("src/parser.c.gz missing: regenerate the vendored grammar");
-+        let mut dec = flate2::read::GzDecoder::new(packed);
++        let packed = std::fs::File::open(&parser_zst)
++            .expect("src/parser.c.zst missing: regenerate the vendored grammar");
++        let mut dec = ruzstd::decoding::StreamingDecoder::new(packed).unwrap();
 +        let tmp = out_dir.join("parser.c.tmp");
 +        {
 +            let mut f = std::fs::File::create(&tmp).unwrap();
@@ -45,9 +44,9 @@ index cbc9120..0e671e1 100644
 +    // every build — each rerun recompiles the ~80MB parser. The existing
 +    // directory still notices a `tree-sitter generate` creating it.
 +    println!("cargo:rerun-if-changed=src");
-+    println!("cargo:rerun-if-changed={}", parser_gz.to_str().unwrap());
++    println!("cargo:rerun-if-changed={}", parser_zst.to_str().unwrap());
 +    println!("cargo:rerun-if-changed=grammar.js");
-
+ 
      let scanner_path = src_dir.join("scanner.c");
      c_config.file(&scanner_path);
 diff --git a/grammar.js b/grammar.js
@@ -666,21 +665,20 @@ index 09aa103..852c8bd 100644
  [
    "namespace"
 diff --git a/src/scanner.c b/src/scanner.c
-index 1eb7f4a..3568fdd 100644
 --- a/src/scanner.c
 +++ b/src/scanner.c
-@@ -34,6 +34,7 @@ enum TokenType {
+@@ -34,6 +34,7 @@
    NORM_OPEN,
    NORM_CLOSE,
    ERROR_SENTINEL,
 +  STRING_GAP,
  };
-
+ 
  #define NORM_BAR        0x2016 // ‖
-@@ -68,6 +69,17 @@ static bool is_subscript_alnum(int32_t c) {
+@@ -68,6 +69,17 @@
        || c == 0x2c7c;
  }
-
+ 
 +/* Superscripts are not id-rest upstream, but they can't start a
 +   notation/operator of their own — user notations like `ℝ³` or `xⁿ`
 +   otherwise split at the superscript and break the whole command.
@@ -695,7 +693,7 @@ index 1eb7f4a..3568fdd 100644
  static bool is_id_first(int32_t c) {
    return is_alpha_ascii(c) || c == '_' || is_letter_like(c);
  }
-@@ -76,7 +88,14 @@ static bool is_id_rest(int32_t c) {
+@@ -76,7 +88,14 @@
    return is_alpha_ascii(c)
        || is_digit_ascii(c)
        || c == '_' || c == '\'' || c == '!' || c == '?'
@@ -709,17 +707,17 @@ index 1eb7f4a..3568fdd 100644
 +      || c == 0x2265 || c == 0x2264 || c == '>' || c == '<'
 +      || c == 0x221e;
  }
-
+ 
  /*
-@@ -249,6 +268,7 @@ static bool scan_block_or_doc_comment(TSLexer *lexer,
+@@ -249,6 +268,7 @@
    }
-
+ 
    if (!scan_block_comment_body(lexer)) return false;
 +  lexer->mark_end(lexer);
    lexer->result_symbol = kind;
    return true;
  }
-@@ -278,6 +298,7 @@ static bool scan_raw_string_after_r(TSLexer *lexer) {
+@@ -278,6 +298,7 @@
          seen++;
        }
        if (seen == hashes) {
@@ -727,7 +725,7 @@ index 1eb7f4a..3568fdd 100644
          lexer->result_symbol = RAW_STRING_LITERAL;
          return true;
        }
-@@ -303,14 +324,25 @@ static bool scan_raw_string_after_r(TSLexer *lexer) {
+@@ -303,13 +324,24 @@
   * participate — they're skipped, and we use the indent of the next
   * real content line.
   */
@@ -745,34 +743,38 @@ index 1eb7f4a..3568fdd 100644
       || valid_symbols[DEDENT]
       || valid_symbols[NEWLINE])) {
 -    return false;
+-  }
 +    return 0;
-   }
-
++  }
++
 +  /* A dedent changes the stack but leaves its triggering newline unread.
 +     Further dedents and the enclosing separator re-measure that same input;
 +     every zero-width token therefore changes serialized scanner state. */
 +  lexer->mark_end(lexer);
-+
+ 
    /* Skip trailing spaces/tabs on the current line; we only care about
       layout once we reach a newline. */
-   while (lexer->lookahead == ' ' || lexer->lookahead == '\t'
-@@ -319,7 +351,7 @@ static bool scan_layout(struct Scanner *scanner, TSLexer *lexer,
+@@ -319,7 +351,7 @@
    }
-
+ 
    /* If we're not at a newline (or EOF), no layout token applies. */
 -  if (lexer->lookahead != '\n' && !lexer->eof(lexer)) return false;
 +  if (lexer->lookahead != '\n' && !lexer->eof(lexer)) return 0;
-
+ 
    uint32_t indent = 0;
    bool saw_newline = false;
-@@ -341,14 +373,14 @@ static bool scan_layout(struct Scanner *scanner, TSLexer *lexer,
+@@ -339,16 +371,16 @@
+     } else if (lexer->eof(lexer)) {
+       /* EOF closes every open block. */
        if (valid_symbols[DEDENT] && scanner->indents.size > 1) {
-         array_pop(&scanner->indents);
+-        array_pop(&scanner->indents);
++        (void)array_pop(&scanner->indents);
          lexer->result_symbol = DEDENT;
 -        return true;
-+        return 1;
-       }
+-      }
 -      return false;
++        return 1;
++      }
 +      return 0;
      } else {
        break;
@@ -780,16 +782,16 @@ index 1eb7f4a..3568fdd 100644
    }
 -  if (!saw_newline) return false;
 +  if (!saw_newline) return 0;
-
+ 
    uint16_t top = scanner->indents.size > 0
      ? *array_back(&scanner->indents)
-@@ -358,30 +390,71 @@ static bool scan_layout(struct Scanner *scanner, TSLexer *lexer,
+@@ -358,30 +390,71 @@
       pipe-operator) — never terminates a layout block. Suppress
       NEWLINE/DEDENT at the start of a `|`-line so the parser stays
       inside the match/inductive/etc. */
 -  if (lexer->lookahead == '|') return false;
 +  if (lexer->lookahead == '|') return 0;
-
+ 
    if (indent > top) {
      if (valid_symbols[INDENT]) {
        array_push(&scanner->indents, (uint16_t)indent);
@@ -806,7 +808,8 @@ index 1eb7f4a..3568fdd 100644
 +    return 0;
    }
    if (indent < top && valid_symbols[DEDENT]) {
-     array_pop(&scanner->indents);
+-    array_pop(&scanner->indents);
++    (void)array_pop(&scanner->indents);
      lexer->result_symbol = DEDENT;
 -    return true;
 +    return 1;
@@ -836,9 +839,10 @@ index 1eb7f4a..3568fdd 100644
 +    }
      lexer->result_symbol = NEWLINE;
 -    return true;
-+    return 1;
-   }
+-  }
 -  return false;
++    return 1;
++  }
 +  return 0;
 +}
 +
@@ -859,16 +863,16 @@ index 1eb7f4a..3568fdd 100644
 +  lexer->result_symbol = STRING_GAP;
 +  return true;
  }
-
+ 
  /* ---------- dispatch ----------------------------------------------------- */
-@@ -389,11 +462,16 @@ static bool scan_layout(struct Scanner *scanner, TSLexer *lexer,
+@@ -389,11 +462,16 @@
  static bool scan(struct Scanner *scanner, TSLexer *lexer,
                   const bool *valid_symbols) {
    if (valid_symbols[ERROR_SENTINEL]) return false;
 +  if (valid_symbols[STRING_GAP] && lexer->lookahead == '\\') {
 +    return scan_string_gap(lexer);
 +  }
-
+ 
    /* Layout tokens have to be considered before the whitespace skip —
       they're triggered by newlines and leading-line indentation. */
    if (valid_symbols[INDENT] || valid_symbols[DEDENT] || valid_symbols[NEWLINE]) {
@@ -877,7 +881,7 @@ index 1eb7f4a..3568fdd 100644
 +    if (layout > 0) return true;
 +    if (layout < 0) return false;
    }
-
+ 
    /* Skip plain whitespace so the rest of the scanner's view matches
 diff --git a/test/corpus/comments.txt b/test/corpus/comments.txt
 index a99d365..82bc2ab 100644

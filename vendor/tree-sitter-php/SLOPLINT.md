@@ -169,3 +169,7 @@ Outside the corpora, valid PHP that still errors:
   expressions. The analyzer never sees the remaining ones as
   `parse-error` shapes distinct from the P1 words, so the patch does
   not extend the alias list.
+
+## Compiler warnings
+
+The `cc` build (`-Wall -Wextra`) reported warnings here. `common/scanner.h` ends the `'-'` case explicitly with `advance(lexer); break;` instead of falling into the `'['` case. Behavior is unchanged: the fall-through reached the same `advance` with `is_after_variable` false. This removes `-Wimplicit-fallthrough`. `sloplint-grammar.patch` carries the change.
