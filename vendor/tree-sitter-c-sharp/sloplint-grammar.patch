@@ -486,3 +486,23 @@
 +    (integer_literal)
 +    (string_literal
 +      (string_literal_content))))
+--- a/src/scanner.c
++++ b/src/scanner.c
+@@ -530,7 +530,7 @@
+ 
+             if (quote_count == current_interpolation->quote_count) {
+                 lexer->result_symbol = INTERPOLATION_END_QUOTE;
+-                array_pop(&scanner->interpolation_stack);
++                (void)array_pop(&scanner->interpolation_stack);
+                 return true;
+             }
+ 
+@@ -543,7 +543,7 @@
+             advance(lexer);
+             if (!is_verbatim(current_interpolation) || lexer->lookahead != '"') {
+                 lexer->result_symbol = INTERPOLATION_END_QUOTE;
+-                array_pop(&scanner->interpolation_stack);
++                (void)array_pop(&scanner->interpolation_stack);
+                 return true;
+             }
+             // `""` in a verbatim string is an escaped quote: both quotes are string content.

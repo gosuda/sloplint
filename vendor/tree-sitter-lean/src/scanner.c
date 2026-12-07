@@ -371,7 +371,7 @@ static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
     } else if (lexer->eof(lexer)) {
       /* EOF closes every open block. */
       if (valid_symbols[DEDENT] && scanner->indents.size > 1) {
-        array_pop(&scanner->indents);
+        (void)array_pop(&scanner->indents);
         lexer->result_symbol = DEDENT;
         return 1;
       }
@@ -406,7 +406,7 @@ static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
     return 0;
   }
   if (indent < top && valid_symbols[DEDENT]) {
-    array_pop(&scanner->indents);
+    (void)array_pop(&scanner->indents);
     lexer->result_symbol = DEDENT;
     return 1;
   }

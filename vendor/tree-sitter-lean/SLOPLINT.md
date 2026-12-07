@@ -258,3 +258,7 @@ Observed here: `"hello {1 + 2} world"` parses as a single `str_lit` with no
 `interpolated_str`/`interpolation` child, so ordinary string content stays
 invisible to interpolation-aware rules; `import`/`open` carry only the
 dotted name. Both are grammar limits, not adapter gaps.
+
+## Compiler warnings
+
+The `cc` build (`-Wall -Wextra`) reported warnings here. `src/scanner.c` casts the two `array_pop` statements to `void`. The macro yields the popped value, which the scanner discards, so `-Wunused-value` fired. `sloplint-grammar.patch` carries the change.

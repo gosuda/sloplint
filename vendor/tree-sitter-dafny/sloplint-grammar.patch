@@ -77,3 +77,109 @@
  
      frame_expression: $ => choice(
        seq($._expression, optional(seq('`', $.identifier))),
+--- a/vendor/tree-sitter-dafny/src/scanner.c
++++ b/vendor/tree-sitter-dafny/src/scanner.c
+@@ -50,14 +50,6 @@
+   return len;
+ }
+ 
+-static bool is_type_keyword(const char *w) {
+-  return strcmp(w,"int")==0 || strcmp(w,"nat")==0 || strcmp(w,"real")==0 ||
+-         strcmp(w,"bool")==0 || strcmp(w,"char")==0 || strcmp(w,"string")==0 ||
+-         strcmp(w,"object")==0 || strcmp(w,"ORDINAL")==0 ||
+-         strcmp(w,"set")==0 || strcmp(w,"iset")==0 || strcmp(w,"seq")==0 ||
+-         strcmp(w,"map")==0 || strcmp(w,"imap")==0 || strcmp(w,"multiset")==0;
+-}
+-
+ // ---- Type scanner for IsGenericInstantiation ----
+ 
+ static bool scan_type(TSLexer *lexer);
+@@ -129,88 +121,6 @@
+   }
+   skip_ws(lexer);
+   return lexer->lookahead == '>';
+-}
+-
+-// ---- IsCardinality: same-line | counting with comprehension awareness ----
+-// After consuming '|', scan the rest of the line counting single '|' tokens
+-// (ignoring '||'). If we find an odd number, this was a cardinality open.
+-// If even, it's bitwise/guard. Also tracks comprehension keywords to
+-// understand that |set x | guard :: body| has the guard | as internal.
+-//
+-// Returns true if this | opens a cardinality expression.
+-
+-static bool is_cardinality_expression(TSLexer *lexer) {
+-  int single_bars = 0;       // count of single | on rest of line
+-  int paren = 0, bracket = 0, brace = 0;
+-  int comprehension_guards = 0;  // expected guards from set/iset/forall/exists
+-
+-  while (true) {
+-    // Skip spaces/tabs (not newlines)
+-    while (lexer->lookahead == ' ' || lexer->lookahead == '\t')
+-      lexer->advance(lexer, false);
+-
+-    int32_t c = lexer->lookahead;
+-
+-    // Stop at newline, EOF
+-    if (c == 0 || c == '\n' || c == '\r') break;
+-
+-    // Brackets
+-    if (c == '(') { paren++; lexer->advance(lexer,false); continue; }
+-    if (c == ')') { if (paren>0) paren--; lexer->advance(lexer,false); continue; }
+-    if (c == '[') { bracket++; lexer->advance(lexer,false); continue; }
+-    if (c == ']') { if (bracket>0) bracket--; lexer->advance(lexer,false); continue; }
+-    if (c == '{') { brace++; lexer->advance(lexer,false); continue; }
+-    if (c == '}') { if (brace>0) brace--; lexer->advance(lexer,false); continue; }
+-
+-    // Semicolons at depth 0 end the scan
+-    if (paren==0 && bracket==0 && brace==0 && c == ';') break;
+-
+-    // '|' counting
+-    if (c == '|') {
+-      lexer->advance(lexer, false);
+-      if (lexer->lookahead == '|') {
+-        lexer->advance(lexer, false); // skip ||
+-        continue;
+-      }
+-      single_bars++;
+-      continue;
+-    }
+-
+-    // Track comprehension keywords at depth 0
+-    if (is_ident_start(c) && paren==0 && bracket==0 && brace==0) {
+-      char buf[16]; int len = 0;
+-      while (is_ident_char(lexer->lookahead) && len < 15) {
+-        buf[len++] = (char)lexer->lookahead;
+-        lexer->advance(lexer, false);
+-      }
+-      buf[len] = '\0';
+-      if (strcmp(buf,"set")==0 || strcmp(buf,"iset")==0 ||
+-          strcmp(buf,"forall")==0 || strcmp(buf,"exists")==0) {
+-        comprehension_guards++;
+-      }
+-      continue;
+-    }
+-
+-    // Skip strings
+-    if (c == '"') {
+-      lexer->advance(lexer,false);
+-      while (lexer->lookahead!='"' && lexer->lookahead!='\n' && lexer->lookahead!=0) {
+-        if (lexer->lookahead=='\\') lexer->advance(lexer,false);
+-        lexer->advance(lexer,false);
+-      }
+-      if (lexer->lookahead=='"') lexer->advance(lexer,false);
+-      continue;
+-    }
+-
+-    lexer->advance(lexer, false);
+-  }
+-
+-  // Subtract comprehension guards — each adds one | that isn't a cardinality delimiter
+-  int effective_bars = single_bars - comprehension_guards;
+-
+-  // If odd number of effective |'s remain, this | opens a cardinality
+-  // (the last one on the line is our matching close)
+-  return effective_bars > 0 && (effective_bars % 2 == 1);
+ }
+ 
+ // ---- Scanner state ----

@@ -910,11 +910,10 @@ index 1f8b448..423e290 100644
 
      attribute_name: ($) => $.type_spec,
 diff --git a/src/scanner.c b/src/scanner.c
-index b46de2b..a92e64f 100644
 --- a/src/scanner.c
 +++ b/src/scanner.c
 @@ -6,7 +6,14 @@
-
+ 
  enum TOKEN_TYPE {
      STATEMENT_TERMINATOR,
 -    BARE_DASHES
@@ -927,21 +926,35 @@ index b46de2b..a92e64f 100644
 +    COMMENTED_ARGUMENT,
 +    COMMENTED_REDIRECT
  };
-
+ 
  /* --- API --- */
-@@ -25,53 +32,258 @@ bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer,
-
+@@ -25,53 +32,258 @@
+ 
  static void skip(TSLexer *lexer) { lexer->advance(lexer, true); }
-
+ 
 -static bool scan_statement_terminator(void *payload, TSLexer *lexer, const bool *valid_symbols)
-+// Match PowerShell CharExtensions.IsWhitespace without depending on the C locale.
-+// CR and LF are statement boundaries and are handled separately.
-+static bool is_powershell_space(int32_t c)
- {
+-{
 -    if (valid_symbols[STATEMENT_TERMINATOR]) {
 -        lexer->result_symbol = STATEMENT_TERMINATOR;
 -        // This token has no characters -- everything is lookahead to determine its existence
 -        lexer->mark_end(lexer);
+-
+-        for (;;) {
+-            if (lexer->lookahead == 0) return true;
+-            if (lexer->lookahead == '}') return true;
+-            if (lexer->lookahead == ';') return true;
+-            if (lexer->lookahead == ')') return true;
+-            if (lexer->lookahead == '\n') return true;
+-            if (!iswspace(lexer->lookahead)) return false;
+-            skip(lexer);
+-        }
+-    }
+-
+-    return false;
++// Match PowerShell CharExtensions.IsWhitespace without depending on the C locale.
++// CR and LF are statement boundaries and are handled separately.
++static bool is_powershell_space(int32_t c)
++{
 +    return c == ' ' || c == '\t' || c == '\v' || c == '\f' ||
 +        c == 0x0085 || c == 0x00A0 || c == 0x1680 ||
 +        (c >= 0x2000 && c <= 0x200A) || c == 0x2028 ||
@@ -1003,14 +1016,7 @@ index b46de2b..a92e64f 100644
 +    lexer->result_symbol = COMMENTED_ARGUMENT;
 +    return true;
 +}
-
--        for (;;) {
--            if (lexer->lookahead == 0) return true;
--            if (lexer->lookahead == '}') return true;
--            if (lexer->lookahead == ';') return true;
--            if (lexer->lookahead == ')') return true;
--            if (lexer->lookahead == '\n') return true;
--            if (!iswspace(lexer->lookahead)) return false;
++
 +// PARAMETER_WORD uses ASCII name atoms and complete backtick escapes.
 +static bool is_parameter_name_character(int32_t c)
 +{
@@ -1061,9 +1067,9 @@ index b46de2b..a92e64f 100644
 +            if (!skip_parameter_escape(lexer)) return false;
 +        } else {
 +            if (!is_parameter_name_character(c) || (c >= '0' && c <= '9')) return false;
-             skip(lexer);
-         }
-     }
++            skip(lexer);
++        }
++    }
 +    while (is_parameter_name_character(lexer->lookahead) || lexer->lookahead == '`') {
 +        if (lexer->lookahead == '`') {
 +            if (!skip_parameter_escape(lexer)) return false;
@@ -1079,9 +1085,8 @@ index b46de2b..a92e64f 100644
 +    lexer->result_symbol = COMMENTED_REDIRECT;
 +    return true;
 +}
-
--    return false;
-+static bool scan_statement_terminator(void *payload, TSLexer *lexer, const bool *valid_symbols, bool comment_at_entry)
++
++static bool scan_statement_terminator(TSLexer *lexer, const bool *valid_symbols, bool comment_at_entry)
 +{
 +    bool terminator_valid = valid_symbols[STATEMENT_TERMINATOR];
 +    bool branch_valid = valid_symbols[ELSE_BRANCH] || valid_symbols[ELSEIF_BRANCH];
@@ -1167,26 +1172,27 @@ index b46de2b..a92e64f 100644
 +        return c != '|' || pipe_continuation_blocked;
 +    }
  }
-
+ 
  // A bare `-` or `--` argument: `--` ends option parsing for a native command
  // (`git log -- path`, `cargo test -- --nocapture`) and `-` names stdin
  // (`tar -xf -`). `--` is also the decrement operator and `-` the unary minus,
  // so the lexer cannot tell them apart by length or precedence: the token is
 -// recognised only when the dashes are followed by whitespace or the end of the
 -// command.
+-static bool scan_bare_dashes(void *payload, TSLexer *lexer, const bool *valid_symbols)
 +// recognised only when the dashes are followed by whitespace, `(` or `{`,
 +// a command separator, or the end of the command.
 +// Use the native whitespace set on both sides; format marks remain word text.
- static bool scan_bare_dashes(void *payload, TSLexer *lexer, const bool *valid_symbols)
++static bool scan_bare_dashes(TSLexer *lexer, const bool *valid_symbols)
  {
      if (!valid_symbols[BARE_DASHES]) return false;
-
+ 
 -    while (lexer->lookahead == ' ' || lexer->lookahead == '\t') skip(lexer);
      if (lexer->lookahead != '-') return false;
      lexer->advance(lexer, false);
      if (lexer->lookahead == '-') lexer->advance(lexer, false);
      lexer->mark_end(lexer);
-
+ 
 +    if (is_powershell_space(lexer->lookahead)) {
 +        lexer->result_symbol = BARE_DASHES;
 +        return true;
@@ -1206,10 +1212,10 @@ index b46de2b..a92e64f 100644
          case '}':
              lexer->result_symbol = BARE_DASHES;
              return true;
-@@ -82,12 +294,91 @@ static bool scan_bare_dashes(void *payload, TSLexer *lexer, const bool *valid_sy
-
+@@ -82,12 +294,92 @@
+ 
  /* --- API Implementation --- */
-
+ 
 +// sloplint: `.Name` or `::Name` when `{` follows the name at once, as in
 +// $a.Where{ $_ }. The token ends before the brace. Anything else is left to
 +// the internal lexer, which re-reads the input from the start.
@@ -1240,7 +1246,7 @@ index b46de2b..a92e64f 100644
 +// as PowerShell does. Variables and sub-expressions stay with the internal
 +// lexer. A plain dollar before whitespace, a backslash or a backtick ends
 +// here, leaving the following here-string closing newline untouched.
-+static bool scan_loose_dollar(void *payload, TSLexer *lexer, const bool *valid_symbols)
++static bool scan_loose_dollar(TSLexer *lexer, const bool *valid_symbols)
 +{
 +    if (!valid_symbols[LOOSE_DOLLAR]) return false;
 +    if (lexer->lookahead != '$') return false;
@@ -1279,6 +1285,7 @@ index b46de2b..a92e64f 100644
 -    // both are valid, a `--` has to win over the empty terminator.
 -    if (scan_bare_dashes(payload, lexer, valid_symbols)) return true;
 -    return scan_statement_terminator(payload, lexer, valid_symbols);
++    (void)payload;
 +    if (valid_symbols[HERE_STRING_NEWLINE] &&
 +        (lexer->lookahead == '\r' || lexer->lookahead == '\n')) {
 +        return scan_here_string_newline(lexer);
@@ -1288,7 +1295,7 @@ index b46de2b..a92e64f 100644
 +        return scan_method_block_head(lexer);
 +    }
 +    if (valid_symbols[LOOSE_DOLLAR] && lexer->lookahead == '$') {
-+        return scan_loose_dollar(payload, lexer, valid_symbols);
++        return scan_loose_dollar(lexer, valid_symbols);
 +    }
 +    // Keep empty boundary tokens at callback entry, before shared lookahead.
 +    bool comment_at_entry = lexer->lookahead == '<';
@@ -1296,12 +1303,37 @@ index b46de2b..a92e64f 100644
 +    while (is_powershell_space(lexer->lookahead)) skip(lexer);
 +    // A failed consuming probe must return to tree-sitter before another probe.
 +    if (valid_symbols[BARE_DASHES] && lexer->lookahead == '-') {
-+        return scan_bare_dashes(payload, lexer, valid_symbols);
++        return scan_bare_dashes(lexer, valid_symbols);
 +    }
-+    return scan_statement_terminator(payload, lexer, valid_symbols, comment_at_entry);
++    return scan_statement_terminator(lexer, valid_symbols, comment_at_entry);
  }
-
+ 
  void *tree_sitter_powershell_external_scanner_create()
+@@ -95,15 +387,21 @@
+     return NULL;
+ }
+ 
+-void tree_sitter_powershell_external_scanner_destroy(void *p)
+-{
++void tree_sitter_powershell_external_scanner_destroy(void *payload)
++{
++    (void)payload;
+ }
+ 
+ unsigned tree_sitter_powershell_external_scanner_serialize(void *payload, char *buffer)
+ {
++    (void)payload;
++    (void)buffer;
+     return 0;
+ }
+ 
+ void tree_sitter_powershell_external_scanner_deserialize(void *payload, const char *buffer, unsigned length)
+ {
+-}
++    (void)payload;
++    (void)buffer;
++    (void)length;
++}
 diff --git a/test/corpus/native_arguments.txt b/test/corpus/native_arguments.txt
 index e91d0a4..6043257 100644
 --- a/test/corpus/native_arguments.txt

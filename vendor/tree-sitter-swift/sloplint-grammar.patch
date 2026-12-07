@@ -451,7 +451,15 @@ diff --git a/grammar.js b/grammar.js
 diff --git a/src/scanner.c b/src/scanner.c
 --- a/src/scanner.c
 +++ b/src/scanner.c
-@@ -780,6 +780,11 @@
+@@ -712,7 +712,6 @@
+ 
+ static enum ParseDirective eat_comment(
+     TSLexer *lexer,
+-    const bool *valid_symbols,
+     bool mark_end,
+     enum TokenType *symbol_result
+ ) {
+@@ -780,6 +779,11 @@
              if (semi_is_valid) {
                  ws_directive = STOP_PARSING_TOKEN_FOUND;
                  lexer->advance(lexer, false);
@@ -463,3 +471,21 @@ diff --git a/src/scanner.c b/src/scanner.c
              }
  
              break;
+@@ -802,7 +806,7 @@
+             // comes after it. We care about what comes after it for the purpose of suppressing the newline.
+ 
+             enum TokenType multiline_comment_result;
+-            any_comment = eat_comment(lexer, valid_symbols, /* mark_end */ false, &multiline_comment_result);
++            any_comment = eat_comment(lexer, /* mark_end */ false, &multiline_comment_result);
+             if (any_comment == STOP_PARSING_TOKEN_FOUND) {
+                 // This is a multiline comment. This scanner should be parsing those, so we might want to bail out and
+                 // emit it instead. However, we only want to do that if we haven't advanced through a _single_ line
+@@ -1073,7 +1077,7 @@
+ 
+     // Now consume comments (before custom operators so that those aren't treated as comments)
+     enum TokenType comment_result;
+-    enum ParseDirective comment = ws_directive == CONTINUE_PARSING_SLASH_CONSUMED ? ws_directive : eat_comment(lexer, valid_symbols, /* mark_end */ true, &comment_result);
++    enum ParseDirective comment = ws_directive == CONTINUE_PARSING_SLASH_CONSUMED ? ws_directive : eat_comment(lexer, /* mark_end */ true, &comment_result);
+     if (comment == STOP_PARSING_TOKEN_FOUND) {
+         lexer->mark_end(lexer);
+         lexer->result_symbol = comment_result;

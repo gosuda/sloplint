@@ -230,3 +230,7 @@ being claimed fixed:
 - Disabled-branch invalid code, valid per Roslyn, unfixable blind:
   `?using System;` (EnumHelper.cs), `typeof(ICollection>)`
   (TrimmingTests).
+
+## Compiler warnings
+
+The `cc` build (`-Wall -Wextra`) reported warnings here. `src/scanner.c` casts the two `array_pop` statements to `void`. The macro yields the popped value, which the scanner discards, so `-Wunused-value` fired. `sloplint-grammar.patch` carries the change.

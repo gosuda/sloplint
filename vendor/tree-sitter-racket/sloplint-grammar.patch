@@ -1,5 +1,4 @@
 diff --git a/src/scanner.c b/src/scanner.c
-index 10a5740..c2ee473 100644
 --- a/src/scanner.c
 +++ b/src/scanner.c
 @@ -114,7 +114,8 @@
@@ -12,3 +11,30 @@ index 10a5740..c2ee473 100644
              lexer->result_symbol = HERE_STRING_BODY;
              string_free(&terminator);
              string_free(&current_line);
+@@ -137,19 +138,26 @@
+ 
+ unsigned tree_sitter_racket_external_scanner_serialize(void *payload,
+                                                        char *buffer) {
++    (void)payload;
++    (void)buffer;
+     return 0;
+ }
+ 
+ void tree_sitter_racket_external_scanner_deserialize(void *payload,
+                                                      const char *buffer,
+                                                      unsigned length) {
++    (void)payload;
++    (void)buffer;
++    (void)length;
+ }
+ 
+ bool tree_sitter_racket_external_scanner_scan(void *payload,
+                                               TSLexer *lexer,
+                                               const bool *valid_symbols) {
++    (void)payload;
+     return scan(lexer, valid_symbols);
+ }
+ 
+ void tree_sitter_racket_external_scanner_destroy(void *payload) {
++    (void)payload;
+ }

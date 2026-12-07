@@ -108,7 +108,16 @@
      SENTINEL_ERROR, // Unused token used to indicate error recovery mode
  };
  
-@@ -348,6 +350,34 @@
+@@ -323,6 +325,8 @@
+                     }
+                     break;
+                 }
++                advance(lexer);
++                break;
+             case '[':
+                 if (is_after_variable) {
+                     return has_content;
+@@ -348,6 +352,34 @@
      return false;
  }
  
@@ -143,10 +152,11 @@
  static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
      const bool is_error_recovery = valid_symbols[SENTINEL_ERROR];
  
-@@ -359,6 +389,23 @@
+@@ -358,6 +390,23 @@
+     scanner->has_leading_whitespace = false;
  
      lexer->mark_end(lexer);
- 
++
 +    if (valid_symbols[SINGLE_QUOTED_NUL]) {
 +        lexer->result_symbol = SINGLE_QUOTED_NUL;
 +        if (!lexer->eof(lexer) && lexer->lookahead == 0) {
@@ -163,7 +173,6 @@
 +        lexer->result_symbol = HEREDOC_FINAL_NEWLINE;
 +        return scan_heredoc_final_newline(scanner, lexer);
 +    }
-+
+ 
      if (valid_symbols[ENCAPSED_STRING_CHARS_AFTER_VARIABLE]) {
          lexer->result_symbol = ENCAPSED_STRING_CHARS_AFTER_VARIABLE;
-         return scan_encapsed_part_string(scanner, lexer,
