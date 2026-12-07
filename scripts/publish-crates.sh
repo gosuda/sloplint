@@ -76,12 +76,44 @@ registry_status() {
     --user-agent "$user_agent" "https://crates.io/api/v1/crates/$1${2:+/$2}"
 }
 
+crate_owners() {
+  curl --silent --fail --retry 3 --user-agent "$user_agent" \
+    "https://crates.io/api/v1/crates/$1/owners" | jq -c '[.users[].login] | sort'
+}
+
+# Owners of the sloplint crate are the trust anchor. Any other crate name
+# that already exists must share an owner with it: a name claimed by a
+# stranger would otherwise be skipped as published and then built, with
+# its build script, while verifying a dependent crate.
+trusted_owners="$(crate_owners sloplint)" || fail "cannot read the owners of the sloplint crate"
+require_trusted_owner() {
+  local owners
+  owners="$(crate_owners "$1")" || fail "cannot read the owners of $1"
+  jq -e --argjson trusted "$trusted_owners" 'any(.[]; . as $o | $trusted | index($o))' <<<"$owners" >/dev/null \
+    || fail "$1 on crates.io is owned by $owners, none of the sloplint owners $trusted_owners"
+}
+
+all_crates=()
+for manifest in "${grammar_manifests[@]}"; do
+  dir="${manifest%/Cargo.toml}"
+  all_crates+=("sloplint-grammar-${dir#vendor/tree-sitter-}")
+done
+all_crates+=("${workspace_crates[@]}")
+for name in "${all_crates[@]}"; do
+  case "$(registry_status "$name")" in
+    200) require_trusted_owner "$name" ;;
+    404) ;;
+    *) fail "crates.io lookup of $name failed" ;;
+  esac
+done
+
 new_crates=0
 publish() {
   local name="$1"
   shift
   case "$(registry_status "$name" "$version")" in
     200)
+      require_trusted_owner "$name"
       printf '%s\n' "publish-crates: $name $version already published"
       return
       ;;
