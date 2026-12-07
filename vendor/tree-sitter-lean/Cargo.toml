@@ -1,20 +1,21 @@
 [package]
-name = "tree-sitter-lean"
-description = "Rust bindings for a tree-sitter grammar for the Lean theorem prover"
-version = "0.2.0"
+name = "sloplint-grammar-lean"
+description = "Rust bindings for a tree-sitter grammar for the Lean theorem prover, patched for sloplint"
+version = "0.1.1"
 authors = ["Julian Berman <Julian+tree-sitter-lean@GrayVines.com>"]
 license = "MIT"
 readme = "README.md"
 keywords = ["incremental", "parsing", "tree-sitter", "lean"]
 categories = ["parsing", "text-editors"]
-repository = "https://github.com/Julian/tree-sitter-lean"
+repository = "https://github.com/gosuda/sloplint"
 edition = "2021"
 autoexamples = false
 
 build = "bindings/rust/build.rs"
-include = ["bindings/rust/*", "grammar.js", "queries/*", "src/*"]
+include = ["LICENSE", "bindings/rust/*", "grammar.js", "queries/*", "src/*"]
 
 [lib]
+name = "tree_sitter_lean"
 path = "bindings/rust/lib.rs"
 
 [dependencies]
@@ -22,7 +23,7 @@ tree-sitter-language = "0.1"
 
 [build-dependencies]
 cc = "1.1.22"
-flate2 = "1"
+ruzstd = "0.9.1"
 
 [dev-dependencies]
 tree-sitter = "0.25"

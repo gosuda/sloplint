@@ -650,14 +650,16 @@ enumeration of `macro_attribute` costs most of the size growth.
 ## Packed generated parser
 
 The generated `src/parser.c` (~204MB) exceeds GitHub's 100MB blob limit,
-so the committed artifact is `src/parser.c.gz` (`gzip -9`, ~14MB) and
-`src/parser.c` is gitignored. `bindings/rust/build.rs` compiles
-`src/parser.c` when present (a fresh `tree-sitter generate` output) and
-otherwise decompresses `src/parser.c.gz` into `OUT_DIR` with the `flate2`
-build-dependency. After every regen, refresh the packed copy:
+and a `gzip -9` copy (~14MB) exceeds the crates.io 10MB crate limit, so
+the committed artifact is `src/parser.c.zst` (`zstd -19 --long=27`,
+~1.6MB) and `src/parser.c` is gitignored. `bindings/rust/build.rs`
+compiles `src/parser.c` when present (a fresh `tree-sitter generate`
+output) and otherwise decompresses `src/parser.c.zst` into `OUT_DIR` with
+the `ruzstd` build-dependency, whose default window limit is the
+`--long=27` window. After every regen, refresh the packed copy:
 
 ```
-gzip -9 -c src/parser.c > src/parser.c.gz
+zstd -19 --long=27 -f src/parser.c -o src/parser.c.zst
 ```
 
 A `src/parser.c` left behind by an earlier `tree-sitter generate` run is

@@ -1,20 +1,20 @@
 [package]
-name = "tree-sitter-tlaplus"
-description = "A tree-sitter grammar for TLA⁺ and PlusCal"
-version = "0.0.0"
+name = "sloplint-grammar-tlaplus"
+description = "A tree-sitter grammar for TLA⁺ and PlusCal, patched for sloplint"
+version = "0.1.1"
 authors = ["Andrew Helwer", "Vasiliy Morkovkin"]
 license = "MIT"
-readme = "README.md"
 keywords = ["tla+", "tlaplus", "pluscal", "tree-sitter", "parser"]
 categories = ["parsing", "text-editors"]
-repository = "https://github.com/tlaplus-community/tree-sitter-tlaplus"
+repository = "https://github.com/gosuda/sloplint"
 edition = "2021"
 autoexamples = false
 
 build = "bindings/rust/build.rs"
-include = ["bindings/rust/*", "grammar.js", "queries/*", "src/*"]
+include = ["LICENSE", "bindings/rust/*", "grammar.js", "queries/*", "src/*"]
 
 [lib]
+name = "tree_sitter_tlaplus"
 path = "bindings/rust/lib.rs"
 
 [dependencies]

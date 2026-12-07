@@ -1,19 +1,20 @@
 [package]
-name = "tree-sitter-dafny"
-description = "Tree-sitter grammar for Dafny"
-version = "0.1.0"
+name = "sloplint-grammar-dafny"
+description = "Tree-sitter grammar for Dafny, patched for sloplint"
+version = "0.1.1"
 license = "MIT"
 readme = "README.md"
 keywords = ["incremental", "parsing", "tree-sitter", "dafny"]
 categories = ["parsing", "text-editors"]
-repository = "https://github.com/hath995/tree-sitter-dafny"
+repository = "https://github.com/gosuda/sloplint"
 edition = "2021"
 autoexamples = false
 
 build = "bindings/rust/build.rs"
-include = ["bindings/rust/*", "grammar.js", "queries/*", "src/*", "tree-sitter.json"]
+include = ["LICENSE", "bindings/rust/*", "grammar.js", "queries/*", "src/*", "tree-sitter.json"]
 
 [lib]
+name = "tree_sitter_dafny"
 path = "bindings/rust/lib.rs"
 
 [dependencies]

@@ -53,7 +53,7 @@ Date: 2026-11-26.
     corpus-error family; `@[default_target]` attributes and `#[…]`
     array-literal values are accepted.
   - `bindings/rust/build.rs` emits `cargo:rerun-if-changed=` for `src/`,
-    `src/parser.c.gz` and `grammar.js`. It watches the `src/` directory
+    `src/parser.c.zst` and `grammar.js`. It watches the `src/` directory
     rather than `src/parser.c` itself: the file is absent in normal
     checkouts, and a watched missing path reruns the build script on
     every build — each rerun recompiled the ~97 MB parser. The directory
@@ -82,10 +82,10 @@ Date: 2026-11-26.
     `namespace`/`custom_command` nodes. (`open only Nat` now parses
     `only` as a real first namespace — identical to upstream.)
   - Generated-artifact note: `src/parser.c` (~97MB) is not committed;
-    `src/parser.c.gz` is, and `bindings/rust/build.rs` inflates it into
-    `OUT_DIR` when the plain file is absent.
-- `Cargo.toml` has two additions: a `flate2 = "1"` build dependency
-  (`bindings/rust/build.rs` inflates `src/parser.c.gz` with it) and an
+    `src/parser.c.zst` is, and `bindings/rust/build.rs` decompresses it
+    into `OUT_DIR` when the plain file is absent.
+- `Cargo.toml` has two additions: a `ruzstd` build dependency
+  (`bindings/rust/build.rs` decompresses `src/parser.c.zst` with it) and an
   empty `[workspace]` table after the `[dev-dependencies]` section.
   Without the table `cargo fmt --all` reports the vendored package as
   belonging to the parent workspace and fails. `.gitignore` is replaced
@@ -93,7 +93,7 @@ Date: 2026-11-26.
   change.
 - Files kept from the revision: `Cargo.toml`, `LICENSE`, `README.md`,
   `grammar.js`, `queries/` (`folds`, `highlights`, `indents`, `injections`,
-  `locals`), `src/` (`grammar.json`, `node-types.json`, `parser.c.gz`,
+  `locals`), `src/` (`grammar.json`, `node-types.json`, `parser.c.zst`,
   `scanner.c`, `tree_sitter/`), `bindings/rust/` (`build.rs`, `lib.rs`),
   `test/corpus/` (upstream's 7 files plus `sloplint-commands.txt` and
   `sloplint-string-gaps.txt`),
@@ -124,8 +124,8 @@ Date: 2026-11-26.
   (see the grammar patch). The indentation stack is the
   complete serialized scanner state.
 - `tree-sitter test` builds the plain `src/parser.c` (see "Corpus
-  results"). After a fresh clone, first inflate the
-  committed copy: `gzip -dc src/parser.c.gz > src/parser.c`. Purge
+  results"). After a fresh clone, first decompress the committed copy:
+  `zstd -dc --long=27 src/parser.c.zst > src/parser.c`. Purge
   `$XDG_CACHE_HOME/tree-sitter` before rerunning after any future edit,
   per `vendor/README.md`.
 
@@ -135,8 +135,8 @@ Date: 2026-11-26.
 (`STATE_COUNT`), 12150 large. Symbols: 648. Token count: 435. External
 tokens: 12 (`EXTERNAL_TOKEN_COUNT`). Fields: 57. ABI 15
 (`LANGUAGE_VERSION`). To keep the large generated diff out of Git,
-`src/parser.c` is ignored and `src/parser.c.gz`
-(~5.5 MB) is committed; `bindings/rust/build.rs` inflates it into
+`src/parser.c` is ignored and `src/parser.c.zst` (`zstd -19 --long=27`,
+~0.9 MB) is committed; `bindings/rust/build.rs` decompresses it into
 `OUT_DIR` when the plain file is absent.
 
 ## Corpus results
@@ -170,6 +170,11 @@ This follow-up tested the generated parser without regenerating it.
   `9bb2f7b1fd055bdcf49daf98b416afdb006f9e4c669010989e7508ac24c05288`.
 - Committed `src/parser.c.gz` SHA-256:
   `c6a503fd51535258b83c0edff4acf5d4df6d523d79514fa08160c34cc8f54b68`.
+- That `src/parser.c.gz` was later repacked as `src/parser.c.zst`
+  (SHA-256
+  `f820d6d4b84a5f6c7fd06821ce9c7baf806e756438834afdff41581b8de761df`).
+  Both decompress to the same `src/parser.c` (SHA-256
+  `8ec997c796b166d856e4011b75dc18989d4ccec816edd92bb7f80df8dc660f18`).
 
 ## Scanner progress regression
 

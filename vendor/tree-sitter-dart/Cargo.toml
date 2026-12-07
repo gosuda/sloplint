@@ -11,8 +11,8 @@
 
 [package]
 edition = "2021"
-name = "tree-sitter-dart"
-version = "0.3.0"
+name = "sloplint-grammar-dart"
+version = "0.1.1"
 authors = ["Kasper Overgård Nielsen <kasper@byolimit.com>"]
 build = "bindings/rust/build.rs"
 include = [
@@ -30,7 +30,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Dart grammar for tree-sitter"
+description = "Dart grammar for tree-sitter, patched for sloplint"
 readme = "README.md"
 keywords = [
     "incremental",
@@ -44,7 +44,7 @@ categories = [
     "text-editors",
 ]
 license = "MIT"
-repository = "https://github.com/nielsenko/tree-sitter-dart"
+repository = "https://github.com/gosuda/sloplint"
 
 [lib]
 name = "tree_sitter_dart"
