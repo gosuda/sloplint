@@ -124,13 +124,20 @@ case "$1" in
           printf '%s\n' "gh: releases list requires --paginate --slurp" >&2
           exit 1
         fi
+        lagging='.'
+        lag="$(cat "$state/list-lag" 2>/dev/null || echo 0)"
+        if [ "$lag" -gt 0 ]; then
+          printf '%s\n' "$((lag - 1))" >"$state/list-lag"
+          lagging='map(select(.id != 1))'
+        fi
         if [ -e "$state/two-pages" ]; then
-          jq -c '[[] , .]' "$state/releases.json"
+          jq -c "[[] , ($lagging)]" "$state/releases.json"
         else
-          jq -c '[.]' "$state/releases.json"
+          jq -c "[$lagging]" "$state/releases.json"
         fi
         ;;
       repos/*/releases/assets/*) cat "$state/blobs/${path##*/}" ;;
+      repos/*/releases/*) jq -c --argjson id "${path##*/}" '.[] | select(.id == $id)' "$state/releases.json" ;;
       *) exit 1 ;;
     esac
     ;;
@@ -138,7 +145,12 @@ case "$1" in
     sub="$2"
     tag="$3"
     case "$sub" in
-      create) edit --arg t "$tag" '. + [{id: 1, tag_name: $t, draft: true, assets: []}]' ;;
+      create)
+        edit --arg t "$tag" '. + [{id: 1, tag_name: $t, draft: true, assets: []}]'
+        if [ -e "$state/lag-on-create" ]; then
+          printf '%s\n' 2 >"$state/list-lag"
+        fi
+        ;;
       upload)
         file="$4"
         name="${file##*/}"
@@ -345,6 +357,15 @@ if called "release create v1.0.0 --draft --verify-tag" && called "release edit v
   record ok "creation uses a verified-tag draft and ends with publication"
 else
   record bad "creation flow calls"
+fi
+
+scenario '[]'
+touch "$state/lag-on-create"
+expect_ok "a new draft missing from the lagging release list is awaited" publish
+if called "release edit v1.0.0 --draft=false" && called "releases/1"; then
+  record ok "lagging list still ends with publication, checked by release id"
+else
+  record bad "lagging list flow calls"
 fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 a.txt uploaded "\"$sum_a\"")]}]"

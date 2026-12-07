@@ -294,6 +294,21 @@ jobs:
             esac
           }
 
+          # The release list, which gh uses to find drafts by tag, lags behind
+          # writes. Wait until a new draft is listed; reread it by id after.
+          await_listed_release() {
+            local attempt
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              load_release
+              [ -z "$release" ] || return 0
+              sleep "$attempt"
+            done
+            die "release $tag not listed after creating it"
+          }
+          reload_release() {
+            release="$(gh api "repos/$GITHUB_REPOSITORY/releases/$(jq -r '.id' <<<"$release")")"
+          }
+
           asset_state=""
           classify_asset() {
             local name="$1" file="$2" asset id remote local_digest
@@ -323,8 +338,7 @@ jobs:
           load_release
           if [ -z "$release" ]; then
             gh release create "$tag" --draft --verify-tag --title "$tag" --notes ""
-            load_release
-            [ -n "$release" ] || die "release $tag not found after creating it"
+            await_listed_release
           fi
           is_draft="$(jq -r '.draft' <<<"$release")"
 
@@ -354,7 +368,7 @@ jobs:
             esac
           done
 
-          load_release
+          reload_release
           for file in "${files[@]}"; do
             classify_asset "${file##*/}" "$file"
             [ "$asset_state" = identical ] || die "${file##*/} is $asset_state on release $tag after upload"
