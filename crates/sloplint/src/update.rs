@@ -221,9 +221,20 @@ fn install(exe: &Path, next: &Path, version: &str) -> Result<(), UpdateError> {
         std::process::id(),
         std::env::consts::EXE_SUFFIX
     ));
-    let result = fs::copy(next, &staged)
-        .and_then(|_| fs::set_permissions(&staged, permissions))
-        .map_err(io_at(&staged))
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o700);
+    // create_new refuses any existing path, a planted symlink included, so the
+    // copy never follows or truncates a file this process did not create.
+    let mut file = options.open(&staged).map_err(io_at(&staged))?;
+    let copied = fs::File::open(next)
+        .and_then(|mut source| io::copy(&mut source, &mut file))
+        .and_then(|_| file.set_permissions(permissions))
+        .map_err(io_at(&staged));
+    // Close before running it: Linux refuses to execute a file open for writing.
+    drop(file);
+    let result = copied
         .and_then(|()| runs(&staged, version))
         .and_then(|()| swap(&staged, &exe).map_err(io_at(&exe)));
     if result.is_err() {
@@ -430,6 +441,32 @@ mod tests {
         let (result, binary) = run_update(&release(RUNS), "0.1.0", reject);
         assert!(matches!(result, Err(UpdateError::Provenance { .. })));
         assert_eq!(binary, "old binary");
+    }
+
+    #[test]
+    fn planted_staging_symlink_is_never_followed() {
+        let base = release(RUNS);
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let exe = dir.path().join("sloplint");
+        write_executable(&exe, "old binary");
+        let victim = dir.path().join("victim");
+        fs::write(&victim, "victim").unwrap_or_else(|e| panic!("write: {e}"));
+        let staged = dir
+            .path()
+            .join(format!(".sloplint-update-{}", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &staged).unwrap_or_else(|e| panic!("symlink: {e}"));
+        let request = Request {
+            repo: &base,
+            current: "0.1.0",
+            target: TARGET,
+            exe: &exe,
+            verify: accept,
+        };
+        let result = update(&request);
+        assert!(matches!(result, Err(UpdateError::Io { .. })));
+        let read = |path: &Path| fs::read_to_string(path).unwrap_or_else(|e| panic!("read: {e}"));
+        assert_eq!(read(&victim), "victim");
+        assert_eq!(read(&exe), "old binary");
     }
 
     #[test]
