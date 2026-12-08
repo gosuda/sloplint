@@ -15,6 +15,7 @@ pub mod settings;
 mod skips;
 mod store;
 mod terminal;
+pub mod update;
 pub use error::RunError;
 pub use store::read_source;
 pub use terminal::{TerminalText, next_control};

@@ -44,6 +44,13 @@ pub enum Command {
     /// Refuses when the name already exists and leaves no temporary file
     /// behind.
     Init,
+    /// Replace this binary with the latest GitHub release for its platform.
+    ///
+    /// Resolves the latest release, downloads its archive with the system
+    /// `curl`, checks it against the published `.sha256`, extracts the binary
+    /// with the system `tar`, and renames it over the running executable. Does
+    /// nothing when this binary is already at or past the latest release.
+    Update,
 }
 
 /// Arguments of `check`. `check` applies nothing itself: it reports findings

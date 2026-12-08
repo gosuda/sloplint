@@ -1,0 +1,389 @@
+//! `sloplint update`: replace the running binary with the latest GitHub release.
+//!
+//! Downloads go through the system `curl` and extraction through the system
+//! `tar`, both shipped with macOS, Windows 10 and later, and common Linux
+//! distributions, so the binary carries no HTTP or TLS stack.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+/// The repository that publishes sloplint releases.
+pub const REPO: &str = "https://github.com/gosuda/sloplint";
+
+/// The release target this binary was built for, when a release ships one.
+pub const TARGET: Option<&str> = if cfg!(all(
+    target_arch = "x86_64",
+    target_os = "linux",
+    target_env = "gnu"
+)) {
+    Some("x86_64-unknown-linux-gnu")
+} else if cfg!(all(
+    target_arch = "aarch64",
+    target_os = "linux",
+    target_env = "gnu"
+)) {
+    Some("aarch64-unknown-linux-gnu")
+} else if cfg!(all(target_arch = "x86_64", target_os = "macos")) {
+    Some("x86_64-apple-darwin")
+} else if cfg!(all(target_arch = "aarch64", target_os = "macos")) {
+    Some("aarch64-apple-darwin")
+} else if cfg!(all(
+    target_arch = "x86_64",
+    target_os = "windows",
+    target_env = "msvc"
+)) {
+    Some("x86_64-pc-windows-msvc")
+} else if cfg!(all(
+    target_arch = "aarch64",
+    target_os = "windows",
+    target_env = "msvc"
+)) {
+    Some("aarch64-pc-windows-msvc")
+} else {
+    None
+};
+
+/// What to update: the release source, the running version, and the binary.
+pub struct Request<'a> {
+    pub repo: &'a str,
+    /// `MAJOR.MINOR.PATCH` of the running binary.
+    pub current: &'a str,
+    pub target: &'a str,
+    pub exe: &'a Path,
+}
+
+/// The latest release tag and whether the binary was replaced with it.
+pub struct Outcome {
+    pub latest: String,
+    pub updated: bool,
+}
+
+#[derive(Debug, Error)]
+pub enum UpdateError {
+    #[error("{tool}: {message}")]
+    Tool { tool: &'static str, message: String },
+    #[error("latest release resolved to {url}, which names no vMAJOR.MINOR.PATCH tag")]
+    Tag { url: String },
+    #[error("{asset}: sha256 {actual} does not match the published {expected}")]
+    Checksum {
+        asset: String,
+        actual: String,
+        expected: String,
+    },
+    #[error("{}: {source}", path.display())]
+    Io { path: PathBuf, source: io::Error },
+}
+
+fn io_at(path: &Path) -> impl FnOnce(io::Error) -> UpdateError + '_ {
+    move |source| UpdateError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+/// Installs the latest release over `request.exe` unless the running version
+/// is already at or past it.
+pub fn update(request: &Request<'_>) -> Result<Outcome, UpdateError> {
+    let work = WorkDir::create()?;
+    let resolved = curl(&[
+        OsStr::new("--head"),
+        OsStr::new("--output"),
+        work.0.join("latest.head").as_os_str(),
+        OsStr::new("--write-out"),
+        OsStr::new("%{url_effective}"),
+        OsStr::new(&format!("{}/releases/latest", request.repo)),
+    ])?;
+    let tag = resolved.rsplit('/').next().unwrap_or_default().to_owned();
+    let Some(latest) = tag.strip_prefix('v').and_then(version) else {
+        return Err(UpdateError::Tag { url: resolved });
+    };
+    if version(request.current).is_some_and(|current| current >= latest) {
+        return Ok(Outcome {
+            latest: tag,
+            updated: false,
+        });
+    }
+    let windows = request.target.contains("windows");
+    let (extension, binary) = if windows {
+        ("zip", "sloplint.exe")
+    } else {
+        ("tar.gz", "sloplint")
+    };
+    let asset = format!("sloplint-{tag}-{}.{extension}", request.target);
+    let url = format!("{}/releases/download/{tag}/{asset}", request.repo);
+    let archive = work.0.join(&asset);
+    let checksum = work.0.join(format!("{asset}.sha256"));
+    download(&url, &archive)?;
+    download(&format!("{url}.sha256"), &checksum)?;
+    verify(&archive, &checksum, &asset)?;
+    run(
+        "tar",
+        Command::new("tar")
+            .arg("-xf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&work.0)
+            .arg(binary),
+    )?;
+    replace(request.exe, &work.0.join(binary))?;
+    Ok(Outcome {
+        latest: tag,
+        updated: true,
+    })
+}
+
+fn version(text: &str) -> Option<[u64; 3]> {
+    let mut parts = text.split('.');
+    let mut version = [0; 3];
+    for slot in &mut version {
+        let part = parts.next()?;
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *slot = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(version)
+}
+
+fn download(url: &str, path: &Path) -> Result<(), UpdateError> {
+    curl(&[OsStr::new("--output"), path.as_os_str(), OsStr::new(url)]).map(drop)
+}
+
+fn curl(args: &[&OsStr]) -> Result<String, UpdateError> {
+    run(
+        "curl",
+        Command::new("curl")
+            .args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--retry",
+                "2",
+            ])
+            .args(args),
+    )
+}
+
+fn run(tool: &'static str, command: &mut Command) -> Result<String, UpdateError> {
+    let output = command.output().map_err(|error| UpdateError::Tool {
+        tool,
+        message: format!("cannot run it: {error}"),
+    })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(UpdateError::Tool {
+            tool,
+            message: format!("{} ({})", stderr.trim(), output.status),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn verify(archive: &Path, checksum: &Path, asset: &str) -> Result<(), UpdateError> {
+    let published = fs::read_to_string(checksum).map_err(io_at(checksum))?;
+    let expected = published.split_whitespace().next().unwrap_or_default();
+    let bytes = fs::read(archive).map_err(io_at(archive))?;
+    let actual: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if actual.eq_ignore_ascii_case(expected) {
+        Ok(())
+    } else {
+        Err(UpdateError::Checksum {
+            asset: asset.to_owned(),
+            actual,
+            expected: expected.to_owned(),
+        })
+    }
+}
+
+/// Copies `next` beside `exe` and renames it over `exe`, so a failed update
+/// leaves the old binary in place. Windows cannot replace a running executable
+/// but can rename it, so the old binary moves aside to `<exe>.old` first.
+fn replace(exe: &Path, next: &Path) -> Result<(), UpdateError> {
+    let exe = fs::canonicalize(exe).map_err(io_at(exe))?;
+    let permissions = fs::metadata(&exe).map_err(io_at(&exe))?.permissions();
+    let staged = exe.with_file_name(format!(".sloplint-update-{}", std::process::id()));
+    let result = fs::copy(next, &staged)
+        .and_then(|_| fs::set_permissions(&staged, permissions))
+        .and_then(|()| swap(&staged, &exe));
+    if result.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    result.map_err(io_at(&exe))
+}
+
+#[cfg(not(windows))]
+fn swap(staged: &Path, exe: &Path) -> io::Result<()> {
+    fs::rename(staged, exe)
+}
+
+#[cfg(windows)]
+fn swap(staged: &Path, exe: &Path) -> io::Result<()> {
+    let mut old = exe.as_os_str().to_owned();
+    old.push(".old");
+    let old = PathBuf::from(old);
+    match fs::remove_file(&old) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    fs::rename(exe, &old)?;
+    fs::rename(staged, exe).inspect_err(|_| {
+        let _ = fs::rename(&old, exe);
+    })
+}
+
+/// A private download directory, removed when dropped.
+struct WorkDir(PathBuf);
+
+impl WorkDir {
+    fn create() -> Result<Self, UpdateError> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let path =
+            std::env::temp_dir().join(format!("sloplint-update-{}-{nanos}", std::process::id()));
+        fs::create_dir(&path).map_err(io_at(&path))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    use super::*;
+
+    const LATEST: &str = "v9.9.9";
+    const TARGET: &str = "x86_64-unknown-linux-gnu";
+
+    /// Serves the GitHub release URL shapes for one tag. `corrupt` publishes a
+    /// checksum that does not match the archive.
+    fn release(corrupt: bool) -> String {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        fs::write(dir.path().join("sloplint"), "new binary")
+            .unwrap_or_else(|e| panic!("write: {e}"));
+        let asset = format!("sloplint-{LATEST}-{TARGET}.tar.gz");
+        let archive_path = dir.path().join(&asset);
+        let status = Command::new("tar")
+            .arg("-czf")
+            .arg(&archive_path)
+            .arg("-C")
+            .arg(dir.path())
+            .arg("sloplint")
+            .status()
+            .unwrap_or_else(|e| panic!("tar: {e}"));
+        assert!(status.success(), "tar failed");
+        let archive = fs::read(&archive_path).unwrap_or_else(|e| panic!("read: {e}"));
+        let mut digest = Sha256::digest(&archive);
+        if corrupt {
+            digest[0] ^= 0xff;
+        }
+        let sum: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("bind: {e}"));
+        let base = format!(
+            "http://{}",
+            listener
+                .local_addr()
+                .unwrap_or_else(|e| panic!("addr: {e}"))
+        );
+        let download = format!("/releases/download/{LATEST}/{asset}");
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                let _ = reader.read_line(&mut request);
+                let mut header = String::new();
+                while reader.read_line(&mut header).is_ok_and(|n| n > 2) {
+                    header.clear();
+                }
+                let mut parts = request.split_whitespace();
+                let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                let (head, body): (String, Vec<u8>) = if path == "/releases/latest" {
+                    (
+                        format!("302 Found\r\nLocation: /releases/tag/{LATEST}"),
+                        Vec::new(),
+                    )
+                } else if path == format!("/releases/tag/{LATEST}") {
+                    ("200 OK".into(), b"release page".to_vec())
+                } else if path == download {
+                    ("200 OK".into(), archive.clone())
+                } else if path == format!("{download}.sha256") {
+                    ("200 OK".into(), format!("{sum}  {asset}").into_bytes())
+                } else {
+                    ("404 Not Found".into(), Vec::new())
+                };
+                let mut out = &stream;
+                let _ = write!(
+                    out,
+                    "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                if method != "HEAD" {
+                    let _ = out.write_all(&body);
+                }
+            }
+        });
+        base
+    }
+
+    fn run_update(base: &str, current: &str) -> (Result<Outcome, UpdateError>, String) {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let exe = dir.path().join("sloplint");
+        fs::write(&exe, "old binary").unwrap_or_else(|e| panic!("write: {e}"));
+        let request = Request {
+            repo: base,
+            current,
+            target: TARGET,
+            exe: &exe,
+        };
+        let result = update(&request);
+        (
+            result,
+            fs::read_to_string(&exe).unwrap_or_else(|e| panic!("read: {e}")),
+        )
+    }
+
+    #[test]
+    fn older_binary_is_replaced_by_the_archived_one() {
+        let (result, binary) = run_update(&release(false), "0.1.0");
+        let outcome = result.unwrap_or_else(|e| panic!("update: {e}"));
+        assert!(outcome.updated);
+        assert_eq!(outcome.latest, LATEST);
+        assert_eq!(binary, "new binary");
+    }
+
+    #[test]
+    fn binary_at_or_past_latest_stays() {
+        let base = release(false);
+        for current in ["9.9.9", "10.0.0", "9.10.0"] {
+            let (result, binary) = run_update(&base, current);
+            assert!(result.is_ok_and(|o| !o.updated), "{current}");
+            assert_eq!(binary, "old binary", "{current}");
+        }
+    }
+
+    #[test]
+    fn checksum_mismatch_keeps_the_old_binary() {
+        let (result, binary) = run_update(&release(true), "0.1.0");
+        assert!(matches!(result, Err(UpdateError::Checksum { .. })));
+        assert_eq!(binary, "old binary");
+    }
+}
