@@ -55,6 +55,10 @@ cargo install --git https://github.com/gosuda/sloplint --locked
 
 Either command places the `sloplint` binary in `~/.cargo/bin`; make sure that directory is on your `PATH`.
 
+### Agent skill
+
+[`skills/sloplint/SKILL.md`](skills/sloplint/SKILL.md) teaches a coding agent to run sloplint, read its exit status and findings, and repair findings without weakening the gate. Install it with `gh skill install gosuda/sloplint sloplint`, or copy the directory into your agent's skills folder. The skill expects the `sloplint` binary on `PATH`.
+
 ## Usage
 
 ### Commands
