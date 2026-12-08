@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 /// The repository that publishes sloplint releases.
@@ -50,13 +49,16 @@ pub const TARGET: Option<&str> = if cfg!(all(
     None
 };
 
-/// What to update: the release source, the running version, and the binary.
+/// What to update: the release source, the running version, the binary, and
+/// how to prove a downloaded archive came from the release workflow.
 pub struct Request<'a> {
     pub repo: &'a str,
     /// `MAJOR.MINOR.PATCH` of the running binary.
     pub current: &'a str,
     pub target: &'a str,
     pub exe: &'a Path,
+    /// The CLI uses [`attested`].
+    pub verify: fn(&Path) -> Result<(), UpdateError>,
 }
 
 /// The latest release tag and whether the binary was replaced with it.
@@ -71,12 +73,8 @@ pub enum UpdateError {
     Tool { tool: &'static str, message: String },
     #[error("latest release resolved to {url}, which names no vMAJOR.MINOR.PATCH tag")]
     Tag { url: String },
-    #[error("{asset}: sha256 {actual} does not match the published {expected}")]
-    Checksum {
-        asset: String,
-        actual: String,
-        expected: String,
-    },
+    #[error("{asset}: no build provenance attestation from the release workflow: {message}")]
+    Provenance { asset: String, message: String },
     #[error("the downloaded binary does not run here, so the installed one stays: {message}")]
     Unrunnable { message: String },
     #[error("{}: {source}", path.display())]
@@ -121,10 +119,8 @@ pub fn update(request: &Request<'_>) -> Result<Outcome, UpdateError> {
     let asset = format!("sloplint-{tag}-{}.{extension}", request.target);
     let url = format!("{}/releases/download/{tag}/{asset}", request.repo);
     let archive = work.0.join(&asset);
-    let checksum = work.0.join(format!("{asset}.sha256"));
     download(&url, &archive)?;
-    download(&format!("{url}.sha256"), &checksum)?;
-    verify(&archive, &checksum, &asset)?;
+    (request.verify)(&archive)?;
     run(
         "tar",
         Command::new("tar")
@@ -189,23 +185,27 @@ fn run(tool: &'static str, command: &mut Command) -> Result<String, UpdateError>
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn verify(archive: &Path, checksum: &Path, asset: &str) -> Result<(), UpdateError> {
-    let published = fs::read_to_string(checksum).map_err(io_at(checksum))?;
-    let expected = published.split_whitespace().next().unwrap_or_default();
-    let bytes = fs::read(archive).map_err(io_at(archive))?;
-    let actual: String = Sha256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    if actual.eq_ignore_ascii_case(expected) {
-        Ok(())
-    } else {
-        Err(UpdateError::Checksum {
-            asset: asset.to_owned(),
-            actual,
-            expected: expected.to_owned(),
-        })
-    }
+/// Accepts an archive only when GitHub holds a build provenance attestation
+/// for it signed by sloplint's release workflow, checked with the GitHub CLI.
+/// A checksum served beside the archive would prove nothing: whoever can
+/// replace one can replace both.
+pub fn attested(archive: &Path) -> Result<(), UpdateError> {
+    let repo = REPO.trim_start_matches("https://github.com/");
+    let workflow = format!("{repo}/.github/workflows/release.yml");
+    run(
+        "gh",
+        Command::new("gh")
+            .args(["attestation", "verify"])
+            .arg(archive)
+            .args(["--repo", repo, "--signer-workflow", &workflow]),
+    )
+    .map(drop)
+    .map_err(|error| UpdateError::Provenance {
+        asset: archive
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+        message: error.to_string(),
+    })
 }
 
 /// Copies `next` beside `exe`, runs it, and renames it over `exe`, so a failed
@@ -277,7 +277,7 @@ impl WorkDir {
             std::env::temp_dir().join(format!("sloplint-update-{}-{nanos}", std::process::id()));
         let mut builder = fs::DirBuilder::new();
         // Owner-only, so no other local user can swap the extracted binary
-        // between the checksum and the install.
+        // between its verification and the install.
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder.create(&path).map_err(io_at(&path))?;
@@ -313,8 +313,8 @@ mod tests {
     }
 
     /// Serves the GitHub release URL shapes for one tag whose archive holds
-    /// `binary`. `corrupt` publishes a checksum that does not match it.
-    fn release(binary: &str, corrupt: bool) -> String {
+    /// `binary`.
+    fn release(binary: &str) -> String {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
         write_executable(&dir.path().join("sloplint"), binary);
         let asset = format!("sloplint-{LATEST}-{TARGET}.tar.gz");
@@ -329,11 +329,6 @@ mod tests {
             .unwrap_or_else(|e| panic!("tar: {e}"));
         assert!(status.success(), "tar failed");
         let archive = fs::read(&archive_path).unwrap_or_else(|e| panic!("read: {e}"));
-        let mut digest = Sha256::digest(&archive);
-        if corrupt {
-            digest[0] ^= 0xff;
-        }
-        let sum: String = digest.iter().map(|b| format!("{b:02x}")).collect();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("bind: {e}"));
         let base = format!(
             "http://{}",
@@ -362,8 +357,6 @@ mod tests {
                     ("200 OK".into(), b"release page".to_vec())
                 } else if path == download {
                     ("200 OK".into(), archive.clone())
-                } else if path == format!("{download}.sha256") {
-                    ("200 OK".into(), format!("{sum}  {asset}").into_bytes())
                 } else {
                     ("404 Not Found".into(), Vec::new())
                 };
@@ -381,7 +374,15 @@ mod tests {
         base
     }
 
-    fn run_update(base: &str, current: &str) -> (Result<Outcome, UpdateError>, String) {
+    fn accept(_: &Path) -> Result<(), UpdateError> {
+        Ok(())
+    }
+
+    fn run_update(
+        base: &str,
+        current: &str,
+        verify: fn(&Path) -> Result<(), UpdateError>,
+    ) -> (Result<Outcome, UpdateError>, String) {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
         let exe = dir.path().join("sloplint");
         write_executable(&exe, "old binary");
@@ -390,6 +391,7 @@ mod tests {
             current,
             target: TARGET,
             exe: &exe,
+            verify,
         };
         let result = update(&request);
         (
@@ -400,7 +402,7 @@ mod tests {
 
     #[test]
     fn older_binary_is_replaced_by_the_archived_one() {
-        let (result, binary) = run_update(&release(RUNS, false), "0.1.0");
+        let (result, binary) = run_update(&release(RUNS), "0.1.0", accept);
         let outcome = result.unwrap_or_else(|e| panic!("update: {e}"));
         assert!(outcome.updated);
         assert_eq!(outcome.latest, LATEST);
@@ -409,18 +411,24 @@ mod tests {
 
     #[test]
     fn binary_at_or_past_latest_stays() {
-        let base = release(RUNS, false);
+        let base = release(RUNS);
         for current in ["9.9.9", "10.0.0", "9.10.0"] {
-            let (result, binary) = run_update(&base, current);
+            let (result, binary) = run_update(&base, current, accept);
             assert!(result.is_ok_and(|o| !o.updated), "{current}");
             assert_eq!(binary, "old binary", "{current}");
         }
     }
 
     #[test]
-    fn checksum_mismatch_keeps_the_old_binary() {
-        let (result, binary) = run_update(&release(RUNS, true), "0.1.0");
-        assert!(matches!(result, Err(UpdateError::Checksum { .. })));
+    fn unattested_archive_keeps_the_old_binary() {
+        fn reject(archive: &Path) -> Result<(), UpdateError> {
+            Err(UpdateError::Provenance {
+                asset: archive.display().to_string(),
+                message: "no attestation".into(),
+            })
+        }
+        let (result, binary) = run_update(&release(RUNS), "0.1.0", reject);
+        assert!(matches!(result, Err(UpdateError::Provenance { .. })));
         assert_eq!(binary, "old binary");
     }
 
@@ -429,7 +437,7 @@ mod tests {
         let missing_glibc = "#!/bin/sh\necho 'GLIBC_2.39 not found' >&2\nexit 1\n";
         let wrong_version = "#!/bin/sh\necho 'sloplint 0.0.1'\n";
         for broken in [missing_glibc, wrong_version] {
-            let (result, binary) = run_update(&release(broken, false), "0.1.0");
+            let (result, binary) = run_update(&release(broken), "0.1.0", accept);
             assert!(
                 matches!(result, Err(UpdateError::Unrunnable { .. })),
                 "{broken}"

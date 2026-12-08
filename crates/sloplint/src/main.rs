@@ -51,6 +51,7 @@ fn self_update() -> ExitCode {
         current,
         target,
         exe: &exe,
+        verify: update::attested,
     };
     let text = match update::update(&request) {
         Ok(outcome) if outcome.updated => format!(

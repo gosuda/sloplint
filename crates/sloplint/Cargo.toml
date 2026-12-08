@@ -30,7 +30,6 @@ itoa = { workspace = true }
 postcard = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }
-sha2 = { workspace = true }
 sonic-rs = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }

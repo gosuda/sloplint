@@ -46,7 +46,7 @@ Exit code `0` means the gate passed: the run can still list below-`fail_on` find
 
 Download a prebuilt archive from [GitHub Releases](https://github.com/gosuda/sloplint/releases) for x86_64 or aarch64 on Linux, macOS, or Windows. Each archive has a `.sha256` file, a CycloneDX SBOM, and a build provenance attestation (`gh attestation verify <archive> --repo gosuda/sloplint`). Windows ARM64 is cross-compiled without native runtime verification. See [CI and release guarantees](docs/ci.md).
 
-`sloplint update` replaces a running release binary with the latest release. It downloads the archive with the system `curl`, checks it against its `.sha256`, extracts the binary with the system `tar`, and renames it over the running executable. It does nothing when the binary is already at or past the latest release. A binary installed with `cargo install` is replaced the same way.
+`sloplint update` replaces a running release binary with the latest release. It downloads the archive with the system `curl`, checks the archive's build provenance attestation with the GitHub CLI (`gh attestation verify`), extracts the binary with the system `tar`, runs it, and renames it over the running executable. It needs `gh` on `PATH` and logged in. It does nothing when the binary is already at or past the latest release. A binary installed with `cargo install` is replaced the same way.
 
 To build from crates.io or from source instead, you need [rustup](https://rustup.rs/) and a C/C++ toolchain for the target platform (the tree-sitter parsers and scanners compile native sources). The vendored grammars are published as `sloplint-grammar-*` crates.
 
