@@ -77,6 +77,8 @@ pub enum UpdateError {
         actual: String,
         expected: String,
     },
+    #[error("the downloaded binary does not run here, so the installed one stays: {message}")]
+    Unrunnable { message: String },
     #[error("{}: {source}", path.display())]
     Io { path: PathBuf, source: io::Error },
 }
@@ -132,7 +134,7 @@ pub fn update(request: &Request<'_>) -> Result<Outcome, UpdateError> {
             .arg(&work.0)
             .arg(binary),
     )?;
-    replace(request.exe, &work.0.join(binary))?;
+    install(request.exe, &work.0.join(binary), &tag[1..])?;
     Ok(Outcome {
         latest: tag,
         updated: true,
@@ -206,20 +208,41 @@ fn verify(archive: &Path, checksum: &Path, asset: &str) -> Result<(), UpdateErro
     }
 }
 
-/// Copies `next` beside `exe` and renames it over `exe`, so a failed update
-/// leaves the old binary in place. Windows cannot replace a running executable
-/// but can rename it, so the old binary moves aside to `<exe>.old` first.
-fn replace(exe: &Path, next: &Path) -> Result<(), UpdateError> {
+/// Copies `next` beside `exe`, runs it, and renames it over `exe`, so a failed
+/// update, or a release that cannot run on this system (such as one needing a
+/// newer glibc), leaves the old binary in place. Windows cannot replace a
+/// running executable but can rename it, so the old binary moves aside to
+/// `<exe>.old` first.
+fn install(exe: &Path, next: &Path, version: &str) -> Result<(), UpdateError> {
     let exe = fs::canonicalize(exe).map_err(io_at(exe))?;
     let permissions = fs::metadata(&exe).map_err(io_at(&exe))?.permissions();
-    let staged = exe.with_file_name(format!(".sloplint-update-{}", std::process::id()));
+    let staged = exe.with_file_name(format!(
+        ".sloplint-update-{}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ));
     let result = fs::copy(next, &staged)
         .and_then(|_| fs::set_permissions(&staged, permissions))
-        .and_then(|()| swap(&staged, &exe));
+        .map_err(io_at(&staged))
+        .and_then(|()| runs(&staged, version))
+        .and_then(|()| swap(&staged, &exe).map_err(io_at(&exe)));
     if result.is_err() {
         let _ = fs::remove_file(&staged);
     }
-    result.map_err(io_at(&exe))
+    result
+}
+
+fn runs(binary: &Path, version: &str) -> Result<(), UpdateError> {
+    let want = format!("sloplint {version}");
+    match run("sloplint", Command::new(binary).arg("--version")) {
+        Ok(reported) if reported.trim() == want => Ok(()),
+        Ok(reported) => Err(UpdateError::Unrunnable {
+            message: format!("it reports {:?}, want {want:?}", reported.trim()),
+        }),
+        Err(error) => Err(UpdateError::Unrunnable {
+            message: error.to_string(),
+        }),
+    }
 }
 
 #[cfg(not(windows))]
@@ -252,7 +275,12 @@ impl WorkDir {
             .map_or(0, |elapsed| elapsed.as_nanos());
         let path =
             std::env::temp_dir().join(format!("sloplint-update-{}-{nanos}", std::process::id()));
-        fs::create_dir(&path).map_err(io_at(&path))?;
+        let mut builder = fs::DirBuilder::new();
+        // Owner-only, so no other local user can swap the extracted binary
+        // between the checksum and the install.
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&path).map_err(io_at(&path))?;
         Ok(Self(path))
     }
 }
@@ -267,6 +295,7 @@ impl Drop for WorkDir {
 mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
     use std::thread;
 
     use super::*;
@@ -274,12 +303,20 @@ mod tests {
     const LATEST: &str = "v9.9.9";
     const TARGET: &str = "x86_64-unknown-linux-gnu";
 
-    /// Serves the GitHub release URL shapes for one tag. `corrupt` publishes a
-    /// checksum that does not match the archive.
-    fn release(corrupt: bool) -> String {
+    /// A release binary that runs and reports the latest version.
+    const RUNS: &str = "#!/bin/sh\necho 'sloplint 9.9.9'\n";
+
+    fn write_executable(path: &Path, content: &str) {
+        fs::write(path, content).unwrap_or_else(|e| panic!("write: {e}"));
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("chmod: {e}"));
+    }
+
+    /// Serves the GitHub release URL shapes for one tag whose archive holds
+    /// `binary`. `corrupt` publishes a checksum that does not match it.
+    fn release(binary: &str, corrupt: bool) -> String {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
-        fs::write(dir.path().join("sloplint"), "new binary")
-            .unwrap_or_else(|e| panic!("write: {e}"));
+        write_executable(&dir.path().join("sloplint"), binary);
         let asset = format!("sloplint-{LATEST}-{TARGET}.tar.gz");
         let archive_path = dir.path().join(&asset);
         let status = Command::new("tar")
@@ -347,7 +384,7 @@ mod tests {
     fn run_update(base: &str, current: &str) -> (Result<Outcome, UpdateError>, String) {
         let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
         let exe = dir.path().join("sloplint");
-        fs::write(&exe, "old binary").unwrap_or_else(|e| panic!("write: {e}"));
+        write_executable(&exe, "old binary");
         let request = Request {
             repo: base,
             current,
@@ -363,16 +400,16 @@ mod tests {
 
     #[test]
     fn older_binary_is_replaced_by_the_archived_one() {
-        let (result, binary) = run_update(&release(false), "0.1.0");
+        let (result, binary) = run_update(&release(RUNS, false), "0.1.0");
         let outcome = result.unwrap_or_else(|e| panic!("update: {e}"));
         assert!(outcome.updated);
         assert_eq!(outcome.latest, LATEST);
-        assert_eq!(binary, "new binary");
+        assert_eq!(binary, RUNS);
     }
 
     #[test]
     fn binary_at_or_past_latest_stays() {
-        let base = release(false);
+        let base = release(RUNS, false);
         for current in ["9.9.9", "10.0.0", "9.10.0"] {
             let (result, binary) = run_update(&base, current);
             assert!(result.is_ok_and(|o| !o.updated), "{current}");
@@ -382,8 +419,22 @@ mod tests {
 
     #[test]
     fn checksum_mismatch_keeps_the_old_binary() {
-        let (result, binary) = run_update(&release(true), "0.1.0");
+        let (result, binary) = run_update(&release(RUNS, true), "0.1.0");
         assert!(matches!(result, Err(UpdateError::Checksum { .. })));
         assert_eq!(binary, "old binary");
+    }
+
+    #[test]
+    fn release_that_cannot_run_keeps_the_old_binary() {
+        let missing_glibc = "#!/bin/sh\necho 'GLIBC_2.39 not found' >&2\nexit 1\n";
+        let wrong_version = "#!/bin/sh\necho 'sloplint 0.0.1'\n";
+        for broken in [missing_glibc, wrong_version] {
+            let (result, binary) = run_update(&release(broken, false), "0.1.0");
+            assert!(
+                matches!(result, Err(UpdateError::Unrunnable { .. })),
+                "{broken}"
+            );
+            assert_eq!(binary, "old binary", "{broken}");
+        }
     }
 }
