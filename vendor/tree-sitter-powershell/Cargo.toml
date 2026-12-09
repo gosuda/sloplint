@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "sloplint-grammar-powershell"
-version = "0.1.3"
+version = "0.1.4"
 authors = ["Airbus CERT <cert@airbus.com>"]
 build = "bindings/rust/build.rs"
 include = [
