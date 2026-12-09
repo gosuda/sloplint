@@ -8,7 +8,7 @@ keywords = [ "incremental", "parsing", "tree-sitter", "quint" ]
 license = "Apache-2.0"
 name = "sloplint-grammar-quint"
 repository = "https://github.com/gosuda/sloplint"
-version = "0.1.3"
+version = "0.1.4"
 
 build = "bindings/rust/build.rs"
 include = [ "bindings/rust/*", "grammar.js", "grammar/*", "queries/*", "src/*", "tree-sitter.json", "/LICENSE", "/NOTICE" ]
