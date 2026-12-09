@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "sloplint-grammar-dart"
-version = "0.1.4"
+version = "0.1.5"
 authors = ["Kasper Overgård Nielsen <kasper@byolimit.com>"]
 build = "bindings/rust/build.rs"
 include = [
