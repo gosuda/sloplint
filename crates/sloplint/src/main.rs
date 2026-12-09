@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use sloplint::cli::{BaselineArgs, CheckArgs, Cli, Command, Format, RulesArgs};
 use sloplint::rules_cmd::{self, RulesRequest};
 use sloplint::{
-    Execution, Report, RunError, RunOptions, Summary, TerminalText, init, next_control,
+    Execution, Report, RunError, RunOptions, Summary, TerminalText, init, next_control, update,
 };
 use sloplint_core::finding::line_starts;
 use sloplint_core::{Finding, RuleFilter};
@@ -30,7 +30,42 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => report_error(&error),
         },
+        Some(Command::Update) => self_update(),
     }
+}
+
+fn self_update() -> ExitCode {
+    let Some(target) = update::TARGET else {
+        return fail(
+            "update: no release archive is published for this platform",
+            3,
+        );
+    };
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => return fail(&format!("update: {error}"), 3),
+    };
+    let current = env!("CARGO_PKG_VERSION");
+    let request = update::Request {
+        repo: update::REPO,
+        current,
+        target,
+        exe: &exe,
+        verify: update::attested,
+    };
+    let text = match update::update(&request) {
+        Ok(outcome) if outcome.updated => format!(
+            "sloplint updated {current} -> {}: {}\n",
+            outcome.latest,
+            exe.display()
+        ),
+        Ok(outcome) => format!(
+            "sloplint {current} is up to date (latest release {})\n",
+            outcome.latest
+        ),
+        Err(error) => return fail(&format!("update: {error}"), 3),
+    };
+    ExitCode::from(print_text_status(&text, TextKind::Plain))
 }
 
 /// Exits in-scope so the run's heap stays reachable for LeakSanitizer; output is flushed first, so bytes match a return.

@@ -13,7 +13,7 @@ Keep a scan read-only unless the request authorizes repairs. Installation, polic
 ## Establish the scan
 
 1. Locate the project, requested paths, and existing CI or task-runner invocation. Reuse that invocation instead of inventing a new policy.
-2. On first use or a version change, inspect `sloplint --version`, `sloplint --help`, and `sloplint check --help`. If the binary is missing, report the missing prerequisite. Do not install it automatically.
+2. On first use or a version change, inspect `sloplint --version`, `sloplint --help`, and `sloplint check --help`. If the binary is missing, report the missing prerequisite. Do not install it automatically. `sloplint update` replaces the binary with the latest release; run it only when an update is requested.
 3. Resolve the root. `--root DIR` pins it. Otherwise, `--config FILE` supplies its directory. Without either, the nearest ancestor containing `sloplint.toml` or `.git` supplies the root, then the current directory.
 4. Read the selected config. Without `--config`, the root's `sloplint.toml` applies. Read the configured strictness, mode, failure severity, minimum confidence, skipped-file policy, exclusions, and baseline before choosing flags. Do not create a config merely because none exists.
 5. Run `sloplint rules` to inspect effective rules. Use `sloplint rules ID` for a reported rule's rationale and presets. Preserve the check's root, config, and strictness flags in these queries.
