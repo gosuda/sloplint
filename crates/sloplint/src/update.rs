@@ -286,11 +286,15 @@ impl WorkDir {
             .map_or(0, |elapsed| elapsed.as_nanos());
         let path =
             std::env::temp_dir().join(format!("sloplint-update-{}-{nanos}", std::process::id()));
-        let mut builder = fs::DirBuilder::new();
+        let builder = fs::DirBuilder::new();
         // Owner-only, so no other local user can swap the extracted binary
         // between its verification and the install.
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let builder = {
+            let mut builder = builder;
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            builder
+        };
         builder.create(&path).map_err(io_at(&path))?;
         Ok(Self(path))
     }

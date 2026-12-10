@@ -1,7 +1,7 @@
 [package]
 name = "sloplint-grammar-tlaplus"
 description = "A tree-sitter grammar for TLA⁺ and PlusCal, patched for sloplint"
-version = "0.1.4"
+version = "0.1.5"
 authors = ["Andrew Helwer", "Vasiliy Morkovkin"]
 license = "MIT"
 keywords = ["tla+", "tlaplus", "pluscal", "tree-sitter", "parser"]
