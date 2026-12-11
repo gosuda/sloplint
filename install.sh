@@ -14,12 +14,23 @@ cleanup() {
 }
 
 require_secure_base() {
-  case "$1" in
+  local base="$1" scheme authority
+  [[ "$base" == *://* ]] || die "SLOPLINT_BASE_URL must start with https://: $base"
+  scheme="$(printf '%s' "${base%%://*}" | tr '[:upper:]' '[:lower:]')"
+  authority="${base#*://}"
+  authority="${authority%%[/?#]*}"
+  case "$authority" in
     *@*) die "SLOPLINT_BASE_URL must not contain credentials" ;;
-    https://*) ;;
-    http://localhost | http://localhost[:/]* | http://127.0.0.1 | http://127.0.0.1[:/]*) ;;
-    "http://[::1]" | "http://[::1]"[:/]*) ;;
-    *) die "SLOPLINT_BASE_URL must start with https://: $1" ;;
+  esac
+  case "$scheme" in
+    https) ;;
+    http)
+      case "$authority" in
+        localhost | localhost:* | 127.0.0.1 | 127.0.0.1:* | "[::1]" | "[::1]":*) ;;
+        *) die "SLOPLINT_BASE_URL must use https unless the host is loopback: $base" ;;
+      esac
+      ;;
+    *) die "SLOPLINT_BASE_URL must start with https://: $base" ;;
   esac
 }
 
