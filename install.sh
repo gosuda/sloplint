@@ -73,7 +73,6 @@ verify_checksum() {
 
 install_binary() {
   local source="$1" dir="$2" staged
-  mkdir -p -- "$dir"
   staged="$dir/.sloplint.$$"
   install -m 0755 -- "$source" "$staged"
   if ! "$staged" --version; then
@@ -104,6 +103,8 @@ main() {
   fetch "$base/releases/download/$tag/$archive.sha256" "$work/$archive.sha256"
   verify_checksum "$work/$archive"
   tar -xzf "$work/$archive" -C "$work" sloplint
+  mkdir -p -- "$install_dir"
+  install_dir="$(cd -- "$install_dir" && pwd)" || die "cannot use the install directory $install_dir"
   install_binary "$work/sloplint" "$install_dir"
 
   printf 'Installed sloplint to %s\n' "$install_dir/sloplint"
