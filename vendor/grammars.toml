@@ -16,7 +16,7 @@
 # generator: tree-sitter CLI that produced the vendored src/ (SLOPLINT.md
 #   claim corrected against src/parser.c LANGUAGE_VERSION; see notes).
 # abi: LANGUAGE_VERSION carried by the vendored src/parser.c
-#   (14 for c, odin, tlaplus; 15 for everything else vendored).
+#   (14 for c and tlaplus; 15 for everything else vendored).
 # patch: path to sloplint-grammar.patch, or "" when there is no patch.
 # patch_status: "none" | "local" | "upstream-pending".
 # patch_upstream: upstream PR, issue, commit, or release the patch follows,
@@ -391,7 +391,7 @@ abi = 15
 patch = "vendor/tree-sitter-rust/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-rust/pulls"
-notes = "Vendored base is the published crate, whose vcs_info is recorded here. It differs from the tag: ls-remote resolves v0.24.2 to 77a37472, while SLOPLINT.md quotes 77a37477 (transcription error, one hex character). Overlapping open PRs and issues (#250, #256, #271, #301, #312, #317, #319, #322) cover under half the rows; the rest is self-authored."
+notes = "Vendored base is the published crate, whose vcs_info is recorded here. It differs from the tag: ls-remote resolves v0.24.2 to 77a37472. Overlapping open PRs and issues (#250, #256, #271, #301, #312, #317, #319, #322) cover under half the rows; the rest is self-authored."
 
 [[grammar]]
 name = "tree-sitter-scala"
