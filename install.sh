@@ -13,6 +13,16 @@ cleanup() {
   [ -z "$work" ] || rm -rf -- "$work"
 }
 
+require_secure_base() {
+  case "$1" in
+    *@*) die "SLOPLINT_BASE_URL must not contain credentials" ;;
+    https://*) ;;
+    http://localhost | http://localhost[:/]* | http://127.0.0.1 | http://127.0.0.1[:/]*) ;;
+    "http://[::1]" | "http://[::1]"[:/]*) ;;
+    *) die "SLOPLINT_BASE_URL must start with https://: $1" ;;
+  esac
+}
+
 detect_target() {
   local arch
   case "$(uname -m)" in
@@ -77,6 +87,7 @@ main() {
   local base="${SLOPLINT_BASE_URL:-https://github.com/$repository}"
   local install_dir="${SLOPLINT_INSTALL_DIR:-$HOME/.local/bin}"
   local target tag name archive
+  require_secure_base "$base"
 
   target="$(detect_target)"
   tag="$(resolve_tag "$base")"

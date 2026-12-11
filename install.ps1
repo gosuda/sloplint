@@ -31,11 +31,19 @@ function Install-Sloplint {
         }
     }
 
+    function Assert-SecureBase([string]$Base) {
+        $uri = $null
+        if (-not [Uri]::TryCreate($Base, [UriKind]::Absolute, [ref]$uri)) { throw "SLOPLINT_BASE_URL is not a valid URL: $Base" }
+        if ($uri.UserInfo) { throw 'SLOPLINT_BASE_URL must not contain credentials' }
+        if ($uri.Scheme -ne 'https' -and -not ($uri.Scheme -eq 'http' -and $uri.IsLoopback)) { throw "SLOPLINT_BASE_URL must start with https://: $Base" }
+    }
+
     if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
         throw 'install.ps1 supports Windows only; use install.sh on Linux and macOS'
     }
 
     $base = if ($env:SLOPLINT_BASE_URL) { $env:SLOPLINT_BASE_URL } else { 'https://github.com/gosuda/sloplint' }
+    Assert-SecureBase $base
     $installDir = if ($env:SLOPLINT_INSTALL_DIR) { $env:SLOPLINT_INSTALL_DIR } else { Join-Path $HOME '.local\bin' }
     $machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
     $target = switch ($machine) {
