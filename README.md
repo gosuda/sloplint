@@ -44,7 +44,31 @@ Exit code `0` means the gate passed: the run can still list below-`fail_on` find
 
 ## Install
 
-Download a prebuilt archive from [GitHub Releases](https://github.com/gosuda/sloplint/releases) for x86_64 or aarch64 on Linux, macOS, or Windows. Each archive has a `.sha256` file, a CycloneDX SBOM, and a build provenance attestation (`gh attestation verify <archive> --repo gosuda/sloplint`). Windows ARM64 is cross-compiled without native runtime verification. See [CI and release guarantees](docs/ci.md).
+Install the latest release on Linux or macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/gosuda/sloplint/main/install.sh | bash
+```
+
+Or on Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/gosuda/sloplint/main/install.ps1 | iex
+```
+
+The script picks the archive for your platform, checks it against the release's `.sha256` file, and puts `sloplint` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). On Linux and macOS, it prints the `PATH` line to add when that directory is not on your `PATH`. On Windows, it adds the directory to your user `PATH`; set `SLOPLINT_NO_MODIFY_PATH=1` to skip that. Set `SLOPLINT_VERSION` to pin a release and `SLOPLINT_INSTALL_DIR` to choose the directory:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/gosuda/sloplint/main/install.sh | SLOPLINT_VERSION=v0.1.5 bash
+```
+
+```powershell
+$env:SLOPLINT_VERSION = 'v0.1.5'; irm https://raw.githubusercontent.com/gosuda/sloplint/main/install.ps1 | iex
+```
+
+The Linux archives link against glibc, so musl systems such as Alpine need `cargo install` instead. The `.sha256` file comes from the same release as the archive, so it detects a damaged download but not a tampered release. To check provenance, run `gh attestation verify` on the archive, as described below.
+
+Or download a prebuilt archive from [GitHub Releases](https://github.com/gosuda/sloplint/releases) for x86_64 or aarch64 on Linux, macOS, or Windows. Each archive has a `.sha256` file, a CycloneDX SBOM, and a build provenance attestation (`gh attestation verify <archive> --repo gosuda/sloplint`). Windows ARM64 is cross-compiled without native runtime verification. See [CI and release guarantees](docs/ci.md).
 
 `sloplint update` replaces a running release binary with the latest release. It downloads the archive with the system `curl`, checks the archive's build provenance attestation with the GitHub CLI (`gh attestation verify`), extracts the binary with the system `tar`, runs it, and renames it over the running executable. It needs `gh` on `PATH` and logged in. It does nothing when the binary is already at or past the latest release. A binary installed with `cargo install` is replaced the same way.
 

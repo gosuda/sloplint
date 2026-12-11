@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repository=gosuda/sloplint
+work=""
+
+die() {
+  printf 'sloplint install: %s\n' "$*" >&2
+  exit 1
+}
+
+cleanup() {
+  [ -z "$work" ] || rm -rf -- "$work"
+}
+
+require_secure_base() {
+  local base="$1" scheme authority
+  local host_pattern='^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?$'
+  [[ "$base" == *://* ]] || die "SLOPLINT_BASE_URL must start with https://"
+  scheme="$(printf '%s' "${base%%://*}" | tr '[:upper:]' '[:lower:]')"
+  authority="${base#*://}"
+  authority="${authority%%[/?#]*}"
+  case "$authority" in
+    *@*) die "SLOPLINT_BASE_URL must not contain credentials" ;;
+  esac
+  [[ "$authority" =~ $host_pattern ]] || die "SLOPLINT_BASE_URL must name a plain host with an optional port"
+  case "$scheme" in
+    https) ;;
+    http)
+      case "$authority" in
+        localhost | localhost:* | 127.0.0.1 | 127.0.0.1:* | "[::1]" | "[::1]":*) ;;
+        *) die "SLOPLINT_BASE_URL must use https unless the host is loopback" ;;
+      esac
+      ;;
+    *) die "SLOPLINT_BASE_URL must start with https://" ;;
+  esac
+}
+
+detect_target() {
+  local arch
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=x86_64 ;;
+    aarch64 | arm64) arch=aarch64 ;;
+    *) die "unsupported architecture $(uname -m)" ;;
+  esac
+  case "$(uname -s)" in
+    Linux) printf '%s-unknown-linux-gnu\n' "$arch" ;;
+    Darwin) printf '%s-apple-darwin\n' "$arch" ;;
+    *) die "unsupported OS $(uname -s); on Windows run install.ps1" ;;
+  esac
+}
+
+resolve_tag() {
+  local base="$1" tag location
+  if [ -n "${SLOPLINT_VERSION:-}" ]; then
+    tag="v${SLOPLINT_VERSION#v}"
+  else
+    location="$(curl --fail --silent --show-error --retry 3 --output /dev/null \
+      --write-out '%{redirect_url}' "$base/releases/latest")" || die "cannot reach $base"
+    tag="${location##*/}"
+  fi
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "cannot resolve a release version from '$tag'"
+  printf '%s\n' "$tag"
+}
+
+fetch() {
+  curl --fail --silent --show-error --location --proto-redir '=https' --retry 3 \
+    --output "$2" "$1" || die "download failed: $1"
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum -- "$1"
+  else
+    shasum -a 256 -- "$1"
+  fi | cut -d ' ' -f 1
+}
+
+verify_checksum() {
+  local archive="$1" expected actual
+  { read -r expected _ || true; } <"$archive.sha256"
+  actual="$(sha256_of "$archive")"
+  [ "$expected" = "$actual" ] \
+    || die "checksum mismatch for ${archive##*/}: expected '$expected', got '$actual'"
+}
+
+install_binary() {
+  local source="$1" dir="$2" staged
+  staged="$dir/.sloplint.$$"
+  install -m 0755 -- "$source" "$staged"
+  if ! "$staged" --version; then
+    rm -f -- "$staged"
+    die "the downloaded binary does not run on this system"
+  fi
+  mv -f -- "$staged" "$dir/sloplint"
+}
+
+main() {
+  local base="${SLOPLINT_BASE_URL:-https://github.com/$repository}"
+  local install_dir="${SLOPLINT_INSTALL_DIR:-$HOME/.local/bin}"
+  local target tag name archive
+  require_secure_base "$base"
+
+  target="$(detect_target)"
+  tag="$(resolve_tag "$base")"
+  name="sloplint-$tag-$target"
+  archive="$name.tar.gz"
+
+  work="$(mktemp -d)"
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  printf 'Downloading sloplint %s for %s\n' "$tag" "$target"
+  fetch "$base/releases/download/$tag/$archive" "$work/$archive"
+  fetch "$base/releases/download/$tag/$archive.sha256" "$work/$archive.sha256"
+  verify_checksum "$work/$archive"
+  tar -xzf "$work/$archive" -C "$work" sloplint
+  mkdir -p -- "$install_dir"
+  install_dir="$(cd -- "$install_dir" && pwd)" || die "cannot use the install directory $install_dir"
+  install_binary "$work/sloplint" "$install_dir"
+
+  printf 'Installed sloplint to %s\n' "$install_dir/sloplint"
+
+  case ":$PATH:" in
+    *":$install_dir:"*) ;;
+    *) printf "Add it to your PATH: export PATH=\"%s:\$PATH\"\n" "$install_dir" ;;
+  esac
+}
+
+main "$@"
