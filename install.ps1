@@ -38,6 +38,11 @@ function Install-Sloplint {
         if ($uri.Scheme -ne 'https' -and -not ($uri.Scheme -eq 'http' -and $uri.IsLoopback)) { throw "SLOPLINT_BASE_URL must start with https://: $Base" }
     }
 
+    function Publish-EnvironmentChange {
+        [Environment]::SetEnvironmentVariable('SLOPLINT_PATH_BROADCAST', '1', 'User')
+        [Environment]::SetEnvironmentVariable('SLOPLINT_PATH_BROADCAST', $null, 'User')
+    }
+
     if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
         throw 'install.ps1 supports Windows only; use install.sh on Linux and macOS'
     }
@@ -87,11 +92,19 @@ function Install-Sloplint {
     Write-Host "Installed sloplint to $binary"
 
     if (-not $env:SLOPLINT_NO_MODIFY_PATH) {
-        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        if (($userPath -split ';') -notcontains $installDir) {
-            $updated = (@($userPath, $installDir) | Where-Object { $_ }) -join ';'
-            [Environment]::SetEnvironmentVariable('Path', $updated, 'User')
-            Write-Host "Added $installDir to your user PATH. Open a new terminal to use sloplint."
+        $environmentKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+        try {
+            $hasPath = $environmentKey.GetValueNames() -contains 'Path'
+            $userPath = [string]$environmentKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            if (($userPath -split ';') -notcontains $installDir) {
+                $kind = if ($hasPath) { $environmentKey.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+                $updated = (@($installDir, $userPath) | Where-Object { $_ }) -join ';'
+                $environmentKey.SetValue('Path', $updated, $kind)
+                Publish-EnvironmentChange
+                Write-Host "Added $installDir to your user PATH. Open a new terminal to use sloplint."
+            }
+        } finally {
+            $environmentKey.Close()
         }
         if (($env:Path -split ';') -notcontains $installDir) {
             $env:Path = "$installDir;$env:Path"
