@@ -15,22 +15,24 @@ cleanup() {
 
 require_secure_base() {
   local base="$1" scheme authority
-  [[ "$base" == *://* ]] || die "SLOPLINT_BASE_URL must start with https://: $base"
+  local host_pattern='^([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]+)?$'
+  [[ "$base" == *://* ]] || die "SLOPLINT_BASE_URL must start with https://"
   scheme="$(printf '%s' "${base%%://*}" | tr '[:upper:]' '[:lower:]')"
   authority="${base#*://}"
   authority="${authority%%[/?#]*}"
   case "$authority" in
     *@*) die "SLOPLINT_BASE_URL must not contain credentials" ;;
   esac
+  [[ "$authority" =~ $host_pattern ]] || die "SLOPLINT_BASE_URL must name a plain host with an optional port"
   case "$scheme" in
     https) ;;
     http)
       case "$authority" in
         localhost | localhost:* | 127.0.0.1 | 127.0.0.1:* | "[::1]" | "[::1]":*) ;;
-        *) die "SLOPLINT_BASE_URL must use https unless the host is loopback: $base" ;;
+        *) die "SLOPLINT_BASE_URL must use https unless the host is loopback" ;;
       esac
       ;;
-    *) die "SLOPLINT_BASE_URL must start with https://: $base" ;;
+    *) die "SLOPLINT_BASE_URL must start with https://" ;;
   esac
 }
 

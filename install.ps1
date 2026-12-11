@@ -33,9 +33,9 @@ function Install-Sloplint {
 
     function Assert-SecureBase([string]$Base) {
         $uri = $null
-        if (-not [Uri]::TryCreate($Base, [UriKind]::Absolute, [ref]$uri)) { throw "SLOPLINT_BASE_URL is not a valid URL: $Base" }
+        if (-not [Uri]::TryCreate($Base, [UriKind]::Absolute, [ref]$uri) -or -not $uri.Host) { throw 'SLOPLINT_BASE_URL must be an absolute URL with a host' }
         if ($uri.UserInfo) { throw 'SLOPLINT_BASE_URL must not contain credentials' }
-        if ($uri.Scheme -ne 'https' -and -not ($uri.Scheme -eq 'http' -and $uri.IsLoopback)) { throw "SLOPLINT_BASE_URL must start with https://: $Base" }
+        if ($uri.Scheme -ne 'https' -and -not ($uri.Scheme -eq 'http' -and $uri.IsLoopback)) { throw 'SLOPLINT_BASE_URL must use https unless the host is loopback' }
     }
 
     function Publish-EnvironmentChange {
