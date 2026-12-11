@@ -1,0 +1,92 @@
+function Install-Sloplint {
+    $ErrorActionPreference = 'Stop'
+    Set-StrictMode -Version Latest
+    $ProgressPreference = 'SilentlyContinue'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+
+    function Resolve-Tag([string]$Base) {
+        if ($env:SLOPLINT_VERSION) {
+            $tag = 'v' + $env:SLOPLINT_VERSION.TrimStart('v')
+        } else {
+            $request = [Net.HttpWebRequest]::Create("$Base/releases/latest")
+            $request.AllowAutoRedirect = $false
+            $response = $request.GetResponse()
+            try {
+                $tag = ([string]$response.Headers['Location']).Split('/')[-1]
+            } finally {
+                $response.Close()
+            }
+        }
+        if ($tag -notmatch '^v\d+\.\d+\.\d+$') {
+            throw "cannot resolve a release version from '$tag'"
+        }
+        $tag
+    }
+
+    function Get-Release([string]$Url, [string]$Path) {
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
+        } catch {
+            throw "download failed: $Url ($($_.Exception.Message))"
+        }
+    }
+
+    if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
+        throw 'install.ps1 supports Windows only; use install.sh on Linux and macOS'
+    }
+
+    $base = if ($env:SLOPLINT_BASE_URL) { $env:SLOPLINT_BASE_URL } else { 'https://github.com/gosuda/sloplint' }
+    $installDir = if ($env:SLOPLINT_INSTALL_DIR) { $env:SLOPLINT_INSTALL_DIR } else { Join-Path $HOME '.local\bin' }
+    $target = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
+        'X64' { 'x86_64-pc-windows-msvc' }
+        'Arm64' { 'aarch64-pc-windows-msvc' }
+        default { throw "unsupported architecture $_" }
+    }
+
+    $tag = Resolve-Tag $base
+    $name = "sloplint-$tag-$target"
+    $archive = "$name.zip"
+    $work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $work | Out-Null
+
+    try {
+        Write-Host "Downloading sloplint $tag for $target"
+        Get-Release "$base/releases/download/$tag/$archive" (Join-Path $work $archive)
+        Get-Release "$base/releases/download/$tag/$archive.sha256" (Join-Path $work "$archive.sha256")
+
+        $expected = ((Get-Content -Raw (Join-Path $work "$archive.sha256")).Trim() -split '\s+')[0]
+        $actual = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $work $archive)).Hash
+        if ($actual -ne $expected) {
+            throw "checksum mismatch for ${archive}: expected '$expected', got '$actual'"
+        }
+
+        Expand-Archive -Path (Join-Path $work $archive) -DestinationPath $work
+        New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+        $staged = Join-Path $installDir '.sloplint.exe.new'
+        Copy-Item -Path (Join-Path $work 'sloplint.exe') -Destination $staged -Force
+        Move-Item -Path $staged -Destination (Join-Path $installDir 'sloplint.exe') -Force
+    } finally {
+        Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue
+    }
+
+    $binary = Join-Path $installDir 'sloplint.exe'
+    & $binary --version
+    if ($LASTEXITCODE -ne 0) {
+        throw 'the installed binary does not run'
+    }
+    Write-Host "Installed sloplint to $binary"
+
+    if (-not $env:SLOPLINT_NO_MODIFY_PATH) {
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        if (($userPath -split ';') -notcontains $installDir) {
+            $updated = (@($userPath, $installDir) | Where-Object { $_ }) -join ';'
+            [Environment]::SetEnvironmentVariable('Path', $updated, 'User')
+            Write-Host "Added $installDir to your user PATH. Open a new terminal to use sloplint."
+        }
+        if (($env:Path -split ';') -notcontains $installDir) {
+            $env:Path = "$installDir;$env:Path"
+        }
+    }
+}
+
+Install-Sloplint
