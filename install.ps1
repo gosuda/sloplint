@@ -62,18 +62,19 @@ function Install-Sloplint {
 
         Expand-Archive -Path (Join-Path $work $archive) -DestinationPath $work
         New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-        $staged = Join-Path $installDir '.sloplint.exe.new'
+        $staged = Join-Path $installDir 'sloplint.new.exe'
         Copy-Item -Path (Join-Path $work 'sloplint.exe') -Destination $staged -Force
+        & $staged --version
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item -Force -Path $staged
+            throw 'the downloaded binary does not run on this system'
+        }
         Move-Item -Path $staged -Destination (Join-Path $installDir 'sloplint.exe') -Force
     } finally {
         Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue
     }
 
     $binary = Join-Path $installDir 'sloplint.exe'
-    & $binary --version
-    if ($LASTEXITCODE -ne 0) {
-        throw 'the installed binary does not run'
-    }
     Write-Host "Installed sloplint to $binary"
 
     if (-not $env:SLOPLINT_NO_MODIFY_PATH) {

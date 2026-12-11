@@ -66,6 +66,10 @@ install_binary() {
   mkdir -p -- "$dir"
   staged="$dir/.sloplint.$$"
   install -m 0755 -- "$source" "$staged"
+  if ! "$staged" --version; then
+    rm -f -- "$staged"
+    die "the downloaded binary does not run on this system"
+  fi
   mv -f -- "$staged" "$dir/sloplint"
 }
 
@@ -91,7 +95,6 @@ main() {
   tar -xzf "$work/$archive" -C "$work" sloplint
   install_binary "$work/sloplint" "$install_dir"
 
-  "$install_dir/sloplint" --version || die "the installed binary does not run"
   printf 'Installed sloplint to %s\n' "$install_dir/sloplint"
 
   case ":$PATH:" in
