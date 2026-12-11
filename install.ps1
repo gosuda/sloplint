@@ -37,10 +37,11 @@ function Install-Sloplint {
 
     $base = if ($env:SLOPLINT_BASE_URL) { $env:SLOPLINT_BASE_URL } else { 'https://github.com/gosuda/sloplint' }
     $installDir = if ($env:SLOPLINT_INSTALL_DIR) { $env:SLOPLINT_INSTALL_DIR } else { Join-Path $HOME '.local\bin' }
-    $target = switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
-        'X64' { 'x86_64-pc-windows-msvc' }
-        'Arm64' { 'aarch64-pc-windows-msvc' }
-        default { throw "unsupported architecture $_" }
+    $machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+    $target = switch ($machine) {
+        'AMD64' { 'x86_64-pc-windows-msvc' }
+        'ARM64' { 'aarch64-pc-windows-msvc' }
+        default { throw "unsupported architecture $machine" }
     }
 
     $tag = Resolve-Tag $base
