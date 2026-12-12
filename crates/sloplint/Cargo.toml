@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
-description = "Agent-first code quality linter for thirty languages: complexity, greppability, and AI slop"
+description = "Agent-first code quality linter for thirty-one languages: complexity, greppability, and AI slop"
 keywords = ["linter", "code-quality", "ai-slop", "complexity", "static-analysis"]
 categories = ["command-line-utilities", "development-tools"]
 

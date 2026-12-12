@@ -1,6 +1,6 @@
 ---
 name: sloplint
-description: 'Use when running sloplint, interpreting its findings or exit status, configuring an explicitly requested scan, or fixing reported code-quality defects in any of its thirty languages. Not for other linters.'
+description: 'Use when running sloplint, interpreting its findings or exit status, configuring an explicitly requested scan, or fixing reported code-quality defects in any of its thirty-one languages. Not for other linters.'
 license: Apache-2.0
 ---
 
