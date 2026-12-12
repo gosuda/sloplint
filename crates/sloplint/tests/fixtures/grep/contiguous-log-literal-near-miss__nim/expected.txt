@@ -1,1 +1,1 @@
-# Every message keeps a literal run of at least eight characters.
+# Outside examples, each message keeps a literal run of at least eight characters.

@@ -1,10 +1,12 @@
 use sloplint_core::facts::{
     AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Pos, WildcardArm,
 };
+use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    CallHead, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, named_children, text,
+    CallHead, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, child_by_field, first_of_kind,
+    has_child_kind, named_children, text,
 };
 use crate::spec::Role;
 
@@ -150,6 +152,21 @@ impl LangHooks for NimHooks {
 
     fn write_roots<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         out.extend(items::write_root(cx, n));
+    }
+
+    fn call_marker(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<CodeRole> {
+        if n.kind() != "call" {
+            return None;
+        }
+        let mut function = child_by_field(n, "function")?;
+        if function.kind() == "generalized_string" {
+            function = child_by_field(function, "function")?;
+        }
+        if text(cx, function) != "runnableExamples" {
+            return None;
+        }
+        let args = first_of_kind(n, &["argument_list"])?;
+        has_child_kind(args, "statement_list").then_some(CodeRole::Example)
     }
 
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {

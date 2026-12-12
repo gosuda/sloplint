@@ -1,2 +1,2 @@
-a.nim:2 info agent/informative-assertions
-a.nim:3 info agent/informative-assertions
+a.nim:5 info agent/informative-assertions
+a.nim:6 info agent/informative-assertions

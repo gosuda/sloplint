@@ -105,7 +105,7 @@ For `agent/colocated-tests`, add the manifest that defines each package. The rul
 
 Go and Dart count imports of their own module as one external root. Ruby records no import facts. In C++, an out-of-line definition whose class is declared in another file counts as an exported free function.
 
-Nim ignores case and underscores after the first character of an identifier, but the adapter compares names as written. Only imports under `pkg/` count toward third-party fan-out. Both `import x as y` and `from x as y import a` rename the module and can trigger `grep/no-rename-import`.
+Nim ignores case and underscores after the first character of an identifier, but the adapter compares names as written. Only imports under `pkg/` count toward third-party fan-out. Both `import x as y` and `from x as y import a` rename the module and can trigger `grep/no-rename-import`. The adapter marks `runnableExamples` blocks as inline examples but leaves `when isMainModule:` unmarked because it can be the program entry point.
 
 - A loop over a named table, or over `sorted(...)`, `.keys()` or `Object.keys(...)` of one, is reported; only an inline literal in the loop header is recognised.
 - A lookup after the loop ends, or after the loop variable is reassigned, is reported.

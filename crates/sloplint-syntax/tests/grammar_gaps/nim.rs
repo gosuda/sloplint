@@ -222,6 +222,40 @@ register(@[1], {1, 2}, (1, 2), [1], {"a": 1})
 }
 
 #[test]
+fn only_runnable_examples_blocks_mark_their_lines_as_examples() {
+    let facts = run_clean(
+        r#"runnableExamples:
+  echo "ok"
+proc verify(ok: bool) =
+  runnableExamples("-d:release"):
+    doAssert 1 == 1
+  assert ok
+when isMainModule:
+  runnableExamples("flags")
+  assert ready
+"#,
+    );
+    let regions: Vec<_> = facts
+        .regions
+        .iter()
+        .map(|region| (region.start_line, region.end_line, region.role))
+        .collect();
+    assert_eq!(
+        regions,
+        [(1, 2, CodeRole::Example), (4, 5, CodeRole::Example)]
+    );
+    let roles: Vec<_> = facts
+        .assertions
+        .iter()
+        .map(|assertion| facts.role_at(assertion.pos.line))
+        .collect();
+    assert_eq!(
+        roles,
+        [CodeRole::Example, CodeRole::Library, CodeRole::Library]
+    );
+}
+
+#[test]
 fn mutable_bindings_require_var_even_for_result() {
     let facts = run_clean(
         "var cache {.threadvar.}: int\nlet frozen = 1\nconst limit = 2\nproc implicit(): int =\n  result = frozen\n  result += limit\nproc explicit() =\n  var result = 1\n  inc result\n  cache = result\n",
