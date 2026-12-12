@@ -1,0 +1,95 @@
+================================================================================
+Reject a computed upper bound instead of assigning to a sum of a range and a number
+================================================================================
+
+m := matrix[2, 2]int{0 ..< 1 + 2 = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type
+        (identifier))
+      (binary_expression
+        (range_expression
+          (number)
+          (number))
+        (number))
+      (ERROR
+        (number)))))
+
+================================================================================
+Keep computed matrix indices unsupported
+================================================================================
+
+m := matrix[2, 2]int{1 + 2 = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type
+        (identifier))
+      (binary_expression
+        (number)
+        (number))
+      (ERROR
+        (number)))))
+
+================================================================================
+Reject a bare double dot in a matrix key
+================================================================================
+
+m := matrix[2, 2]int{0 .. 2 = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type
+        (identifier))
+      (member_expression
+        (number)
+        (member_expression
+          (number)))
+      (ERROR
+        (number)))))
+
+================================================================================
+Numeric indices and inclusive and half-open ranges in a matrix
+================================================================================
+
+m := matrix[2, 2]int{0 = 7, 1 ..= 2 = 8, 3 ..< 4 = 9}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type
+        (identifier))
+      (number)
+      (number)
+      (range_expression
+        (number)
+        (number))
+      (number)
+      (range_expression
+        (number)
+        (number))
+      (number))))

@@ -31,7 +31,7 @@ Each change is an Odin construct the published grammar rejects.
 7. **`label: #partial switch`.** `label_statement` accepts `partial_switch_statement` (and `when_statement`) as the labeled body.
 8. **`auto_cast`/`no_alias`/`no_broadcast` on defaulted parameters.** `proc(auto_cast first_vertex := 0)`.
 9. **`#force_inline call` operand.** `tagged_call_expression` lets a directive lead a call in expression position, e.g. `loc := #force_inline gl.GetAttribLocation(p, n)`.
-10. **Matrix literal keyed elements.** `matrix[4,4]int{4 ..< 8 = 1}` — elements accept `expression = expression`.
+10. **Matrix literal keyed elements.** The grammar accepts numeric indices and ranges with numeric endpoints, such as `matrix[4,4]int{4 ..< 8 = 1}`. It keeps the upstream parse error for computed keys. The general expression rule from withdrawn upstream PR #45 grouped `0 ..< 1 + 2` as `(0 ..< 1) + 2` and accepted invalid `..` keys.
 11. **`shebang`.** `#!/usr/bin/env -S odin-run` on line 1 of scripts parses as a `shebang` token.
 12. **`tag_call` at declaration scope.** `#assert(expr)`/`#config(name, default)` file-scope directives parse as calls on a tag rather than erroring.
 13. **`field` vs `struct_member` prefix.** `struct { a, b: T }` shares a prefix with member lists; a declared conflict resolves it.
@@ -44,7 +44,7 @@ Each change is an Odin construct the published grammar rejects.
 
 - Upstream master is one commit past v1.3.0: `d2ca8efb4487e156a60d5bd6db2598b872629403` (PR #24, merged, unreleased) lets `named_type` start with a list of identifiers. It is not taken because it is a regression. `type` and `named_type` are both `prec.right` at precedence 0, so after an identifier with `,` as lookahead the generator silently shifts into the `named_type` name list. Unnamed result tuples (`f :: proc() -> (int, bool)`) and procedure-typed struct fields with a bare return type (`cb: proc(x: int) -> int,`) then fail. With a following field, the field is read into the return type instead. Over 2,076 corpus `.odin` files, 159 files that are clean on plain v1.3.0 fail on plain master. With this patch on top of master, 244 files that are clean on the vendored grammar fail. In both cases no file is fixed. With this patch, the `union` member hunk (change 15) shares its state with `union_declaration` through the declared `[union_declaration, union_type]` conflict, so `U :: union #align(16) { u64, f64, }` fails too.
 - Open PR #37 (head `54535cad`) is byte-identical to the unary `**` operator line. Open PR #34 (head `704d6067`) adds an optional initializer to `_for_in_expression`, a more general form of change 2. Open PR #38 (head `8c8bec92`) allows a tag after `do`, next to the tag-statement hunks. None is merged, so the patch keeps these lines.
-- No upstream issue or PR covers the other hunks (open issues and PRs checked 2026-11-24).
+- Upstream PR #45 was withdrawn. The local matrix rule only extends the pinned grammar for numeric keys; it does not change expression precedence.
 
 ## Known remaining gaps
 

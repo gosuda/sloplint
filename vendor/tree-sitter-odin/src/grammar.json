@@ -8542,11 +8542,29 @@
                       "type": "CHOICE",
                       "members": [
                         {
+                          "type": "SYMBOL",
+                          "name": "expression"
+                        },
+                        {
                           "type": "SEQ",
                           "members": [
                             {
-                              "type": "SYMBOL",
-                              "name": "expression"
+                              "type": "CHOICE",
+                              "members": [
+                                {
+                                  "type": "SYMBOL",
+                                  "name": "number"
+                                },
+                                {
+                                  "type": "ALIAS",
+                                  "content": {
+                                    "type": "SYMBOL",
+                                    "name": "_matrix_range"
+                                  },
+                                  "named": true,
+                                  "value": "range_expression"
+                                }
+                              ]
                             },
                             {
                               "type": "STRING",
@@ -8557,10 +8575,6 @@
                               "name": "expression"
                             }
                           ]
-                        },
-                        {
-                          "type": "SYMBOL",
-                          "name": "expression"
                         }
                       ]
                     },
@@ -8577,11 +8591,29 @@
                             "type": "CHOICE",
                             "members": [
                               {
+                                "type": "SYMBOL",
+                                "name": "expression"
+                              },
+                              {
                                 "type": "SEQ",
                                 "members": [
                                   {
-                                    "type": "SYMBOL",
-                                    "name": "expression"
+                                    "type": "CHOICE",
+                                    "members": [
+                                      {
+                                        "type": "SYMBOL",
+                                        "name": "number"
+                                      },
+                                      {
+                                        "type": "ALIAS",
+                                        "content": {
+                                          "type": "SYMBOL",
+                                          "name": "_matrix_range"
+                                        },
+                                        "named": true,
+                                        "value": "range_expression"
+                                      }
+                                    ]
                                   },
                                   {
                                     "type": "STRING",
@@ -8592,10 +8624,6 @@
                                     "name": "expression"
                                   }
                                 ]
-                              },
-                              {
-                                "type": "SYMBOL",
-                                "name": "expression"
                               }
                             ]
                           }
@@ -8626,6 +8654,36 @@
         {
           "type": "STRING",
           "value": "}"
+        }
+      ]
+    },
+    "_matrix_key_number": {
+      "type": "SYMBOL",
+      "name": "number"
+    },
+    "_matrix_range": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_matrix_key_number"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "..="
+            },
+            {
+              "type": "STRING",
+              "value": "..<"
+            }
+          ]
+        },
+        {
+          "type": "SYMBOL",
+          "name": "number"
         }
       ]
     },
@@ -9091,6 +9149,10 @@
     [
       "_expression_no_tag",
       "struct"
+    ],
+    [
+      "literal",
+      "_matrix_key_number"
     ],
     [
       "simd_type",

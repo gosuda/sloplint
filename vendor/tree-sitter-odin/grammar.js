@@ -41,6 +41,7 @@ module.exports = grammar({
     [$.array_type],
     // lol: size_of(Map_Cell(T){}.data) / size_of(T) when size_of(T) > 0 else 1
     [$._expression_no_tag, $.struct],
+    [$.literal, $._matrix_key_number],
     // `#simd[N]T` is both a type and an expression-position operand
     [$.simd_type, $.polymorphic_type],
     [$.simd_type, $.specialized_type],
@@ -1096,11 +1097,18 @@ module.exports = grammar({
       $.type,
       '{',
       optional(seq(
-        commaSep1(choice(seq($.expression, '=', $.expression), $.expression)),
+        commaSep1(choice(
+          $.expression,
+          seq(choice($.number, alias($._matrix_range, $.range_expression)), '=', $.expression),
+        )),
         optional(','),
       )),
       '}',
     ),
+
+    _matrix_key_number: $ => $.number,
+
+    _matrix_range: $ => seq($._matrix_key_number, choice('..=', '..<'), $.number),
 
     struct_field: $ => prec.right(seq(
       $.expression,

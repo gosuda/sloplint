@@ -3,16 +3,18 @@
 # is byte-identical to open upstream PR #37 (head 54535cad). The for-init
 # `in` alternative overlaps open PR #34 (head 704d6067), and the tag
 # expression hunks sit next to open PR #38 (head 8c8bec92); neither PR
-# matches these lines. No upstream PR or issue covers the other hunks.
+# matches these lines. Withdrawn PR #45 is restricted here to matrix
+# indices and ranges with numeric keys.
 # Upstream master d2ca8ef (PR #24, multi-identifier named_type) is not
 # applied: it breaks bare-identifier tuple and return types such as
 # `proc() -> (int, bool)`. See vendor/tree-sitter-odin/SLOPLINT.md.
 --- a/grammar.js
 +++ b/grammar.js
-@@ -41,6 +41,47 @@
+@@ -41,6 +41,48 @@
      [$.array_type],
      // lol: size_of(Map_Cell(T){}.data) / size_of(T) when size_of(T) > 0 else 1
      [$._expression_no_tag, $.struct],
++    [$.literal, $._matrix_key_number],
 +    // `#simd[N]T` is both a type and an expression-position operand
 +    [$.simd_type, $.polymorphic_type],
 +    [$.simd_type, $.specialized_type],
@@ -57,7 +59,7 @@
    ],
  
    externals: $ => [
-@@ -82,6 +123,7 @@
+@@ -82,6 +124,7 @@
  
      declaration: $ => choice(
        $.build_tag,
@@ -65,7 +67,7 @@
        $.package_declaration,
        $.import_declaration,
        $.procedure_declaration,
-@@ -97,10 +139,23 @@
+@@ -97,10 +140,23 @@
        $.foreign_block,
        $.when_statement,
        $._expression_no_tag,
@@ -89,7 +91,7 @@
      package_declaration: $ => seq('package', $.identifier),
  
      import_declaration: $ => seq(
-@@ -112,20 +167,32 @@
+@@ -112,20 +168,32 @@
          $.string,
          seq(
            '{',
@@ -126,7 +128,7 @@
      procedure: $ => prec.right(seq(
        'proc',
        optional($.calling_convention),
-@@ -175,7 +242,7 @@
+@@ -175,7 +243,7 @@
        '::',
        'struct',
        optional($.polymorphic_parameters),
@@ -135,7 +137,7 @@
        optional($.where_clause),
        '{',
        optional(seq(
-@@ -206,7 +273,7 @@
+@@ -206,7 +274,7 @@
        '::',
        'union',
        optional($.polymorphic_parameters),
@@ -144,7 +146,7 @@
        '{',
        optional(seq(
          commaSep1($.type),
-@@ -245,12 +312,21 @@
+@@ -245,12 +313,21 @@
        commaSep1(
          choice(
            $.expression,
@@ -167,7 +169,7 @@
      ),
  
      const_type_declaration: $ => prec(1, seq(
-@@ -278,6 +354,7 @@
+@@ -278,6 +355,7 @@
          seq(
            '(',
            commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
@@ -175,7 +177,7 @@
            ')',
          ),
        ),
-@@ -286,7 +363,7 @@
+@@ -286,7 +364,7 @@
      parameters: $ => seq(
        '(',
        optional(seq(
@@ -184,7 +186,7 @@
          optional(','),
        )),
        ')',
-@@ -298,6 +375,7 @@
+@@ -298,6 +376,7 @@
      _param_header: $ => seq(
        optional($.tag),
        optional('using'),
@@ -192,7 +194,7 @@
        optional('$'),
        choice(
          $.identifier,
-@@ -320,6 +398,7 @@
+@@ -320,6 +399,7 @@
      default_parameter: $ => seq(
        optional($.tag),
        optional('using'),
@@ -200,7 +202,7 @@
        $.identifier,
        ':=',
        $.expression,
-@@ -340,6 +419,7 @@
+@@ -340,6 +420,7 @@
        ':',
        optional($.tag),
        $.type,
@@ -208,7 +210,7 @@
        optional($.string),
      )),
  
-@@ -369,9 +449,20 @@
+@@ -369,9 +450,20 @@
        $.var_declaration,
        $.foreign_block,
        $.tagged_block,
@@ -229,7 +231,7 @@
      assignment_statement: $ => prec(PREC.ASSIGNMENT, seq(
        optional(seq($.attributes, optional($.tag))),
        commaSep1($.expression),
-@@ -402,7 +493,11 @@
+@@ -402,7 +494,11 @@
        optional($.else_clause),
      )),
  
@@ -242,7 +244,7 @@
        'else',
        'if',
        optional(seq(
-@@ -414,15 +509,20 @@
+@@ -414,15 +510,20 @@
          field('consequence', $.block),
          seq('do', field('consequence', $.statement)),
        ),
@@ -266,7 +268,7 @@
  
      when_statement: $ => prec.right(seq(
        'when',
-@@ -432,12 +532,15 @@
+@@ -432,12 +533,15 @@
        optional($.else_clause),
      )),
  
@@ -285,7 +287,7 @@
  
      for_statement: $ => seq(
        'for',
-@@ -459,6 +562,18 @@
+@@ -459,6 +563,18 @@
              ),
            )),
          ),
@@ -304,7 +306,7 @@
          $._for_in_expression,
        )),
        field('consequence', choice($.block, seq('do', $.statement))),
-@@ -497,7 +612,21 @@
+@@ -497,7 +613,21 @@
        sep(seq(optional($.tag), $.statement), $._separator),
      ),
  
@@ -327,7 +329,7 @@
  
      break_statement: $ => seq('break', optional($.identifier)),
  
-@@ -512,7 +641,8 @@
+@@ -512,7 +642,8 @@
        optional($.tag),
        choice(
          seq($.type, optional(seq(choice('=', ':'), commaSep1($.expression)))),
@@ -337,7 +339,7 @@
        ),
      )),
  
-@@ -528,23 +658,37 @@
+@@ -528,23 +659,37 @@
      label_statement: $ => seq(
        $.expression,
        ':',
@@ -378,7 +380,7 @@
        $.index_expression,
        $.slice_expression,
        $.range_expression,
-@@ -560,12 +704,13 @@
+@@ -560,12 +705,13 @@
        $.map_type,
        $.distinct_type,
        $.matrix_type,
@@ -393,7 +395,7 @@
        field('argument', $.expression),
      )),
  
-@@ -624,9 +769,11 @@
+@@ -624,9 +770,11 @@
      )),
  
      call_expression: $ => prec.left(PREC.CALL, seq(
@@ -406,7 +408,7 @@
          commaSep1(seq(
            field('argument', choice($.expression, $.array_type, $.struct_type, $.pointer_type, $.procedure)),
            optional(seq('=', choice($.expression))),
-@@ -674,7 +821,8 @@
+@@ -674,7 +822,8 @@
      cast_expression: $ => prec.left(PREC.CAST, seq(
        choice(
          seq('(', choice($.pointer_type, $.array_type, $._procedure_type), ')', optional($.expression)),
@@ -416,7 +418,7 @@
          seq('auto_cast', $.expression),
        ),
      )),
-@@ -718,24 +866,59 @@
+@@ -718,24 +867,59 @@
        $.empty_type,
        $.polymorphic_type,
        $.conditional_type,
@@ -427,7 +429,7 @@
  
 -    pointer_type: $ => prec.left(seq('^', $.type)),
 +    simd_type: $ => seq('#simd', '[', optional('$'), $.expression, ']', $.type),
-+
+ 
 +    // `#soa[N]T` / `#soa[]T` / `#soa^#soa[N]T` — SoA layout tag on any type
 +    soa_type: $ => seq('#soa', $.type),
 +
@@ -445,7 +447,7 @@
 +      // `#soa^/Soa_Array(..)` — the #soa pointer-collection form
 +      seq('^', '/', $.type),
 +    )),
- 
++
      variadic_type: $ => prec.left(seq('..', $.type)),
  
      array_type: $ => prec(1, seq(
@@ -479,7 +481,7 @@
  
      bit_set_type: $ => seq(
        'bit_set',
-@@ -760,7 +943,7 @@
+@@ -760,7 +944,7 @@
      tuple_type: $ => seq(
        '(',
        optional(seq(
@@ -488,7 +490,7 @@
          optional(','),
        )),
        ')',
-@@ -769,7 +952,7 @@
+@@ -769,7 +953,7 @@
      struct_type: $ => prec(1, seq(
        'struct',
        optional($.polymorphic_parameters),
@@ -497,7 +499,7 @@
        repeat1(seq(
          '{',
          optional($._struct_members),
-@@ -785,9 +968,12 @@
+@@ -785,9 +969,12 @@
      struct_member: $ => seq(
        commaSep1(seq(optional('using'), $.identifier)),
        ':',
@@ -511,7 +513,7 @@
  
      ),
  
-@@ -844,7 +1030,24 @@
+@@ -844,7 +1031,24 @@
      struct: $ => seq(
        optional(choice(
          seq('[', optional(choice('dynamic', '^', '?', $.expression)), ']', $.type),
@@ -537,16 +539,28 @@
        )),
        // $.type,
        '{',
-@@ -893,7 +1096,7 @@
+@@ -893,12 +1097,19 @@
        $.type,
        '{',
        optional(seq(
 -        commaSep1($.expression),
-+        commaSep1(choice(seq($.expression, '=', $.expression), $.expression)),
++        commaSep1(choice(
++          $.expression,
++          seq(choice($.number, alias($._matrix_range, $.range_expression)), '=', $.expression),
++        )),
          optional(','),
        )),
        '}',
-@@ -975,7 +1178,10 @@
+     ),
+ 
++    _matrix_key_number: $ => $.number,
++
++    _matrix_range: $ => seq($._matrix_key_number, choice('..=', '..<'), $.number),
++
+     struct_field: $ => prec.right(seq(
+       $.expression,
+       optional(seq(
+@@ -975,7 +1186,10 @@
  
      uninitialized: _ => '---',
  

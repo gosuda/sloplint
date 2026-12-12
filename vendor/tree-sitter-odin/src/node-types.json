@@ -1756,6 +1756,10 @@
           "named": true
         },
         {
+          "type": "number",
+          "named": true
+        },
+        {
           "type": "type",
           "named": true
         }
@@ -2173,6 +2177,10 @@
       "types": [
         {
           "type": "expression",
+          "named": true
+        },
+        {
+          "type": "number",
           "named": true
         }
       ]
