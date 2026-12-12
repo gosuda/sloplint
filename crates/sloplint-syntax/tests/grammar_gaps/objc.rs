@@ -327,6 +327,38 @@ fn member_include_arguments_exclude_leading_space() {
 }
 
 #[test]
+fn blanks_after_a_trailing_directive_comment_end_the_directive() {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_objc::LANGUAGE.into())
+        .expect("objc language loads");
+
+    for (open, next) in [
+        ("@interface X\n", "- (void)m;\n@end\n"),
+        ("@protocol X\n", "- (void)m;\n@end\n"),
+        ("@implementation X\n", "- (void)m {}\n@end\n"),
+        ("struct s {\n", "  int b;\n};\n"),
+        ("void f(void) {\n", "  int y = 0;\n}\n"),
+    ] {
+        for blanks in [" ", "  ", "\t"] {
+            let line = format!("#pragma mark x /* c */{blanks}\n");
+            let source = format!("{open}{line}{next}");
+            let tree = parser
+                .parse(&source, None)
+                .expect("source parses to a tree");
+            assert!(!tree.root_node().has_error(), "{source:?}");
+            let directive = open.len()..open.len() + line.len();
+            let call = tree
+                .root_node()
+                .named_descendant_for_byte_range(directive.start, directive.end)
+                .expect("preprocessor call");
+            assert_eq!(call.kind(), "preproc_call", "{source:?}");
+            assert_eq!(call.byte_range(), directive, "{source:?}");
+        }
+    }
+}
+
+#[test]
 fn ifdef_around_property_in_interface_needs_preprocessing() {
     let source = concat!(
         "@interface User : NSObject\n",

@@ -166,3 +166,64 @@ int c(void);
         (type_name
           (primitive_type)))
       (identifier))))
+
+================================================================================
+Blanks after a trailing directive comment
+================================================================================
+
+@interface X
+#pragma mark x /* c */ 
+- (void)m;
+@end
+
+struct s {
+#pragma pack(1) /* c */	
+  int b;
+};
+
+void f(void) {
+#pragma mark x /* c */  
+  int y = 0;
+}
+
+--------------------------------------------------------------------------------
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_call
+      (preproc_directive)
+      (preproc_arg)
+      (comment))
+    (method_declaration
+      (method_type
+        (type_name
+          (primitive_type)))
+      (identifier)))
+  (struct_specifier
+    (type_identifier)
+    (field_declaration_list
+      (preproc_call
+        (preproc_directive)
+        (preproc_arg)
+        (comment))
+      (field_declaration
+        (primitive_type)
+        (field_identifier))))
+  (function_definition
+    (primitive_type)
+    (function_declarator
+      (identifier)
+      (parameter_list
+        (parameter_declaration
+          (primitive_type))))
+    (compound_statement
+      (preproc_call
+        (preproc_directive)
+        (preproc_arg)
+        (comment))
+      (declaration
+        (primitive_type)
+        (init_declarator
+          (identifier)
+          (number_literal))))))

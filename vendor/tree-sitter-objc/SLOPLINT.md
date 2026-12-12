@@ -60,7 +60,7 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   109/109 before and after; `grammars.sh verify tree-sitter-objc` passes.
 - Regenerating the unpatched grammar with 0.27.1 moves the parser from ABI 14
   to ABI 15 with no rule and no node-kind change (454 kinds before and after).
-- `test/corpus/sloplint_*.txt` holds 61 cases alongside the 75 upstream
+- `test/corpus/sloplint_*.txt` holds 62 cases alongside the 75 upstream
   inputs. The 27 cases in `sloplint_guarded_members.txt` use the v3.0.2
   grammar as their oracle. The include cases pair an unguarded directive
   with a guarded one so the corpus checks both node kinds. The Rust tests
@@ -111,6 +111,14 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   class or protocol body. The tree-sitter corpus does not compare byte
   ranges, so `member_include_arguments_exclude_leading_space` checks
   the source slices, including trailing spaces and `H(a.b)`.
+  Blanks may follow a trailing block comment (`#pragma mark x /* c */ `).
+  A separate line-end token accepts them, and only after that comment, so
+  no argument starts on a separator. v3.0.2 accepts such a line only by
+  inserting a hidden missing newline, so its directive ends at the
+  comment; here it ends at the newline and the next line keeps its own
+  node. `blanks_after_a_trailing_directive_comment_end_the_directive` and
+  the `sloplint_preproc.txt` case cover member, struct and function
+  bodies with spaces and tabs.
 - Feature checks in `#if`: `preproc_argument_list` also accepts
   `string_literal` and `system_lib_string`, so `#if
   __has_warning("-Wunguarded-availability-new")` and `#if
