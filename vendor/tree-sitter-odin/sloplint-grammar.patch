@@ -6,16 +6,20 @@
 # matches these lines. Withdrawn PR #45 is restricted here to matrix
 # indices and ranges with numeric keys.
 # Replace withdrawn PR #41's optional semicolons with do continuations.
+# Adapt PR #43 (22bb063b639a50b6e31549d7d38ae46b4f5a63ed) for inferred
+# declarations with identifier lists and procedure initializers.
 # Upstream master d2ca8ef (PR #24, multi-identifier named_type) is not
 # applied: it breaks bare-identifier tuple and return types such as
 # `proc() -> (int, bool)`. See vendor/tree-sitter-odin/SLOPLINT.md.
 --- a/grammar.js
 +++ b/grammar.js
-@@ -41,6 +41,52 @@
+@@ -41,6 +41,48 @@
      [$.array_type],
      // lol: size_of(Map_Cell(T){}.data) / size_of(T) when size_of(T) > 0 else 1
      [$._expression_no_tag, $.struct],
 +    [$.literal, $._matrix_key_number],
++    [$._expression_no_tag, $._inferred_name],
++    [$.literal, $._inferred_name],
 +    [$.statement, $._simple_do_statement],
 +    [$.if_statement, $._simple_do_statement],
 +    [$._continued_if],
@@ -28,7 +32,7 @@
 +    [$.soa_type, $.polymorphic_type],
 +    [$.soa_type, $.specialized_type],
 +    // `tag(args)` at declaration scope vs a call on a tag expression
-+    [$.tag_call, $.call_expression],
++    [$.tag_call, $._call_arguments],
 +    // `X :: union #tag {..}` — container declaration vs an anonymous
 +    // container type heading a literal
 +    [$.union_declaration, $.union_type],
@@ -42,12 +46,6 @@
 +    [$.type, $._tag_operand],
 +    [$._expression_no_tag, $.type, $.struct],
 +    [$._expression_no_tag, $.type],
-+    [$._expression_no_tag, $._procedure_type],
-+    // `x := proc(){}, ..` — proc literal in a `:=` RHS list vs expression
-+    [$.variable_declaration, $._expression_no_tag],
-+    [$.defer_statement, $._expression_no_tag],
-+    [$._expression_no_tag, $.call_expression],
-+    [$.assignment_statement, $._expression_no_tag],
 +    [$.tagged_call_expression, $._expression_no_tag],
 +    // `#word a.b(...)` — a directive-led call vs the `#partial`-literal
 +    // struct prefix whose `'#partial'` accepts any tag token
@@ -64,7 +62,25 @@
    ],
  
    externals: $ => [
-@@ -82,6 +128,7 @@
+@@ -67,6 +109,17 @@
+     $.statement,
+   ],
+ 
++  reserved: {
++    global: _ => [],
++    inferred: _ => [
++      'auto_cast', 'bit_field', 'bit_set', 'break', 'case', 'cast', 'continue',
++      'defer', 'distinct', 'do', 'dynamic', 'else', 'enum', 'fallthrough',
++      'for', 'foreign', 'if', 'import', 'in', 'map', 'matrix', 'not_in',
++      'or_break', 'or_continue', 'or_else', 'or_return', 'package', 'proc',
++      'return', 'struct', 'switch', 'transmute', 'union', 'using', 'when', 'where',
++    ],
++  },
++
+   word: $ => $.identifier,
+ 
+   rules: {
+@@ -82,6 +135,7 @@
  
      declaration: $ => choice(
        $.build_tag,
@@ -72,7 +88,7 @@
        $.package_declaration,
        $.import_declaration,
        $.procedure_declaration,
-@@ -97,10 +144,23 @@
+@@ -97,10 +151,23 @@
        $.foreign_block,
        $.when_statement,
        $._expression_no_tag,
@@ -96,7 +112,7 @@
      package_declaration: $ => seq('package', $.identifier),
  
      import_declaration: $ => seq(
-@@ -112,20 +172,32 @@
+@@ -112,20 +179,32 @@
          $.string,
          seq(
            '{',
@@ -133,7 +149,7 @@
      procedure: $ => prec.right(seq(
        'proc',
        optional($.calling_convention),
-@@ -175,7 +247,7 @@
+@@ -175,7 +254,7 @@
        '::',
        'struct',
        optional($.polymorphic_parameters),
@@ -142,7 +158,7 @@
        optional($.where_clause),
        '{',
        optional(seq(
-@@ -206,7 +278,7 @@
+@@ -206,7 +285,7 @@
        '::',
        'union',
        optional($.polymorphic_parameters),
@@ -151,7 +167,19 @@
        '{',
        optional(seq(
          commaSep1($.type),
-@@ -245,12 +317,21 @@
+@@ -231,9 +310,9 @@
+ 
+     variable_declaration: $ => seq(
+       optional($.attributes),
+-      commaSep1($.expression),
++      choice(commaSep1($.expression), alias('proc', $.identifier)),
+       ':=',
+-      commaSep1(choice($.expression, $.procedure)),
++      commaSep1(choice($.expression, $.procedure, alias($._procedure_call, $.call_expression))),
+       optional(','),
+     ),
+ 
+@@ -245,12 +324,21 @@
        commaSep1(
          choice(
            $.expression,
@@ -174,7 +202,7 @@
      ),
  
      const_type_declaration: $ => prec(1, seq(
-@@ -278,6 +359,7 @@
+@@ -278,6 +366,7 @@
          seq(
            '(',
            commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
@@ -182,7 +210,7 @@
            ')',
          ),
        ),
-@@ -286,7 +368,7 @@
+@@ -286,7 +375,7 @@
      parameters: $ => seq(
        '(',
        optional(seq(
@@ -191,7 +219,7 @@
          optional(','),
        )),
        ')',
-@@ -298,6 +380,7 @@
+@@ -298,6 +387,7 @@
      _param_header: $ => seq(
        optional($.tag),
        optional('using'),
@@ -199,7 +227,7 @@
        optional('$'),
        choice(
          $.identifier,
-@@ -320,6 +403,7 @@
+@@ -320,6 +410,7 @@
      default_parameter: $ => seq(
        optional($.tag),
        optional('using'),
@@ -207,7 +235,7 @@
        $.identifier,
        ':=',
        $.expression,
-@@ -340,6 +424,7 @@
+@@ -340,6 +431,7 @@
        ':',
        optional($.tag),
        $.type,
@@ -215,7 +243,7 @@
        optional($.string),
      )),
  
-@@ -369,9 +454,20 @@
+@@ -369,15 +461,26 @@
        $.var_declaration,
        $.foreign_block,
        $.tagged_block,
@@ -235,8 +263,16 @@
 +
      assignment_statement: $ => prec(PREC.ASSIGNMENT, seq(
        optional(seq($.attributes, optional($.tag))),
-       commaSep1($.expression),
-@@ -386,7 +482,16 @@
+-      commaSep1($.expression),
++      choice(commaSep1($.expression), alias('proc', $.identifier)),
+       choice('=', ':='),
+       optional($.tag),
+-      commaSep1(choice($.expression, $.procedure)),
++      commaSep1(choice($.expression, $.procedure, alias($._procedure_call, $.call_expression))),
+     )),
+ 
+     update_statement: $ => seq(
+@@ -386,7 +489,16 @@
        commaSep1($.expression),
      ),
  
@@ -254,7 +290,7 @@
        'if',
        optional(seq(
          optional(field('initializer', choice($.assignment_statement, $.update_statement, $.var_declaration))),
-@@ -394,15 +499,26 @@
+@@ -394,15 +506,26 @@
        )),
        optional($.tag),
        field('condition', $.expression),
@@ -286,7 +322,7 @@
        'else',
        'if',
        optional(seq(
-@@ -410,35 +526,61 @@
+@@ -410,35 +533,61 @@
          ';',
        )),
        field('condition', $.expression),
@@ -363,7 +399,7 @@
      for_statement: $ => seq(
        'for',
        optional(choice(
-@@ -459,6 +601,18 @@
+@@ -459,6 +608,18 @@
              ),
            )),
          ),
@@ -382,7 +418,7 @@
          $._for_in_expression,
        )),
        field('consequence', choice($.block, seq('do', $.statement))),
-@@ -497,7 +651,21 @@
+@@ -497,7 +658,21 @@
        sep(seq(optional($.tag), $.statement), $._separator),
      ),
  
@@ -405,17 +441,64 @@
  
      break_statement: $ => seq('break', optional($.identifier)),
  
-@@ -512,7 +680,8 @@
-       optional($.tag),
+@@ -507,15 +682,51 @@
+ 
+     var_declaration: $ => prec.right(seq(
+       optional($.attributes),
+-      commaSep1($.expression),
+-      ':',
+-      optional($.tag),
        choice(
-         seq($.type, optional(seq(choice('=', ':'), commaSep1($.expression)))),
+-        seq($.type, optional(seq(choice('=', ':'), commaSep1($.expression)))),
 -        // seq('=', $.expression), // +2k state count no ty
-+        // `x: = expr` — the type slot may be empty (spelled `: =` in the wild)
-+        seq('=', commaSep1($.expression)),
++        seq(
++          commaSep1($.expression),
++          ':',
++          optional($.tag),
++          $.type,
++          optional(seq(choice('=', ':'), commaSep1($.expression))),
++        ),
++        prec.dynamic(-1, seq(
++          $._inferred_name,
++          choice(
++            seq(':', '=', $._inferred_value),
++            seq(
++              ',', commaSep1($._inferred_name), ':', '=',
++              choice(
++                seq($._inferred_value, ',', commaSep1($._inferred_value)),
++                $.call_expression,
++                alias($._procedure_call, $.call_expression),
++                $.selector_call_expression,
++                $.tagged_call_expression,
++                $.index_expression,
++                $.member_expression,
++                $.parenthesized_expression,
++              ),
++            ),
++          ),
++        )),
        ),
      )),
  
-@@ -528,23 +697,37 @@
++    _inferred_name: $ => choice(
++      reserved('inferred', $.identifier),
++      alias($.boolean, $.identifier),
++      alias($.nil, $.identifier),
++    ),
++
++    _inferred_value: $ => choice(
++      $._expression_no_tag,
++      $.tagged_call_expression,
++      $.procedure,
++      alias($._procedure_call, $.call_expression),
++    ),
++
++    _procedure_call: $ => seq(field('function', $.procedure), $._call_arguments),
++
+     return_statement: $ => prec.right(1, seq(
+       'return',
+       optional($.tag),
+@@ -528,17 +739,31 @@
      label_statement: $ => seq(
        $.expression,
        ':',
@@ -439,6 +522,7 @@
        $._expression_no_tag,
 -      $.tag,
 +      $.tagged_call_expression,
++      '?',
      )),
  
 +    // `#force_inline call(..)` — a directive may lead a call operand
@@ -449,20 +533,13 @@
        $.unary_expression,
        $.binary_expression,
        $.ternary_expression,
-       $.call_expression,
-       $.selector_call_expression,
-       $.member_expression,
-+      $.procedure,
-       $.index_expression,
-       $.slice_expression,
-       $.range_expression,
-@@ -560,12 +743,13 @@
+@@ -560,12 +785,12 @@
        $.map_type,
        $.distinct_type,
        $.matrix_type,
 +      $.simd_type,
        $.literal,
-       '?',
+-      '?',
      ),
  
      unary_expression: $ => prec.right(PREC.UNARY, seq(
@@ -471,12 +548,16 @@
        field('argument', $.expression),
      )),
  
-@@ -624,9 +808,11 @@
+@@ -624,9 +849,15 @@
      )),
  
      call_expression: $ => prec.left(PREC.CALL, seq(
 -      field('function', choice(seq($.tag, $.identifier), $._expression_no_tag, $.tag)),
 +      field('function', choice(seq($.tag, choice($.identifier, $.member_expression)), $._expression_no_tag, $.tag)),
++      $._call_arguments,
++    )),
++
++    _call_arguments: $ => prec.left(PREC.CALL, seq(
        '(',
        optional(seq(
 +        // `f(, x)` — an empty first argument (ObjC runtime calls)
@@ -484,7 +565,7 @@
          commaSep1(seq(
            field('argument', choice($.expression, $.array_type, $.struct_type, $.pointer_type, $.procedure)),
            optional(seq('=', choice($.expression))),
-@@ -674,7 +860,8 @@
+@@ -674,7 +905,8 @@
      cast_expression: $ => prec.left(PREC.CAST, seq(
        choice(
          seq('(', choice($.pointer_type, $.array_type, $._procedure_type), ')', optional($.expression)),
@@ -494,11 +575,10 @@
          seq('auto_cast', $.expression),
        ),
      )),
-@@ -718,24 +905,59 @@
+@@ -718,24 +950,58 @@
        $.empty_type,
        $.polymorphic_type,
        $.conditional_type,
-+      $.simd_type,
 +      $.soa_type,
        '...',
      )),
@@ -557,7 +637,7 @@
  
      bit_set_type: $ => seq(
        'bit_set',
-@@ -760,7 +982,7 @@
+@@ -760,7 +1026,7 @@
      tuple_type: $ => seq(
        '(',
        optional(seq(
@@ -566,7 +646,7 @@
          optional(','),
        )),
        ')',
-@@ -769,7 +991,7 @@
+@@ -769,7 +1035,7 @@
      struct_type: $ => prec(1, seq(
        'struct',
        optional($.polymorphic_parameters),
@@ -575,7 +655,7 @@
        repeat1(seq(
          '{',
          optional($._struct_members),
-@@ -785,9 +1007,12 @@
+@@ -785,9 +1051,12 @@
      struct_member: $ => seq(
        commaSep1(seq(optional('using'), $.identifier)),
        ':',
@@ -589,7 +669,7 @@
  
      ),
  
-@@ -844,7 +1069,24 @@
+@@ -844,7 +1113,24 @@
      struct: $ => seq(
        optional(choice(
          seq('[', optional(choice('dynamic', '^', '?', $.expression)), ']', $.type),
@@ -615,7 +695,7 @@
        )),
        // $.type,
        '{',
-@@ -893,12 +1135,19 @@
+@@ -893,12 +1179,19 @@
        $.type,
        '{',
        optional(seq(
@@ -636,7 +716,7 @@
      struct_field: $ => prec.right(seq(
        $.expression,
        optional(seq(
-@@ -975,7 +1224,10 @@
+@@ -975,7 +1268,10 @@
  
      uninitialized: _ => '---',
  

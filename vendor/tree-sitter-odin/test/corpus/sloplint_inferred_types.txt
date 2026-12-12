@@ -1,0 +1,185 @@
+================================================================================
+A directive cannot serve as a missing variable type
+================================================================================
+
+x: #type = 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (var_declaration
+    (identifier)
+    (tag)
+    (type
+      (MISSING identifier))
+    (number)))
+
+================================================================================
+An omitted variable type requires identifiers on the left
+================================================================================
+
+r.x: = 3
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (var_declaration
+    (member_expression
+      (identifier)
+      (identifier))
+    (type
+      (MISSING identifier))
+    (number)))
+
+================================================================================
+A procedure literal may initialize a declaration with no type
+================================================================================
+
+p: = proc() -> int { return 1 }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (var_declaration
+    (identifier)
+    (procedure
+      (parameters)
+      (type
+        (identifier))
+      (block
+        (return_statement
+          (number))))))
+
+================================================================================
+Multiple names keep the original compact and spaced declaration shapes
+================================================================================
+
+a, b := 1, 2
+c, d: = 3, 4
+
+f :: proc() {
+    i, j := 1, 2
+    k, l: = 3, 4
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (identifier)
+    (number)
+    (number))
+  (var_declaration
+    (identifier)
+    (identifier)
+    (number)
+    (number))
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters)
+      (block
+        (assignment_statement
+          (identifier)
+          (identifier)
+          (number)
+          (number))
+        (var_declaration
+          (identifier)
+          (identifier)
+          (number)
+          (number))))))
+
+================================================================================
+An inferred name can shadow a boolean or nil
+================================================================================
+
+true, a: = 1, 2
+b, nil: = 3, 4
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (var_declaration
+    (identifier)
+    (identifier)
+    (number)
+    (number))
+  (var_declaration
+    (identifier)
+    (identifier)
+    (number)
+    (number)))
+
+================================================================================
+A procedure initializer can be called immediately
+================================================================================
+
+f :: proc() { x: = proc() -> int { return 1 }() }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters)
+      (block
+        (var_declaration
+          (identifier)
+          (call_expression
+            (procedure
+              (parameters)
+              (type
+                (identifier))
+              (block
+                (return_statement
+                  (number))))))))))
+
+================================================================================
+Do not infer a declaration from a reserved name
+:error
+================================================================================
+
+a, switch: = 1, 2
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A question mark cannot initialize a variable
+:error
+================================================================================
+
+x: = ?
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A single literal cannot initialize two names
+:error
+================================================================================
+
+a, b: = 1
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A call can initialize multiple names
+================================================================================
+
+f :: proc() { a, b: = pair() }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters)
+      (block
+        (var_declaration
+          (identifier)
+          (identifier)
+          (call_expression
+            (identifier)))))))

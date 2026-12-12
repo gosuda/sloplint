@@ -4,10 +4,6 @@
     "named": true,
     "subtypes": [
       {
-        "type": "?",
-        "named": false
-      },
-      {
         "type": "address",
         "named": true
       },
@@ -105,10 +101,6 @@
       },
       {
         "type": "parenthesized_expression",
-        "named": true
-      },
-      {
-        "type": "procedure",
         "named": true
       },
       {
@@ -250,10 +242,6 @@
         "named": true
       },
       {
-        "type": "procedure",
-        "named": true
-      },
-      {
         "type": "range_expression",
         "named": true
       },
@@ -345,10 +333,6 @@
     "type": "statement",
     "named": true,
     "subtypes": [
-      {
-        "type": "?",
-        "named": false
-      },
       {
         "type": "address",
         "named": true
@@ -478,10 +462,6 @@
         "named": true
       },
       {
-        "type": "procedure",
-        "named": true
-      },
-      {
         "type": "procedure_declaration",
         "named": true
       },
@@ -603,6 +583,10 @@
         },
         {
           "type": "expression",
+          "named": true
+        },
+        {
+          "type": "procedure",
           "named": true
         }
       ]
@@ -910,6 +894,10 @@
             "named": true
           },
           {
+            "type": "procedure",
+            "named": true
+          },
+          {
             "type": "struct_type",
             "named": true
           }
@@ -919,10 +907,6 @@
         "multiple": true,
         "required": true,
         "types": [
-          {
-            "type": "?",
-            "named": false
-          },
           {
             "type": "address",
             "named": true
@@ -1243,6 +1227,10 @@
       "types": [
         {
           "type": "expression",
+          "named": true
+        },
+        {
+          "type": "procedure",
           "named": true
         },
         {
@@ -1567,6 +1555,11 @@
         }
       ]
     }
+  },
+  {
+    "type": "identifier",
+    "named": true,
+    "fields": {}
   },
   {
     "type": "if_statement",
@@ -2140,6 +2133,10 @@
         {
           "type": "expression",
           "named": true
+        },
+        {
+          "type": "procedure",
+          "named": true
         }
       ]
     }
@@ -2674,10 +2671,6 @@
         "required": true,
         "types": [
           {
-            "type": "?",
-            "named": false
-          },
-          {
             "type": "address",
             "named": true
           },
@@ -2739,10 +2732,6 @@
           },
           {
             "type": "parenthesized_expression",
-            "named": true
-          },
-          {
-            "type": "procedure",
             "named": true
           },
           {
@@ -2880,10 +2869,6 @@
         },
         {
           "type": "procedure_type",
-          "named": true
-        },
-        {
-          "type": "simd_type",
           "named": true
         },
         {
@@ -3080,6 +3065,10 @@
           "named": true
         },
         {
+          "type": "procedure",
+          "named": true
+        },
+        {
           "type": "type",
           "named": true
         }
@@ -3100,6 +3089,10 @@
         },
         {
           "type": "expression",
+          "named": true
+        },
+        {
+          "type": "procedure",
           "named": true
         }
       ]
@@ -3534,10 +3527,6 @@
   {
     "type": "foreign",
     "named": false
-  },
-  {
-    "type": "identifier",
-    "named": true
   },
   {
     "type": "if",
