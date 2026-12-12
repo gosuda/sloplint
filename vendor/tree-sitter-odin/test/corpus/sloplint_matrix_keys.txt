@@ -1,5 +1,5 @@
 ================================================================================
-Reject a computed upper bound instead of assigning to a sum of a range and a number
+Arithmetic in a matrix range key binds tighter than the range
 ================================================================================
 
 m := matrix[2, 2]int{0 ..< 1 + 2 = 7}
@@ -14,19 +14,18 @@ m := matrix[2, 2]int{0 ..< 1 + 2 = 7}
       (number)
       (type
         (identifier))
-      (binary_expression
-        (range_expression
+      (range_expression
+        (number)
+        (binary_expression
           (number)
-          (number))
-        (number))
-      (ERROR
-        (number)))))
+          (number)))
+      (number))))
 
 ================================================================================
-Keep computed matrix indices unsupported
+A shift in a matrix key binds like multiplication
 ================================================================================
 
-m := matrix[2, 2]int{1 + 2 = 7}
+m := matrix[2, 2]int{0 ..< 1 << 1 + 1 = 7, 3 = 8}
 
 --------------------------------------------------------------------------------
 
@@ -38,11 +37,16 @@ m := matrix[2, 2]int{1 + 2 = 7}
       (number)
       (type
         (identifier))
-      (binary_expression
+      (range_expression
         (number)
-        (number))
-      (ERROR
-        (number)))))
+        (binary_expression
+          (binary_expression
+            (number)
+            (number))
+          (number)))
+      (number)
+      (number)
+      (number))))
 
 ================================================================================
 Reject a bare double dot in a matrix key

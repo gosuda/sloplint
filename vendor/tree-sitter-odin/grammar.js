@@ -43,7 +43,8 @@ module.exports = grammar({
     [$.array_type],
     // lol: size_of(Map_Cell(T){}.data) / size_of(T) when size_of(T) > 0 else 1
     [$._expression_no_tag, $.struct],
-    [$.literal, $._matrix_key_number],
+    [$.literal, $._matrix_operand],
+    [$._expression_no_tag, $._matrix_operand],
     [$._expression_no_tag, $._inferred_name],
     [$.literal, $._inferred_name],
     // `do` bodies that consume their `;` may continue with an else clause;
@@ -1310,16 +1311,30 @@ module.exports = grammar({
       optional(seq(
         commaSep1(choice(
           $.expression,
-          seq(choice($.number, alias($._matrix_range, $.range_expression)), '=', $.expression),
+          seq(choice($._matrix_key, alias($._matrix_range, $.range_expression)), '=', $.expression),
         )),
         optional(','),
       )),
       '}',
     ),
 
-    _matrix_key_number: $ => $.number,
+    // Matrix keys use their own small grammar with Odin's operator levels
+    // (`<<` binds like `*`, `|` like `+`): a range binds weaker than the
+    // arithmetic in its bounds (`0 ..< 1 + 2` is 0 ..< 3), which the shared
+    // expression precedence gets wrong, and `..` is not a range operator.
+    _matrix_range: $ => seq($._matrix_key, choice('..=', '..<'), $._matrix_key),
 
-    _matrix_range: $ => seq($._matrix_key_number, choice('..=', '..<'), $.number),
+    _matrix_key: $ => choice(
+      $._matrix_operand,
+      alias($._matrix_key_binary, $.binary_expression),
+    ),
+
+    _matrix_operand: $ => choice($.number, $.identifier, $.parenthesized_expression),
+
+    _matrix_key_binary: $ => choice(
+      prec.left(1, seq(field('left', $._matrix_key), field('operator', choice('+', '-', '|', '~')), field('right', $._matrix_key))),
+      prec.left(2, seq(field('left', $._matrix_key), field('operator', choice('*', '/', '%', '%%', '&', '&~', '<<', '>>')), field('right', $._matrix_key))),
+    ),
 
     struct_field: $ => prec.right(seq(
       $.expression,

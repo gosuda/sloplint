@@ -31,7 +31,7 @@ Each change is an Odin construct the published grammar rejects.
 7. **`label: #partial switch`.** `label_statement` accepts `partial_switch_statement` as the labeled body. A label cannot precede `when`.
 8. **`auto_cast`/`no_alias`/`no_broadcast` on defaulted parameters.** `proc(auto_cast first_vertex := 0)`.
 9. **`#force_inline call` operand.** `tagged_call_expression` lets a directive lead a call in expression position, e.g. `loc := #force_inline gl.GetAttribLocation(p, n)`.
-10. **Matrix literal keyed elements.** The grammar accepts numeric indices and ranges with numeric endpoints, such as `matrix[4,4]int{4 ..< 8 = 1}`. It keeps the upstream parse error for computed keys. The general expression rule from withdrawn upstream PR #45 grouped `0 ..< 1 + 2` as `(0 ..< 1) + 2` and accepted invalid `..` keys.
+10. **Matrix literal keyed elements.** `matrix[4,4]int{4 ..< 8 = 1}`: a key is a number, a name, a parenthesized expression, arithmetic over those at Odin's operator levels (`* / % %% & &~ << >>` above `+ - | ~`), or a `..<`/`..=` range of such keys. The range binds weaker than the arithmetic, so `{0 ..< 1 + 2 = 7}` is the range 0 to 3. A bare `..` key stays an error, as in Odin.
 11. **`shebang`.** `#!/usr/bin/env -S odin-run` on line 1 of scripts parses as a `shebang` token.
 12. **`tag_call` at declaration scope.** `#assert(expr)`/`#config(name, default)` file-scope directives parse as calls on a tag rather than erroring.
 13. **`field` vs `struct_member` prefix.** `struct { a, b: T }` shares a prefix with member lists; a declared conflict resolves it.
@@ -47,10 +47,10 @@ Each change is an Odin construct the published grammar rejects.
 - Open PR #37 (head `54535cad`) is byte-identical to the unary `**` operator line. Open PR #34 (head `704d6067`) adds an optional initializer to `_for_in_expression`, a more general form of change 2. Open PR #38 (head `8c8bec92`) allows a tag after `do`, next to the tag-statement hunks. None is merged, so the patch keeps these lines.
 - Withdrawn upstream PR #41 allowed optional semicolons on clauses and so took separators from following statements. The local continuation takes a `;` only before an `else` clause.
 - Adapted the inferred declaration split from upstream PR #43 (`22bb063b639a50b6e31549d7d38ae46b4f5a63ed`) inside the `: =` branch only; compact `:=` declarations and other expressions keep the pinned grammar.
-- Upstream PR #45 was withdrawn. The local matrix rule only extends the pinned grammar for numeric keys; it does not change expression precedence.
+- Upstream PR #45 was withdrawn: its shared expression key grouped `0 ..< 1 + 2` as `(0 ..< 1) + 2` and accepted `..`. The local key grammar applies only inside matrix literals.
 
 ## Known remaining gaps
 
-Computed matrix keys keep the upstream parse error even when Odin accepts them: `{1 + 2 = 7}`, `{0 ..< 1 + 2 = 7}`, `{N = 7}`, `{(1) = 7}`, `{-1 + 1 = 7}`. `proc := 2` and `a, proc := 1, 2` are parse errors, as Odin reports. After a continuation the parser accepts a line break between `else` and `do` (`else` followed by a newline and `do h()`), which Odin rejects. Corrections against upstream: an `else` after a nested `do` conditional is a clause of the inner conditional, where upstream read a struct literal named `else`.
+Matrix keys with calls or member access keep the upstream parse error, even when Odin accepts them as constants (`{size_of(u8) = 7}`, `{a.b = 7}`); main parsed these. `proc := 2` and `a, proc := 1, 2` are parse errors, as Odin reports. After a continuation the parser accepts a line break between `else` and `do` (`else` followed by a newline and `do h()`), which Odin rejects. Corrections against upstream: an `else` after a nested `do` conditional is a clause of the inner conditional, where upstream read a struct literal named `else`.
 
 About 55 corpus files still error. Known shapes: `"""` multiline strings (one repo; open upstream PR #39), nested call-style polymorphic types like `Maybe(MessageHandler(Box))` (open upstream issue #30), map literals `map[K]V{...}` with keyed elements, `tag` continuing into operators or member callees inside call arguments (`f(#procedure + s)`, `f(#force_inline gl.g())`; statement level works), `#soa^T`, `proc(...) -> T where ... ---`, and assorted single-file constructs. Fixing these is follow-up work.

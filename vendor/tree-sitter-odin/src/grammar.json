@@ -10399,7 +10399,7 @@
                               "members": [
                                 {
                                   "type": "SYMBOL",
-                                  "name": "number"
+                                  "name": "_matrix_key"
                                 },
                                 {
                                   "type": "ALIAS",
@@ -10448,7 +10448,7 @@
                                     "members": [
                                       {
                                         "type": "SYMBOL",
-                                        "name": "number"
+                                        "name": "_matrix_key"
                                       },
                                       {
                                         "type": "ALIAS",
@@ -10503,16 +10503,12 @@
         }
       ]
     },
-    "_matrix_key_number": {
-      "type": "SYMBOL",
-      "name": "number"
-    },
     "_matrix_range": {
       "type": "SEQ",
       "members": [
         {
           "type": "SYMBOL",
-          "name": "_matrix_key_number"
+          "name": "_matrix_key"
         },
         {
           "type": "CHOICE",
@@ -10529,7 +10525,163 @@
         },
         {
           "type": "SYMBOL",
+          "name": "_matrix_key"
+        }
+      ]
+    },
+    "_matrix_key": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_matrix_operand"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_matrix_key_binary"
+          },
+          "named": true,
+          "value": "binary_expression"
+        }
+      ]
+    },
+    "_matrix_operand": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
           "name": "number"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "identifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "parenthesized_expression"
+        }
+      ]
+    },
+    "_matrix_key_binary": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "PREC_LEFT",
+          "value": 1,
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "left",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_matrix_key"
+                }
+              },
+              {
+                "type": "FIELD",
+                "name": "operator",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "+"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "-"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "|"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "~"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "FIELD",
+                "name": "right",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_matrix_key"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "PREC_LEFT",
+          "value": 2,
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "left",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_matrix_key"
+                }
+              },
+              {
+                "type": "FIELD",
+                "name": "operator",
+                "content": {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "*"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "/"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "%"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "%%"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "&"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "&~"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "<<"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": ">>"
+                    }
+                  ]
+                }
+              },
+              {
+                "type": "FIELD",
+                "name": "right",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_matrix_key"
+                }
+              }
+            ]
+          }
         }
       ]
     },
@@ -11006,7 +11158,11 @@
     ],
     [
       "literal",
-      "_matrix_key_number"
+      "_matrix_operand"
+    ],
+    [
+      "_expression_no_tag",
+      "_matrix_operand"
     ],
     [
       "_expression_no_tag",
