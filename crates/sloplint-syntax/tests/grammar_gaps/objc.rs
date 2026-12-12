@@ -359,6 +359,41 @@ fn blanks_after_a_trailing_directive_comment_end_the_directive() {
 }
 
 #[test]
+fn directive_items_after_a_comment_exclude_the_separator() {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_objc::LANGUAGE.into())
+        .expect("objc language loads");
+
+    for (open, close) in [
+        ("", "int z;\n"),
+        ("@interface X\n", "@end\n"),
+        ("@protocol X\n", "@end\n"),
+        ("@implementation X\n", "@end\n"),
+        ("struct s {\n", "  int b;\n};\n"),
+        ("void f(void) {\n", "}\n"),
+    ] {
+        for (line, item, kind) in [
+            ("#pragma mark /* c */ x\n", "x", "preproc_arg"),
+            ("#pragma mark x /* c */ /* d */\n", "/* d */", "comment"),
+        ] {
+            let source = format!("{open}{line}{close}");
+            let tree = parser
+                .parse(&source, None)
+                .expect("source parses to a tree");
+            assert!(!tree.root_node().has_error(), "{source:?}");
+            let start = open.len() + line.rfind(item).expect("directive item");
+            let node = tree
+                .root_node()
+                .named_descendant_for_byte_range(start, start + 1)
+                .expect("directive item node");
+            assert_eq!(node.kind(), kind, "{source:?}");
+            assert_eq!(&source[node.byte_range()], item, "{source:?}");
+        }
+    }
+}
+
+#[test]
 fn ifdef_around_property_in_interface_needs_preprocessing() {
     let source = concat!(
         "@interface User : NSObject\n",

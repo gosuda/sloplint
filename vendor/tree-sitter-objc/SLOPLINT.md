@@ -50,7 +50,7 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   `NODE_PATH=<repo>/vendor tree-sitter generate`, then
   `NODE_PATH=<repo>/vendor tree-sitter test`.
 - It rewrites `src/parser.c`, `src/grammar.json`, `src/node-types.json` and
-  `src/tree_sitter/*.h`. There is no `src/scanner.c`.
+  `src/tree_sitter/*.h`. `src/scanner.c` is hand-written and not generated.
 - 2026-11-26 refresh: regenerated against the current patched C base after
   lane #94 carried the upstream tree-sitter-c PR #331/#329 shapes into
   `vendor/tree-sitter-c` (optional case-range `end`, inline enum underlying
@@ -112,13 +112,17 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   ranges, so `member_include_arguments_exclude_leading_space` checks
   the source slices, including trailing spaces and `H(a.b)`.
   Blanks may follow a trailing block comment (`#pragma mark x /* c */ `).
-  A separate line-end token accepts them, and only after that comment, so
-  no argument starts on a separator. v3.0.2 accepts such a line only by
-  inserting a hidden missing newline, so its directive ends at the
-  comment; here it ends at the newline and the next line keeps its own
-  node. `blanks_after_a_trailing_directive_comment_end_the_directive` and
-  the `sloplint_preproc.txt` case cover member, struct and function
-  bodies with spaces and tabs.
+  The external scanner in `src/scanner.c` reads them together with the
+  newline, only after a comment. A blank-led token in the internal lexer
+  shares its lex state with the next argument and comment, and started
+  them on the separator (`#pragma mark /* c */ x`, `/* c */ /* d */`).
+  v3.0.2 accepts such a line only by inserting a hidden missing newline,
+  so its directive ends at the comment; here it ends at the newline and
+  the next line keeps its own node.
+  `blanks_after_a_trailing_directive_comment_end_the_directive`,
+  `directive_items_after_a_comment_exclude_the_separator` and the
+  `sloplint_preproc.txt` case cover member, struct, function and
+  top-level positions with spaces and tabs.
 - Feature checks in `#if`: `preproc_argument_list` also accepts
   `string_literal` and `system_lib_string`, so `#if
   __has_warning("-Wunguarded-availability-new")` and `#if
@@ -251,7 +255,7 @@ pin the last class. `#if defined(...)` parses every class above with
 property, method declaration and method definition nodes.
 
 Generated `src/parser.c` sizes: 28,242,603 bytes at the v3.0.2 pin,
-96,545,932 at sloplint f4437817 and 97,834,908 here. A scoped-rule
+96,545,932 at sloplint f4437817 and 97,836,070 here. A scoped-rule
 prototype (not committed) measured 114,297,167 bytes and was not adopted.
 
 Known over-acceptance: `F(x)` without a semicolon inside `#ifdef A`
@@ -269,8 +273,8 @@ Known differences in directive lines:
 - With blanks after that comment, v3.0.2 ends the directive at the
   comment through a hidden missing newline. Here the directive ends at
   the newline.
-- `#pragma mark /* c */ x` parses, and the argument after the comment
-  starts on the separating space. v3.0.2 rejects the line.
+- `#pragma mark /* c */ x` parses, with the argument starting at `x`.
+  v3.0.2 rejects the line.
 - A top-level `#include "ok.h" ` with trailing blanks gets a hidden
   missing newline in v3.0.2 and here. `tree-sitter parse` reports both
   trees as clean, but `has_error` is true.

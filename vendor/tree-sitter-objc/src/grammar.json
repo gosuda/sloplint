@@ -608,11 +608,8 @@
                   }
                 },
                 {
-                  "type": "IMMEDIATE_TOKEN",
-                  "content": {
-                    "type": "PATTERN",
-                    "value": "[ \\t]+\\r?\\n"
-                  }
+                  "type": "SYMBOL",
+                  "name": "_directive_blank_end"
                 }
               ]
             }
@@ -27532,7 +27529,16 @@
     ]
   ],
   "precedences": [],
-  "externals": [],
+  "externals": [
+    {
+      "type": "SYMBOL",
+      "name": "_directive_blank_end"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_error_sentinel"
+    }
+  ],
   "inline": [
     "_type_identifier",
     "_field_identifier",

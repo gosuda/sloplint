@@ -19,6 +19,11 @@ module.exports = grammar(C, {
     $.comment,
   ],
 
+  externals: $ => [
+    $._directive_blank_end,
+    $._error_sentinel,
+  ],
+
   conflicts: ($, original) => original.filter(
     (e) => !(e.length == 2 && e[0].name == 'type_qualifier' && e[1].name == 'extension_expression')
       && !(e.length == 2
@@ -714,9 +719,10 @@ module.exports = grammar(C, {
       field('argument', repeat(choice($.preproc_arg, $.comment))),
       choice(
         token.immediate(/\r?\n/),
-        // Blanks may follow a trailing block comment. Only the comment
-        // admits them, so the argument never starts on the separator.
-        seq(field('argument', $.comment), token.immediate(/[ \t]+\r?\n/)),
+        // Blanks may follow a trailing block comment. The external scanner
+        // reads them with the newline, so the internal lexer keeps skipping
+        // the separator before a following argument.
+        seq(field('argument', $.comment), $._directive_blank_end),
       ),
     ),
 
