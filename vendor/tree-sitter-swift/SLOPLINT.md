@@ -17,9 +17,18 @@ Upstream review: 2026-12-13.
 - `sloplint-grammar.patch` is the diff of `grammar.js` and `src/scanner.c` against
   the upstream tag. It applies with `git apply` in a clone of tag 0.7.4.
 - Backport [PR #684](https://github.com/alex-pinkus/tree-sitter-swift/pull/684)
-  (`38b1a7b4d24564a33268ac5125f673b7d00bdfe8` against `9726bd4b`) to
-  correct the typealias and associated type changes from PR #675. Keep
-  the 0.7.4 pin and generator, not the rest of upstream main.
+  (head `38b1a7b4d24564a33268ac5125f673b7d00bdfe8` against `9726bd4b`) to
+  correct the typealias and associated type changes from PR #675.
+  Upstream merged PR #684 on 2026-12-12 (UTC) as merge commit
+  `722a65a4e1d504534a7dde2053cf6d98e746d9b3`. Drop the backported hunks
+  when the pin reaches that commit, then re-check the local adjustments:
+  the retained 0.7.4 cast precedence and the contextual `each` names.
+  Keep the 0.7.4 pin and generator, not the rest of upstream main.
+- Upstream merged [PR #682](https://github.com/alex-pinkus/tree-sitter-swift/pull/682)
+  on 2026-12-12 (UTC) as merge commit
+  `d9a9e1bb5a5a51818345dfde709cdf5cb03bae5c` (head `3528dcb2`). This
+  patch carries none of it: `consume`, `copy`, `await` and `unsafe`
+  operands keep the 0.7.4 rules until the pin reaches that commit.
 
 ## Why
 
@@ -69,10 +78,11 @@ for existing trees.
   to the sum. The shortcut took the first block as the body of the if.
 - The original PR #682 shortcut for `consume` and `copy` took the first
   block of `if consume a + b { 1 } { 2 }` as the if-body and attached the
-  second block to the if-expression. The repaired change at `3528dcb2`
-  needs condition and prefix rules absent from 0.7.4. Revert to the tag:
-  its first closure attaches to the sum, not to `b` as in Swift. This is
-  a known grouping limitation, not a complete fix for Swift precedence.
+  second block to the if-expression. The repaired change (head
+  `3528dcb2`, merged as `d9a9e1bb`) needs condition and prefix rules
+  absent from 0.7.4. Revert to the tag: its first closure attaches to
+  the sum, not to `b` as in Swift. This is a known grouping limitation,
+  not a complete fix for Swift precedence.
 - SW-ASSOCWHERE: `_modifierless_typealias_declaration` gains
   `optional($.type_constraints)` (`typealias R<B> = Range<B> where ...`);
   `associatedtype` bounds become `sep1(..., ",")`
