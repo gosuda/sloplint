@@ -44,6 +44,7 @@ tree-sitter-quint = { package = "sloplint-grammar-quint", version = "0.1.5", pat
 tree-sitter-tlaplus = { package = "sloplint-grammar-tlaplus", version = "0.1.5", path = "vendor/tree-sitter-tlaplus" }
 tree-sitter-dafny = { package = "sloplint-grammar-dafny", version = "0.1.5", path = "vendor/tree-sitter-dafny" }
 tree-sitter-racket = { package = "sloplint-grammar-racket", version = "0.1.5", path = "vendor/tree-sitter-racket" }
+tree-sitter-nim = { package = "sloplint-grammar-nim", version = "0.1.5", path = "vendor/tree-sitter-nim" }
 rayon = "1.12.0"
 regex = "1.13.2"
 ignore = "0.4.35"

@@ -16,10 +16,13 @@ Prefer, in this order:
    `.cargo_vcs_info.json` commit). None of the vendored directories
    currently qualifies; `tree-sitter-r` is the only grammar consumed this
    way (workspace dependency, no vendor directory).
-2. A vendored pristine upstream tree at a pinned commit. No vendored
-   directory currently qualifies: `tree-sitter-quint` carries one MSVC
-   portability hunk in its scanner header and `tree-sitter-racket` one
-   scanner hunk, both recorded in their patches.
+2. A vendored pristine upstream tree at a pinned commit. Only
+   `tree-sitter-nim` qualifies: its grammar, `src/`, queries, corpus and
+   license files are byte-identical to the pin. Its `Cargo.toml` and
+   `bindings/rust/lib.rs` are local packaging, as in every vendored crate.
+   `tree-sitter-quint` carries one MSVC portability hunk in its scanner
+   header and `tree-sitter-racket` one scanner hunk, both recorded in
+   their patches.
 3. A vendored upstream tree plus a small, documented patch series that
    follows upstream. Every patch states its upstream PR or issue, or why
    there is none. `patch_status` in the manifest is `upstream-pending` with
@@ -38,6 +41,11 @@ records its upstream tag and remaining failures. `tree-sitter-php`,
 `tree-sitter-typescript`, and `tree-sitter-ocaml` keep their upstream nested
 layouts.
 
+`tree-sitter-nim` is MPL-2.0, unlike the other grammars. Release
+binaries compile it in. Its source ships in this repository under
+`vendor/tree-sitter-nim`, with the upstream `LICENSE.txt`, `LICENSES/`
+and `REUSE.toml`.
+
 | Entry | Meaning |
 |---|---|
 | `grammar.js` | the grammar definition, carrying the patch |
@@ -49,7 +57,8 @@ layouts.
 
 ABI note: the vendored `src/parser.c` files carry `LANGUAGE_VERSION` 14
 for `tree-sitter-c` and `tree-sitter-tlaplus` (generated with CLI
-0.24.7), and 15 for everything else (generated with CLI 0.27.x, except
+0.24.7) and `tree-sitter-nim` (upstream CLI 0.25.6 with `--abi=14`), and 15
+for everything else (generated with CLI 0.27.x, except
 logos with 0.27.2 and quint with upstream 0.27.0).
 `tree-sitter-cpp` and `tree-sitter-lean` commit `src/parser.c.zst`
 (`zstd -19 --long=27`) instead of `src/parser.c`. Each vendored directory

@@ -375,3 +375,5 @@ The repository lints itself: CI runs `sloplint check crates --format agent --str
 ## License
 
 Apache-2.0; see [LICENSE](LICENSE).
+
+The Nim grammar under `vendor/tree-sitter-nim` is MPL-2.0 and is compiled into the binary. Its source ships in this repository at that path.
