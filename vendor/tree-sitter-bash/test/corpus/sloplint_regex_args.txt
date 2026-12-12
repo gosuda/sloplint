@@ -11,20 +11,10 @@ echo "[$k, $e) from"
   (command
     (command_name
       (word))
-    (word)
-    (simple_expansion
-      (variable_name)))
-  (command
-    (command_name
-      (word))
-    (string
-      (string_content)
-      (simple_expansion
-        (variable_name))
-      (string_content)
-      (simple_expansion
-        (variable_name))
-      (string_content))))
+    (regex)
+    (ERROR)
+    (word))
+  (ERROR))
 
 ================================================================================
 Double-equals test argument

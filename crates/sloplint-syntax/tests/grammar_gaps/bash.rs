@@ -1,9 +1,5 @@
-//! Valid Bash that the pinned tree-sitter-bash 0.25.1 grammar rejected.
-//!
-//! Every repro here is valid input for `bash -n`. The vendored grammar under
-//! `vendor/tree-sitter-bash` accepts it; the published crate reported a parse
-//! error for each one. The control tests read facts from the parsed tree, so a
-//! node-shape regression shows up as a changed fact and not only as a new error.
+//! Bash 0.25.1 grammar gaps and controls. Some valid inputs still need
+//! recovery. Check the reported gap and the facts sloplint recovers.
 
 use std::sync::LazyLock;
 
@@ -50,6 +46,16 @@ fn run_clean(source: &str) -> Analysis<'_> {
     analysis
 }
 
+fn run_known_gap(source: &str) -> Analysis<'_> {
+    let analysis = run(source);
+    assert!(!analysis.timed_out);
+    assert!(
+        analysis.parse_error.is_some(),
+        "expected a gap in:\n{source}"
+    );
+    analysis
+}
+
 fn callees<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
     analysis.facts.calls.iter().map(|c| c.callee).collect()
 }
@@ -59,9 +65,9 @@ fn function_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
 }
 
 #[test]
-fn a_here_string_after_a_file_redirect_parses() {
+fn a_here_string_after_a_file_redirect_recovers_the_call() {
     let source = "f() {\n  tee -a $c >/dev/null <<<\"x $y\"\n}\n";
-    let analysis = run_clean(source);
+    let analysis = run_known_gap(source);
     assert_eq!(function_names(&analysis), ["f"]);
     let tee: Vec<_> = analysis
         .facts
@@ -78,9 +84,14 @@ fn a_here_string_after_a_file_redirect_parses() {
 }
 
 #[test]
-fn several_redirects_ending_in_a_here_string_parse() {
-    let analysis = run_clean("cat 2>&1 <<<x\ncat >f <<<x >g\ncat <<<x\n");
+fn mixed_redirects_recover_the_calls() {
+    let analysis = run_known_gap("cat 2>&1 <<<x\ncat >f <<<x >g\ncat <<<x\n");
     assert_eq!(callees(&analysis), ["cat", "cat", "cat"]);
+}
+
+#[test]
+fn heredoc_text_is_not_accepted_as_a_here_string_redirect() {
+    run_known_gap("cat <<EOF\nEOF <<<x\nEOF");
 }
 
 #[test]
@@ -92,7 +103,7 @@ fn the_read_write_redirect_parses() {
 }
 
 #[test]
-fn a_case_pattern_with_quoted_parentheses_and_several_chunks_parses() {
+fn a_multi_chunk_case_pattern_recovers_the_command_substitution() {
     let source = concat!(
         "f() {\n",
         "  case \"$(echo x)\" in\n",
@@ -101,13 +112,19 @@ fn a_case_pattern_with_quoted_parentheses_and_several_chunks_parses() {
         "  esac\n",
         "}\n",
     );
-    let analysis = run_clean(source);
+    let analysis = run_known_gap(source);
     assert_eq!(function_names(&analysis), ["f"]);
     assert_eq!(
         callees(&analysis),
         ["echo"],
         "the substitution in the case word is still a call"
     );
+}
+
+#[test]
+fn separate_quoted_words_in_a_case_pattern_are_invalid() {
+    let analysis = run(r#"case x in *"a" "b") ;; esac"#);
+    assert!(analysis.parse_error.is_some());
 }
 
 #[test]
@@ -121,15 +138,15 @@ fn a_case_pattern_with_one_quoted_chunk_still_parses() {
 }
 
 #[test]
-fn an_assignment_with_a_redirect_parses_in_an_and_list() {
+fn a_lone_redirected_assignment_in_an_and_list_has_no_callee() {
     let source = "Y=\"a\" && Y+=\" b\" 2>/dev/null\n";
-    let analysis = run_clean(source);
+    let analysis = run_known_gap(source);
     assert!(analysis.facts.calls.is_empty(), "no call: only assignments");
 }
 
 #[test]
-fn an_assignment_with_a_redirect_still_counts_as_a_write() {
-    let source = "f() {\n  Y=\"a\" &&\n  Y+=\" b\" 2>/dev/null\n}\n";
+fn an_assignment_in_a_redirected_group_still_counts_as_a_write() {
+    let source = "f() {\n  Y=\"a\" &&\n  { Y+=\" b\"; } 2>/dev/null\n}\n";
     let analysis = run_clean(source);
     let names: Vec<_> = analysis.facts.bindings.iter().map(|b| b.name).collect();
     assert_eq!(names, ["Y"], "one binding, written twice");
@@ -140,16 +157,20 @@ fn an_assignment_with_a_redirect_still_counts_as_a_write() {
 }
 
 #[test]
-fn a_lone_assignment_before_a_redirect_and_a_command_name_both_parse() {
-    // The lone assignments end each source: a newline is whitespace to the grammar, so a
-    // following line would otherwise be taken as the missing command name.
-    let analysis = run_clean("A=1 >f cmd\nx=1 y=2 2>/dev/null\nY=a >f\n");
-    assert_eq!(
-        callees(&analysis),
-        ["cmd"],
-        "only `A=1 >f cmd` is a command"
-    );
-    run_clean("Y=a <<<x\n");
+fn redirects_distinguish_command_names_from_lone_assignments() {
+    let analysis = run_clean("A=1 >f cmd\nx=1 y=2 2>/dev/null\n");
+    assert_eq!(callees(&analysis), ["cmd"]);
+    run_known_gap("Y=a >f\n");
+    run_known_gap("Y=a <<<x\n");
+}
+
+#[test]
+fn here_strings_after_an_assignment_keep_the_command_name() {
+    for source in ["A=1 <<<a cmd", "A=1 <<<a >f cmd"] {
+        let analysis = run_clean(source);
+        assert_eq!(callees(&analysis), ["cmd"]);
+        assert!(analysis.facts.calls[0].args.is_empty());
+    }
 }
 
 #[test]
@@ -233,25 +254,41 @@ fn a_word_concatenated_backtick_substitution_across_a_newline_stays_one_argument
 }
 
 #[test]
-fn a_base_prefixed_number_with_a_variable_parses() {
+fn a_base_prefix_with_an_unbraced_variable_recovers_the_bindings() {
     let source = "f() {\n  h=ff\n  x=$((16#$h))\n  echo 16#$h $((16#ff)) 16#${h}\n}\n";
-    let analysis = run_clean(source);
+    let analysis = run_known_gap(source);
     assert_eq!(function_names(&analysis), ["f"]);
     let names: Vec<_> = analysis.facts.bindings.iter().map(|b| b.name).collect();
     assert_eq!(names, ["h", "x"]);
 }
 
 #[test]
-fn a_bare_double_equals_word_does_not_swallow_the_next_lines() {
+fn a_bare_base_prefix_does_not_swallow_the_next_command() {
+    let analysis = run_known_gap("cmd=\"echo second\"; echo 16#\n$cmd");
+    assert_eq!(callees(&analysis), ["echo", "$cmd"]);
+}
+
+#[test]
+fn a_continued_double_equals_argument_keeps_the_following_call() {
     let source = concat!(
         "f() {\n",
-        "  echo == Loading $f\n",
+        "  (echo == a\\\n==)\n",
         "  echo \"== Deleting range [$key, $end_key) from $f\"\n",
         "}\n",
     );
     let analysis = run_clean(source);
     assert_eq!(function_names(&analysis), ["f"]);
     assert_eq!(callees(&analysis), ["echo", "echo"]);
+}
+
+#[test]
+fn a_bare_double_equals_before_a_later_closer_remains_a_gap() {
+    run_known_gap(concat!(
+        "f() {\n",
+        "  echo == Loading $f\n",
+        "  echo \"== Deleting range [$key, $end_key) from $f\"\n",
+        "}\n",
+    ));
 }
 
 #[test]

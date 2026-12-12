@@ -1,0 +1,140 @@
+================================================================================
+Keep the command name after an assignment and a here-string
+================================================================================
+A=1 <<<a cmd
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    (variable_assignment
+      name: (variable_name)
+      value: (number))
+    redirect: (herestring_redirect
+      (word))
+    name: (command_name
+      (word))))
+
+================================================================================
+Keep the command name after a here-string and a file redirect
+================================================================================
+A=1 <<<a >f cmd
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    (variable_assignment
+      name: (variable_name)
+      value: (number))
+    redirect: (herestring_redirect
+      (word))
+    redirect: (file_redirect
+      destination: (word))
+    name: (command_name
+      (word))))
+
+================================================================================
+Keep the escaped newline in a double-equals argument
+================================================================================
+(echo == a\
+==)
+--------------------------------------------------------------------------------
+
+(program
+  (subshell
+    (command
+      name: (command_name
+        (word))
+      argument: (regex))))
+
+================================================================================
+Do not attach a here-string from heredoc text as a redirect
+================================================================================
+cat <<EOF
+EOF <<<x
+EOF
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    body: (command
+      name: (command_name
+        (word)))
+    redirect: (heredoc_redirect
+      (heredoc_start)
+      (heredoc_body)
+      (heredoc_end))
+    (ERROR)
+    redirect: (file_redirect
+      destination: (word)))
+  (command
+    name: (command_name
+      (word))))
+
+================================================================================
+Keep a command on the line after a bare base prefix
+================================================================================
+cmd="echo second"; echo 16#
+$cmd
+--------------------------------------------------------------------------------
+
+(program
+  (variable_assignment
+    name: (variable_name)
+    value: (string
+      (string_content)))
+  (command
+    name: (command_name
+      (word)))
+  (ERROR)
+  (command
+    name: (command_name
+      (simple_expansion
+        (variable_name)))))
+
+================================================================================
+Reject separate quoted words in a case pattern
+================================================================================
+case x in *"a" "b") ;; esac
+--------------------------------------------------------------------------------
+
+(program
+  (case_statement
+    value: (word)
+    (case_item
+      value: (extglob_pattern)
+      (ERROR
+        (string
+          (string_content)))
+      value: (string
+        (string_content)))))
+
+================================================================================
+Report the missing brace after a lone redirected assignment
+================================================================================
+f() {
+  Y="a" &&
+  Y+=" b" 2>/dev/null
+}
+
+--------------------------------------------------------------------------------
+
+(program
+  (function_definition
+    name: (word)
+    body: (compound_statement
+      (list
+        (variable_assignment
+          name: (variable_name)
+          value: (string
+            (string_content)))
+        (command
+          (variable_assignment
+            name: (variable_name)
+            value: (string
+              (string_content)))
+          redirect: (file_redirect
+            descriptor: (file_descriptor)
+            destination: (word))
+          name: (command_name
+            (word))))
+      (MISSING "}"))))

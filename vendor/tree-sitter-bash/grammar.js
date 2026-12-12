@@ -52,7 +52,6 @@ module.exports = grammar({
     [$.redirected_statement, $.command_substitution],
     [$.function_definition, $.command_name],
     [$.pipeline],
-    [$.redirected_statement, $.list, $.command],
   ],
 
   inline: $ => [
@@ -183,15 +182,10 @@ module.exports = grammar({
     redirected_statement: $ => prec.dynamic(-1, prec.right(-1, choice(
       seq(
         field('body', $._statement),
-        field('redirect', seq(
-          choice(
+        field('redirect', choice(
+          repeat1(choice(
             $.file_redirect,
             $.heredoc_redirect,
-          ),
-          repeat(choice(
-            $.file_redirect,
-            $.heredoc_redirect,
-            $.herestring_redirect,
           )),
         )),
       ),
@@ -199,17 +193,6 @@ module.exports = grammar({
         field('body', choice($.if_statement, $.while_statement)),
         $.herestring_redirect,
       ),
-      // A lone assignment followed by redirects, e.g. `x+=y 2>/dev/null`. The
-      // higher precedence makes this win over reducing the assignment into
-      // `command`, which would then lack its required name.
-      prec(1, seq(
-        field('body', $.variable_assignment),
-        field('redirect', repeat1(choice(
-          $.file_redirect,
-          $.heredoc_redirect,
-          $.herestring_redirect,
-        ))),
-      )),
       field('redirect', repeat1($._redirect)),
       $.herestring_redirect,
     ))),
@@ -887,7 +870,7 @@ module.exports = grammar({
     number: $ => choice(
       /-?(0x)?[0-9]+(#[0-9A-Za-z@_]+)?/,
       // the base can be an expansion or command substitution
-      seq(/-?(0x)?[0-9]+#/, choice($.expansion, $.simple_expansion, $.command_substitution)),
+      seq(/-?(0x)?[0-9]+#/, choice($.expansion, $.command_substitution)),
     ),
 
     simple_expansion: $ => seq(
@@ -1122,10 +1105,8 @@ module.exports = grammar({
       $.extglob_pattern,
       seq(
         $.extglob_pattern,
-        repeat1(seq(
-          choice($.string, $.raw_string, $.expansion, $.command_substitution),
-          optional($.extglob_pattern),
-        )),
+        choice($.string, $.raw_string, $.expansion, $.command_substitution),
+        optional($.extglob_pattern),
       ),
     ),
 
