@@ -391,7 +391,7 @@ abi = 15
 patch = "vendor/tree-sitter-ruby/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-ruby/issues/203"
-notes = "Backport upstream ad907a69da0c8a4f7a943a7fe012712208da6dee to serialize 32-bit heredoc lengths without aborting on a 256-byte identifier. Issue #203 tracks block comments. The grammar also accepts methods named self and super."
+notes = "Backport upstream ad907a69da0c8a4f7a943a7fe012712208da6dee to serialize 32-bit heredoc lengths without aborting on a 256-byte identifier. Repair withdrawn PR #319 locally: EOT, SUB and NUL terminate block markers so comments cannot swallow following calls. Preserve CRLF ranges, __END__ data and continued call arguments. Reject bare not in arguments. Retain the self and super method rules."
 
 [[grammar]]
 name = "tree-sitter-rust"

@@ -3606,6 +3606,24 @@
           "type": "ALIAS",
           "content": {
             "type": "SYMBOL",
+            "name": "command_not"
+          },
+          "named": true,
+          "value": "unary"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_argument_expression"
+        }
+      ]
+    },
+    "_argument_expression": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
             "name": "command_unary"
           },
           "named": true,
@@ -4919,7 +4937,7 @@
         "members": [
           {
             "type": "SYMBOL",
-            "name": "_expression"
+            "name": "_argument_expression"
           },
           {
             "type": "SYMBOL",
@@ -6191,31 +6209,6 @@
         },
         {
           "type": "PREC_RIGHT",
-          "value": 5,
-          "content": {
-            "type": "SEQ",
-            "members": [
-              {
-                "type": "FIELD",
-                "name": "operator",
-                "content": {
-                  "type": "STRING",
-                  "value": "not"
-                }
-              },
-              {
-                "type": "FIELD",
-                "name": "operand",
-                "content": {
-                  "type": "SYMBOL",
-                  "name": "_arg"
-                }
-              }
-            ]
-          }
-        },
-        {
-          "type": "PREC_RIGHT",
           "value": 75,
           "content": {
             "type": "SEQ",
@@ -6298,6 +6291,31 @@
         }
       ]
     },
+    "command_not": {
+      "type": "PREC_RIGHT",
+      "value": 5,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "operator",
+            "content": {
+              "type": "STRING",
+              "value": "not"
+            }
+          },
+          {
+            "type": "FIELD",
+            "name": "operand",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_expression"
+            }
+          }
+        ]
+      }
+    },
     "command_unary": {
       "type": "CHOICE",
       "members": [
@@ -6313,31 +6331,6 @@
                 "content": {
                   "type": "STRING",
                   "value": "defined?"
-                }
-              },
-              {
-                "type": "FIELD",
-                "name": "operand",
-                "content": {
-                  "type": "SYMBOL",
-                  "name": "_expression"
-                }
-              }
-            ]
-          }
-        },
-        {
-          "type": "PREC_RIGHT",
-          "value": 5,
-          "content": {
-            "type": "SEQ",
-            "members": [
-              {
-                "type": "FIELD",
-                "name": "operator",
-                "content": {
-                  "type": "STRING",
-                  "value": "not"
                 }
               },
               {
@@ -8349,6 +8342,10 @@
     {
       "type": "SYMBOL",
       "name": "_block_comment"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "uninterpreted"
     }
   ],
   "inline": [

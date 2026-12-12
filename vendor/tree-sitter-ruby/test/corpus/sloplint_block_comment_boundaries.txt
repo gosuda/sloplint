@@ -1,0 +1,81 @@
+==================
+EOT after =end keeps the following call between comments
+==================
+=begin
+=end
+puts 1
+=begin
+=end
+---
+
+(program
+  (comment)
+  (call
+    method: (identifier)
+    arguments: (argument_list
+      (integer)))
+  (comment))
+
+==================
+UTF-8 BOM before a block comment closed by SUB
+==================
+﻿=begin
+body
+=end
+puts 1
+---
+
+(program
+  (comment)
+  (call
+    method: (identifier)
+    arguments: (argument_list
+      (integer))))
+
+==================
+Form feed on the line before a block comment
+==================
+
+=begin
+=end
+---
+
+(program
+  (comment))
+
+==================
+Vertical tab on the line before a block comment
+==================
+
+=begin
+=end
+---
+
+(program
+  (comment))
+
+==================
+Block markers after __END__ stay in the data section
+==================
+__END__
+=begin
+body
+=end
+puts 1
+---
+
+(program
+  (uninterpreted))
+
+==================
+EOT after =end leaves an extra closer outside the comment
+:error
+==================
+=begin
+=end
+=end
+---
+
+(program
+  (comment)
+  (ERROR))
