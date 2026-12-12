@@ -233,19 +233,6 @@ module.exports = grammar({
     [$._contextual_simple_identifier, $._consume_operator],
     // `unsafe` is a contextual keyword: identifier in most positions, operator in `unsafe x`.
     [$._contextual_simple_identifier, $._unsafe_operator],
-    // NOTE: a `[@Foo(discard self)]`-shaped conflict declaration lived here while the
-    // ownership-pair branch above was unpinned. With the branch pinned to `borrow` the
-    // clash evaporates, so the declaration is gone (the generator flags it unnecessary).
-    // NOTE: `[unsafe_expression, lambda_literal]` / `[consume_expression, lambda_literal]`
-    // pairs were tried for bare-identifier `if unsafe x { ... }`; the generator flags them
-    // unnecessary (no such automaton conflict), so they stay absent. Binary operands are
-    // handled by the `prec.left(0, $._binary_expression)` operand alternatives instead.
-    // NOTE: `[$._locally_permitted_modifier, $.member_modifier]` lived here while
-    // `nonisolated` was defined in both; with a single definition the clash evaporates.
-    // A prefix expression reached directly competes with the same expression reached
-    // through `_expression` (e.g. the operand closes over `{` differently in each path).
-    [$._expression, $.unsafe_expression],
-    [$._expression, $.consume_expression],
   ],
   extras: ($) => [
     $.comment,
@@ -969,9 +956,6 @@ module.exports = grammar({
             choice(
               // Prefer direct calls over indirect (same as with `try`).
               prec.right(-2, $._expression),
-              // Binary operands complete as a unit so `if await x == y { ... }` awards
-              // its braces to the `if`, mirroring `try` (same ambiguity, same fix).
-              prec.left(0, $._binary_expression),
               prec.left(0, $.call_expression),
               // Also special-case `await unsafe foo()`, for the same reason as `try await foo()` above.
               prec.left(0, $.unsafe_expression),
@@ -1014,9 +998,6 @@ module.exports = grammar({
             choice(
               // Prefer direct calls over indirect (same as with `try`/`consume`).
               prec.right(-2, $._expression),
-              // Binary operands complete as a unit so `if unsafe x == y { ... }` awards
-              // its braces to the `if`, mirroring `try` (same ambiguity, same fix).
-              prec.left(0, $._binary_expression),
               prec.left(0, $.call_expression),
               // Also special-case `unsafe try foo()` and `unsafe await foo()`, for the same reason `try` special-cases
               // `await`: without this, `try_expression`/`await_expression` are only reachable through the
@@ -1233,9 +1214,6 @@ module.exports = grammar({
           optional(seq($["else"], $._else_options))
         )
       ),
-    // NOTE: listing `unsafe`/`consume` directly here (even with precedence) defeats the
-    // `[_expression, unsafe_expression]` fork below: the extra derivation wins the merge
-    // wrongly. Reach them only through `_expression`, exactly like the working `try`.
     _if_condition_sequence_item: ($) =>
       choice($._if_let_binding, $._expression, $.availability_condition),
     _if_let_binding: ($) =>
@@ -1254,8 +1232,6 @@ module.exports = grammar({
           $._block
         )
       ),
-    // NOTE: same as conditions — reach prefix subjects only through `_expression` so the
-    // `[_expression, ...]` forks below decide, mirroring `try`.
     switch_statement: ($) =>
       prec.right(
         PRECS["switch"],

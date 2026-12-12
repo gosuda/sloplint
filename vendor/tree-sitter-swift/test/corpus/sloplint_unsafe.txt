@@ -1,5 +1,5 @@
 ================================================================================
-Unsafe binary comparison in an if condition
+Unsupported unsafe binary comparison in an if condition
 ================================================================================
 
 func f(_ a: Int, _ b: Int) -> Bool {
@@ -27,17 +27,15 @@ func f(_ a: Int, _ b: Int) -> Bool {
     (user_type
       (type_identifier))
     (function_body
-      (statements
-        (if_statement
-          (unsafe_expression
-            (equality_expression
-              (simple_identifier)
-              (simple_identifier)))
+      (ERROR
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (lambda_literal
           (statements
             (control_transfer_statement
               (boolean_literal))))
-        (control_transfer_statement
-          (boolean_literal))))))
+        (simple_identifier)))))
 
 ================================================================================
 Unsafe call in an if condition
@@ -96,7 +94,7 @@ func g(_ x: Bool) -> Bool {
           (simple_identifier))))))
 
 ================================================================================
-Unsafe binary comparison in a while condition
+Unsupported unsafe binary comparison in a while condition
 ================================================================================
 
 func f(_ a: Int, _ b: Int) -> Bool {
@@ -124,16 +122,14 @@ func f(_ a: Int, _ b: Int) -> Bool {
     (user_type
       (type_identifier))
     (function_body
-      (statements
-        (while_statement
-          (unsafe_expression
-            (equality_expression
-              (simple_identifier)
-              (simple_identifier)))
+      (ERROR
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (lambda_literal
           (statements
             (control_transfer_statement)))
-        (control_transfer_statement
-          (boolean_literal))))))
+        (simple_identifier)))))
 
 ================================================================================
 Unsafe in a guard condition
@@ -375,3 +371,2714 @@ struct S {
             (statements
               (control_transfer_statement
                 (simple_identifier)))))))))
+
+================================================================================
+Preserve recovery for if await a + b {}
+================================================================================
+
+if await a + b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await a + b {}
+================================================================================
+
+while await a + b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await a + b { default: break }
+================================================================================
+
+switch await a + b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if await a + b { 1 } { return } }
+================================================================================
+
+func f() { if await a + b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (await_expression
+            (call_expression
+              (additive_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if await a == b {}
+================================================================================
+
+if await a == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await a == b {}
+================================================================================
+
+while await a == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await a == b { default: break }
+================================================================================
+
+switch await a == b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if await a == b { 1 } { return } }
+================================================================================
+
+func f() { if await a == b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (await_expression
+            (call_expression
+              (equality_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if await a && b {}
+================================================================================
+
+if await a && b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await a && b {}
+================================================================================
+
+while await a && b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await a && b { default: break }
+================================================================================
+
+switch await a && b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if await a && b { 1 } { return } }
+================================================================================
+
+func f() { if await a && b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (await_expression
+            (call_expression
+              (conjunction_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if await a ?? b {}
+================================================================================
+
+if await a ?? b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await a ?? b {}
+================================================================================
+
+while await a ?? b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await a ?? b { default: break }
+================================================================================
+
+switch await a ?? b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if await a ?? b { 1 } { return } }
+================================================================================
+
+func f() { if await a ?? b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (await_expression
+            (call_expression
+              (nil_coalescing_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if await Box<Int>(x) {}
+================================================================================
+
+if await Box<Int>(x) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await Box<Int>(x) {}
+================================================================================
+
+while await Box<Int>(x) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await Box<Int>(x) { default: break }
+================================================================================
+
+switch await Box<Int>(x) { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if await Box<Int>(x) { 1 } { return } }
+================================================================================
+
+func f() { if await Box<Int>(x) { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (await_expression
+            (call_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if unsafe a + b {}
+================================================================================
+
+if unsafe a + b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe a + b {}
+================================================================================
+
+while unsafe a + b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe a + b { default: break }
+================================================================================
+
+switch unsafe a + b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if unsafe a + b { 1 } { return } }
+================================================================================
+
+func f() { if unsafe a + b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (unsafe_expression
+            (call_expression
+              (additive_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if unsafe a == b {}
+================================================================================
+
+if unsafe a == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe a == b {}
+================================================================================
+
+while unsafe a == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe a == b { default: break }
+================================================================================
+
+switch unsafe a == b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if unsafe a == b { 1 } { return } }
+================================================================================
+
+func f() { if unsafe a == b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (unsafe_expression
+            (call_expression
+              (equality_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if unsafe a && b {}
+================================================================================
+
+if unsafe a && b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe a && b {}
+================================================================================
+
+while unsafe a && b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe a && b { default: break }
+================================================================================
+
+switch unsafe a && b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if unsafe a && b { 1 } { return } }
+================================================================================
+
+func f() { if unsafe a && b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (unsafe_expression
+            (call_expression
+              (conjunction_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if unsafe a ?? b {}
+================================================================================
+
+if unsafe a ?? b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe a ?? b {}
+================================================================================
+
+while unsafe a ?? b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe a ?? b { default: break }
+================================================================================
+
+switch unsafe a ?? b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if unsafe a ?? b { 1 } { return } }
+================================================================================
+
+func f() { if unsafe a ?? b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (unsafe_expression
+            (call_expression
+              (nil_coalescing_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if unsafe Box<Int>(x) {}
+================================================================================
+
+if unsafe Box<Int>(x) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe Box<Int>(x) {}
+================================================================================
+
+while unsafe Box<Int>(x) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe Box<Int>(x) { default: break }
+================================================================================
+
+switch unsafe Box<Int>(x) { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if unsafe Box<Int>(x) { 1 } { return } }
+================================================================================
+
+func f() { if unsafe Box<Int>(x) { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (unsafe_expression
+            (call_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if await a + b == c {}
+================================================================================
+
+if await a + b == c {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (equality_expression
+          (additive_expression
+            (simple_identifier)
+            (simple_identifier))
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for if unsafe a + b == c {}
+================================================================================
+
+if unsafe a + b == c {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (equality_expression
+          (additive_expression
+            (simple_identifier)
+            (simple_identifier))
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for if await a == b && c {}
+================================================================================
+
+if await a == b && c {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (conjunction_expression
+            (simple_identifier)
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for if unsafe a == b && c {}
+================================================================================
+
+if unsafe a == b && c {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (conjunction_expression
+            (simple_identifier)
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for if await a == b || c == d {}
+================================================================================
+
+if await a == b || c == d {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (disjunction_expression
+            (simple_identifier)
+            (equality_expression
+              (simple_identifier)
+              (simple_identifier))))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for if unsafe Box<Int>(x).flag {}
+================================================================================
+
+if unsafe Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe Box<Int>(x).flag {}
+================================================================================
+
+while unsafe Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe Box<Int>(x).flag { default: break }
+================================================================================
+
+switch unsafe Box<Int>(x).flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (tuple_expression
+                (simple_identifier))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if unsafe Box<Int>(x)! {}
+================================================================================
+
+if unsafe Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe Box<Int>(x)! {}
+================================================================================
+
+while unsafe Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe Box<Int>(x)! { default: break }
+================================================================================
+
+switch unsafe Box<Int>(x)! { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (postfix_expression
+              (tuple_expression
+                (simple_identifier))
+              (bang))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if unsafe Box<Int>(x).value?.flag {}
+================================================================================
+
+if unsafe Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe Box<Int>(x).value?.flag {}
+================================================================================
+
+while unsafe Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe Box<Int>(x).value?.flag { default: break }
+================================================================================
+
+switch unsafe Box<Int>(x).value?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (navigation_expression
+                (tuple_expression
+                  (simple_identifier))
+                (navigation_suffix
+                  (simple_identifier)))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if unsafe Box<Int>(x)?.flag {}
+================================================================================
+
+if unsafe Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe Box<Int>(x)?.flag {}
+================================================================================
+
+while unsafe Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe Box<Int>(x)?.flag { default: break }
+================================================================================
+
+switch unsafe Box<Int>(x)?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (tuple_expression
+                (simple_identifier))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if unsafe Box<Int>(x)!.flag {}
+================================================================================
+
+if unsafe Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe Box<Int>(x)!.flag {}
+================================================================================
+
+while unsafe Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe Box<Int>(x)!.flag { default: break }
+================================================================================
+
+switch unsafe Box<Int>(x)!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (postfix_expression
+                (tuple_expression
+                  (simple_identifier))
+                (bang))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if unsafe Box<Int>(x).next!.flag {}
+================================================================================
+
+if unsafe Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while unsafe Box<Int>(x).next!.flag {}
+================================================================================
+
+while unsafe Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch unsafe Box<Int>(x).next!.flag { default: break }
+================================================================================
+
+switch unsafe Box<Int>(x).next!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (postfix_expression
+                (navigation_expression
+                  (tuple_expression
+                    (simple_identifier))
+                  (navigation_suffix
+                    (simple_identifier)))
+                (bang))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if await Box<Int>(x).flag {}
+================================================================================
+
+if await Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await Box<Int>(x).flag {}
+================================================================================
+
+while await Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await Box<Int>(x).flag { default: break }
+================================================================================
+
+switch await Box<Int>(x).flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (tuple_expression
+                (simple_identifier))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if await Box<Int>(x)! {}
+================================================================================
+
+if await Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await Box<Int>(x)! {}
+================================================================================
+
+while await Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await Box<Int>(x)! { default: break }
+================================================================================
+
+switch await Box<Int>(x)! { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (postfix_expression
+              (tuple_expression
+                (simple_identifier))
+              (bang))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if await Box<Int>(x).value?.flag {}
+================================================================================
+
+if await Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await Box<Int>(x).value?.flag {}
+================================================================================
+
+while await Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await Box<Int>(x).value?.flag { default: break }
+================================================================================
+
+switch await Box<Int>(x).value?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (navigation_expression
+                (tuple_expression
+                  (simple_identifier))
+                (navigation_suffix
+                  (simple_identifier)))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if await Box<Int>(x)?.flag {}
+================================================================================
+
+if await Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await Box<Int>(x)?.flag {}
+================================================================================
+
+while await Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await Box<Int>(x)?.flag { default: break }
+================================================================================
+
+switch await Box<Int>(x)?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (tuple_expression
+                (simple_identifier))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if await Box<Int>(x)!.flag {}
+================================================================================
+
+if await Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await Box<Int>(x)!.flag {}
+================================================================================
+
+while await Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await Box<Int>(x)!.flag { default: break }
+================================================================================
+
+switch await Box<Int>(x)!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (postfix_expression
+                (tuple_expression
+                  (simple_identifier))
+                (bang))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if await Box<Int>(x).next!.flag {}
+================================================================================
+
+if await Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while await Box<Int>(x).next!.flag {}
+================================================================================
+
+while await Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch await Box<Int>(x).next!.flag { default: break }
+================================================================================
+
+switch await Box<Int>(x).next!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (navigation_expression
+              (postfix_expression
+                (navigation_expression
+                  (tuple_expression
+                    (simple_identifier))
+                  (navigation_suffix
+                    (simple_identifier)))
+                (bang))
+              (navigation_suffix
+                (simple_identifier)))))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if await unsafe Box<Int>(x).flag {}
+================================================================================
+
+if await unsafe Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for while await unsafe Box<Int>(x).flag {}
+================================================================================
+
+while await unsafe Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for switch await unsafe Box<Int>(x).flag { default: break }
+================================================================================
+
+switch await unsafe Box<Int>(x).flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (comparison_expression
+            (simple_identifier)
+            (comparison_expression
+              (simple_identifier)
+              (navigation_expression
+                (tuple_expression
+                  (simple_identifier))
+                (navigation_suffix
+                  (simple_identifier)))))
+          (call_suffix
+            (lambda_literal
+              (ERROR
+                (statement_label))
+              (statements
+                (control_transfer_statement)))))))))
+
+================================================================================
+Preserve recovery for if await unsafe Box<Int>(x)! {}
+================================================================================
+
+if await unsafe Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for while await unsafe Box<Int>(x)! {}
+================================================================================
+
+while await unsafe Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for switch await unsafe Box<Int>(x)! { default: break }
+================================================================================
+
+switch await unsafe Box<Int>(x)! { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (comparison_expression
+            (simple_identifier)
+            (comparison_expression
+              (simple_identifier)
+              (postfix_expression
+                (tuple_expression
+                  (simple_identifier))
+                (bang))))
+          (call_suffix
+            (lambda_literal
+              (ERROR
+                (statement_label))
+              (statements
+                (control_transfer_statement)))))))))
+
+================================================================================
+Preserve recovery for if await unsafe Box<Int>(x).value?.flag {}
+================================================================================
+
+if await unsafe Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for while await unsafe Box<Int>(x).value?.flag {}
+================================================================================
+
+while await unsafe Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for switch await unsafe Box<Int>(x).value?.flag { default: break }
+================================================================================
+
+switch await unsafe Box<Int>(x).value?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (comparison_expression
+            (simple_identifier)
+            (comparison_expression
+              (simple_identifier)
+              (navigation_expression
+                (navigation_expression
+                  (tuple_expression
+                    (simple_identifier))
+                  (navigation_suffix
+                    (simple_identifier)))
+                (navigation_suffix
+                  (simple_identifier)))))
+          (call_suffix
+            (lambda_literal
+              (ERROR
+                (statement_label))
+              (statements
+                (control_transfer_statement)))))))))
+
+================================================================================
+Preserve recovery for if await unsafe Box<Int>(x)?.flag {}
+================================================================================
+
+if await unsafe Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for while await unsafe Box<Int>(x)?.flag {}
+================================================================================
+
+while await unsafe Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for switch await unsafe Box<Int>(x)?.flag { default: break }
+================================================================================
+
+switch await unsafe Box<Int>(x)?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (comparison_expression
+            (simple_identifier)
+            (comparison_expression
+              (simple_identifier)
+              (navigation_expression
+                (tuple_expression
+                  (simple_identifier))
+                (navigation_suffix
+                  (simple_identifier)))))
+          (call_suffix
+            (lambda_literal
+              (ERROR
+                (statement_label))
+              (statements
+                (control_transfer_statement)))))))))
+
+================================================================================
+Preserve recovery for if await unsafe Box<Int>(x)!.flag {}
+================================================================================
+
+if await unsafe Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (postfix_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (bang))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for while await unsafe Box<Int>(x)!.flag {}
+================================================================================
+
+while await unsafe Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (postfix_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (bang))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for switch await unsafe Box<Int>(x)!.flag { default: break }
+================================================================================
+
+switch await unsafe Box<Int>(x)!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (comparison_expression
+            (simple_identifier)
+            (comparison_expression
+              (simple_identifier)
+              (navigation_expression
+                (postfix_expression
+                  (tuple_expression
+                    (simple_identifier))
+                  (bang))
+                (navigation_suffix
+                  (simple_identifier)))))
+          (call_suffix
+            (lambda_literal
+              (ERROR
+                (statement_label))
+              (statements
+                (control_transfer_statement)))))))))
+
+================================================================================
+Preserve recovery for if await unsafe Box<Int>(x).next!.flag {}
+================================================================================
+
+if await unsafe Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (postfix_expression
+              (navigation_expression
+                (constructor_expression
+                  (user_type
+                    (type_identifier)
+                    (type_arguments
+                      (user_type
+                        (type_identifier))))
+                  (constructor_suffix
+                    (value_arguments
+                      (value_argument
+                        (simple_identifier)))))
+                (navigation_suffix
+                  (simple_identifier)))
+              (bang))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for while await unsafe Box<Int>(x).next!.flag {}
+================================================================================
+
+while await unsafe Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (navigation_expression
+            (postfix_expression
+              (navigation_expression
+                (constructor_expression
+                  (user_type
+                    (type_identifier)
+                    (type_arguments
+                      (user_type
+                        (type_identifier))))
+                  (constructor_suffix
+                    (value_arguments
+                      (value_argument
+                        (simple_identifier)))))
+                (navigation_suffix
+                  (simple_identifier)))
+              (bang))
+            (navigation_suffix
+              (simple_identifier)))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for switch await unsafe Box<Int>(x).next!.flag { default: break }
+================================================================================
+
+switch await unsafe Box<Int>(x).next!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (comparison_expression
+            (simple_identifier)
+            (comparison_expression
+              (simple_identifier)
+              (navigation_expression
+                (postfix_expression
+                  (navigation_expression
+                    (tuple_expression
+                      (simple_identifier))
+                    (navigation_suffix
+                      (simple_identifier)))
+                  (bang))
+                (navigation_suffix
+                  (simple_identifier)))))
+          (call_suffix
+            (lambda_literal
+              (ERROR
+                (statement_label))
+              (statements
+                (control_transfer_statement)))))))))
+
+================================================================================
+Preserve recovery for func t() async { switch await unsafe Box<Int>(x).value?.flag { default: break } }
+================================================================================
+
+func t() async { switch await unsafe Box<Int>(x).value?.flag { default: break } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (ERROR
+        (await_expression
+          (unsafe_expression
+            (call_expression
+              (comparison_expression
+                (simple_identifier)
+                (comparison_expression
+                  (simple_identifier)
+                  (navigation_expression
+                    (navigation_expression
+                      (tuple_expression
+                        (simple_identifier))
+                      (navigation_suffix
+                        (simple_identifier)))
+                    (navigation_suffix
+                      (simple_identifier)))))
+              (call_suffix
+                (lambda_literal
+                  (ERROR
+                    (statement_label))
+                  (statements
+                    (control_transfer_statement)))))))))))
+
+================================================================================
+Preserve recovery for if unsafe Box<Int>(x).count == b {}
+================================================================================
+
+if unsafe Box<Int>(x).count == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (unsafe_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (equality_expression
+              (navigation_expression
+                (tuple_expression
+                  (simple_identifier))
+                (navigation_suffix
+                  (simple_identifier)))
+              (simple_identifier))))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for if await Box<Int>(x).count == b {}
+================================================================================
+
+if await Box<Int>(x).count == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (call_expression
+        (comparison_expression
+          (simple_identifier)
+          (comparison_expression
+            (simple_identifier)
+            (equality_expression
+              (navigation_expression
+                (tuple_expression
+                  (simple_identifier))
+                (navigation_suffix
+                  (simple_identifier)))
+              (simple_identifier))))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for if await unsafe Box<Int>(x).count == b {}
+================================================================================
+
+if await unsafe Box<Int>(x).count == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (await_expression
+      (unsafe_expression
+        (call_expression
+          (comparison_expression
+            (simple_identifier)
+            (comparison_expression
+              (simple_identifier)
+              (equality_expression
+                (navigation_expression
+                  (tuple_expression
+                    (simple_identifier))
+                  (navigation_suffix
+                    (simple_identifier)))
+                (simple_identifier))))
+          (call_suffix
+            (lambda_literal)))))))

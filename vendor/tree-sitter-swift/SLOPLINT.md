@@ -72,17 +72,11 @@ labeled closures) still error; see "still failing".
   `objectFormat(<ident>)` branches, mirroring the existing `os(...)`/`arch(...)`
   style, covering `#elseif (compiler(<6.1) && !os(WASI)) || (compiler(>=6.1) &&
   _runtime(_multithreaded))`.
-- SW-UNSAFE: `unsafe_expression` and `await_expression`
-  operand choices gain `prec.left(0, $._binary_expression)`, mirroring the
-  long-standing `try_expression` shape (whose comment describes exactly this
-  `if foo { ... }` brace ambiguity). This fixes `if unsafe a == b`,
-  `while unsafe ...`, `if await ...`. Declared conflicts
-  `[X, call_suffix]`, `[X]`, `[X, lambda_literal]` and direct condition/switch
-  branches were all tried for the remaining bare-identifier shapes and reverted:
-  the generator flags them unnecessary (the ambiguity resolves statically) and
-  the extra derivations won merges wrongly. Bare-identifier/prefix/navigation
-  operands before `{` (`if unsafe x {`, `if let y = unsafe z.w {`,
-  `switch consume v {`) still fail; see below.
+- Dropped the related `await` and `unsafe` binary shortcuts. They moved
+  trailing closures outside ten conditions. Both the tag and the shortcut
+  disagree with Swift on these closures. For example, in `if await a + b
+  { 1 } { 2 }`, Swift attaches the first block to `b`. The tag attaches it
+  to the sum. The shortcut took the first block as the body of the if.
 - The original PR #682 shortcut for `consume` and `copy` took the first
   block of `if consume a + b { 1 } { 2 }` as the if-body and attached the
   second block to the if-expression. The repaired change at `3528dcb2`
@@ -131,11 +125,11 @@ labeled closures) still error; see "still failing".
 
 - Void values, all lifetime argument forms in the corpora (24 distinct, enumerated
   by sweeping `@_lifetime(`), `__consuming`/`__owned`/`__shared`, compound
-  `_runtime`/`objectFormat` conditions, binary-operand unsafe/await in
-  `if`/`while`/`guard`, unsafe calls and trailing closures in return position,
-  borrow/mutate/unsafeAddress/unsafeMutableAddress accessors, typealias `where`,
-  multi-bound associatedtypes, multiline dotted `where` constraints, attributes
-  around `#if`, local `nonisolated(unsafe)`, spaced semicolons.
+  `_runtime`/`objectFormat` conditions, unsafe calls and trailing closures in
+  return position, borrow/mutate/unsafeAddress/unsafeMutableAddress accessors,
+  typealias `where`, multi-bound associatedtypes, multiline dotted `where`
+  constraints, attributes around `#if`, local `nonisolated(unsafe)`, spaced
+  semicolons.
 
 ## Constructs known still failing
 
@@ -158,6 +152,8 @@ Valid Swift, documented for follow-up (each confirmed with `swiftc -parse`):
   `TestBigString.swift`), so the adapter's `global_scope` reads false there.
   Static and dynamic precedence both failed to flip it; the files parse cleanly
   and no error count changes.
+- Binary conditions such as `if unsafe a == b {}`, `while await a + b {}`
+  and `switch consume a == b { default: break }` can report errors again.
 - Case patterns with parenthesized or implicit-member lower bounds, such
   as `case (1 + 2)...10:` and `case .min..<0:`.
 - A `sending` result on a function type, as in `() async throws -> sending Int`.
@@ -201,10 +197,14 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
   one cached `swift.so` across grammar directories, so every measurement here
   cleared the cache first; an early 265/31 scare on all three configurations was
   stale-cache fiction, not a CLI effect).
-- The patched grammar passes 296 upstream cases and 120 local guards.
+- The patched grammar passes 296 upstream cases and 223 local guards.
 - Against 0.7.4, the old consume/copy shortcut changed 11 clean trees and
   accepted 72 rejected inputs. Swift 6.4.3 rejected five of those inputs,
   and grouped the other 67 differently. The local corpus checks all 83.
+- For `await` and `unsafe`, the shortcut also accepted 93 valid programs
+  that 0.7.4 rejects. Only 27 grouped as Swift does. The other 66 treated
+  generic calls as comparisons or misplaced operators. All 103 changed
+  inputs, including the ten originally clean trees, have guards.
 
 ## Historical sweep before the upstream review
 

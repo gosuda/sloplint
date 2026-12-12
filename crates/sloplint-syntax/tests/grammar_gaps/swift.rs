@@ -139,18 +139,13 @@ fn runtime_condition_parses() {
     );
 }
 
-// SW-UNSAFE: `unsafe` binary expressions in conditions.
 #[test]
-fn unsafe_binary_condition_parses() {
-    let a = run_clean(
+fn unsupported_unsafe_binary_condition_reports_an_error() {
+    let analysis = run(
         "unsafe_if.swift",
         "func f(_ a: Int, _ b: Int) -> Bool {\n  if unsafe a == b {\n    return true\n  }\n  return false\n}\n",
     );
-    assert!(
-        function_names(&a).contains(&"f"),
-        "function f recorded: {:?}",
-        function_names(&a)
-    );
+    assert!(analysis.parse_error.is_some());
 }
 
 // SW-ASSOCWHERE: `where` on typealiases, multi-bound associatedtypes, multiline

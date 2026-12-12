@@ -455,7 +455,7 @@ abi = 15
 patch = "vendor/tree-sitter-swift/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "Tag 0.7.4 matches the crate vcs_info. Withdrew PR #679: the case-pattern alternative dropped range and navigation nodes on generic members. Withdrew PR #677 because function types accepted repeated sending specifiers. Reverted the consume/copy part of PR #682: 3528dcb2 requires condition and prefix rules missing from the tag. The other local patches are listed in SLOPLINT.md."
+notes = "Tag 0.7.4 matches the crate vcs_info. Withdrew PR #679: the case-pattern alternative dropped range and navigation nodes on generic members. Withdrew PR #677 because function types accepted repeated sending specifiers. Reverted PR #682 binary shortcuts for consume/copy, await and unsafe: they moved trailing closures and misread generic calls. The repaired 3528dcb2 depends on condition and prefix rules absent from the tag. The other local patches are listed in SLOPLINT.md."
 
 [[grammar]]
 name = "tree-sitter-tlaplus"

@@ -55,27 +55,7 @@ diff --git a/grammar.js b/grammar.js
  
      // We want `foo() { }` to be treated as one function call, but we _also_ want `if foo() { ... }` to be treated as a
      // full if-statement. This means we have to treat it as a conflict rather than purely a left or right associative
-@@ -195,6 +233,19 @@
-     [$._contextual_simple_identifier, $._consume_operator],
-     // `unsafe` is a contextual keyword: identifier in most positions, operator in `unsafe x`.
-     [$._contextual_simple_identifier, $._unsafe_operator],
-+    // NOTE: a `[@Foo(discard self)]`-shaped conflict declaration lived here while the
-+    // ownership-pair branch above was unpinned. With the branch pinned to `borrow` the
-+    // clash evaporates, so the declaration is gone (the generator flags it unnecessary).
-+    // NOTE: `[unsafe_expression, lambda_literal]` / `[consume_expression, lambda_literal]`
-+    // pairs were tried for bare-identifier `if unsafe x { ... }`; the generator flags them
-+    // unnecessary (no such automaton conflict), so they stay absent. Binary operands are
-+    // handled by the `prec.left(0, $._binary_expression)` operand alternatives instead.
-+    // NOTE: `[$._locally_permitted_modifier, $.member_modifier]` lived here while
-+    // `nonisolated` was defined in both; with a single definition the clash evaporates.
-+    // A prefix expression reached directly competes with the same expression reached
-+    // through `_expression` (e.g. the operand closes over `{` differently in each path).
-+    [$._expression, $.unsafe_expression],
-+    [$._expression, $.consume_expression],
-   ],
-   extras: ($) => [
-     $.comment,
-@@ -625,6 +676,10 @@
+@@ -625,6 +663,10 @@
            $.constructor_suffix
          )
        ),
@@ -86,27 +66,7 @@ diff --git a/grammar.js b/grammar.js
      _parenthesized_type: ($) =>
        seq(
          "(",
-@@ -914,6 +969,9 @@
-             choice(
-               // Prefer direct calls over indirect (same as with `try`).
-               prec.right(-2, $._expression),
-+              // Binary operands complete as a unit so `if await x == y { ... }` awards
-+              // its braces to the `if`, mirroring `try` (same ambiguity, same fix).
-+              prec.left(0, $._binary_expression),
-               prec.left(0, $.call_expression),
-               // Also special-case `await unsafe foo()`, for the same reason as `try await foo()` above.
-               prec.left(0, $.unsafe_expression),
-@@ -956,6 +1014,9 @@
-             choice(
-               // Prefer direct calls over indirect (same as with `try`/`consume`).
-               prec.right(-2, $._expression),
-+              // Binary operands complete as a unit so `if unsafe x == y { ... }` awards
-+              // its braces to the `if`, mirroring `try` (same ambiguity, same fix).
-+              prec.left(0, $._binary_expression),
-               prec.left(0, $.call_expression),
-               // Also special-case `unsafe try foo()` and `unsafe await foo()`, for the same reason `try` special-cases
-               // `await`: without this, `try_expression`/`await_expression` are only reachable through the
-@@ -1014,6 +1075,8 @@
+@@ -1014,6 +1056,8 @@
            )
          )
        ),
@@ -115,7 +75,7 @@ diff --git a/grammar.js b/grammar.js
      _primary_expression: ($) =>
        choice(
          $.tuple_expression,
-@@ -1038,19 +1101,24 @@
+@@ -1038,19 +1082,24 @@
            alias($._three_dot_operator, $.fully_open_range)
          )
        ),
@@ -149,26 +109,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      array_literal: ($) =>
-@@ -1165,6 +1233,9 @@
-           optional(seq($["else"], $._else_options))
-         )
-       ),
-+    // NOTE: listing `unsafe`/`consume` directly here (even with precedence) defeats the
-+    // `[_expression, unsafe_expression]` fork below: the extra derivation wins the merge
-+    // wrongly. Reach them only through `_expression`, exactly like the working `try`.
-     _if_condition_sequence_item: ($) =>
-       choice($._if_let_binding, $._expression, $.availability_condition),
-     _if_let_binding: ($) =>
-@@ -1183,6 +1254,8 @@
-           $._block
-         )
-       ),
-+    // NOTE: same as conditions — reach prefix subjects only through `_expression` so the
-+    // `[_expression, ...]` forks below decide, mirroring `try`.
-     switch_statement: ($) =>
-       prec.right(
-         PRECS["switch"],
-@@ -1527,8 +1600,20 @@
+@@ -1527,8 +1576,20 @@
            $.protocol_property_requirements
          )
        ),
@@ -190,7 +131,7 @@ diff --git a/grammar.js b/grammar.js
      property_declaration: ($) =>
        seq(optional($.modifiers), $._modifierless_property_declaration),
      _modifierless_property_declaration: ($) =>
-@@ -1592,7 +1677,9 @@
+@@ -1592,7 +1653,9 @@
          field("name", alias($.simple_identifier, $.type_identifier)),
          optional($.type_parameters),
          $._equal_sign,
@@ -201,7 +142,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      function_declaration: ($) =>
        prec.right(
-@@ -1718,8 +1805,11 @@
+@@ -1718,8 +1781,11 @@
          $.type_parameter_pack
        ),
  
@@ -214,7 +155,7 @@ diff --git a/grammar.js b/grammar.js
      type_constraint: ($) =>
        choice($.inheritance_constraint, $.equality_constraint),
      inheritance_constraint: ($) =>
-@@ -1944,14 +2034,26 @@
+@@ -1944,14 +2010,26 @@
          ),
          "}"
        ),
@@ -243,7 +184,7 @@ diff --git a/grammar.js b/grammar.js
          optional(seq("(", $.simple_identifier, ")")),
          optional($._block)
        ),
-@@ -1959,6 +2061,12 @@
+@@ -1959,6 +2037,12 @@
        seq(optional($.mutation_modifier), "get", optional($._getter_effects)),
      setter_specifier: ($) => seq(optional($.mutation_modifier), "set"),
      modify_specifier: ($) => seq(optional($.mutation_modifier), "_modify"),
@@ -256,7 +197,7 @@ diff --git a/grammar.js b/grammar.js
      _getter_effects: ($) =>
        repeat1(choice($._async_keyword, $.throws_clause, $.throws)),
      operator_declaration: ($) =>
-@@ -1992,7 +2100,8 @@
+@@ -1992,7 +2076,8 @@
          optional($.modifiers),
          "associatedtype",
          field("name", alias($.simple_identifier, $.type_identifier)),
@@ -266,7 +207,7 @@ diff --git a/grammar.js b/grammar.js
          optional($.type_constraints),
          optional(seq($._equal_sign, field("default_value", $._type)))
        ),
-@@ -2022,6 +2131,26 @@
+@@ -2022,6 +2107,26 @@
            ":",
            repeat1($.simple_identifier),
            sep1($.integer_literal, ".")
@@ -293,7 +234,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -2112,10 +2241,30 @@
+@@ -2112,10 +2217,30 @@
      // ==========
      // Modifiers
      // ==========
@@ -327,7 +268,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _locally_permitted_modifiers: ($) =>
-@@ -2132,26 +2281,31 @@
+@@ -2132,26 +2257,31 @@
          $.property_modifier,
          $.parameter_modifier
        ),
@@ -372,7 +313,7 @@ diff --git a/grammar.js b/grammar.js
      visibility_modifier: ($) =>
        seq(
          choice(
-@@ -2179,8 +2333,18 @@
+@@ -2179,8 +2309,18 @@
        ),
      ownership_modifier: ($) =>
        choice("weak", "unowned", "unowned(safe)", "unowned(unsafe)"),
@@ -392,7 +333,7 @@ diff --git a/grammar.js b/grammar.js
      use_site_target: ($) =>
        seq(
          choice(
-@@ -2225,6 +2389,10 @@
+@@ -2225,6 +2365,10 @@
            ),
            seq("canImport", "(", sep1($.simple_identifier, "."), ")"),
            seq("targetEnvironment", "(", $.simple_identifier, ")"),

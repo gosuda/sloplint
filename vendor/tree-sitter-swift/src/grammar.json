@@ -3474,14 +3474,6 @@
                   "value": 0,
                   "content": {
                     "type": "SYMBOL",
-                    "name": "_binary_expression"
-                  }
-                },
-                {
-                  "type": "PREC_LEFT",
-                  "value": 0,
-                  "content": {
-                    "type": "SYMBOL",
                     "name": "call_expression"
                   }
                 },
@@ -3615,14 +3607,6 @@
                   "content": {
                     "type": "SYMBOL",
                     "name": "_expression"
-                  }
-                },
-                {
-                  "type": "PREC_LEFT",
-                  "value": 0,
-                  "content": {
-                    "type": "SYMBOL",
-                    "name": "_binary_expression"
                   }
                 },
                 {
@@ -12304,14 +12288,6 @@
     [
       "_contextual_simple_identifier",
       "_unsafe_operator"
-    ],
-    [
-      "_expression",
-      "unsafe_expression"
-    ],
-    [
-      "_expression",
-      "consume_expression"
     ]
   ],
   "precedences": [],
