@@ -137,7 +137,7 @@ fn handler_stmt<'s>(cx: &Cx<'_, 's>, stmt: Node<'_>, bound: Option<&str>) -> Stm
             Some(raised) if bound == Some(text(cx, raised)) => Stmt::Rethrow,
             Some(_) => Stmt::Other,
         },
-        "call" | "dot_generic_call" => {
+        "call" | "dot_generic_call" | "generalized_string" => {
             callee_of(cx, stmt).map_or(Stmt::Other, |(callee, ..)| Stmt::Call {
                 callee,
                 kind: CallKind::Plain,
@@ -169,7 +169,7 @@ pub(super) fn ambient<'s>(
     {
         out.push((AmbientKind::GlobalWrite, root, pos));
     }
-    if n.kind() != "call" {
+    if !matches!(n.kind(), "call" | "generalized_string") {
         return;
     }
     let Some((callee, ..)) = callee_of(cx, n) else {

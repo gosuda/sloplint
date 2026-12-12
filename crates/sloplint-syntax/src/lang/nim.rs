@@ -36,6 +36,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("for", Role::Loop),
     ("except_branch", Role::Catch),
     ("call", Role::Call),
+    ("generalized_string", Role::Call),
     ("dot_generic_call", Role::Call),
     ("var_section", Role::Decl),
     ("assignment", Role::Write),

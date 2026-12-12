@@ -4,8 +4,8 @@ use tree_sitter::Node;
 
 use super::{COMMENT_KINDS, STRING_KINDS, operator_text};
 use crate::hooks::{
-    CallHead, Cx, child_by_field, ident_root, named_children, narrow, pos_of, slice,
-    string_arg_shape, text, trimmed,
+    CallHead, Cx, child_by_field, first_of_kind, has_child_kind, ident_root, named_children,
+    narrow, pos_of, slice, string_arg_shape, text, trimmed,
 };
 
 const COLLECTION_KINDS: &[&str] = &[
@@ -62,26 +62,43 @@ fn root_of<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
 }
 
 pub(super) fn call_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHead<'s>> {
-    let (callee, callee_root, is_simple_path) = callee_of(cx, n)?;
+    let host = cx
+        .parent()
+        .filter(|parent| n.kind() == "generalized_string" && parent.kind() == "call")
+        .unwrap_or(n);
+    let block = child_by_field(host, "function")
+        .filter(|function| function.kind() == "generalized_string")
+        .filter(|_| {
+            first_of_kind(host, &["argument_list"])
+                .is_some_and(|args| has_child_kind(args, "statement_list"))
+        });
+    if block.is_some() && host != n {
+        return None;
+    }
+    let invocation = block.unwrap_or(n);
+    let (callee, callee_root, is_simple_path) = callee_of(cx, invocation)?;
+    let literal = (invocation.kind() == "generalized_string").then(|| Arg {
+        shape: string_arg_shape(cx, invocation, &["string_content"]),
+        start_line: pos_of(invocation).line,
+        end_line: narrow(invocation.end_position().row) + 1,
+    });
+    let args = arguments(n).into_iter().map(|arg| Arg {
+        shape: shape_of(cx, arg),
+        start_line: pos_of(arg).line,
+        end_line: narrow(arg.end_position().row) + 1,
+    });
     Some(CallHead {
         callee,
         kind: CallKind::Plain,
         callee_root,
         is_simple_path,
         initializes_binding: initializes_binding(cx, n),
-        args: arguments(n)
-            .into_iter()
-            .map(|arg| Arg {
-                shape: shape_of(cx, arg),
-                start_line: pos_of(arg).line,
-                end_line: narrow(arg.end_position().row) + 1,
-            })
-            .collect(),
+        args: literal.into_iter().chain(args).collect(),
     })
 }
 
 fn arguments(n: Node<'_>) -> Vec<Node<'_>> {
-    let Some(list) = crate::hooks::first_of_kind(n, &["argument_list"]) else {
+    let Some(list) = first_of_kind(n, &["argument_list"]) else {
         return Vec::new();
     };
     let mut cursor = list.walk();
@@ -135,7 +152,7 @@ fn generalized_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
             longest_static: longest_static_chunk_interp(content_of(cx, n)),
         };
     }
-    string_arg_shape(cx, n, &["string_content"])
+    ArgShape::Other
 }
 
 fn prefix_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
@@ -174,7 +191,7 @@ pub(super) fn field_copy<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<'
     if n.kind() != "call" {
         return None;
     }
-    let list = crate::hooks::first_of_kind(n, &["argument_list"])?;
+    let list = first_of_kind(n, &["argument_list"])?;
     let mut cursor = list.walk();
     let fields = list
         .named_children(&mut cursor)

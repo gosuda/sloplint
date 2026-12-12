@@ -12,7 +12,7 @@ const DOC_KINDS: &[&str] = &["documentation_comment", "block_documentation_comme
 
 const WRAPPER_KINDS: &[&str] = &["proc_declaration", "func_declaration", "method_declaration"];
 
-const CALL_KINDS: &[&str] = &["call", "dot_generic_call"];
+const CALL_KINDS: &[&str] = &["call", "dot_generic_call", "generalized_string"];
 
 pub(super) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
     let body = child_by_field(n, "body");

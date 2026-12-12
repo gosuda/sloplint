@@ -204,20 +204,68 @@ register(@[1], {1, 2}, (1, 2), [1], {"a": 1})
     let calls = &facts.calls;
     assert_eq!(
         calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
-        ["echo", "stdout.writeLine", "render", "x.render", "register"]
+        [
+            "echo",
+            "fmt",
+            "stdout.writeLine",
+            "render",
+            "x.render",
+            "register",
+        ]
     );
     assert_eq!(calls[0].args[0].shape, ArgShape::Str { longest_static: 6 });
     assert_eq!(calls[0].args[1].shape, ArgShape::Str { longest_static: 4 });
     assert_eq!(
-        calls[1].args[0].shape,
+        calls[2].args[0].shape,
         ArgShape::Concat { longest_static: 6 }
     );
-    assert_eq!(calls[4].args.len(), 5);
+    assert_eq!(calls[5].args.len(), 5);
     assert!(
-        calls[4]
+        calls[5]
             .args
             .iter()
             .all(|arg| arg.shape == ArgShape::Collection)
+    );
+}
+
+#[test]
+fn generalized_strings_call_the_routine_with_a_raw_literal() {
+    let facts = run_clean(
+        r#"proc report() = stderr.writeLine"id="
+let dir = getEnv"HOME"
+echo r"plain", message"long input label"
+"#,
+    );
+    let calls = &facts.calls;
+    assert_eq!(
+        calls.iter().map(|call| call.callee).collect::<Vec<_>>(),
+        ["stderr.writeLine", "getEnv", "echo", "message"]
+    );
+    assert_eq!(facts.functions[0].sole_call, Some(0));
+    assert_eq!(calls[0].args[0].shape, ArgShape::Str { longest_static: 3 });
+    assert!(calls[1].initializes_binding);
+    assert_eq!(facts.ambient[0].kind, AmbientKind::EnvRead);
+    assert_eq!(calls[2].args[0].shape, ArgShape::Str { longest_static: 5 });
+    assert_eq!(calls[3].args[0].shape, ArgShape::Str { longest_static: 16 });
+}
+
+#[test]
+fn a_generalized_string_result_is_not_literal_log_text() {
+    let facts = run_clean("echo message\"long input label\"\n");
+    assert_eq!(facts.calls[0].args[0].shape, ArgShape::Other);
+}
+
+#[test]
+fn generalized_example_blocks_have_one_call_with_flags_and_a_body() {
+    let facts = run_clean("runnableExamples\"flags\":\n  discard\n");
+    assert_eq!(facts.role_at(2), CodeRole::Example);
+    let [call] = facts.calls.as_slice() else {
+        panic!("expected one example call: {:?}", facts.calls);
+    };
+    assert_eq!(call.callee, "runnableExamples");
+    assert_eq!(
+        call.args.iter().map(|arg| &arg.shape).collect::<Vec<_>>(),
+        [&ArgShape::Str { longest_static: 5 }, &ArgShape::CodeBody]
     );
 }
 
