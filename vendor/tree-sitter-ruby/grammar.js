@@ -73,6 +73,7 @@ module.exports = grammar({
     $._element_reference_bracket,
     $._short_interpolation,
     $._block_comment,
+    $.uninterpreted,
   ],
 
   extras: $ => [
@@ -144,7 +145,10 @@ module.exports = grammar({
       $._expression,
     ),
 
-    method: $ => seq('def', $._method_rest),
+    method: $ => seq('def', choice(
+      seq(field('name', choice($._method_name, $._keyword_method_name)), $._method_rest),
+      seq(field('name', alias($._keyword_setter, $.setter)), $._method_body),
+    )),
 
     singleton_method: $ => seq(
       'def',
@@ -155,30 +159,31 @@ module.exports = grammar({
         ),
         choice('.', '::'),
       ),
+      field('name', $._method_name),
       $._method_rest,
     ),
 
-    _method_rest: $ => seq(
-      field('name', $._method_name),
-      choice(
+    _method_rest: $ => choice(
+      $._method_body,
+      seq(
+        optional(field('parameters', alias($.parameters, $.method_parameters))),
         $._body_expr,
+      ),
+    ),
+
+    _method_body: $ => seq(
+      choice(
         seq(
           field('parameters', alias($.parameters, $.method_parameters)),
-          choice(
-            seq(optional($._terminator), optional(field('body', $.body_statement)), 'end'),
-            $._body_expr,
-          ),
-
+          optional($._terminator),
         ),
         seq(
-          optional(
-            field('parameters', alias($.bare_parameters, $.method_parameters)),
-          ),
+          optional(field('parameters', alias($.bare_parameters, $.method_parameters))),
           $._terminator,
-          optional(field('body', $.body_statement)),
-          'end',
         ),
       ),
+      optional(field('body', $.body_statement)),
+      'end',
     ),
 
     rescue_modifier_arg: $ => prec(PREC.RESCUE,
@@ -646,6 +651,11 @@ module.exports = grammar({
     // This naming convention is based on Ruby's standard grammar.
     _expression: $ => choice(
       alias($.command_binary, $.binary),
+      alias($.command_not, $.unary),
+      $._argument_expression,
+    ),
+
+    _argument_expression: $ => choice(
       alias($.command_unary, $.unary),
       alias($.command_assignment, $.assignment),
       alias($.command_operator_assignment, $.operator_assignment),
@@ -821,7 +831,7 @@ module.exports = grammar({
     )),
 
     _argument: $ => prec.left(choice(
-      $._expression,
+      $._argument_expression,
       $.splat_argument,
       $.hash_splat_argument,
       $.forward_argument,
@@ -938,7 +948,6 @@ module.exports = grammar({
     unary: $ => {
       const operators = [
         [prec, PREC.DEFINED, 'defined?'],
-        [prec.right, PREC.NOT, 'not'],
         [prec.right, PREC.UNARY_MINUS, choice(alias($._unary_minus, '-'), alias($._binary_minus, '-'), '+')],
         [prec.right, PREC.COMPLEMENT, choice('!', '~')],
       ];
@@ -950,10 +959,14 @@ module.exports = grammar({
       ))));
     },
 
+    command_not: $ => prec.right(PREC.NOT, seq(
+      field('operator', 'not'),
+      field('operand', $._expression),
+    )),
+
     command_unary: $ => {
       const operators = [
         [prec, PREC.DEFINED, 'defined?'],
-        [prec.right, PREC.NOT, 'not'],
         [prec.right, PREC.UNARY_MINUS, choice(alias($._unary_minus, '-'), '+')],
         [prec.right, PREC.COMPLEMENT, choice('!', '~')],
       ];
@@ -1032,7 +1045,6 @@ module.exports = grammar({
 
     _method_name: $ => choice(
       $.identifier,
-      $._keyword_method_name,
       $._function_identifier,
       $.constant,
       $.setter,
@@ -1057,10 +1069,9 @@ module.exports = grammar({
       $.global_variable,
     ),
 
-    setter: $ => seq(
-      field('name', choice($.identifier, $._keyword_method_name)),
-      token.immediate('='),
-    ),
+    setter: $ => seq(field('name', $.identifier), token.immediate('=')),
+
+    _keyword_setter: $ => seq(field('name', $._keyword_method_name), token.immediate('=')),
 
     undef: $ => seq('undef', commaSep1($._method_name)),
     alias: $ => seq(
@@ -1072,9 +1083,8 @@ module.exports = grammar({
     comment: _ => token(prec(PREC.COMMENT, seq('#', /.*/))),
 
     // A `=begin ... =end` comment. The external scanner reads it: both
-    // markers must start a line, and each must be followed by whitespace or
-    // the end of the input. An extra rule cannot be an alias, so a hidden
-    // rule gives the external token the node name `comment`.
+    // markers must start a line and end at a Ruby word boundary. An extra
+    // rule cannot be an alias, so a hidden rule gives the token its name.
     _block_comment_extra: $ => alias($._block_comment, $.comment),
 
     integer: _ => /0[bB][01](_?[01])*|0[oO]?[0-7](_?[0-7])*|(0[dD])?\d(_?\d)*|0[xX][0-9a-fA-F](_?[0-9a-fA-F])*/,

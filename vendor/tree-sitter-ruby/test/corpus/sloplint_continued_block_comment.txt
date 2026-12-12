@@ -1,0 +1,51 @@
+==================
+Continued call across a block comment
+==================
+puts \
+=begin
+=end
+1
+---
+
+(program
+  (call
+    method: (identifier)
+    (comment)
+    arguments: (argument_list
+      (integer))))
+
+==================
+Continued call accepts parenthesized not
+==================
+puts \
+=begin
+=end
+not(true)
+---
+
+(program
+  (call
+    method: (identifier)
+    (comment)
+    arguments: (argument_list
+      (unary
+        operand: (parenthesized_statements
+          (true))))))
+
+==================
+Continued call rejects bare not
+:error
+==================
+puts \
+=begin
+=end
+not false
+---
+
+(program
+  (call
+    method: (identifier)
+    (comment)
+    (ERROR)
+    arguments: (argument_list
+      (false))))

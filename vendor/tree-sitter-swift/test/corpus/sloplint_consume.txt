@@ -1,0 +1,2175 @@
+================================================================================
+Preserve recovery for if consume a + b {}
+================================================================================
+
+if consume a + b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume a + b {}
+================================================================================
+
+while consume a + b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume a + b { default: break }
+================================================================================
+
+switch consume a + b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if consume a + b { 1 } { return } }
+================================================================================
+
+func f() { if consume a + b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (additive_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if consume a == b {}
+================================================================================
+
+if consume a == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume a == b {}
+================================================================================
+
+while consume a == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume a == b { default: break }
+================================================================================
+
+switch consume a == b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if consume a == b { 1 } { return } }
+================================================================================
+
+func f() { if consume a == b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (equality_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if consume a && b {}
+================================================================================
+
+if consume a && b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume a && b {}
+================================================================================
+
+while consume a && b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume a && b { default: break }
+================================================================================
+
+switch consume a && b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if consume a && b { 1 } { return } }
+================================================================================
+
+func f() { if consume a && b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (conjunction_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if consume a ?? b {}
+================================================================================
+
+if consume a ?? b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume a ?? b {}
+================================================================================
+
+while consume a ?? b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume a ?? b { default: break }
+================================================================================
+
+switch consume a ?? b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if consume a ?? b { 1 } { return } }
+================================================================================
+
+func f() { if consume a ?? b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (nil_coalescing_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if consume Box<Int>(x) {}
+================================================================================
+
+if consume Box<Int>(x) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume Box<Int>(x) {}
+================================================================================
+
+while consume Box<Int>(x) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume Box<Int>(x) { default: break }
+================================================================================
+
+switch consume Box<Int>(x) { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if consume Box<Int>(x) { 1 } { return } }
+================================================================================
+
+func f() { if consume Box<Int>(x) { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if copy a + b {}
+================================================================================
+
+if copy a + b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy a + b {}
+================================================================================
+
+while copy a + b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy a + b { default: break }
+================================================================================
+
+switch copy a + b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if copy a + b { 1 } { return } }
+================================================================================
+
+func f() { if copy a + b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (additive_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if copy a == b {}
+================================================================================
+
+if copy a == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy a == b {}
+================================================================================
+
+while copy a == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy a == b { default: break }
+================================================================================
+
+switch copy a == b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (equality_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if copy a == b { 1 } { return } }
+================================================================================
+
+func f() { if copy a == b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (equality_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if copy a && b {}
+================================================================================
+
+if copy a && b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy a && b {}
+================================================================================
+
+while copy a && b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy a && b { default: break }
+================================================================================
+
+switch copy a && b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (conjunction_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if copy a && b { 1 } { return } }
+================================================================================
+
+func f() { if copy a && b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (conjunction_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if copy a ?? b {}
+================================================================================
+
+if copy a ?? b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy a ?? b {}
+================================================================================
+
+while copy a ?? b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy a ?? b { default: break }
+================================================================================
+
+switch copy a ?? b { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (nil_coalescing_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if copy a ?? b { 1 } { return } }
+================================================================================
+
+func f() { if copy a ?? b { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (nil_coalescing_expression
+                (simple_identifier)
+                (simple_identifier))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve recovery for if copy Box<Int>(x) {}
+================================================================================
+
+if copy Box<Int>(x) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy Box<Int>(x) {}
+================================================================================
+
+while copy Box<Int>(x) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy Box<Int>(x) { default: break }
+================================================================================
+
+switch copy Box<Int>(x) { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (constructor_expression
+        (user_type
+          (type_identifier)
+          (type_arguments
+            (user_type
+              (type_identifier))))
+        (constructor_suffix
+          (value_arguments
+            (value_argument
+              (simple_identifier)))
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve the condition in func f() { if copy Box<Int>(x) { 1 } { return } }
+================================================================================
+
+func f() { if copy Box<Int>(x) { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (consume_expression
+            (call_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))
+
+================================================================================
+Preserve the condition in if consume a + b { 1 } { 2 }
+================================================================================
+
+if consume a + b { 1 } { 2 }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (if_statement
+    (consume_expression
+      (call_expression
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal
+            (statements
+              (integer_literal))))))
+    (statements
+      (integer_literal))))
+
+================================================================================
+Reject if consume try f() == b {}
+================================================================================
+
+if consume try f() == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (try_expression
+              (try_operator)
+              (call_expression
+                (simple_identifier)
+                (call_suffix
+                  (value_arguments))))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Reject if consume try f().z == b {}
+================================================================================
+
+if consume try f().z == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (navigation_expression
+              (try_expression
+                (try_operator)
+                (call_expression
+                  (simple_identifier)
+                  (call_suffix
+                    (value_arguments))))
+              (navigation_suffix
+                (simple_identifier)))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Reject if consume try f()! == b {}
+================================================================================
+
+if consume try f()! == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (postfix_expression
+              (try_expression
+                (try_operator)
+                (call_expression
+                  (simple_identifier)
+                  (call_suffix
+                    (value_arguments))))
+              (bang))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Reject if copy try f().z == b {}
+================================================================================
+
+if copy try f().z == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (navigation_expression
+              (try_expression
+                (try_operator)
+                (call_expression
+                  (simple_identifier)
+                  (call_suffix
+                    (value_arguments))))
+              (navigation_suffix
+                (simple_identifier)))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Reject if copy try f()! == b {}
+================================================================================
+
+if copy try f()! == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (postfix_expression
+              (try_expression
+                (try_operator)
+                (call_expression
+                  (simple_identifier)
+                  (call_suffix
+                    (value_arguments))))
+              (bang))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
+
+================================================================================
+Preserve recovery for if consume Box<Int>(x).flag {}
+================================================================================
+
+if consume Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume Box<Int>(x).flag {}
+================================================================================
+
+while consume Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume Box<Int>(x).flag { default: break }
+================================================================================
+
+switch consume Box<Int>(x).flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if consume Box<Int>(x)! {}
+================================================================================
+
+if consume Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume Box<Int>(x)! {}
+================================================================================
+
+while consume Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume Box<Int>(x)! { default: break }
+================================================================================
+
+switch consume Box<Int>(x)! { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if consume Box<Int>(x).value?.flag {}
+================================================================================
+
+if consume Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume Box<Int>(x).value?.flag {}
+================================================================================
+
+while consume Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume Box<Int>(x).value?.flag { default: break }
+================================================================================
+
+switch consume Box<Int>(x).value?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if consume Box<Int>(x)?.flag {}
+================================================================================
+
+if consume Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume Box<Int>(x)?.flag {}
+================================================================================
+
+while consume Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume Box<Int>(x)?.flag { default: break }
+================================================================================
+
+switch consume Box<Int>(x)?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if consume Box<Int>(x)!.flag {}
+================================================================================
+
+if consume Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume Box<Int>(x)!.flag {}
+================================================================================
+
+while consume Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume Box<Int>(x)!.flag { default: break }
+================================================================================
+
+switch consume Box<Int>(x)!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if consume Box<Int>(x).next!.flag {}
+================================================================================
+
+if consume Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while consume Box<Int>(x).next!.flag {}
+================================================================================
+
+while consume Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch consume Box<Int>(x).next!.flag { default: break }
+================================================================================
+
+switch consume Box<Int>(x).next!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if copy Box<Int>(x).flag {}
+================================================================================
+
+if copy Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy Box<Int>(x).flag {}
+================================================================================
+
+while copy Box<Int>(x).flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy Box<Int>(x).flag { default: break }
+================================================================================
+
+switch copy Box<Int>(x).flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if copy Box<Int>(x)! {}
+================================================================================
+
+if copy Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy Box<Int>(x)! {}
+================================================================================
+
+while copy Box<Int>(x)! {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy Box<Int>(x)! { default: break }
+================================================================================
+
+switch copy Box<Int>(x)! { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if copy Box<Int>(x).value?.flag {}
+================================================================================
+
+if copy Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy Box<Int>(x).value?.flag {}
+================================================================================
+
+while copy Box<Int>(x).value?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy Box<Int>(x).value?.flag { default: break }
+================================================================================
+
+switch copy Box<Int>(x).value?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if copy Box<Int>(x)?.flag {}
+================================================================================
+
+if copy Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy Box<Int>(x)?.flag {}
+================================================================================
+
+while copy Box<Int>(x)?.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy Box<Int>(x)?.flag { default: break }
+================================================================================
+
+switch copy Box<Int>(x)?.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if copy Box<Int>(x)!.flag {}
+================================================================================
+
+if copy Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy Box<Int>(x)!.flag {}
+================================================================================
+
+while copy Box<Int>(x)!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy Box<Int>(x)!.flag { default: break }
+================================================================================
+
+switch copy Box<Int>(x)!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if copy Box<Int>(x).next!.flag {}
+================================================================================
+
+if copy Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for while copy Box<Int>(x).next!.flag {}
+================================================================================
+
+while copy Box<Int>(x).next!.flag {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal))))))
+
+================================================================================
+Preserve recovery for switch copy Box<Int>(x).next!.flag { default: break }
+================================================================================
+
+switch copy Box<Int>(x).next!.flag { default: break }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (navigation_expression
+          (postfix_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
+        (call_suffix
+          (lambda_literal
+            (ERROR
+              (statement_label))
+            (statements
+              (control_transfer_statement))))))))
+
+================================================================================
+Preserve recovery for if consume Box<Int>(x).count == b {}
+================================================================================
+
+if consume Box<Int>(x).count == b {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (ERROR
+    (consume_expression
+      (call_expression
+        (equality_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (simple_identifier))
+        (call_suffix
+          (lambda_literal))))))

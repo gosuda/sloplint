@@ -1,0 +1,69 @@
+========================================
+Optional chain in a parenthesized super type query
+========================================
+type T = (typeof super?.foo);
+---
+
+(program
+  (expression_statement
+    (identifier)
+    (ERROR
+      (identifier)
+      (unary_expression
+        argument: (member_expression
+          object: (super)
+          optional_chain: (optional_chain)
+          property: (property_identifier))))))
+
+========================================
+Private name in a parenthesized super type query
+========================================
+type T = (typeof super.#x);
+---
+
+(program
+  (expression_statement
+    (identifier)
+    (ERROR
+      (identifier)
+      (unary_expression
+        argument: (member_expression
+          object: (super)
+          property: (private_property_identifier))))))
+
+========================================
+Call in a parenthesized super type query
+========================================
+type T = (typeof super.foo());
+---
+
+(program
+  (expression_statement
+    (identifier)
+    (ERROR
+      (identifier)
+      (unary_expression
+        argument: (call_expression
+          function: (member_expression
+            object: (super)
+            property: (property_identifier))
+          arguments: (arguments))))))
+
+========================================
+Line break before an index in a parenthesized super type query
+========================================
+type T = (typeof super.foo
+[0]);
+---
+
+(program
+  (expression_statement
+    (identifier)
+    (ERROR
+      (identifier)
+      (unary_expression
+        argument: (subscript_expression
+          object: (member_expression
+            object: (super)
+            property: (property_identifier))
+          index: (number))))))

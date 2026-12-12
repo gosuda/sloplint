@@ -4,9 +4,25 @@
 // with `--js-runtime native` (no Node); both give byte-identical parser.c files.
 import JavaScript from '../../tree-sitter-javascript/grammar.js';
 
+function conditionalType($, left) {
+  return prec.right(seq(
+    field('left', left),
+    'extends',
+    field('right', $.type),
+    '?',
+    field('consequence', $.type),
+    ':',
+    field('alternative', $.type),
+  ));
+}
+
 export default function defineGrammar(dialect) {
   return grammar(JavaScript, {
     name: dialect,
+
+    reserved: {
+      type_query: _ => JavaScript.grammar.reserved.global.filter(word => word.value !== 'super'),
+    },
 
     externals: ($, previous) => previous.concat([
       $._function_signature_automatic_semicolon,
@@ -32,9 +48,12 @@ export default function defineGrammar(dialect) {
         'instantiation',
       ],
       [
+        $._grouped_query_intersection,
         $.intersection_type,
+        $._grouped_query_union,
         $.union_type,
         $.conditional_type,
+        $._grouped_query_conditional,
         $.function_type,
         'binary',
         $.type_predicate,
@@ -80,6 +99,7 @@ export default function defineGrammar(dialect) {
       [$.call_expression, $.instantiation_expression, $.binary_expression, $.unary_expression],
       [$.call_expression, $._type_query_import_call_expression],
       [$.call_expression, $._type_query_import_call_expression_in_type_annotation],
+      [$.primary_expression, $._qualified_super_name],
       [$.call_expression, $.instantiation_expression, $.binary_expression, $.update_expression],
       [$.call_expression, $.instantiation_expression, $.binary_expression, $.await_expression],
 
@@ -827,15 +847,7 @@ export default function defineGrammar(dialect) {
         )),
       )),
 
-      conditional_type: $ => prec.right(seq(
-        field('left', $.type),
-        'extends',
-        field('right', $.type),
-        '?',
-        field('consequence', $.type),
-        ':',
-        field('alternative', $.type),
-      )),
+      conditional_type: $ => conditionalType($, $.type),
 
       generic_type: $ => prec('call', seq(
         field('name', choice(
@@ -864,14 +876,11 @@ export default function defineGrammar(dialect) {
         seq(':', $.type_predicate),
       ),
 
-      // sloplint: `typeof super.foo` in a type parsed before JS 0.25 reserved `super`.
-      // The JS member_expression allows `super` as an object; this rule mirrors it.
       // Type query expressions are more restrictive than regular expressions
       _type_query_member_expression: $ => seq(
         field('object', choice(
-          $.identifier,
+          reserved('type_query', $.identifier),
           $.this,
-          $.super,
           alias($._type_query_subscript_expression, $.subscript_expression),
           alias($._type_query_member_expression, $.member_expression),
           alias($._type_query_call_expression, $.call_expression),
@@ -887,7 +896,7 @@ export default function defineGrammar(dialect) {
       ),
       _type_query_subscript_expression: $ => seq(
         field('object', choice(
-          $.identifier,
+          reserved('type_query', $.identifier),
           $.this,
           alias($._type_query_subscript_expression, $.subscript_expression),
           alias($._type_query_member_expression, $.member_expression),
@@ -903,7 +912,7 @@ export default function defineGrammar(dialect) {
       ),
       _type_query_call_expression: $ => seq(
         field('function', choice(
-          $.identifier,
+          reserved('type_query', $.identifier),
           alias($._type_query_member_expression, $.member_expression),
           alias($._type_query_subscript_expression, $.subscript_expression),
         )),
@@ -912,7 +921,7 @@ export default function defineGrammar(dialect) {
       _type_query_instantiation_expression: $ => seq(
         field('function', choice(
           $.import,
-          $.identifier,
+          reserved('type_query', $.identifier),
           alias($._type_query_member_expression, $.member_expression),
           alias($._type_query_subscript_expression, $.subscript_expression),
         )),
@@ -926,7 +935,7 @@ export default function defineGrammar(dialect) {
           alias($._type_query_import_call_expression, $.call_expression),
           alias($._type_query_call_expression, $.call_expression),
           alias($._type_query_instantiation_expression, $.instantiation_expression),
-          $.identifier,
+          reserved('type_query', $.identifier),
           $.this,
         ),
       )),
@@ -974,7 +983,57 @@ export default function defineGrammar(dialect) {
 
       flow_maybe_type: $ => prec.right(seq('?', $.primary_type)),
 
-      parenthesized_type: $ => seq('(', $.type, ')'),
+      _qualified_super_name: $ => prec('member', seq(
+        field('object', choice(
+          alias($.super, $.identifier),
+          alias($._qualified_super_name, $.member_expression),
+        )),
+        '.',
+        field('property', reserved('properties', alias($.identifier, $.property_identifier))),
+      )),
+
+      _grouped_query_arguments: $ => seq(
+        alias(token.immediate(/[^\S\r\n\u2028\u2029]*</), '<'),
+        commaSep1($.type),
+        optional(','),
+        '>',
+      ),
+
+      _qualified_super_instantiation: $ => seq(
+        field('function', alias($._qualified_super_name, $.member_expression)),
+        field('type_arguments', alias($._grouped_query_arguments, $.type_arguments)),
+      ),
+
+      _qualified_super_query: $ => seq(
+        'typeof',
+        choice(
+          alias($._qualified_super_name, $.member_expression),
+          alias($._qualified_super_instantiation, $.instantiation_expression),
+        ),
+      ),
+
+      _grouped_query_operand: $ => choice(
+        alias($._qualified_super_query, $.type_query),
+        alias($._grouped_query_array, $.array_type),
+        alias($._grouped_query_lookup, $.lookup_type),
+      ),
+
+      _grouped_query_bracket: _ => token.immediate(/[^\S\r\n\u2028\u2029]*\[/),
+      _grouped_query_array: $ => seq($._grouped_query_operand, alias($._grouped_query_bracket, '['), ']'),
+      _grouped_query_lookup: $ => seq($._grouped_query_operand, alias($._grouped_query_bracket, '['), $.type, ']'),
+
+      _grouped_query_type: $ => choice(
+        $._grouped_query_operand,
+        alias($._grouped_query_union, $.union_type),
+        alias($._grouped_query_intersection, $.intersection_type),
+        alias($._grouped_query_conditional, $.conditional_type),
+      ),
+
+      _grouped_query_union: $ => prec.left(seq($._grouped_query_type, '|', $.type)),
+      _grouped_query_intersection: $ => prec.left(seq($._grouped_query_type, '&', $.type)),
+      _grouped_query_conditional: $ => conditionalType($, $._grouped_query_type),
+
+      parenthesized_type: $ => seq('(', choice($.type, $._grouped_query_type), ')'),
 
       predefined_type: _ => choice(
         'any',
