@@ -16,7 +16,8 @@ tee -a $c >/dev/null <<<"x $y"
         (variable_name)))
     (file_redirect
       (word))
-    (herestring_redirect
+    (ERROR)
+    (file_redirect
       (string
         (string_content)
         (simple_expansion
@@ -39,7 +40,8 @@ cat >f <<<x >g
     (file_redirect
       (file_descriptor)
       (number))
-    (herestring_redirect
+    (ERROR)
+    (file_redirect
       (word)))
   (redirected_statement
     (command
@@ -47,7 +49,8 @@ cat >f <<<x >g
         (word)))
     (file_redirect
       (word))
-    (herestring_redirect
+    (ERROR)
+    (file_redirect
       (word))
     (file_redirect
       (word))))
@@ -90,20 +93,21 @@ Y=a >f
 --------------------------------------------------------------------------------
 
 (program
-  (redirected_statement
+  (command
     (variable_assignment
       (variable_name)
       (string
         (string_content)))
     (file_redirect
       (file_descriptor)
-      (word)))
-  (redirected_statement
+      (word))
     (variable_assignment
       (variable_name)
       (word))
     (file_redirect
-      (word))))
+      (word))
+    (command_name
+      (MISSING word))))
 
 ================================================================================
 Assignment with a redirect in a list
@@ -119,14 +123,16 @@ Y="a" && Y+=" b" 2>/dev/null
       (variable_name)
       (string
         (string_content)))
-    (redirected_statement
+    (command
       (variable_assignment
         (variable_name)
         (string
           (string_content)))
       (file_redirect
         (file_descriptor)
-        (word)))))
+        (word))
+      (command_name
+        (MISSING word)))))
 
 ================================================================================
 Assignment with a here-string
@@ -137,12 +143,14 @@ Y=a <<<x
 --------------------------------------------------------------------------------
 
 (program
-  (redirected_statement
+  (command
     (variable_assignment
       (variable_name)
       (word))
     (herestring_redirect
-      (word))))
+      (word))
+    (command_name
+      (MISSING word))))
 
 ================================================================================
 Assignment with redirect before a command name

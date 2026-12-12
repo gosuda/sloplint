@@ -55,7 +55,7 @@ abi = 15
 patch = "vendor/tree-sitter-bash/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-bash/pull/368"
-notes = "Tag v0.25.1 is lightweight (no ^{} dereference) and matches the crate vcs_info. Latest release equals vendored. Patch is 14 hunks (7 grammar.js plus 7 scanner.c: 4 functional and 3 deserialize guards D1-D3); open PR #368 covers 2 of the 14 (for/select-do separator, <> redirect); issues #232 and #260 cover the herestring shape; the rest is self-authored, including the D1-D3 guards, which validate lengths and reset on malformed input."
+notes = "Tag v0.25.1 matches the crate vcs_info. PR #368 covers the for/select-do separator and <> redirect. Withdrawn PRs #373, #375, #377, #379 and #380 are excluded: they misread heredoc text, assignment-prefixed commands, base prefixes and escaped newlines, or accepted separate case words. Keep single-quoted glob chunks, heredoc operators, parameter alternates and the D1-D3 deserializer guards."
 
 [[grammar]]
 name = "tree-sitter-c"
@@ -309,9 +309,9 @@ crate_version = "0.25.2"
 generator = "0.27.1"
 abi = 15
 patch = "vendor/tree-sitter-php/sloplint-grammar.patch"
-patch_status = "local"
-patch_upstream = ""
-notes = "Tag v0.25.2 is the default-branch head and matches the crate vcs_info. Nested layout: common/define-grammar.js plus common/scanner.h feed both php/ and php_only/ dialects (both ABI 15). v0.25.2 absorbs the cast-word and clone-operand hunks (upstream commits cabf8bf and 81ff3f1); the reduced patch is 11 hunks keeping the trailing-comma, NUL, interpolation, heredoc, and P8 const-call/subscript hunks, which have no upstream PR or issue."
+patch_status = "upstream-pending"
+patch_upstream = "https://github.com/tree-sitter/tree-sitter-php/pull/313"
+notes = "Tag v0.25.2 matches the crate vcs_info and absorbs the cast-word and clone-operand hunks (cabf8bf and 81ff3f1). Both ABI 15 dialects share common/define-grammar.js and common/scanner.h. The patch retains group-use trailing commas, NUL bytes, heredoc handling and cast-word calls/subscripts. Interpolation follows repaired tree-sitter/tree-sitter-php PR #313 (93dec2c5bcc4cf7242deefe9ca1a90961e3b6ff9): a keyword property keeps Unicode suffixes, including no-break spaces, but stops before an ASCII space, even in yield from."
 
 [[grammar]]
 name = "tree-sitter-powershell"
@@ -343,7 +343,7 @@ abi = 15
 patch = "vendor/tree-sitter-python/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-python/issues/346"
-notes = "Annotated tag; commit is the ^{} dereference and matches the crate vcs_info. Master has one non-grammar commit past the tag. PEP 696 defaults (#346), starred lists (#355), lazy import (#336), and PEP 798 (#353) have open issues or PRs; the rest is self-authored."
+notes = "Annotated tag; commit is the ^{} dereference and matches the crate vcs_info. PEP 696 defaults (#346), starred lists (#355), lazy import (#336), and PEP 798 (#353) have open issues or PRs; the rest is self-authored. Withdrawn PR #369 broke continued expressions and changed block scope after a form feed. The scanner matches v0.25.0."
 
 [[grammar]]
 name = "tree-sitter-quint"
