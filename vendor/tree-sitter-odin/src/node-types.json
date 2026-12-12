@@ -1270,6 +1270,10 @@
           {
             "type": "statement",
             "named": true
+          },
+          {
+            "type": "tagged_call_expression",
+            "named": true
           }
         ]
       }
@@ -1295,6 +1299,10 @@
         "types": [
           {
             "type": "statement",
+            "named": true
+          },
+          {
+            "type": "tagged_call_expression",
             "named": true
           }
         ]
@@ -1332,7 +1340,15 @@
           "named": true
         },
         {
+          "type": "const_declaration",
+          "named": true
+        },
+        {
           "type": "continue_statement",
+          "named": true
+        },
+        {
+          "type": "defer_statement",
           "named": true
         },
         {
@@ -1340,7 +1356,27 @@
           "named": true
         },
         {
+          "type": "fallthrough_statement",
+          "named": true
+        },
+        {
+          "type": "for_statement",
+          "named": true
+        },
+        {
           "type": "if_statement",
+          "named": true
+        },
+        {
+          "type": "import_declaration",
+          "named": true
+        },
+        {
+          "type": "label_statement",
+          "named": true
+        },
+        {
+          "type": "partial_switch_statement",
           "named": true
         },
         {
@@ -1348,7 +1384,23 @@
           "named": true
         },
         {
+          "type": "switch_statement",
+          "named": true
+        },
+        {
           "type": "update_statement",
+          "named": true
+        },
+        {
+          "type": "using_statement",
+          "named": true
+        },
+        {
+          "type": "var_declaration",
+          "named": true
+        },
+        {
+          "type": "when_statement",
           "named": true
         }
       ]
@@ -1486,6 +1538,10 @@
           {
             "type": "statement",
             "named": true
+          },
+          {
+            "type": "tagged_call_expression",
+            "named": true
           }
         ]
       },
@@ -1567,7 +1623,7 @@
     "fields": {
       "condition": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "expression",
@@ -1577,10 +1633,14 @@
       },
       "consequence": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "statement",
+            "named": true
+          },
+          {
+            "type": "tagged_call_expression",
             "named": true
           }
         ]
@@ -3127,7 +3187,102 @@
   {
     "type": "when_statement",
     "named": true,
-    "fields": {},
+    "fields": {
+      "consequence": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "assignment_statement",
+            "named": true
+          },
+          {
+            "type": "block",
+            "named": true
+          },
+          {
+            "type": "break_statement",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "const_declaration",
+            "named": true
+          },
+          {
+            "type": "continue_statement",
+            "named": true
+          },
+          {
+            "type": "defer_statement",
+            "named": true
+          },
+          {
+            "type": "fallthrough_statement",
+            "named": true
+          },
+          {
+            "type": "for_statement",
+            "named": true
+          },
+          {
+            "type": "if_statement",
+            "named": true
+          },
+          {
+            "type": "import_declaration",
+            "named": true
+          },
+          {
+            "type": "label_statement",
+            "named": true
+          },
+          {
+            "type": "or_break_expression",
+            "named": true
+          },
+          {
+            "type": "or_continue_expression",
+            "named": true
+          },
+          {
+            "type": "or_return_expression",
+            "named": true
+          },
+          {
+            "type": "return_statement",
+            "named": true
+          },
+          {
+            "type": "selector_call_expression",
+            "named": true
+          },
+          {
+            "type": "tagged_call_expression",
+            "named": true
+          },
+          {
+            "type": "update_statement",
+            "named": true
+          },
+          {
+            "type": "using_statement",
+            "named": true
+          },
+          {
+            "type": "var_declaration",
+            "named": true
+          },
+          {
+            "type": "when_statement",
+            "named": true
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": true,
       "required": true,

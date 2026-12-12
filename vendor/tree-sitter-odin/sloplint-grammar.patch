@@ -5,7 +5,8 @@
 # expression hunks sit next to open PR #38 (head 8c8bec92); neither PR
 # matches these lines. Withdrawn PR #45 is restricted here to matrix
 # indices and ranges with numeric keys.
-# Replace withdrawn PR #41's optional semicolons with do continuations.
+# Replace withdrawn PR #41's optional semicolons with do continuations
+# that take a `;` only before an else clause.
 # Adapt PR #43 (22bb063b639a50b6e31549d7d38ae46b4f5a63ed) inside the
 # spaced `: =` branch: tags need a type, only names precede it.
 # Upstream master d2ca8ef (PR #24, multi-identifier named_type) is not
@@ -13,17 +14,40 @@
 # `proc() -> (int, bool)`. See vendor/tree-sitter-odin/SLOPLINT.md.
 --- a/grammar.js
 +++ b/grammar.js
-@@ -41,6 +41,54 @@
+@@ -37,10 +37,77 @@
+   name: 'odin',
+ 
+   conflicts: $ => [
++    [$._if_continued_head, $._do_statement],
++    [$._continued_body, $._closed_body],
+     // because of optional($.tag)
      [$.array_type],
      // lol: size_of(Map_Cell(T){}.data) / size_of(T) when size_of(T) > 0 else 1
      [$._expression_no_tag, $.struct],
 +    [$.literal, $._matrix_key_number],
 +    [$._expression_no_tag, $._inferred_name],
 +    [$.literal, $._inferred_name],
-+    [$.statement, $._simple_do_statement],
-+    [$.if_statement, $._simple_do_statement],
-+    [$._continued_if],
-+    [$._simple_do_statement, $._expression_no_tag],
++    // `do` bodies that consume their `;` may continue with an else clause;
++    // the parser keeps both readings until the next clause decides
++    [$.statement, $._terminated_statement],
++    [$._terminated_statement, $._expression_no_tag],
++    [$._if_continuation],
++    [$._when_continuation],
++    [$._if_continued_head, $._closed_if],
++    [$._when_continued_head, $._closed_when],
++    [$._terminated_else_if, $._do_statement],
++    [$._terminated_else_when, $._do_statement],
++    [$.else_when_clause, $._block_else_when],
++    [$._closed_body, $.when_statement],
++    [$._if_body, $._closed_body],
++    [$._if_body, $._closed_body, $._closed_if],
++    [$._closed_body, $.when_statement, $._closed_when],
++    [$._continued_body, $._closed_body, $._closed_if],
++    [$._closed_body, $._open_when, $._closed_when],
++    [$._closed_body, $._do_statement],
++    [$._if_continued_head, $._closed_if, $._do_statement],
++    [$._when_continued_head, $._closed_when, $._do_statement],
++    [$._terminated_else, $._do_statement],
 +    // `#simd[N]T` is both a type and an expression-position operand
 +    [$.simd_type, $.polymorphic_type],
 +    [$.simd_type, $.specialized_type],
@@ -68,7 +92,7 @@
    ],
  
    externals: $ => [
-@@ -67,6 +115,17 @@
+@@ -67,6 +134,17 @@
      $.statement,
    ],
  
@@ -86,7 +110,7 @@
    word: $ => $.identifier,
  
    rules: {
-@@ -82,6 +141,7 @@
+@@ -82,6 +160,7 @@
  
      declaration: $ => choice(
        $.build_tag,
@@ -94,7 +118,7 @@
        $.package_declaration,
        $.import_declaration,
        $.procedure_declaration,
-@@ -97,10 +157,23 @@
+@@ -97,10 +176,23 @@
        $.foreign_block,
        $.when_statement,
        $._expression_no_tag,
@@ -118,7 +142,7 @@
      package_declaration: $ => seq('package', $.identifier),
  
      import_declaration: $ => seq(
-@@ -112,20 +185,32 @@
+@@ -112,20 +204,32 @@
          $.string,
          seq(
            '{',
@@ -155,7 +179,7 @@
      procedure: $ => prec.right(seq(
        'proc',
        optional($.calling_convention),
-@@ -175,7 +260,7 @@
+@@ -175,7 +279,7 @@
        '::',
        'struct',
        optional($.polymorphic_parameters),
@@ -164,7 +188,7 @@
        optional($.where_clause),
        '{',
        optional(seq(
-@@ -206,7 +291,7 @@
+@@ -206,7 +310,7 @@
        '::',
        'union',
        optional($.polymorphic_parameters),
@@ -173,7 +197,7 @@
        '{',
        optional(seq(
          commaSep1($.type),
-@@ -245,12 +330,21 @@
+@@ -245,12 +349,21 @@
        commaSep1(
          choice(
            $.expression,
@@ -196,7 +220,7 @@
      ),
  
      const_type_declaration: $ => prec(1, seq(
-@@ -278,6 +372,7 @@
+@@ -278,6 +391,7 @@
          seq(
            '(',
            commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
@@ -204,7 +228,7 @@
            ')',
          ),
        ),
-@@ -286,7 +381,7 @@
+@@ -286,7 +400,7 @@
      parameters: $ => seq(
        '(',
        optional(seq(
@@ -213,7 +237,7 @@
          optional(','),
        )),
        ')',
-@@ -298,6 +393,7 @@
+@@ -298,6 +412,7 @@
      _param_header: $ => seq(
        optional($.tag),
        optional('using'),
@@ -221,7 +245,7 @@
        optional('$'),
        choice(
          $.identifier,
-@@ -320,6 +416,7 @@
+@@ -320,6 +435,7 @@
      default_parameter: $ => seq(
        optional($.tag),
        optional('using'),
@@ -229,7 +253,7 @@
        $.identifier,
        ':=',
        $.expression,
-@@ -340,6 +437,7 @@
+@@ -340,6 +456,7 @@
        ':',
        optional($.tag),
        $.type,
@@ -237,7 +261,7 @@
        optional($.string),
      )),
  
-@@ -369,9 +467,20 @@
+@@ -369,9 +486,20 @@
        $.var_declaration,
        $.foreign_block,
        $.tagged_block,
@@ -258,57 +282,75 @@
      assignment_statement: $ => prec(PREC.ASSIGNMENT, seq(
        optional(seq($.attributes, optional($.tag))),
        commaSep1($.expression),
-@@ -386,7 +495,16 @@
+@@ -386,7 +514,27 @@
        commaSep1($.expression),
      ),
  
 -    if_statement: $ => prec.right(seq(
 +    if_statement: $ => choice(
 +      prec.right(seq($._if_header, $._if_body, repeat($.else_if_clause), optional($.else_clause))),
-+      seq($._continued_if, choice(
-+        alias($._do_else_if, $.else_if_clause),
-+        alias($._block_else, $.else_clause),
++      $._continued_if,
++    ),
++
++    // `if a do g(); else ...` — a do body that consumes its `;` passes the
++    // next clause to this statement unless it leaves a conditional open
++    _continued_if: $ => prec.dynamic(1, seq($._if_header, $._if_continued_head, ';', $._if_continuation)),
++
++    // An if inside a continuation: like Odin, no `do` takes a bare block
++    _open_if: $ => choice(
++      prec.right(seq(
++        $._if_header,
++        $._continued_body,
++        repeat(alias($._continued_else_if, $.else_if_clause)),
++        optional(alias($._continued_else, $.else_clause)),
 +      )),
-+      $._closed_do_if,
++      $._continued_if,
 +    ),
 +
 +    _if_header: $ => seq(
        'if',
        optional(seq(
          optional(field('initializer', choice($.assignment_statement, $.update_statement, $.var_declaration))),
-@@ -394,15 +512,26 @@
+@@ -394,15 +542,30 @@
        )),
        optional($.tag),
        field('condition', $.expression),
-+    ),
-+
-+    _continued_if: $ => prec.dynamic(1, seq(
-+      $._if_header,
-       choice(
+-      choice(
 -        field('consequence', $.block),
 -        seq('do', field('consequence', $.statement)),
-+        seq('do', field('consequence', $._simple_do_statement)),
-+        seq($._if_body, repeat($.else_if_clause), alias($._do_else_if, $.else_if_clause)),
-       ),
+-      ),
 -      repeat($.else_if_clause),
 -      optional($.else_clause),
-+      ';',
-+      repeat(seq(alias($._do_else_if, $.else_if_clause), ';')),
-     )),
+-    )),
++    ),
  
 -    else_if_clause: $ => seq(
-+    _closed_do_if: $ => seq($._continued_if, alias($._do_else, $.else_clause)),
-+
 +    _if_body: $ => choice(
 +      field('consequence', $.block),
 +      seq('do', field('consequence', $.statement)),
++    ),
++
++    _if_continued_head: $ => choice(
++      seq('do', field('consequence', $._terminated_statement)),
++      seq($._closed_body, repeat(alias($._continued_else_if, $.else_if_clause)), alias($._terminated_else_if, $.else_if_clause)),
++    ),
++
++    _if_continuation: $ => choice(
++      prec.dynamic(1, seq(
++        repeat(alias($._continued_else_if, $.else_if_clause)),
++        alias($._terminated_else_if, $.else_if_clause),
++        ';',
++        $._if_continuation,
++      )),
++      seq(repeat(alias($._continued_else_if, $.else_if_clause)), alias($._continued_else, $.else_clause)),
++      repeat1(alias($._continued_else_if, $.else_if_clause)),
 +    ),
 +
 +    _else_if_header: $ => seq(
        'else',
        'if',
        optional(seq(
-@@ -410,35 +539,61 @@
+@@ -410,59 +573,192 @@
          ';',
        )),
        field('condition', $.expression),
@@ -324,10 +366,42 @@
 -        field('consequence', $.block),
 -        seq('do', field('consequence', $.statement)),
 -      ),
--    ),
 +    else_if_clause: $ => seq($._else_if_header, $._if_body),
- 
++
 +    else_clause: $ => seq('else', $._if_body),
++
++    _continued_else_if: $ => seq($._else_if_header, $._continued_body),
++
++    _terminated_else_if: $ => seq($._else_if_header, 'do', field('consequence', $._terminated_statement)),
++
++    _block_else_if: $ => seq($._else_if_header, field('consequence', $.block)),
++
++    _continued_else: $ => seq('else', $._continued_body),
++
++    _terminated_else: $ => seq('else', 'do', field('consequence', $._terminated_statement)),
++
++    _continued_body: $ => choice(
++      field('consequence', $.block),
++      seq('do', field('consequence', $._do_statement)),
+     ),
+ 
++    // A first body that an else chain may follow on the same line
++    _closed_body: $ => choice(
++      field('consequence', $.block),
++      seq('do', field('consequence', $._terminated_statement)),
++    ),
++
++    // An if that already took its final `else do` statement; as a do body it
++    // consumes the `;` that follows, so a later else belongs to the outer one
++    _closed_if: $ => prec.dynamic(1, seq(
++      $._if_header,
++      choice(seq('do', field('consequence', $._terminated_statement), ';'), field('consequence', $.block)),
++      repeat(choice(
++        seq(alias($._terminated_else_if, $.else_if_clause), ';'),
++        alias($._block_else_if, $.else_if_clause),
++      )),
++      alias($._terminated_else, $.else_clause),
++    )),
 +
      when_statement: $ => prec.right(seq(
        'when',
@@ -341,70 +415,169 @@
 +          repeat($.else_when_clause),
 +          optional($.else_clause),
 +        ),
-+        prec.dynamic(1, seq(
-+          'do', $._simple_do_statement, ';',
-+          repeat(seq(alias($._do_else_when, $.else_when_clause), ';')),
-+          choice(
-+            alias($._do_else_when, $.else_when_clause),
-+            alias($._do_else, $.else_clause),
-+            alias($._block_else, $.else_clause),
-+          ),
-+        )),
++        $._continued_when,
 +      ),
      )),
  
++    _continued_when: $ => prec.dynamic(1, seq($._when_continued_head, ';', $._when_continuation)),
++
++    _open_when: $ => prec.right(seq(
++      'when',
++      $.expression,
++      choice(
++        seq(
++          choice($.block, seq('do', $._do_statement)),
++          repeat($.else_when_clause),
++          optional(alias($._continued_else, $.else_clause)),
++        ),
++        $._continued_when,
++      ),
++    )),
++
++    _when_continued_head: $ => choice(
++      seq('do', $._terminated_statement),
++      seq(
++        $._closed_body,
++        repeat($.else_when_clause),
++        alias($._terminated_else_when, $.else_when_clause),
++      ),
++    ),
++
++    _when_continuation: $ => choice(
++      prec.dynamic(1, seq(
++        repeat($.else_when_clause),
++        alias($._terminated_else_when, $.else_when_clause),
++        ';',
++        $._when_continuation,
++      )),
++      seq(repeat($.else_when_clause), alias($._continued_else, $.else_clause)),
++      repeat1($.else_when_clause),
++    ),
++
      else_when_clause: $ => seq(
        'else',
        'when',
        $.expression,
 -      $.block,
-+      choice($.block, seq('do', $._simple_do_statement)),
++      choice($.block, seq('do', $._do_statement)),
      ),
  
-+    _do_else_if: $ => seq($._else_if_header, 'do', field('consequence', $._simple_do_statement)),
++    _terminated_else_when: $ => seq('else', 'when', $.expression, 'do', $._terminated_statement),
 +
-+    _do_else_when: $ => seq('else', 'when', $.expression, 'do', $._simple_do_statement),
++    _block_else_when: $ => seq('else', 'when', $.expression, $.block),
 +
-+    _do_else: $ => seq('else', 'do', field('consequence', $._simple_do_statement)),
++    _closed_when: $ => prec.dynamic(1, seq(
++      'when',
++      $.expression,
++      choice(seq('do', $._terminated_statement, ';'), $.block),
++      repeat(choice(
++        seq(alias($._terminated_else_when, $.else_when_clause), ';'),
++        alias($._block_else_when, $.else_when_clause),
++      )),
++      alias($._terminated_else, $.else_clause),
++    )),
 +
-+    _block_else: $ => seq('else', field('consequence', $.block)),
-+
-+    _simple_do_statement: $ => choice(
++    // A do body after which Odin consumes the `;` itself and leaves no
++    // conditional open, so `; else` continues the enclosing statement.
++    _terminated_statement: $ => choice(
 +      $.call_expression,
 +      $.selector_call_expression,
-+      alias($._closed_do_if, $.if_statement),
++      $.tagged_call_expression,
++      $.or_return_expression,
++      $.or_break_expression,
++      $.or_continue_expression,
++      // the same precedence as `statement`, so both readings stay live
 +      prec(1, choice(
 +        $.assignment_statement,
 +        $.update_statement,
++        $.var_declaration,
++        $.const_declaration,
++        $.import_declaration,
++        $.using_statement,
 +        $.return_statement,
 +        $.break_statement,
 +        $.continue_statement,
++        $.fallthrough_statement,
++        alias($._terminated_defer, $.defer_statement),
++        alias($._terminated_for, $.for_statement),
++        alias($._closed_if, $.if_statement),
++        alias($._closed_when, $.when_statement),
++        alias($._terminated_label, $.label_statement),
 +      )),
 +    ),
 +
++    _terminated_defer: $ => seq('defer', $._terminated_statement),
++
++    _terminated_for: $ => seq('for', forHeader($), 'do', field('consequence', $._terminated_statement)),
++
++    // The final do body after a continuation: Odin rejects a bare block here
++    _do_statement: $ => choice(
++      $._terminated_statement,
++      // an open conditional takes any later else itself
++      alias($._open_if, $.if_statement),
++      alias($._open_when, $.when_statement),
++      $.switch_statement,
++      $.partial_switch_statement,
++      alias($._open_defer, $.defer_statement),
++      alias($._block_for, $.for_statement),
++      alias($._open_for, $.for_statement),
++      alias($._open_label, $.label_statement),
++    ),
++
++    _terminated_label: $ => seq($.expression, ':', alias($._terminated_for, $.for_statement)),
++
++    _open_label: $ => seq($.expression, ':', choice(
++      alias($._open_if, $.if_statement),
++      $.switch_statement,
++      $.partial_switch_statement,
++      alias($._block_for, $.for_statement),
++      alias($._open_for, $.for_statement),
++    )),
++
++    _open_defer: $ => seq('defer', choice(
++      $.block,
++      alias($._open_if, $.if_statement),
++      alias($._open_when, $.when_statement),
++      $.switch_statement,
++    )),
++
++    _open_for: $ => seq('for', forHeader($), 'do', field('consequence', choice(
++      alias($._open_if, $.if_statement),
++      alias($._open_when, $.when_statement),
++    ))),
++
++    _block_for: $ => seq('for', forHeader($), field('consequence', $.block)),
++
      for_statement: $ => seq(
        'for',
-       optional(choice(
-@@ -459,6 +614,18 @@
-             ),
-           )),
-         ),
-+        // `for it := make(&x); vo, _ in next(&it) { }` — the init sets up a
-+        // manual iterator and the in-clause must carry at least two names,
-+        // otherwise a lone `v in e` is just a C-style condition.
-+        seq(
-+          field('initializer', choice($.assignment_statement, $.var_declaration)),
-+          ';',
-+          $.expression,
-+          ',',
-+          commaSep1($.expression),
-+          'in',
-+          $.expression,
-+        ),
-         $._for_in_expression,
-       )),
+-      optional(choice(
+-        seq(
+-          optional(seq(
+-            optional(field('initializer', choice($.assignment_statement, $.update_statement, $.var_declaration))),
+-            ';',
+-          )),
+-          optional(field('condition', $.expression)),
+-          optional(seq(
+-            ';',
+-            optional(
+-              field('post', choice(
+-                $.update_statement,
+-                alias($._simple_assignment_statement, $.assignment_statement),
+-                // $.assignment_statement,
+-              )),
+-            ),
+-          )),
+-        ),
+-        $._for_in_expression,
+-      )),
++      forHeader($),
        field('consequence', choice($.block, seq('do', $.statement))),
-@@ -497,7 +664,21 @@
+     ),
++
+     _for_in_expression: $ => seq(
+       commaSep($.expression),
+       'in',
+@@ -497,7 +793,21 @@
        sep(seq(optional($.tag), $.statement), $._separator),
      ),
  
@@ -427,7 +600,7 @@
  
      break_statement: $ => seq('break', optional($.identifier)),
  
-@@ -507,15 +688,47 @@
+@@ -507,15 +817,47 @@
  
      var_declaration: $ => prec.right(seq(
        optional($.attributes),
@@ -480,7 +653,7 @@
      return_statement: $ => prec.right(1, seq(
        'return',
        optional($.tag),
-@@ -528,23 +741,38 @@
+@@ -528,23 +870,38 @@
      label_statement: $ => seq(
        $.expression,
        ':',
@@ -522,7 +695,7 @@
        $.index_expression,
        $.slice_expression,
        $.range_expression,
-@@ -560,12 +788,12 @@
+@@ -560,12 +917,12 @@
        $.map_type,
        $.distinct_type,
        $.matrix_type,
@@ -537,7 +710,7 @@
        field('argument', $.expression),
      )),
  
-@@ -624,9 +852,11 @@
+@@ -624,9 +981,11 @@
      )),
  
      call_expression: $ => prec.left(PREC.CALL, seq(
@@ -550,7 +723,7 @@
          commaSep1(seq(
            field('argument', choice($.expression, $.array_type, $.struct_type, $.pointer_type, $.procedure)),
            optional(seq('=', choice($.expression))),
-@@ -674,7 +904,8 @@
+@@ -674,7 +1033,8 @@
      cast_expression: $ => prec.left(PREC.CAST, seq(
        choice(
          seq('(', choice($.pointer_type, $.array_type, $._procedure_type), ')', optional($.expression)),
@@ -560,7 +733,7 @@
          seq('auto_cast', $.expression),
        ),
      )),
-@@ -718,24 +949,59 @@
+@@ -718,24 +1078,59 @@
        $.empty_type,
        $.polymorphic_type,
        $.conditional_type,
@@ -623,7 +796,7 @@
  
      bit_set_type: $ => seq(
        'bit_set',
-@@ -760,7 +1026,7 @@
+@@ -760,7 +1155,7 @@
      tuple_type: $ => seq(
        '(',
        optional(seq(
@@ -632,7 +805,7 @@
          optional(','),
        )),
        ')',
-@@ -769,7 +1035,7 @@
+@@ -769,7 +1164,7 @@
      struct_type: $ => prec(1, seq(
        'struct',
        optional($.polymorphic_parameters),
@@ -641,7 +814,7 @@
        repeat1(seq(
          '{',
          optional($._struct_members),
-@@ -785,9 +1051,12 @@
+@@ -785,9 +1180,12 @@
      struct_member: $ => seq(
        commaSep1(seq(optional('using'), $.identifier)),
        ':',
@@ -655,7 +828,7 @@
  
      ),
  
-@@ -844,7 +1113,24 @@
+@@ -844,7 +1242,24 @@
      struct: $ => seq(
        optional(choice(
          seq('[', optional(choice('dynamic', '^', '?', $.expression)), ']', $.type),
@@ -681,7 +854,7 @@
        )),
        // $.type,
        '{',
-@@ -893,12 +1179,19 @@
+@@ -893,12 +1308,19 @@
        $.type,
        '{',
        optional(seq(
@@ -702,7 +875,7 @@
      struct_field: $ => prec.right(seq(
        $.expression,
        optional(seq(
-@@ -975,7 +1268,10 @@
+@@ -975,7 +1397,10 @@
  
      uninitialized: _ => '---',
  
@@ -714,3 +887,49 @@
  
      identifier: _ => /[_\p{XID_Start}][_\p{XID_Continue}]*/u,
  
+@@ -1058,3 +1483,45 @@
+ function sep1(rule, sep) {
+   return seq(rule, repeat(seq(sep, rule)));
+ }
++
++/**
++ * The optional header between `for` and the loop body
++ *
++ * @param {GrammarSymbols<string>} $
++ *
++ * @returns {ChoiceRule}
++ */
++function forHeader($) {
++  return optional(choice(
++    seq(
++      optional(seq(
++        optional(field('initializer', choice($.assignment_statement, $.update_statement, $.var_declaration))),
++        ';',
++      )),
++      optional(field('condition', $.expression)),
++      optional(seq(
++        ';',
++        optional(
++          field('post', choice(
++            $.update_statement,
++            alias($._simple_assignment_statement, $.assignment_statement),
++            // $.assignment_statement,
++          )),
++        ),
++      )),
++    ),
++    // `for it := make(&x); vo, _ in next(&it) { }` — the init sets up a
++    // manual iterator and the in-clause must carry at least two names,
++    // otherwise a lone `v in e` is just a C-style condition.
++    seq(
++      field('initializer', choice($.assignment_statement, $.var_declaration)),
++      ';',
++      $.expression,
++      ',',
++      commaSep1($.expression),
++      'in',
++      $.expression,
++    ),
++    $._for_in_expression,
++  ));
++}
