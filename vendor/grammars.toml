@@ -391,7 +391,7 @@ abi = 15
 patch = "vendor/tree-sitter-ruby/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-ruby/issues/203"
-notes = "Tag commit matches the crate vcs_info. SLOPLINT.md names the tag without a commit; resolved here. Vendored src/parser.c is ABI 15 (the audit lane summary claim of vendored ABI 14 is rejected by direct read; the grounding record agrees on 15). Issue #203 tracks the block-comment shape; closed-unmerged PR #299 is not landable."
+notes = "Backport upstream ad907a69da0c8a4f7a943a7fe012712208da6dee to serialize 32-bit heredoc lengths without aborting on a 256-byte identifier. Issue #203 tracks block comments. The grammar also accepts methods named self and super."
 
 [[grammar]]
 name = "tree-sitter-rust"

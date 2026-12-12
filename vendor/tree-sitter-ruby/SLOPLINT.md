@@ -63,6 +63,11 @@ Method named `self` or `super`:
 
 ## Changes to src/scanner.c
 
+- Backport [upstream ad907a6](https://github.com/tree-sitter/tree-sitter-ruby/commit/ad907a69da0c8a4f7a943a7fe012712208da6dee)
+  by Luke Francl. The scanner serialized a heredoc identifier length in one
+  byte, so restoring a 256-byte identifier could abort the parser. Reserve
+  space for all three flags and the full 32-bit length, and read it back at
+  that width. `test/corpus/sloplint_long_heredoc.txt` is the upstream case.
 - New `BLOCK_COMMENT` external token, read by `scan_block_comment`.
 - A block comment starts only when `=begin` is the first text of a line. A line
   that starts with `=beginx` is not a comment start, matching `ruby -c`.
@@ -158,7 +163,7 @@ Inputs that are not valid Ruby and so stay errors: `=begin` with no closing
   block comment cases (midline, indented, suffixed, method sandwich) and 7 of the 9
   method name cases (the singleton-only and alias/undef controls pass).
   The patched grammar passes all 17.
-- Total with the patch: 307 of 307.
+- With the upstream long-heredoc guard: 308 of 308.
 
 ## Sweep result
 
