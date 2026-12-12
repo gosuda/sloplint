@@ -60,8 +60,8 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   109/109 before and after; `grammars.sh verify tree-sitter-objc` passes.
 - Regenerating the unpatched grammar with 0.27.1 moves the parser from ABI 14
   to ABI 15 with no rule and no node-kind change (454 kinds before and after).
-- `test/corpus/sloplint_*.txt` holds 66 cases alongside the 75 upstream
-  inputs. The 31 cases in `sloplint_guarded_members.txt` use the v3.0.2
+- `test/corpus/sloplint_*.txt` holds 69 cases alongside the 75 upstream
+  inputs. The 34 cases in `sloplint_guarded_members.txt` use the v3.0.2
   grammar as their oracle. The include cases pair an unguarded directive
   with a guarded one so the corpus checks both node kinds. The Rust tests
   check argument ranges separately.
@@ -231,28 +231,46 @@ repair 12 had errors or missing nodes, three static assertions became
 declaration macros and seven includes had shifted argument ranges.
 
 These valid members need preprocessing again, as in v3.0.2. Sloplint
-f4437817 parsed them with the withdrawn scoped rules:
+f4437817 parsed them with the withdrawn scoped rules. Each item names
+its input and the test that pins it:
 
-- `@property` under `#ifdef` or `#ifndef`, or in an `#elif` arm, in an
-  `@interface` or `@protocol`: an `ERROR` or a missing node. Example:
+- A property under `#ifdef` or `#ifndef`, or in an `#elif` arm, in an
+  `@interface` gives an `ERROR` or a missing node. Input:
   `#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED` around
-  `@property (nonatomic, strong) NSImage *profileImage;`.
-- A method declaration with several selector parts, such as
-  `- (void)m:(int)a b:(int)c;`, under `#ifdef` or `#ifndef` in an
-  `@interface` or `@protocol`: an `ERROR`.
-- A method definition under `#ifdef` or `#ifndef` in an `@implementation`,
-  also after `@synthesize`: a missing semicolon and no method fact.
-  Example: `#ifdef FOO` around `- (void)bar {}`.
+  `@property (nonatomic, strong) NSImage *profileImage;`. Tests:
+  `sloplint_preproc.txt` "An ifdef around an interface property still
+  needs preprocessing" and grammar_gaps
+  `ifdef_around_property_in_interface_needs_preprocessing`.
+- The same property forms in an `@protocol`. Input: `#ifdef A` around
+  `@property int p;`. Test: `sloplint_guarded_members.txt` "@protocol: a
+  property under ifdef still needs preprocessing".
+- A method declaration with several selector parts under `#ifdef` or
+  `#ifndef` in an `@interface` or `@protocol` gives an `ERROR`. Input:
+  `#ifdef A` around `- (void)m:(int)a b:(int)c;`. Test:
+  `sloplint_guarded_members.txt` "@interface: a multi-part method
+  declaration under ifdef still needs preprocessing".
+- A method definition under `#ifdef` or `#ifndef` in an `@implementation`
+  gives a missing semicolon and no method fact. Input: `#ifdef FOO`
+  around `- (void)bar {}`. Tests: `sloplint_preproc.txt` "An ifdef
+  around a method definition still needs preprocessing" and grammar_gaps
+  `ifdef_around_method_definition_needs_preprocessing`.
+- The same after `@synthesize p;` in the guard. Input: `#ifdef A` around
+  `@synthesize p;` and `- (void)m {}`. Test:
+  `sloplint_guarded_members.txt` "@implementation: a method definition
+  after @synthesize under ifdef still needs preprocessing".
 - `- (void)m;` or `+ (int)n;` under `#ifdef`, `#ifndef`, `#else` or
-  `#elifdef` in an `@interface` or `@protocol`: no error, but an
-  `expression_statement` instead of a `method_declaration`.
+  `#elifdef` in an `@interface` or `@protocol` parses without error, but
+  as an `expression_statement` instead of a `method_declaration`. Inputs:
+  `#ifdef A` around `@optional` or `@required` and `- (void)run;` in a
+  protocol, and `- (void)one;` / `#elifdef B` / `- (void)two;` in an
+  interface. Tests: `sloplint_guarded_members.txt` "@protocol: an
+  optional method under ifdef stays an expression", "@protocol: a
+  required method under ifdef stays an expression" and "Interface
+  methods in ifdef and elifdef arms stay expressions".
 
-The two `:error` cases in `sloplint_preproc.txt` and the grammar_gaps
-tests `ifdef_around_property_in_interface_needs_preprocessing` and
-`ifdef_around_method_definition_needs_preprocessing` keep the examples.
-The `sloplint_guarded_members.txt` cases named "stays an expression"
-pin the last class. `#if defined(...)` parses every class above with
-property, method declaration and method definition nodes.
+`#if defined(...)` parses every class above with property, method
+declaration and method definition nodes. grammar_gaps checks this for
+the first and fourth items.
 
 Generated `src/parser.c` sizes: 28,242,603 bytes at the v3.0.2 pin,
 96,545,932 at sloplint f4437817 and 97,836,070 here. A scoped-rule

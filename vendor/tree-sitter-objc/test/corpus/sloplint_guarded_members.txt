@@ -853,3 +853,47 @@ Two identifiers do not form a guarded method declaration
             (identifier))
           (property_implementation
             (identifier)))))))
+
+================================================================================
+@interface: a multi-part method declaration under ifdef still needs preprocessing
+:error
+================================================================================
+
+@interface X
+#ifdef A
+- (void)m:(int)a b:(int)c;
+#endif
+@end
+
+---
+
+================================================================================
+@protocol: a property under ifdef still needs preprocessing
+:error
+================================================================================
+
+@protocol X
+#ifdef A
+@property int p;
+#endif
+@end
+
+---
+
+================================================================================
+@implementation: a method definition after @synthesize under ifdef still needs preprocessing
+:error
+================================================================================
+
+@interface X
+@property int p;
+@end
+
+@implementation X
+#ifdef A
+@synthesize p;
+- (void)m {}
+#endif
+@end
+
+---
