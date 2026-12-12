@@ -2,7 +2,7 @@ SLOPLINT NOTES FOR VENDORED tree-sitter-rust
 =============================================
 
 Upstream repo: https://github.com/tree-sitter/tree-sitter-rust
-Upstream tag: v0.24.2 (commit 77a37477a9bb61a5aec68b2dec39ba4c933bcfcb).
+Upstream tag: v0.24.2 (commit 77a3747266f4d621d0757825e6b11edcbf991ca5).
 Published crate: tree-sitter-rust 0.24.2 (name and version unchanged).
 Regenerated: 2026-10-20 with tree-sitter-cli 0.27.1.
 
