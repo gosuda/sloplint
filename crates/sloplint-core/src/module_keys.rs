@@ -147,6 +147,12 @@ pub fn import_keys(lang: Lang, importer: &str, spec: &str) -> Vec<String> {
         }
         Lang::Racket => racket_import_key(importer, spec).into_iter().collect(),
         Lang::Nim if spec.starts_with("std/") || spec.starts_with("pkg/") => Vec::new(),
+        Lang::Nim if spec.ends_with(".nim") => {
+            let mut segs = Vec::new();
+            ts_segments(importer, spec, &mut segs);
+            strip_generic_extension(segs.last_mut());
+            suffix_keys(&segs)
+        }
         Lang::Java | Lang::Kotlin | Lang::Scala | Lang::CSharp => {
             let mut segs = Vec::new();
             dotted_segments(spec, &mut segs);
@@ -154,7 +160,7 @@ pub fn import_keys(lang: Lang, importer: &str, spec: &str) -> Vec<String> {
         }
         _ => {
             let mut segs = Vec::new();
-            generic_segments(lang, importer, spec, &mut segs);
+            generic_segments(importer, spec, &mut segs);
             suffix_keys(&segs)
         }
     }
@@ -474,9 +480,9 @@ fn python_segments(importer: &str, spec: &str, segs: &mut Vec<String>) {
     *segs = resolved;
 }
 
-fn generic_segments(lang: Lang, importer: &str, spec: &str, segs: &mut Vec<String>) {
+fn generic_segments(importer: &str, spec: &str, segs: &mut Vec<String>) {
     ts_segments(importer, spec, segs);
-    if spec.contains('/') || (lang == Lang::Nim && spec.ends_with(".nim")) {
+    if spec.contains('/') {
         strip_generic_extension(segs.last_mut());
     }
 }
