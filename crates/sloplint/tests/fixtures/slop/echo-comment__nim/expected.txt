@@ -1,0 +1,2 @@
+a.nim:2 minor slop/echo-comment
+a.nim:5 minor slop/echo-comment

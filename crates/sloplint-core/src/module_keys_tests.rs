@@ -453,3 +453,30 @@ fn racket_test_keys_normalize_test_directories() {
         );
     }
 }
+
+#[test]
+fn nim_library_prefixes_name_no_project_module() {
+    let lib = library_keys(Lang::Nim, "lib/std/os.nim");
+    for spec in ["std/os", "pkg/std/os"] {
+        let imp = import_keys(Lang::Nim, "tests/tos.nim", spec);
+        assert!(
+            !imp.iter().any(|key| lib.contains(key)),
+            "{spec} names an installed module, not {lib:?}; import keys {imp:?}"
+        );
+    }
+}
+
+#[test]
+fn nim_relative_and_bare_imports_meet_their_module() {
+    let lib = library_keys(Lang::Nim, "src/util/strs.nim");
+    for (importer, spec) in [
+        ("src/app/main.nim", "../util/strs"),
+        ("tests/tstrs.nim", "util/strs"),
+    ] {
+        let imp = import_keys(Lang::Nim, importer, spec);
+        assert!(
+            imp.iter().any(|key| lib.contains(key)),
+            "{importer} importing {spec} must meet {lib:?}; import keys {imp:?}"
+        );
+    }
+}

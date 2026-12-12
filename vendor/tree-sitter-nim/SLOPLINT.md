@@ -48,6 +48,26 @@ Every value below was fetched on 2026-12-12.
 | tree-sitter runtime crate | 0.27.2 pinned; 0.27.2 is the newest stable (2026-11-07); OSV reports no vulnerabilities for crates.io `tree-sitter` 0.27.2 | https://crates.io/api/v1/crates/tree-sitter ; https://api.osv.dev/v1/query |
 | ABI of the vendored parser | 14 (`LANGUAGE_VERSION 14`, CLI 0.25.6) | `src/parser.c` |
 
+## Construct mapping
+
+| Nim syntax | Linter fact |
+|---|---|
+| `proc`, `func`, `method`, `iterator`, `converter`, `template`, `macro` | Named functions. A `*` marks an export. A method without `{.base.}` has a forced signature. |
+| Anonymous `proc`, `func`, `iterator`, and `do` blocks | Closures with their own parameters and control depth. |
+| Grouped parameters and defaults | One parameter per name. `bool`, strings including `cstring`, integer and float families carry primitive kinds. A default of `true` or `false` records a boolean default. |
+| `if`, `when`, `elif`, `else`, `for`, `while`, `except` | Branch chains, loops and handlers. `block`, `defer` and `finally` add no control depth. |
+| `case` with `of` and `else` | Match. An `else` over identifier or dotted labels is a wildcard. Object variants are type shapes. |
+| Calls, command syntax, dot syntax and generic calls | One call per invocation. `assert` and `doAssert` take an optional message. Colon fields in an object constructor can form a field copy. |
+| `echo`, `debugEcho`, stream writes and logging calls | Log arguments retain literal runs through concatenation and `fmt` or `&` interpolation. Arrays, sequences, sets, tables and tuples are collections. |
+| `ident`, `newIdentNode`, `parseExpr`, `parseStmt`, `symAddr`, `checkedSymAddr` | Dynamic lookup when the symbol or source is not a string literal. |
+| `var`, assignments, `inc`, `dec` | Mutable bindings and writes. `let`, `const` and implicit `result` introduce no mutable binding. Module variables include thread-local state. |
+| `getEnv`, `existsEnv`, `putEnv`, `delEnv` | Environment reads and writes. |
+| `import`, `include`, `from`, `export` | Open imports are wildcards. `from` is named, or namespace-only with `nil`. Only an imported module can be re-exported. Only `pkg/` supplies third-party roots. |
+| `type` entries | Type definitions, including objects, enums, tuples, distinct types and concepts. No implementation blocks. |
+| `#`, `##`, `#[ ]#`, `##[ ]##` | Line and nested block comments. A function owns adjacent comments above it and leading documentation in its body. |
+| A single forwarded call | Wrapper candidate for `proc`, `func` and `method` only. `{.deprecated.}` marks a deprecated declaration. |
+| `except E as e` | Handler with a bound error. A lone `discard` is empty. `raise` or `raise e` rethrows. |
+
 ## Kept and dropped files
 
 Kept verbatim from the pin: `LICENSE.txt`, `LICENSES/`, `REUSE.toml`,
@@ -86,10 +106,7 @@ of the dropped files.
   `nimsuggest`, `koch.nim`), parsed through the tree-sitter 0.27.2
   runtime crate that sloplint links. A file fails when its tree holds
   an `ERROR` or `MISSING` node. 617 parse clean (96.71%). Tag `0.6.2`
-  fails on the same 21 files. `tree-sitter parse --quiet --stat` (CLI
-  0.27.2) reports 619: it counts `compiler/vtables.nim` and
-  `compiler/semobjconstr.nim` as successful although their printed
-  trees hold `ERROR` nodes.
+  fails on the same 21 files.
 - The 21 failures by cause:
   - 15 nimsuggest test files hold a `#[!]#` cursor marker inside an
     unfinished expression or identifier (`y.#[!]#`, `proc hel#[!]#lo`).

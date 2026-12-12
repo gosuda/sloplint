@@ -19,6 +19,7 @@ pub(crate) mod javascript;
 pub(crate) mod kotlin;
 pub(crate) mod lean;
 pub(crate) mod logos;
+pub(crate) mod nim;
 pub(crate) mod objc;
 pub(crate) mod ocaml;
 pub(crate) mod odin;
@@ -149,6 +150,7 @@ fn grammar(lang: Lang) -> (tree_sitter::Language, Table, &'static dyn LangHooks)
             racket::TABLE,
             &racket::HOOKS,
         ),
+        Lang::Nim => (tree_sitter_nim::LANGUAGE.into(), nim::TABLE, &nim::HOOKS),
     }
 }
 

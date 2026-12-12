@@ -1,0 +1,342 @@
+use std::sync::LazyLock;
+
+use sloplint_core::facts::{
+    AmbientKind, ArgShape, FileFacts, ImportKind, PrimitiveKind, Visibility,
+};
+use sloplint_core::lang::Lang;
+use sloplint_core::role::CodeRole;
+use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze, is_generated};
+
+static NO_CUSTOM: LazyLock<CustomRules> = LazyLock::new(|| CustomRules::compile(&[]).unwrap());
+
+fn run_clean(source: &str) -> FileFacts<'_> {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_nim::LANGUAGE.into())
+        .unwrap();
+    let tree = parser.parse(source, None).unwrap();
+    let root = tree.root_node();
+    assert!(!root.has_error(), "{}", root.to_sexp());
+    let input = FileInput {
+        lang: Lang::Nim,
+        path: "gap.nim",
+        source,
+        role: CodeRole::Library,
+    };
+    let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+    assert_eq!(analysis.parse_error, None);
+    analysis.facts
+}
+
+#[test]
+fn grouped_parameters_and_method_pragmas_survive_lowering() {
+    let facts = run_clean(
+        r#"proc configure*(a, b: bool, c = false) = discard
+func scale*(s: cstring, n: Natural, i: uint32, ratio: float64): int = 0
+method visit*(node: Node) {.base.} = discard
+method visit*(node: Leaf) = discard
+proc retired*() {.deprecated: "use visit".} = discard
+proc forward*(x: int): int
+"#,
+    );
+    let functions = &facts.functions;
+    assert_eq!(
+        functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["configure", "scale", "visit", "visit", "retired", "forward"]
+    );
+    assert!(functions.iter().all(|f| f.exported()));
+    let params = &functions[0].params;
+    assert_eq!(
+        params
+            .iter()
+            .map(|p| (p.name, p.primitive_kind, p.bool_default))
+            .collect::<Vec<_>>(),
+        [
+            ("a", PrimitiveKind::Bool, false),
+            ("b", PrimitiveKind::Bool, false),
+            ("c", PrimitiveKind::Other, true),
+        ]
+    );
+    assert_eq!(
+        functions[1]
+            .params
+            .iter()
+            .map(|p| p.primitive_kind)
+            .collect::<Vec<_>>(),
+        [
+            PrimitiveKind::Str,
+            PrimitiveKind::Int,
+            PrimitiveKind::Int,
+            PrimitiveKind::Float
+        ]
+    );
+    assert!(!functions[2].signature_forced);
+    assert!(functions[3].signature_forced);
+    assert!(functions[4].is_deprecated);
+    assert_eq!(functions[5].return_type, Some("int"));
+}
+
+#[test]
+fn generators_and_metaprogramming_routines_are_not_wrappers() {
+    let facts = run_clean(
+        "iterator values(x: int): int = yield x\nconverter toInt(x: Value): int = int(x)\ntemplate greet(x: string) = echo x\nmacro build(body: untyped): untyped = expand(body)\n",
+    );
+    assert_eq!(
+        facts
+            .functions
+            .iter()
+            .map(|f| (f.name, f.sole_call))
+            .collect::<Vec<_>>(),
+        [
+            ("values", None),
+            ("toInt", None),
+            ("greet", None),
+            ("build", None)
+        ]
+    );
+}
+
+#[test]
+fn anonymous_routines_and_do_blocks_own_their_parameters() {
+    let facts = run_clean(
+        "let p = proc(x: int): int = x\nlet f = func(y: int): int = y\nlet i = iterator(z: int): int = yield z\nitems.apply do (v: int):\n  echo v\n",
+    );
+    assert_eq!(
+        facts
+            .functions
+            .iter()
+            .map(|f| (f.name, f.params[0].name))
+            .collect::<Vec<_>>(),
+        [("", "x"), ("", "y"), ("", "z"), ("", "v")]
+    );
+}
+
+#[test]
+fn trailing_comments_belong_to_the_next_header_only_at_its_indent() {
+    let facts = run_clean(
+        "# Parse file.\nproc parseFile*() =\n  ## Reads TOML.\n  discard\n  # Local note.\n# Load\n# settings.\nproc loadSettings*() =\n  discard\n  # Still inside.\nproc finish*() = discard\n",
+    );
+    assert_eq!(facts.functions[0].doc, ["# Parse file.", "## Reads TOML."]);
+    assert_eq!(facts.functions[1].doc, ["# Load", "# settings."]);
+    assert_eq!(facts.functions[1].doc_pos.unwrap().line, 6);
+    assert!(facts.functions[2].doc.is_empty());
+}
+
+#[test]
+fn variant_records_are_not_matches_and_only_closed_labels_have_a_wildcard() {
+    let facts = run_clean(
+        "type\n  Kind* = enum small, big\n  Shape = ref object\n    case kind*: Kind\n    of small: width*: int\n    else: discard\n  Pair = tuple[x, y: int]\n  Count = distinct int\n  Sized = concept x\n    x.len is int\nproc render(value: Kind) =\n  case value\n  of Kind.small, big: discard\n  else: discard\n  case 1\n  of 2: discard\n  else: discard\n",
+    );
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["Kind", "Shape", "Pair", "Count", "Sized"]
+    );
+    assert_eq!(facts.types[0].visibility, Visibility::Exported);
+    assert_eq!(facts.types[1].visibility, Visibility::Private);
+    assert!(facts.types[4].abstraction);
+    assert_eq!(facts.wildcard_arms.len(), 1);
+    assert_eq!(facts.wildcard_arms[0].variant_count, 2);
+    assert_eq!(facts.wildcard_arms[0].pos.line, 14);
+}
+
+#[test]
+fn grouped_imports_keep_paths_and_only_pkg_has_an_external_root() {
+    let facts = run_clean(
+        "import std/[os, strutils], ui/button, ./local\nimport pkg/web/[client, headers]\nimport pkg/chronicles as log\nfrom helpers as h import render\nfrom math import nil\ninclude ../common\nexport button, render\n",
+    );
+    let imports = &facts.imports;
+    assert_eq!(
+        imports
+            .iter()
+            .map(|i| i.module.as_ref())
+            .collect::<Vec<_>>(),
+        [
+            "std/os",
+            "std/strutils",
+            "ui/button",
+            "./local",
+            "pkg/web/client",
+            "pkg/web/headers",
+            "pkg/chronicles",
+            "helpers",
+            "math",
+            "../common",
+            "ui/button"
+        ]
+    );
+    assert_eq!(
+        imports
+            .iter()
+            .filter_map(|i| i.external_root)
+            .collect::<Vec<_>>(),
+        ["web", "web", "chronicles"]
+    );
+    assert_eq!(
+        (imports[6].kind, imports[6].alias),
+        (ImportKind::Wildcard, Some("log"))
+    );
+    assert_eq!(
+        (imports[7].kind, imports[7].alias),
+        (ImportKind::Named, Some("h"))
+    );
+    assert_eq!(imports[8].kind, ImportKind::Namespace);
+    assert_eq!(imports[9].kind, ImportKind::Wildcard);
+    assert_eq!(
+        imports
+            .iter()
+            .filter(|i| i.is_reexport)
+            .map(|i| i.name)
+            .collect::<Vec<_>>(),
+        ["button"]
+    );
+}
+
+#[test]
+fn command_dot_and_generic_calls_retain_the_callable_and_literal_runs() {
+    let facts = run_clean(
+        r#"echo fmt"start {value} end", &"key={value}"
+stdout.writeLine("file: " & name)
+render[int](x)
+x.render[:int](y)
+register(@[1], {1, 2}, (1, 2), [1], {"a": 1})
+"#,
+    );
+    let calls = &facts.calls;
+    assert_eq!(
+        calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["echo", "stdout.writeLine", "render", "x.render", "register"]
+    );
+    assert_eq!(calls[0].args[0].shape, ArgShape::Str { longest_static: 6 });
+    assert_eq!(calls[0].args[1].shape, ArgShape::Str { longest_static: 4 });
+    assert_eq!(
+        calls[1].args[0].shape,
+        ArgShape::Concat { longest_static: 6 }
+    );
+    assert_eq!(calls[4].args.len(), 5);
+    assert!(
+        calls[4]
+            .args
+            .iter()
+            .all(|arg| arg.shape == ArgShape::Collection)
+    );
+}
+
+#[test]
+fn mutable_bindings_require_var_even_for_result() {
+    let facts = run_clean(
+        "var cache {.threadvar.}: int\nlet frozen = 1\nconst limit = 2\nproc implicit(): int =\n  result = frozen\n  result += limit\nproc explicit() =\n  var result = 1\n  inc result\n  cache = result\n",
+    );
+    assert_eq!(
+        facts
+            .bindings
+            .iter()
+            .map(|b| (b.name, b.pos.line, b.last_write_line))
+            .collect::<Vec<_>>(),
+        [("result", 8, 9)]
+    );
+    assert_eq!(
+        facts
+            .ambient
+            .iter()
+            .map(|a| (a.kind, a.name))
+            .collect::<Vec<_>>(),
+        [
+            (AmbientKind::GlobalMutable, "cache"),
+            (AmbientKind::GlobalWrite, "cache")
+        ]
+    );
+}
+
+#[test]
+fn quoted_search_paths_and_group_aliases_keep_their_module_names() {
+    let facts = run_clean(
+        "import \"../dist/nimony/src/lib\" / nifreader as rd\nimport std / [syncio, tables as tbl]\nexport tbl\n",
+    );
+    let modules: Vec<_> = facts
+        .imports
+        .iter()
+        .map(|i| (i.module.as_ref(), i.name, i.alias, i.is_reexport))
+        .collect();
+    assert_eq!(
+        modules,
+        [
+            (
+                "../dist/nimony/src/lib/nifreader",
+                "nifreader",
+                Some("rd"),
+                false
+            ),
+            ("std/syncio", "syncio", None, false),
+            ("std/tables", "tables", Some("tbl"), false),
+            ("std/tables", "tables", Some("tbl"), true),
+        ]
+    );
+}
+
+#[test]
+fn dynamic_lookups_use_the_name_operand_not_a_module_or_handle() {
+    let facts = run_clean(
+        r#"discard macros.ident("literal")
+discard dynlib.symAddr(handle, "entry")
+discard handle.checkedSymAddr("entry")
+discard newIdentNode(name)
+discard macros.parseExpr(code)
+discard parseStmt(code)
+discard handle.checkedSymAddr(name)
+"#,
+    );
+    let sites: Vec<_> = facts
+        .dynamic_symbols
+        .iter()
+        .map(|site| (site.what, site.pos.line))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            ("newIdentNode", 4),
+            ("parseExpr", 5),
+            ("parseStmt", 6),
+            ("checkedSymAddr", 7)
+        ]
+    );
+}
+
+#[test]
+fn environment_access_includes_module_initialization() {
+    let facts = run_clean(
+        "putEnv(\"APP_MODE\", \"safe\")\nproc configure() =\n  if existsEnv(\"APP_MODE\"):\n    delEnv(\"APP_MODE\")\n",
+    );
+    let sites: Vec<_> = facts
+        .ambient
+        .iter()
+        .map(|site| (site.kind, site.pos.line, site.in_function))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            (AmbientKind::GlobalWrite, 1, None),
+            (AmbientKind::EnvRead, 3, Some(0)),
+            (AmbientKind::GlobalWrite, 4, Some(0)),
+        ]
+    );
+}
+
+#[test]
+fn generated_markers_must_be_inside_header_comments() {
+    for header in [
+        "# @generated",
+        "## @generated",
+        "#[ outer #[ inner ]#\n@generated ]#",
+        "##[ outer ##[ inner ]##\n@generated ]##",
+    ] {
+        assert!(is_generated(header.as_bytes(), Lang::Nim), "{header}");
+    }
+    for code in [
+        "let name = \"# @generated\"",
+        "#[ note ]# echo \"do not edit\"",
+        "##[ note ]## echo \"do not edit\"",
+        "// autogenerated",
+    ] {
+        assert!(!is_generated(code.as_bytes(), Lang::Nim), "{code}");
+    }
+}

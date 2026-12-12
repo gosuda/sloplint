@@ -102,6 +102,11 @@ fn default_log_callees_keep_message_bearers_only() {
     assert_callees("starlark", &["print"], &["fail"]);
     assert_callees("tlaplus", &["Print", "PrintT"], &["printf"]);
     assert_callees("racket", &["log-error", "displayln"], &["error"]);
+    assert_callees(
+        "nim",
+        &["echo", "stderr.writeLine", "info", "fatal"],
+        &["debug", "doAssert"],
+    );
 }
 
 #[test]

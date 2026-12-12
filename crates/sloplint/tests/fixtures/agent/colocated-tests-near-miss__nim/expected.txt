@@ -1,0 +1,1 @@
+# The test imports the service module through a relative path.

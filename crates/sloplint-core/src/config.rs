@@ -426,7 +426,7 @@ fn default_languages() -> BTreeMap<String, LanguageConfig> {
         .collect()
 }
 
-const DEFAULT_LOG_CALLEES: [(&str, &str); 30] = [
+const DEFAULT_LOG_CALLEES: [(&str, &str); 31] = [
     ("rust", "trace!,debug!,info!,warn!,error!"),
     (
         "typescript",
@@ -524,6 +524,10 @@ const DEFAULT_LOG_CALLEES: [(&str, &str); 30] = [
     (
         "racket",
         "log-info,log-warning,log-error,log-debug,log-fatal,displayln,printf,eprintf",
+    ),
+    (
+        "nim",
+        "echo,debugEcho,stdout.write,stdout.writeLine,stderr.write,stderr.writeLine,info,notice,warn,error,fatal",
     ),
 ];
 

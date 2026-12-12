@@ -26,6 +26,7 @@ tree-sitter-logos = { workspace = true }
 tree-sitter-java = { workspace = true }
 tree-sitter-javascript = { workspace = true }
 tree-sitter-kotlin-ng = { workspace = true }
+tree-sitter-nim = { workspace = true }
 tree-sitter-objc = { workspace = true }
 tree-sitter-ocaml = { workspace = true }
 tree-sitter-odin = { workspace = true }

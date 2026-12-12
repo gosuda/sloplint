@@ -146,6 +146,7 @@ pub fn import_keys(lang: Lang, importer: &str, spec: &str) -> Vec<String> {
             suffix_keys(&segs)
         }
         Lang::Racket => racket_import_key(importer, spec).into_iter().collect(),
+        Lang::Nim if spec.starts_with("std/") || spec.starts_with("pkg/") => Vec::new(),
         Lang::Java | Lang::Kotlin | Lang::Scala | Lang::CSharp => {
             let mut segs = Vec::new();
             dotted_segments(spec, &mut segs);

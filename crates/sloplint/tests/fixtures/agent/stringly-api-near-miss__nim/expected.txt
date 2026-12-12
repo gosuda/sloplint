@@ -1,0 +1,1 @@
+# Runs of two at most: an int breaks the run, and cstring is not string.

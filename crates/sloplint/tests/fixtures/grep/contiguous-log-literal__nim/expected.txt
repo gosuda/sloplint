@@ -1,0 +1,5 @@
+a.nim:4 info grep/contiguous-log-literal
+a.nim:5 info grep/contiguous-log-literal
+a.nim:6 info grep/contiguous-log-literal
+a.nim:7 info grep/contiguous-log-literal
+a.nim:8 info grep/contiguous-log-literal

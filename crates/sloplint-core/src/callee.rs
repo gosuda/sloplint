@@ -334,6 +334,7 @@ fn strips_line_comment(lang: Lang) -> bool {
             | Lang::Ocaml
             | Lang::OcamlInterface
             | Lang::Racket
+            | Lang::Nim
     )
 }
 

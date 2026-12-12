@@ -1,0 +1,1 @@
+# One handler recovers with a value, the other only rethrows.

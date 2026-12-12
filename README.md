@@ -316,6 +316,7 @@ The rule reference also identifies predicates that apply only to certain languag
 | Go | `agent/catch-all-match` |
 | Lean | `grep/contiguous-log-literal`, `grep/no-wildcard-import`, `agent/catch-all-match`, `agent/stringly-api` |
 | LoGOs | `grep/homonym-definitions`, `slop/passthrough-wrapper`, `agent/ambient-global-state`, `agent/catch-all-match` |
+| Nim | `grep/homonym-definitions`, `grep/no-wildcard-import` |
 | Quint | `complexity/cognitive-depth`, `complexity/nesting-depth`, `grep/no-rename-import`, `grep/no-wildcard-import`, `agent/ambient-global-state`, `agent/unique-patch-anchors` |
 | Racket | `slop/echo-comment`, `agent/file-token-budget` |
 | TLA+ | `complexity/cognitive-depth`, `grep/contiguous-log-literal`, `grep/generic-name`, `grep/homonym-definitions`, `slop/echo-comment`, `agent/colocated-tests`, `agent/unique-patch-anchors` |

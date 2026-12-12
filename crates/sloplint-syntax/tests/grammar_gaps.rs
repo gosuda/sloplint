@@ -42,6 +42,8 @@ mod kotlin_round_notes;
 mod lean;
 #[path = "grammar_gaps/logos.rs"]
 mod logos;
+#[path = "grammar_gaps/nim.rs"]
+mod nim;
 #[path = "grammar_gaps/objc.rs"]
 mod objc;
 #[path = "grammar_gaps/ocaml.rs"]
