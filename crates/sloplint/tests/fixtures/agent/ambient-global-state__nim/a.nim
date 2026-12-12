@@ -15,3 +15,11 @@ proc configure*() =
 proc mode*(): string =
   inc counter
   getEnv("MODE")
+
+var misses = 0
+
+proc record*() =
+  system.inc(misses)
+
+proc forget*() =
+  misses.inc()
