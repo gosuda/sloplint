@@ -1,0 +1,1 @@
+# One bool, a private helper, and var bool out-parameters: no flag pair.

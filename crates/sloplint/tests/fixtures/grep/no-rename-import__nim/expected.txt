@@ -1,0 +1,2 @@
+a.nim:1 info grep/no-rename-import
+a.nim:2 info grep/no-rename-import

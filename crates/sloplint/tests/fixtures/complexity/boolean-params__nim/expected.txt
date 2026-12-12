@@ -1,0 +1,2 @@
+a.nim:1 info complexity/boolean-params
+a.nim:4 info complexity/boolean-params

@@ -57,6 +57,7 @@ languages! {
     Alloy => "alloy", &[".als"];
     Dafny => "dafny", &[".dfy"];
     Racket => "racket", &[".rkt", ".rktd", ".rktl"];
+    Nim => "nim", &[".nim", ".nims"];
 }
 
 const HEADER_EXTENSION: &str = ".h";
@@ -289,6 +290,11 @@ mod tests {
     #[test]
     fn scrbl_does_not_route_to_racket() {
         assert_eq!(Lang::from_path("docs/guide.scrbl"), None);
+    }
+
+    #[test]
+    fn nimble_does_not_route_to_nim() {
+        assert_eq!(Lang::from_path("pkg/app.nimble"), None);
     }
 
     #[test]

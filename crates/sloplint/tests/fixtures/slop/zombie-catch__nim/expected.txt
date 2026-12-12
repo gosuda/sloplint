@@ -1,0 +1,2 @@
+a.nim:4 info slop/zombie-catch
+a.nim:8 info slop/zombie-catch

@@ -82,7 +82,7 @@ impl FileRule for NoRenameImport {
             } else {
                 &production
             };
-            if import.kind != ImportKind::Named {
+            if !matches!(import.kind, ImportKind::Named | ImportKind::Wildcard) {
                 continue;
             }
             if alias == import.name
@@ -366,6 +366,26 @@ mod tests {
             in_test(import("crate::fixtures", "Parser", Some("Fake"))),
         ];
         assert_eq!(check(&rule(), imports).len(), 0);
+    }
+
+    #[test]
+    fn an_aliased_wildcard_import_renames_its_module() {
+        let opened = Import {
+            kind: ImportKind::Wildcard,
+            ..import("std/strutils", "strutils", Some("su"))
+        };
+        let out = check(&rule(), vec![opened]);
+        assert_eq!(out.len(), 1, "`strutils` vanishes behind `su`: {out:?}");
+    }
+
+    #[test]
+    fn a_wildcard_import_without_an_alias_stays_silent() {
+        let opened = Import {
+            kind: ImportKind::Wildcard,
+            ..import("std/strutils", "strutils", None)
+        };
+        let out = check(&rule(), vec![opened]);
+        assert!(out.is_empty(), "nothing is renamed: {out:?}");
     }
 
     #[test]

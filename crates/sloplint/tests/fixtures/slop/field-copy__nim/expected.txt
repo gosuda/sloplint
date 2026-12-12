@@ -1,0 +1,1 @@
+a.nim:8 minor slop/field-copy

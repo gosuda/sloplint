@@ -164,7 +164,10 @@ impl HomonymDefinitions {
                     // Init, Next, vars, Inv and friends are defined per
                     // module by design in TLA+: renaming them across
                     // hundreds of files is unthinkable.
-                    if matches!(facts.lang, Lang::Dafny | Lang::Logos | Lang::Tlaplus) {
+                    if matches!(
+                        facts.lang,
+                        Lang::Dafny | Lang::Logos | Lang::Tlaplus | Lang::Nim
+                    ) {
                         continue;
                     }
                     let package = facts.package.as_str();

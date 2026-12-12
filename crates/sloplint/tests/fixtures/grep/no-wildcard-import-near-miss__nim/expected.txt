@@ -1,0 +1,1 @@
+# Nim open imports are the module mechanism: the rule does not apply.

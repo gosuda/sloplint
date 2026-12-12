@@ -117,6 +117,10 @@ fn comment_syntax(lang: Lang) -> CommentSyntax {
             blocks: &[(b"#|", b"|#", true, None)],
             code: &[],
         },
+        Lang::Nim => CommentSyntax {
+            blocks: &[(b"##[", b"]##", true, None), (b"#[", b"]#", true, None)],
+            ..HASH
+        },
     }
 }
 

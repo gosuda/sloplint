@@ -1,0 +1,1 @@
+# Literal labels leave the domain open; the enum case has no else.

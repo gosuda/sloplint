@@ -1,0 +1,1 @@
+# let and const hold no mutable state, a local var shadows the global, and the env read stores nothing.

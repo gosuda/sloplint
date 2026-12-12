@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2022 None
+#
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "sloplint-grammar-nim"
+description = "Nim parser for tree-sitter, vendored for sloplint"
+version = "0.1.5"
+authors = ["Leorize <leorize+oss@disroot.org>"]
+license = "MPL-2.0"
+readme = "readme.md"
+keywords = ["incremental", "parsing", "tree-sitter", "nim"]
+categories = ["parsing", "text-editors"]
+repository = "https://github.com/gosuda/sloplint"
+edition = "2021"
+autoexamples = false
+
+build = "bindings/rust/build.rs"
+include = [
+    "/LICENSE.txt",
+    "/LICENSES/*",
+    "/REUSE.toml",
+    "/readme.md",
+    "/grammar.js",
+    "/tree-sitter.json",
+    "/tree-sitter.json.license",
+    "/bindings/rust/*",
+    "/queries/*",
+    "/src/**",
+]
+
+[lib]
+name = "tree_sitter_nim"
+path = "bindings/rust/lib.rs"
+
+[dependencies]
+tree-sitter-language = "0.1"
+
+[build-dependencies]
+cc = "1.1.22"
+
+[dev-dependencies]
+tree-sitter = "0.27.2"

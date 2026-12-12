@@ -42,9 +42,7 @@ fn build(options: toml::Table, _settings: &Settings) -> Result<Box<dyn FileRule>
 
 impl FileRule for NoWildcardImport {
     fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
-        // Quint wildcard imports and Lean namespace opens are their
-        // standard module mechanisms, without a general named equivalent.
-        if matches!(facts.lang, Lang::Quint | Lang::Lean) {
+        if matches!(facts.lang, Lang::Quint | Lang::Lean | Lang::Nim) {
             return;
         }
         for import in &facts.imports {

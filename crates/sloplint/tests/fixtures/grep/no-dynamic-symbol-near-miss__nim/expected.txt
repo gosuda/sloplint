@@ -1,0 +1,1 @@
+# Literal names and calls to parser procedures are not dynamic symbol lookups.

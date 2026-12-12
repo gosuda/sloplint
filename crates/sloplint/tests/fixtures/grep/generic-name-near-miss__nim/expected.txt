@@ -1,0 +1,1 @@
+# A private generic name and an exported specific name.

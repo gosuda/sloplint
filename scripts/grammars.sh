@@ -143,7 +143,7 @@ cmd_verify() {
   local name="${1:-}"
   [ -n "$name" ] || die "usage: grammars.sh verify <name>"
   need_file "$MANIFEST"
-  local kind upstream commit generator patch
+  local kind upstream commit generator abi patch
   kind="$(entry_field "$name" "kind")"
   [ -n "$kind" ] || die "no manifest entry for $name"
   if [ "$kind" = "crate" ]; then
@@ -152,6 +152,7 @@ cmd_verify() {
   upstream="$(entry_field "$name" "upstream")"
   commit="$(entry_field "$name" "commit")"
   generator="$(entry_field "$name" "generator")"
+  abi="$(entry_field "$name" "abi")"
   patch="$(entry_field "$name" "patch")"
   [ -n "$upstream" ] || die "$name has no upstream (own dialect; verify its base instead)"
   case "$commit" in
@@ -245,7 +246,7 @@ cmd_verify() {
   local failed=0
   while IFS= read -r gj; do
     gdir="$(dirname "$gj")"
-    (cd "$work/upstream/$gdir" && "$tsbin" generate) || { printf 'grammars.sh verify: %s: generate failed in %s\n' "$name" "$gdir" >&2; failed=1; continue; }
+    (cd "$work/upstream/$gdir" && "$tsbin" generate --abi "$abi") || { printf 'grammars.sh verify: %s: generate failed in %s\n' "$name" "$gdir" >&2; failed=1; continue; }
   done < <(cd "$work/upstream" && find . -name grammar.js -not -path "./node_modules/*" | sort)
   [ "$failed" -eq 0 ] || exit 1
   local diffs=0
