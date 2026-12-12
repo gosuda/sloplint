@@ -650,11 +650,19 @@
       "required": false,
       "types": [
         {
-          "type": "_expression",
+          "type": "_arg",
           "named": true
         },
         {
           "type": "block_argument",
+          "named": true
+        },
+        {
+          "type": "break",
+          "named": true
+        },
+        {
+          "type": "call",
           "named": true
         },
         {
@@ -666,11 +674,31 @@
           "named": true
         },
         {
+          "type": "match_pattern",
+          "named": true
+        },
+        {
+          "type": "next",
+          "named": true
+        },
+        {
           "type": "pair",
           "named": true
         },
         {
+          "type": "return",
+          "named": true
+        },
+        {
           "type": "splat_argument",
+          "named": true
+        },
+        {
+          "type": "test_pattern",
+          "named": true
+        },
+        {
+          "type": "yield",
           "named": true
         }
       ]
@@ -685,11 +713,19 @@
       "required": false,
       "types": [
         {
-          "type": "_expression",
+          "type": "_arg",
           "named": true
         },
         {
           "type": "block_argument",
+          "named": true
+        },
+        {
+          "type": "break",
+          "named": true
+        },
+        {
+          "type": "call",
           "named": true
         },
         {
@@ -701,11 +737,31 @@
           "named": true
         },
         {
+          "type": "match_pattern",
+          "named": true
+        },
+        {
+          "type": "next",
+          "named": true
+        },
+        {
           "type": "pair",
           "named": true
         },
         {
+          "type": "return",
+          "named": true
+        },
+        {
           "type": "splat_argument",
+          "named": true
+        },
+        {
+          "type": "test_pattern",
+          "named": true
+        },
+        {
+          "type": "yield",
           "named": true
         }
       ]
@@ -1650,11 +1706,19 @@
       "required": false,
       "types": [
         {
-          "type": "_expression",
+          "type": "_arg",
           "named": true
         },
         {
           "type": "block_argument",
+          "named": true
+        },
+        {
+          "type": "break",
+          "named": true
+        },
+        {
+          "type": "call",
           "named": true
         },
         {
@@ -1666,11 +1730,31 @@
           "named": true
         },
         {
+          "type": "match_pattern",
+          "named": true
+        },
+        {
+          "type": "next",
+          "named": true
+        },
+        {
           "type": "pair",
           "named": true
         },
         {
+          "type": "return",
+          "named": true
+        },
+        {
           "type": "splat_argument",
+          "named": true
+        },
+        {
+          "type": "test_pattern",
+          "named": true
+        },
+        {
+          "type": "yield",
           "named": true
         }
       ]

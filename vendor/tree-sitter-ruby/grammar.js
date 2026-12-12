@@ -73,6 +73,7 @@ module.exports = grammar({
     $._element_reference_bracket,
     $._short_interpolation,
     $._block_comment,
+    $.uninterpreted,
   ],
 
   extras: $ => [
@@ -646,6 +647,11 @@ module.exports = grammar({
     // This naming convention is based on Ruby's standard grammar.
     _expression: $ => choice(
       alias($.command_binary, $.binary),
+      alias($.command_not, $.unary),
+      $._argument_expression,
+    ),
+
+    _argument_expression: $ => choice(
       alias($.command_unary, $.unary),
       alias($.command_assignment, $.assignment),
       alias($.command_operator_assignment, $.operator_assignment),
@@ -821,7 +827,7 @@ module.exports = grammar({
     )),
 
     _argument: $ => prec.left(choice(
-      $._expression,
+      $._argument_expression,
       $.splat_argument,
       $.hash_splat_argument,
       $.forward_argument,
@@ -938,7 +944,6 @@ module.exports = grammar({
     unary: $ => {
       const operators = [
         [prec, PREC.DEFINED, 'defined?'],
-        [prec.right, PREC.NOT, 'not'],
         [prec.right, PREC.UNARY_MINUS, choice(alias($._unary_minus, '-'), alias($._binary_minus, '-'), '+')],
         [prec.right, PREC.COMPLEMENT, choice('!', '~')],
       ];
@@ -950,10 +955,14 @@ module.exports = grammar({
       ))));
     },
 
+    command_not: $ => prec.right(PREC.NOT, seq(
+      field('operator', 'not'),
+      field('operand', $._expression),
+    )),
+
     command_unary: $ => {
       const operators = [
         [prec, PREC.DEFINED, 'defined?'],
-        [prec.right, PREC.NOT, 'not'],
         [prec.right, PREC.UNARY_MINUS, choice(alias($._unary_minus, '-'), '+')],
         [prec.right, PREC.COMPLEMENT, choice('!', '~')],
       ];
@@ -1072,9 +1081,8 @@ module.exports = grammar({
     comment: _ => token(prec(PREC.COMMENT, seq('#', /.*/))),
 
     // A `=begin ... =end` comment. The external scanner reads it: both
-    // markers must start a line, and each must be followed by whitespace or
-    // the end of the input. An extra rule cannot be an alias, so a hidden
-    // rule gives the external token the node name `comment`.
+    // markers must start a line and end at a Ruby word boundary. An extra
+    // rule cannot be an alias, so a hidden rule gives the token its name.
     _block_comment_extra: $ => alias($._block_comment, $.comment),
 
     integer: _ => /0[bB][01](_?[01])*|0[oO]?[0-7](_?[0-7])*|(0[dD])?\d(_?\d)*|0[xX][0-9a-fA-F](_?[0-9a-fA-F])*/,

@@ -1,0 +1,82 @@
+==================
+Continued argument is a regexp, not division
+==================
+puts \
+=begin
+=end
+/abc/
+---
+
+(program
+  (call
+    method: (identifier)
+    (comment)
+    arguments: (argument_list
+      (regex
+        (string_content)))))
+
+==================
+Continued argument is a splat, not multiplication
+==================
+puts \
+=begin
+=end
+*args, 1
+---
+
+(program
+  (call
+    method: (identifier)
+    (comment)
+    arguments: (argument_list
+      (splat_argument
+        (identifier))
+      (integer))))
+
+==================
+Continued argument is an array, not element access
+==================
+puts \
+=begin
+=end
+[1]
+---
+
+(program
+  (call
+    method: (identifier)
+    (comment)
+    arguments: (argument_list
+      (array
+        (integer)))))
+
+==================
+Continued argument is negative, not subtraction
+==================
+puts \
+=begin
+=end
+-1
+---
+
+(program
+  (call
+    method: (identifier)
+    (comment)
+    arguments: (argument_list
+      (unary
+        operand: (integer)))))
+
+==================
+A page break on another line cannot excuse indentation
+:error
+==================
+
+ =begin
+=end
+---
+
+(program
+  (ERROR)
+  (begin
+    (ERROR)))

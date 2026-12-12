@@ -391,7 +391,7 @@ abi = 15
 patch = "vendor/tree-sitter-ruby/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-ruby/issues/203"
-notes = "Tag commit matches the crate vcs_info. SLOPLINT.md names the tag without a commit; resolved here. Vendored src/parser.c is ABI 15 (the audit lane summary claim of vendored ABI 14 is rejected by direct read; the grounding record agrees on 15). Issue #203 tracks the block-comment shape; closed-unmerged PR #299 is not landable."
+notes = "Backport upstream ad907a69da0c8a4f7a943a7fe012712208da6dee to serialize 32-bit heredoc lengths without aborting on a 256-byte identifier. Repair withdrawn PR #319 locally: EOT, SUB and NUL terminate block markers so comments cannot swallow following calls. Preserve CRLF ranges, __END__ data and continued call arguments, including regexps, splats, arrays and negative numbers. Known limits: after a continued block comment, +1, (2) * 3, (2), ::Foo and a second block comment misgroup the argument, and {a: 1} and not (true) are accepted although Ruby rejects them; a page break before =begin is accepted at offset 0 or after a continued comment. Now errors as Ruby does, where base and main accepted: =begin!, a continued integer pair, and bare not as an argument or operand. Retain the self and super method rules."
 
 [[grammar]]
 name = "tree-sitter-rust"
@@ -487,7 +487,7 @@ abi = 15
 patch = "vendor/tree-sitter-typescript/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-typescript/pull/357"
-notes = "Tag commit matches the crate vcs_info. Builds typescript and tsx parsers (both ABI 15). Extends the sibling vendored javascript grammar, not the npm 0.23.1 base. Open draft PR #357 overlaps the using-hack removal and decorator hunks with a conflicting dependency approach."
+notes = "Both dialects extend the vendored JavaScript grammar (PR #357 overlaps using and decorator changes). Repair withdrawn PR #387 locally: treat super as an identifier in type queries without changing runtime expressions; grouped queries keep ordinary precedence and allow same-line trivia before suffixes. Known limits: tsc rejects but the parser accepts comments with line breaks before [ or <, a line break before extends in a grouped query, a grouped query in a tuple with a line break before [0], x as (typeof super.foo)(), number | typeof super?.foo, .#x or .foo(), bare typeof super.foo with a line break before <T>, typeof super(), typeof super()[] and typeof super?.['p']. Bare super inside parentheses, such as (typeof super), still errors as on base and main. Keep the @(super.decorate) keyword correction from identifier to super: tsc 7.0.2 --noCheck --noEmit accepts the class in both dialects."
 
 [[grammar]]
 name = "tree-sitter-zig"

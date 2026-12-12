@@ -41,6 +41,7 @@ typedef enum {
     ELEMENT_REFERENCE_BRACKET,
     SHORT_INTERPOLATION,
     BLOCK_COMMENT,
+    UNINTERPRETED,
 
     NONE
 } TokenType;
@@ -108,13 +109,14 @@ static inline unsigned serialize(Scanner *scanner, char *buffer) {
     buffer[size++] = (char)scanner->open_heredocs.size;
     for (uint32_t i = 0; i < scanner->open_heredocs.size; i++) {
         Heredoc *heredoc = array_get(&scanner->open_heredocs, i);
-        if (size + 2 + heredoc->word.size >= TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+        if (size + 3 + sizeof(uint32_t) + heredoc->word.size >= TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
             return 0;
         }
         buffer[size++] = (char)heredoc->end_word_indentation_allowed;
         buffer[size++] = (char)heredoc->allows_interpolation;
         buffer[size++] = (char)heredoc->started;
-        buffer[size++] = (char)heredoc->word.size;
+        memcpy(&buffer[size], &heredoc->word.size, sizeof(uint32_t));
+        size += sizeof(uint32_t);
         memcpy(&buffer[size], heredoc->word.contents, heredoc->word.size);
         size += heredoc->word.size;
     }
@@ -150,7 +152,9 @@ static inline void deserialize(Scanner *scanner, const char *buffer, unsigned le
         heredoc.started = buffer[size++];
 
         heredoc.word = (String)array_new();
-        uint8_t word_length = buffer[size++];
+        uint32_t word_length;
+        memcpy(&word_length, &buffer[size], sizeof(uint32_t));
+        size += sizeof(uint32_t);
         array_reserve(&heredoc.word, word_length);
         memcpy(heredoc.word.contents, &buffer[size], word_length);
         heredoc.word.size = word_length;
@@ -161,7 +165,7 @@ static inline void deserialize(Scanner *scanner, const char *buffer, unsigned le
     assert(size == length);
 }
 
-static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
+static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols, bool *continued) {
     bool heredoc_body_start_is_valid = scanner->open_heredocs.size > 0 && !scanner->open_heredocs.contents[0].started &&
                                        valid_symbols[HEREDOC_BODY_START];
     bool crossed_newline = false;
@@ -176,6 +180,8 @@ static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool 
         switch (lexer->lookahead) {
             case ' ':
             case '\t':
+            case '\f':
+            case '\v':
                 skip(scanner, lexer);
                 break;
             case '\r':
@@ -205,6 +211,7 @@ static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool 
                 if (lexer->lookahead == '\r') {
                     skip(scanner, lexer);
                 }
+                *continued = lexer->lookahead == '\n';
                 if (iswspace(lexer->lookahead)) {
                     skip(scanner, lexer);
                 } else {
@@ -835,83 +842,53 @@ static inline bool scan_literal_content(Scanner *scanner, TSLexer *lexer) {
     }
 }
 
-
-// A `=begin ... =end` comment. It starts only when `=begin` is the first
-// text of a line. It ends at the first later line that starts with `=end`
-// followed by whitespace or the end of the input; trailing text on the
-// `=end` line is part of the comment. Any other line, including one that
-// starts with `=endx`, is ordinary content.
-static inline bool is_block_word_char(int32_t c) {
-    return c != 0 && (c == '_' || iswalnum(c));
-}
-
-static inline bool scan_block_marker_word(TSLexer *lexer, const char *word) {
+static inline bool scan_block_marker(TSLexer *lexer, const char *word) {
     for (const char *p = word; *p != '\0'; p++) {
         if (lexer->lookahead != *p) {
             return false;
         }
         advance(lexer);
     }
-    return !is_block_word_char(lexer->lookahead);
+    switch (lexer->lookahead) {
+        case '\0':
+        case '\x04':
+        case '\x1a':
+        case ' ':
+        case '\t':
+        case '\n':
+        case '\r':
+        case '\f':
+        case '\v':
+            return true;
+        default:
+            return false;
+    }
 }
 
-// Consume up to and including the next line break. Returns false at the end
-// of the input.
-static inline bool skip_block_comment_line(TSLexer *lexer) {
+static inline bool scan_block_comment(TSLexer *lexer) {
+    if (!scan_block_marker(lexer, "=begin")) {
+        return false;
+    }
     for (;;) {
+        while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
+            advance(lexer);
+        }
         if (lexer->eof(lexer)) {
             return false;
-        }
-        if (lexer->lookahead == '\n') {
-            advance(lexer);
-            return true;
-        }
-        if (lexer->lookahead == '\r') {
-            advance(lexer);
-            if (lexer->lookahead == '\n') {
-                advance(lexer);
-            }
-            return true;
         }
         advance(lexer);
+        if (scan_block_marker(lexer, "=end")) {
+            break;
+        }
     }
+    while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
+        advance(lexer);
+    }
+    lexer->mark_end(lexer);
+    lexer->result_symbol = BLOCK_COMMENT;
+    return true;
 }
 
-// Read a `=begin ... =end` comment starting at `=`. The caller checks that
-// the scan position holds the first text of a line.
-static inline bool scan_block_comment(TSLexer *lexer) {
-    if (!scan_block_marker_word(lexer, "=begin")) {
-        return false;
-    }
-    // Rest of the `=begin` line.
-    if (!skip_block_comment_line(lexer)) {
-        return false;
-    }
-    // Later lines.
-    for (;;) {
-        if (lexer->eof(lexer)) {
-            return false;
-        }
-        if (scan_block_marker_word(lexer, "=end")) {
-            if (lexer->eof(lexer) || lexer->lookahead == '\n' || lexer->lookahead == '\r' ||
-                lexer->lookahead == ' ' || lexer->lookahead == '\t' || lexer->lookahead == '\f' ||
-                lexer->lookahead == '\v') {
-                // Trailing text on the `=end` line is part of the comment.
-                while (!lexer->eof(lexer) && lexer->lookahead != '\n' && lexer->lookahead != '\r') {
-                    advance(lexer);
-                }
-                lexer->mark_end(lexer);
-                lexer->result_symbol = BLOCK_COMMENT;
-                return true;
-            }
-        }
-        // Finish this line. A failed `=end` match above already consumed the
-        // line's first characters; continue after them.
-        if (!skip_block_comment_line(lexer)) {
-            return false;
-        }
-    }
-}
 static inline bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     scanner->has_leading_whitespace = false;
 
@@ -926,20 +903,35 @@ static inline bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symb
     }
 
     // Whitespace
+    bool page_break = false;
+    if ((lexer->lookahead == '\f' || lexer->lookahead == '\v') && lexer->get_column(lexer) == 0) {
+        skip(scanner, lexer);
+        page_break = lexer->lookahead == '=';
+    }
     lexer->result_symbol = NONE;
-    if (!scan_whitespace(scanner, lexer, valid_symbols)) {
+    bool continued = false;
+    if (!scan_whitespace(scanner, lexer, valid_symbols, &continued)) {
         return false;
     }
     if (lexer->result_symbol != NONE) {
         return true;
     }
 
-    // A `=begin ... =end` comment starts only at the first text of a line.
-    if (valid_symbols[BLOCK_COMMENT] && lexer->lookahead == '=' && lexer->get_column(lexer) == 0) {
-        if (scan_block_comment(lexer)) {
-            return true;
+    if (valid_symbols[BLOCK_COMMENT] && !valid_symbols[UNINTERPRETED] && lexer->lookahead == '=' &&
+        (page_break || lexer->get_column(lexer) == 0)) {
+        if (!scan_block_comment(lexer)) {
+            return false;
         }
-        return false;
+        if (continued && lexer->lookahead == '\n') {
+            advance(lexer);
+            lexer->mark_end(lexer);
+        }
+        return true;
+    }
+
+    if (!scanner->has_leading_whitespace && valid_symbols[LINE_BREAK] && valid_symbols[STRING_START] &&
+        (lexer->lookahead == '/' || lexer->lookahead == '*' || lexer->lookahead == '-' || lexer->lookahead == '[')) {
+        scanner->has_leading_whitespace = lexer->get_column(lexer) == 0;
     }
 
     switch (lexer->lookahead) {

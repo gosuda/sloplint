@@ -13,9 +13,8 @@ The published crate extended tree-sitter-javascript 0.23.1.
 - Date of the patch: 2026-10-20.
 - Reference for the `using` work: upstream PR #357 (open draft, not merged).
   It bumps the JS grammar to 0.25. This change takes the same direction in fewer edits.
-- Generator: tree-sitter-cli 0.27.1.
-  Commands: `tree-sitter generate` in `vendor/tree-sitter-javascript`, then
-  `tree-sitter generate` in `typescript/` and again in `tsx/`.
+- Generator: tree-sitter-cli 0.27.1 with Node v26.15.0.
+  Run `tree-sitter generate --abi 15` in `typescript/` and `tsx/`.
 - Grammar files are ES modules (`import` and `export default`), converted from CommonJS.
   The CLI 0.27.1 loads them with Node v26.12.0 and with `--js-runtime native` (no Node).
   Both runtimes give a byte-identical `parser.c` for typescript.
@@ -27,7 +26,7 @@ The published crate extended tree-sitter-javascript 0.23.1.
   No `node_modules` directory is needed.
 - `src/` is regenerated for typescript and tsx. `scanner.c` and `common/scanner.h` are unchanged.
 - `test/corpus/` holds the upstream corpus and the `sloplint_*.txt` guard files.
-  `tsx/test/corpus/` holds guard files that only the tsx grammar can run (JSX).
+  `tsx/test/corpus/` also runs the shared super type-query guards in the TSX parser.
 - `sloplint-grammar.patch` is the unified diff of the three grammar files against the tag.
 
 ## Grammar changes
@@ -45,8 +44,39 @@ The published crate extended tree-sitter-javascript 0.23.1.
   `alias($.optional_chain, '?.')`. The tree is the same: an anonymous `?.` node.
 - Variable named `of`: the TypeScript `variable_declarator` override lacked the JS
   `alias('of', $.identifier)`, so `for (var of;;) {}` failed. It is added back.
-- `super` as a type-query object: `_type_query_member_expression` accepts `$.super`,
-  as the JS `member_expression` does. `typeof super.foo` in a type parses again.
+- [Withdrawn upstream PR #387](https://github.com/tree-sitter/tree-sitter-typescript/pull/387)
+  treated `super` as a keyword only in the member branch of a type query.
+  That broke `typeof super`, `typeof super['foo']`, `typeof super[]` and
+  `typeof super<T>`. Removing the branch alone still fails because the
+  vendored JavaScript grammar reserves `super`. The type-query word set
+  excludes just `super` from the inherited set. The normal identifier
+  path now handles all four forms, including the outer lookup and array.
+- Inside parentheses, `typeof` can also start a JavaScript expression.
+  Keep the expression parse available alongside a qualified type name
+  rooted at `super`. The type path uses the normal precedence for union,
+  intersection and conditional types. It accepts spaces and comments
+  before type arguments or `[`, but not a line break or a
+  line-terminating character. It also treats intersections before
+  unions, as the TypeScript compiler does. Type queries use an
+  `identifier` leaf; expression-level `super` stays a keyword.
+- These inputs parse cleanly in both dialects, although `tsc` 7.0.2
+  rejects them:
+  - Sloplint main accepts them too; the upstream base reports errors:
+    `type T = (typeof super.foo/*\n*/[0]);`,
+    `type T = (typeof super.foo/*\n*/<T>);`,
+    `type T = (typeof super.foo\n extends A ? B : C);`,
+    `type T = [(typeof super.foo)\n[0]];` and
+    `const y = x as (typeof super.foo)();`.
+  - Sloplint main and the upstream base accept them too:
+    `type T = number | typeof super?.foo;`,
+    `type T = number | typeof super.#x;`,
+    `type T = number | typeof super.foo();` and
+    `type T = typeof super.foo\n<T>;` (no parentheses).
+  - The upstream base accepts them; sloplint main reports errors:
+    `type T = typeof super();`, `type T = typeof super()[];` and
+    ``type T = typeof super?.['p'];``.
+- Inside parentheses, a line break before `<T>` reports an error, as it
+  does in the compiler: `type T = (typeof super.foo\n<T>);`.
 - One TypeScript adapter change in crates/sloplint-syntax/src/lang/typescript.rs:
   `exported_names` skips empty names. The grammar gives the anonymous keyword `default`
   no named node, so a bare `default` in an export list reads as an empty name and would
@@ -55,10 +85,10 @@ The published crate extended tree-sitter-javascript 0.23.1.
   `_type_query_member_expression_in_type_annotation` uses `reserved('properties', ...)`.
   `import('x').default` and `typeof Map.prototype.delete` parse.
 - Decorators: `decorator_parenthesized_expression` takes any expression (as PR #357 does).
-  JS 0.25 reserves `super`, so the old identifier-only choice cannot parse `@(super.decorate)`.
-  With forced rebuild (`tree-sitter test -r`) the unchanged upstream corpus gives 111 of 112 on
-  JS 0.25.0. The upstream corpus case "Decorator with parenthesized expression" now expects `(super)`
-  where it expected `(identifier)`. This is the only upstream corpus expectation that changed.
+  `@(super.decorate)` is an expression. Preserve the vendored correction
+  from `(identifier)` to `(super)` for the keyword. TypeScript 7.0.2
+  accepts the upstream class with this decorator in both dialects under
+  `tsc --noCheck --noEmit`. This is the only changed upstream tree.
 - Inherited from the vendored JS grammar: lenient escapes in templates, JSX reserved words,
   reserved words as export and import names, and the `await` precedence.
 
@@ -119,17 +149,26 @@ The published crate extended tree-sitter-javascript 0.23.1.
   The published grammar fails on these too.
 - Reserved words as type names, as in `class void {}` or `interface void {}`.
   They are invalid, but the published grammar accepted them.
+- Bare `super` inside a parenthesized type query reports an error,
+  although `tsc` 7.0.2 accepts it: `type T = (typeof super);`,
+  `(typeof super['x'])`, `(typeof super[])`, `(typeof super<T>)`,
+  `(typeof super | B)`, `(typeof super [0])` and
+  `interface I { m(): (typeof super); }`. The upstream base and sloplint
+  main report errors for all seven. A qualified name such as
+  `(typeof super.foo)` parses.
 - Flow annotations in `.js` files.
 
 ## Upstream `tree-sitter test` corpus
 
-- All counts use `tree-sitter test -r` (forced rebuild; a cached library gave a false pass once).
-- Before (published sources regenerated on JS 0.23.1 with CLI 0.27.1): 112 of 112 pass.
-- On JS 0.25.0 with only the `using` hack removed: 111 of 112 pass (the decorator case fails).
-- After: 130 of 130 pass in `typescript`. 112 upstream cases (one expectation changed, see above)
-  and 18 sloplint cases.
-- tsx: the upstream corpus run through the tsx grammar gives 48 of 48 before and after.
-  The 4 sloplint tsx cases pass (run `tree-sitter test` inside `tsx/`).
+- `tree-sitter test` passes 145 of 145 cases at the root (112 upstream,
+  33 local) and 19 of 19 in `tsx/`. The applicable shared cases pass
+  144 of 144 under each parser. Fifteen type-query guards fail on
+  sloplint `f4437817` or the previous branch tip in each dialect.
+- Comparing all 112 upstream `75b3874` inputs separately in each dialect,
+  111 parse without errors. Of these, 110 have identical ranged trees.
+  The only difference is the decorator keyword correction above. The
+  remaining input in each dialect belongs to the other dialect and
+  still produces the same error tree.
 
 ## Regenerating
 
