@@ -10588,6 +10588,64 @@
         ]
       }
     },
+    "_grouped_query_arguments": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "IMMEDIATE_TOKEN",
+            "content": {
+              "type": "PATTERN",
+              "value": "[^\\S\\r\\n\\u2028\\u2029]*<"
+            }
+          },
+          "named": false,
+          "value": "<"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "type"
+            },
+            {
+              "type": "REPEAT",
+              "content": {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "type"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ","
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": ">"
+        }
+      ]
+    },
     "_qualified_super_instantiation": {
       "type": "SEQ",
       "members": [
@@ -10608,8 +10666,13 @@
           "type": "FIELD",
           "name": "type_arguments",
           "content": {
-            "type": "SYMBOL",
-            "name": "type_arguments"
+            "type": "ALIAS",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_grouped_query_arguments"
+            },
+            "named": true,
+            "value": "type_arguments"
           }
         }
       ]
@@ -10646,7 +10709,7 @@
         }
       ]
     },
-    "_grouped_query_type": {
+    "_grouped_query_operand": {
       "type": "CHOICE",
       "members": [
         {
@@ -10678,19 +10741,28 @@
         }
       ]
     },
+    "_grouped_query_bracket": {
+      "type": "IMMEDIATE_TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "[^\\S\\r\\n\\u2028\\u2029]*\\["
+      }
+    },
     "_grouped_query_array": {
       "type": "SEQ",
       "members": [
         {
           "type": "SYMBOL",
-          "name": "_grouped_query_type"
+          "name": "_grouped_query_operand"
         },
         {
-          "type": "IMMEDIATE_TOKEN",
+          "type": "ALIAS",
           "content": {
-            "type": "STRING",
-            "value": "["
-          }
+            "type": "SYMBOL",
+            "name": "_grouped_query_bracket"
+          },
+          "named": false,
+          "value": "["
         },
         {
           "type": "STRING",
@@ -10703,14 +10775,16 @@
       "members": [
         {
           "type": "SYMBOL",
-          "name": "_grouped_query_type"
+          "name": "_grouped_query_operand"
         },
         {
-          "type": "IMMEDIATE_TOKEN",
+          "type": "ALIAS",
           "content": {
-            "type": "STRING",
-            "value": "["
-          }
+            "type": "SYMBOL",
+            "name": "_grouped_query_bracket"
+          },
+          "named": false,
+          "value": "["
         },
         {
           "type": "SYMBOL",
@@ -10719,6 +10793,42 @@
         {
           "type": "STRING",
           "value": "]"
+        }
+      ]
+    },
+    "_grouped_query_type": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_grouped_query_operand"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_grouped_query_union"
+          },
+          "named": true,
+          "value": "union_type"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_grouped_query_intersection"
+          },
+          "named": true,
+          "value": "intersection_type"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_grouped_query_conditional"
+          },
+          "named": true,
+          "value": "conditional_type"
         }
       ]
     },
@@ -10764,6 +10874,59 @@
         ]
       }
     },
+    "_grouped_query_conditional": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "left",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_grouped_query_type"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "extends"
+          },
+          {
+            "type": "FIELD",
+            "name": "right",
+            "content": {
+              "type": "SYMBOL",
+              "name": "type"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "?"
+          },
+          {
+            "type": "FIELD",
+            "name": "consequence",
+            "content": {
+              "type": "SYMBOL",
+              "name": "type"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": ":"
+          },
+          {
+            "type": "FIELD",
+            "name": "alternative",
+            "content": {
+              "type": "SYMBOL",
+              "name": "type"
+            }
+          }
+        ]
+      }
+    },
     "parenthesized_type": {
       "type": "SEQ",
       "members": [
@@ -10781,24 +10944,6 @@
             {
               "type": "SYMBOL",
               "name": "_grouped_query_type"
-            },
-            {
-              "type": "ALIAS",
-              "content": {
-                "type": "SYMBOL",
-                "name": "_grouped_query_union"
-              },
-              "named": true,
-              "value": "union_type"
-            },
-            {
-              "type": "ALIAS",
-              "content": {
-                "type": "SYMBOL",
-                "name": "_grouped_query_intersection"
-              },
-              "named": true,
-              "value": "intersection_type"
             }
           ]
         },
@@ -12210,7 +12355,15 @@
     [
       {
         "type": "SYMBOL",
+        "name": "_grouped_query_intersection"
+      },
+      {
+        "type": "SYMBOL",
         "name": "intersection_type"
+      },
+      {
+        "type": "SYMBOL",
+        "name": "_grouped_query_union"
       },
       {
         "type": "SYMBOL",
@@ -12219,6 +12372,10 @@
       {
         "type": "SYMBOL",
         "name": "conditional_type"
+      },
+      {
+        "type": "SYMBOL",
+        "name": "_grouped_query_conditional"
       },
       {
         "type": "SYMBOL",

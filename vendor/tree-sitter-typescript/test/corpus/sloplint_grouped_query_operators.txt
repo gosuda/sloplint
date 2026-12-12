@@ -1,0 +1,132 @@
+========================================
+Grouped query operators allow horizontal space
+========================================
+
+type T = (typeof super.foo [0]);
+type U = (typeof super.foo []);
+type V = (typeof super.foo<T> [0]);
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (lookup_type
+        (type_query
+          (member_expression
+            object: (identifier)
+            property: (property_identifier)))
+        (literal_type
+          (number)))))
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (array_type
+        (type_query
+          (member_expression
+            object: (identifier)
+            property: (property_identifier))))))
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (lookup_type
+        (type_query
+          (instantiation_expression
+            function: (member_expression
+              object: (identifier)
+              property: (property_identifier))
+            type_arguments: (type_arguments
+              (type_identifier))))
+        (literal_type
+          (number))))))
+
+========================================
+Grouped query operators retain comments before arguments and indexes
+========================================
+
+type T = (typeof super.foo /* same */ <T> /* same */ [0]);
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (lookup_type
+        (type_query
+          (instantiation_expression
+            function: (member_expression
+              object: (identifier)
+              property: (property_identifier))
+            (comment)
+            type_arguments: (type_arguments
+              (type_identifier))))
+        (comment)
+        (literal_type
+          (number))))))
+
+========================================
+Grouped query operators support conditional types
+========================================
+
+type T = (typeof super.foo extends A ? B : C);
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (conditional_type
+        left: (type_query
+          (member_expression
+            object: (identifier)
+            property: (property_identifier)))
+        right: (type_identifier)
+        consequence: (type_identifier)
+        alternative: (type_identifier)))))
+
+========================================
+Grouped query operators bind intersection before union
+========================================
+
+type T = (typeof super.foo & B | C);
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (union_type
+        (intersection_type
+          (type_query
+            (member_expression
+              object: (identifier)
+              property: (property_identifier)))
+          (type_identifier))
+        (type_identifier)))))
+
+========================================
+Grouped query operators forbid a line break before type arguments
+:error
+========================================
+
+type T = (typeof super.foo
+<T>);
+
+---
+
+(program
+  (expression_statement
+    (identifier)
+    (ERROR
+      (identifier)
+      (unary_expression
+        argument: (instantiation_expression
+          (member_expression
+            object: (super)
+            property: (property_identifier))
+          type_arguments: (type_arguments
+            (type_identifier)))))))

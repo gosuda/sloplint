@@ -53,11 +53,24 @@ The published crate extended tree-sitter-javascript 0.23.1.
   path now handles all four forms, including the outer lookup and array.
 - Inside parentheses, `typeof` can also start a JavaScript expression.
   Keep the expression parse available alongside a qualified type name
-  rooted at `super`. The latter accepts dotted names, type arguments,
-  adjacent array and lookup suffixes, unions and intersections. It does
-  not treat optional chains, private names, calls or an index on the
-  next line as part of that name. Type queries use an `identifier` leaf;
-  expression-level `super` stays a keyword.
+  rooted at `super`. The type path uses the normal precedence for union,
+  intersection and conditional types. It accepts spaces and comments
+  before type arguments or `[`, but not a line break or a
+  line-terminating character. It also treats intersections before
+  unions, as the TypeScript compiler does. Type queries use an
+  `identifier` leaf; expression-level `super` stays a keyword.
+- These compiler-rejected inputs still parse cleanly in both dialects:
+  `type T = (typeof super.foo/*\n*/[0]);`,
+  `type T = (typeof super.foo/*\n*/<T>);`,
+  `type T = [(typeof super.foo)\n[0]];`,
+  `const y = x as (typeof super.foo)();`,
+  `type T = number | typeof super?.foo;`,
+  `type T = number | typeof super.#x;`,
+  `type T = number | typeof super.foo();`,
+  `type T = typeof super();`, `type T = typeof super()[];` and
+  ``type T = typeof super?.['p'];``. The last three matched the upstream
+  base and the others matched sloplint main. A line break before `<T>`
+  now reports an error, as it does in the compiler.
 - One TypeScript adapter change in crates/sloplint-syntax/src/lang/typescript.rs:
   `exported_names` skips empty names. The grammar gives the anonymous keyword `default`
   no named node, so a bare `default` in an export list reads as an empty name and would
@@ -134,9 +147,10 @@ The published crate extended tree-sitter-javascript 0.23.1.
 
 ## Upstream `tree-sitter test` corpus
 
-- `tree-sitter test` passes 140 of 140 cases at the root (112 upstream,
-  28 local) and 14 of 14 in `tsx/`. The ten new type-query guards fail
-  on sloplint `f4437817` in each dialect.
+- `tree-sitter test` passes 145 of 145 cases at the root (112 upstream,
+  33 local) and 19 of 19 in `tsx/`. The applicable shared cases pass
+  144 of 144 under each parser. Fifteen type-query guards fail on
+  sloplint `f4437817` or the previous branch tip in each dialect.
 - Comparing all 112 upstream `75b3874` inputs separately in each dialect,
   111 parse without errors. Of these, 110 have identical ranged trees.
   The only difference is the decorator keyword correction above. The
