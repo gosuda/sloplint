@@ -903,7 +903,11 @@ static inline bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symb
     }
 
     // Whitespace
-    bool page_break = (lexer->lookahead == '\f' || lexer->lookahead == '\v') && lexer->get_column(lexer) == 0;
+    bool page_break = false;
+    if ((lexer->lookahead == '\f' || lexer->lookahead == '\v') && lexer->get_column(lexer) == 0) {
+        skip(scanner, lexer);
+        page_break = lexer->lookahead == '=';
+    }
     lexer->result_symbol = NONE;
     bool continued = false;
     if (!scan_whitespace(scanner, lexer, valid_symbols, &continued)) {
@@ -914,7 +918,7 @@ static inline bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symb
     }
 
     if (valid_symbols[BLOCK_COMMENT] && !valid_symbols[UNINTERPRETED] && lexer->lookahead == '=' &&
-        (lexer->get_column(lexer) == 0 || (page_break && lexer->get_column(lexer) == 1))) {
+        (page_break || lexer->get_column(lexer) == 0)) {
         if (!scan_block_comment(lexer)) {
             return false;
         }
@@ -923,6 +927,11 @@ static inline bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symb
             lexer->mark_end(lexer);
         }
         return true;
+    }
+
+    if (!scanner->has_leading_whitespace && valid_symbols[LINE_BREAK] && valid_symbols[STRING_START] &&
+        (lexer->lookahead == '/' || lexer->lookahead == '*' || lexer->lookahead == '-' || lexer->lookahead == '[')) {
+        scanner->has_leading_whitespace = lexer->get_column(lexer) == 0;
     }
 
     switch (lexer->lookahead) {

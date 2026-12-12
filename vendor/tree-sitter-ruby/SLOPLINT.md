@@ -81,13 +81,18 @@ Method named `self` or `super`:
   (`0x04`), SUB (`0x1a`) or end of input. It reads through the rest of the
   line, including CR, up to but not including LF. A missing closer still
   gives an error. Indented `=end` and `=endx` stay inside the comment.
-- Form feed and vertical tab are skipped as whitespace. The scanner also
-  accepts a marker immediately after either character at the start of
-  a line, as the upstream parser does. A leading UTF-8 BOM works with
-  the 0.27.1 runtime. The `uninterpreted` external tells the scanner to
-  leave the data after `__END__` to the grammar.
+- Form feed and vertical tab are skipped as whitespace. A form feed or
+  vertical tab at column zero immediately before `=begin` still starts
+  the comment, as on the upstream base. This means `\f=begin` and
+  `\v=begin` stay clean although Ruby 3.3.8 rejects them. Indentation
+  after a page break on an earlier line is still an error. A leading
+  UTF-8 BOM works with the 0.27.1 runtime. The `uninterpreted` external
+  tells the scanner to leave the data after `__END__` to the grammar.
 - After a backslash continuation, the comment consumes the closing
-  newline so it cannot split a command from its argument.
+  newline so it cannot split a command from its argument. The scanner
+  then treats the next column-zero `/`, `*`, `-` or `[` as the start of
+  an argument. This keeps `/abc/`, `*args, 1`, `-1` and `[1]` inside
+  the command. The upstream base errors on all four valid inputs.
 
 ## Constructs verified fixed
 
@@ -124,11 +129,19 @@ identical with the vendored grammar (sexp compared for each).
 
 ## Constructs known still failing
 
-- After `puts `, a backslash, LF and `=begin\n=end\n`, Ruby treats `+1`
-  and `(2) * 3` as arguments. The parser treats `+` as binary and `* 3`
-  as outside the call. A second `=begin\n=end\n` followed by `1` still
-  separates `puts` and `1`. The upstream parser reports an error for
-  all three inputs.
+- With `K = "puts \\\n=begin\n=end\n"`, `K + "+1"` remains a binary
+  addition. `K + "(2) * 3"` keeps multiplication outside the call.
+  `K + "=begin\n=end\n1"` separates `puts` from `1`. Ruby accepts all
+  three. Sloplint main parses them with the same shapes, while the
+  upstream base errors.
+- Ruby 3.3.8 rejects three inputs that the parser still accepts:
+  `K + "{a: 1}"`, `K + "not (true)"` and `\f=begin` or `\v=begin` at
+  the start of a line. Sloplint main also accepts the two continuation
+  forms; it rejects the page-break form. The upstream base accepts the
+  page-break form only.
+- Three inputs that the upstream base accepts now report errors. Ruby
+  3.3.8 rejects all three: `=begin!`, `1` + backslash + LF + a block
+  comment + `2`, and `puts not false`.
 - A heredoc opened inside a string interpolation when the heredoc bodies nest.
   Minimal forms, all valid for `ruby -c`:
   `x do` newline `a = <<B` newline `#{<<A}` newline `A` newline `B` newline `end`
@@ -180,11 +193,11 @@ Inputs that are not valid Ruby and so stay errors: `=begin` with no closing
   block comment cases (midline, indented, suffixed, method sandwich) and 7 of the 9
   method name cases (the singleton-only and alias/undef controls pass).
   The patched grammar passes all 17.
-- Total: 317 of 317 with the upstream long-heredoc guard, six cases in
-  `test/corpus/sloplint_block_comment_boundaries.txt` and three in
-  `test/corpus/sloplint_continued_block_comment.txt`. All nine comment
-  cases fail on sloplint `f4437817`. All 291 corpus inputs from upstream
-  `ad907a6` have byte-identical ranged trees, including CRLF comments.
+- Total: 322 of 322 with the upstream long-heredoc guard and fourteen
+  block-comment guards in three `sloplint_*` files. All fourteen fail on
+  sloplint `f4437817` or the previous branch tip. All 291 corpus
+  inputs from upstream `ad907a6` have byte-identical ranged trees,
+  including CRLF comments.
 
 ## Sweep result
 
