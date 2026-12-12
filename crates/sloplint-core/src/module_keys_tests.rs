@@ -467,6 +467,21 @@ fn nim_library_prefixes_name_no_project_module() {
 }
 
 #[test]
+fn nim_explicit_extension_covers_a_module_the_test_name_does_not() {
+    let importer = "tests/test_responses.nim";
+    let names = test_keys(Lang::Nim, importer);
+    for (path, spec) in [
+        ("service.nim", "service.nim"),
+        ("lib/api.v2.nim", "../lib/api.v2.nim"),
+    ] {
+        let lib = library_keys(Lang::Nim, path);
+        assert!(!names.iter().any(|key| lib.contains(key)));
+        let imported = import_keys(Lang::Nim, importer, spec);
+        assert_eq!(imported, lib, "{spec}");
+    }
+}
+
+#[test]
 fn nim_relative_and_bare_imports_meet_their_module() {
     let lib = library_keys(Lang::Nim, "src/util/strs.nim");
     for (importer, spec) in [

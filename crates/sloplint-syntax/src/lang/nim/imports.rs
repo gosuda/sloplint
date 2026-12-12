@@ -4,7 +4,7 @@ use sloplint_core::facts::{Barrel, Import, ImportKind, ImportScope, Pos};
 use tree_sitter::Node;
 
 use super::{COMMENT_KINDS, FUNCTION_KINDS, module_level};
-use crate::hooks::{Cx, child_by_field, named_children, pos_of, text};
+use crate::hooks::{Cx, child_by_field, first_of_kind, named_children, pos_of, text};
 
 const IMPORT_KINDS: &[&str] = &["import_statement", "import_from_statement"];
 
@@ -120,11 +120,17 @@ fn items_of(n: Node<'_>) -> Vec<Node<'_>> {
 
 fn specs_of<'s>(cx: &Cx<'_, 's>, item: Node<'_>) -> Vec<Spec<'s>> {
     let (path, alias) = split_alias(cx, item);
-    if let Some(group) = child_by_field(path, "right").filter(|n| n.kind() == "array_construction")
-        && let Some(left) = child_by_field(path, "left")
+    let prefix = if path.kind() == "prefix_expression" {
+        child_by_field(path, "operator")
+    } else {
+        child_by_field(path, "left")
+    };
+    if let Some(prefix) = prefix
+        && let Some(group) = first_of_kind(path, &["array_construction"])
     {
-        let prefix = compact(text(cx, left));
-        let root = package_root(text(cx, left));
+        let raw_prefix = text(cx, prefix).trim_end_matches('/');
+        let prefix = compact(raw_prefix);
+        let root = package_root(raw_prefix);
         let mut cursor = group.walk();
         return group
             .named_children(&mut cursor)

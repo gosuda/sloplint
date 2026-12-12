@@ -154,7 +154,7 @@ pub fn import_keys(lang: Lang, importer: &str, spec: &str) -> Vec<String> {
         }
         _ => {
             let mut segs = Vec::new();
-            generic_segments(importer, spec, &mut segs);
+            generic_segments(lang, importer, spec, &mut segs);
             suffix_keys(&segs)
         }
     }
@@ -474,9 +474,9 @@ fn python_segments(importer: &str, spec: &str, segs: &mut Vec<String>) {
     *segs = resolved;
 }
 
-fn generic_segments(importer: &str, spec: &str, segs: &mut Vec<String>) {
+fn generic_segments(lang: Lang, importer: &str, spec: &str, segs: &mut Vec<String>) {
     ts_segments(importer, spec, segs);
-    if spec.contains('/') {
+    if spec.contains('/') || (lang == Lang::Nim && spec.ends_with(".nim")) {
         strip_generic_extension(segs.last_mut());
     }
 }

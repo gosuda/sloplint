@@ -192,6 +192,29 @@ fn grouped_imports_keep_paths_and_only_pkg_has_an_external_root() {
 }
 
 #[test]
+fn prefixed_bracket_imports_keep_relative_paths_and_individual_aliases() {
+    let facts = run_clean(
+        "import ./[mexporta as a2, definitions as foo3]\nimport ../[tools, common as shared]\nexport foo3\n",
+    );
+    let modules: Vec<_> = facts
+        .imports
+        .iter()
+        .map(|i| (i.module.as_ref(), i.name, i.alias, i.is_reexport))
+        .collect();
+    assert_eq!(
+        modules,
+        [
+            ("./mexporta", "mexporta", Some("a2"), false),
+            ("./definitions", "definitions", Some("foo3"), false),
+            ("../tools", "tools", None, false),
+            ("../common", "common", Some("shared"), false),
+            ("./definitions", "definitions", Some("foo3"), true),
+        ]
+    );
+    assert!(facts.imports.iter().all(|i| i.external_root.is_none()));
+}
+
+#[test]
 fn command_dot_and_generic_calls_retain_the_callable_and_literal_runs() {
     let facts = run_clean(
         r#"echo fmt"start {value} end", &"key={value}"
