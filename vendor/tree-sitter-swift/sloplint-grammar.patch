@@ -176,7 +176,7 @@ diff --git a/grammar.js b/grammar.js
 +      prec.right(
 +        PRECS.ty,
 +        seq(
-+          alias($._nominal_type_name, $.type_identifier),
++          alias(choice($._nominal_type_name, "self"), $.type_identifier),
 +          optional($.type_arguments)
 +        )
 +      ),
@@ -216,12 +216,17 @@ diff --git a/grammar.js b/grammar.js
          optional($._async_keyword),
          optional(choice($.throws_clause, $.throws)),
          $._arrow_operator,
-@@ -547,27 +641,27 @@
+@@ -547,27 +641,32 @@
          PRECS.ty,
          seq(
            choice($.array_type, $.dictionary_type),
 -          repeat1(seq(".", alias($.simple_identifier, $.type_identifier)))
-+          repeat1(seq(".", alias($._nominal_type_name, $.type_identifier)))
++          repeat1(
++            seq(
++              ".",
++              alias(choice($._nominal_type_name, "self"), $.type_identifier)
++            )
++          )
          )
        ),
      _quest: ($) => "?",
@@ -249,7 +254,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -625,6 +719,10 @@
+@@ -625,6 +724,10 @@
            $.constructor_suffix
          )
        ),
@@ -260,7 +265,7 @@ diff --git a/grammar.js b/grammar.js
      _parenthesized_type: ($) =>
        seq(
          "(",
-@@ -840,7 +938,10 @@
+@@ -840,7 +943,10 @@
        sep1($.lambda_literal, seq(field("name", $.simple_identifier), ":")),
      type_arguments: ($) =>
        prec.left(
@@ -272,7 +277,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      value_arguments: ($) =>
        seq(
-@@ -1014,6 +1115,8 @@
+@@ -1014,6 +1120,8 @@
            )
          )
        ),
@@ -281,7 +286,7 @@ diff --git a/grammar.js b/grammar.js
      _primary_expression: ($) =>
        choice(
          $.tuple_expression,
-@@ -1038,19 +1141,24 @@
+@@ -1038,19 +1146,24 @@
            alias($._three_dot_operator, $.fully_open_range)
          )
        ),
@@ -315,7 +320,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      array_literal: ($) =>
-@@ -1454,7 +1562,6 @@
+@@ -1454,7 +1567,6 @@
          $.protocol_declaration,
          $.operator_declaration,
          $.precedence_group_declaration,
@@ -323,7 +328,7 @@ diff --git a/grammar.js b/grammar.js
          $.macro_declaration
        ),
      _type_level_declaration: ($) =>
-@@ -1469,8 +1576,7 @@
+@@ -1469,8 +1581,7 @@
          $.deinit_declaration,
          $.subscript_declaration,
          $.operator_declaration,
@@ -333,7 +338,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      _local_declaration: ($) =>
        choice(
-@@ -1527,8 +1633,20 @@
+@@ -1527,8 +1638,20 @@
            $.protocol_property_requirements
          )
        ),
@@ -355,7 +360,7 @@ diff --git a/grammar.js b/grammar.js
      property_declaration: ($) =>
        seq(optional($.modifiers), $._modifierless_property_declaration),
      _modifierless_property_declaration: ($) =>
-@@ -1589,10 +1707,12 @@
+@@ -1589,10 +1712,12 @@
      _modifierless_typealias_declaration: ($) =>
        seq(
          "typealias",
@@ -370,7 +375,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      function_declaration: ($) =>
        prec.right(
-@@ -1661,7 +1781,7 @@
+@@ -1661,7 +1786,7 @@
          choice(
            seq(
              field("declaration_kind", choice("class", "struct", "actor")),
@@ -379,7 +384,7 @@ diff --git a/grammar.js b/grammar.js
              optional($.type_parameters),
              optional(seq(":", $._inheritance_specifiers)),
              optional($.type_constraints),
-@@ -1678,7 +1798,7 @@
+@@ -1678,7 +1803,7 @@
            seq(
              optional("indirect"),
              field("declaration_kind", "enum"),
@@ -388,7 +393,7 @@ diff --git a/grammar.js b/grammar.js
              optional($.type_parameters),
              optional(seq(":", $._inheritance_specifiers)),
              optional($.type_constraints),
-@@ -1713,13 +1833,13 @@
+@@ -1713,13 +1838,13 @@
          optional(seq(":", $._type))
        ),
      _type_parameter_possibly_packed: ($) =>
@@ -407,7 +412,7 @@ diff --git a/grammar.js b/grammar.js
      type_constraint: ($) =>
        choice($.inheritance_constraint, $.equality_constraint),
      inheritance_constraint: ($) =>
-@@ -1733,15 +1853,25 @@
+@@ -1733,15 +1858,33 @@
        seq(
          repeat($.attribute),
          field("constrained_type", $._constrained_type),
@@ -418,7 +423,12 @@ diff --git a/grammar.js b/grammar.js
 +    _constraint_identifier: ($) =>
 +      seq(
 +        alias($._type_name, $.simple_identifier),
-+        repeat(seq($._dot, alias($._nominal_type_name, $.simple_identifier)))
++        repeat(
++          seq(
++            $._dot,
++            alias(choice($._nominal_type_name, "self"), $.simple_identifier)
++          )
++        )
 +      ),
      _constrained_type: ($) =>
        choice(
@@ -430,13 +440,16 @@ diff --git a/grammar.js b/grammar.js
 +          optional(
 +            seq(
 +              ".",
-+              sep1(alias($._nominal_type_name, $.simple_identifier), ".")
++              sep1(
++                alias(choice($._nominal_type_name, "self"), $.simple_identifier),
++                "."
++              )
 +            )
 +          )
          )
        ),
      _class_member_separator: ($) => choice($._semi, $.multiline_comment),
-@@ -1866,13 +1996,24 @@
+@@ -1866,13 +2009,24 @@
          seq(
            optional($.modifiers),
            field("declaration_kind", "protocol"),
@@ -463,7 +476,7 @@ diff --git a/grammar.js b/grammar.js
      protocol_body: ($) =>
        seq("{", optional($._protocol_member_declarations), "}"),
      _protocol_member_declarations: ($) =>
-@@ -1944,14 +2085,26 @@
+@@ -1944,14 +2098,26 @@
          ),
          "}"
        ),
@@ -492,7 +505,7 @@ diff --git a/grammar.js b/grammar.js
          optional(seq("(", $.simple_identifier, ")")),
          optional($._block)
        ),
-@@ -1959,6 +2112,12 @@
+@@ -1959,6 +2125,12 @@
        seq(optional($.mutation_modifier), "get", optional($._getter_effects)),
      setter_specifier: ($) => seq(optional($.mutation_modifier), "set"),
      modify_specifier: ($) => seq(optional($.mutation_modifier), "_modify"),
@@ -505,7 +518,7 @@ diff --git a/grammar.js b/grammar.js
      _getter_effects: ($) =>
        repeat1(choice($._async_keyword, $.throws_clause, $.throws)),
      operator_declaration: ($) =>
-@@ -1991,10 +2150,11 @@
+@@ -1991,10 +2163,11 @@
        seq(
          optional($.modifiers),
          "associatedtype",
@@ -521,7 +534,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      ////////////////////////////////
      // Attributes - https://docs.swift.org/swift-book/ReferenceManual/Attributes.html
-@@ -2022,6 +2182,26 @@
+@@ -2022,6 +2195,26 @@
            ":",
            repeat1($.simple_identifier),
            sep1($.integer_literal, ".")
@@ -548,7 +561,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -2112,10 +2292,30 @@
+@@ -2112,10 +2305,30 @@
      // ==========
      // Modifiers
      // ==========
@@ -582,7 +595,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _locally_permitted_modifiers: ($) =>
-@@ -2132,26 +2332,31 @@
+@@ -2132,26 +2345,31 @@
          $.property_modifier,
          $.parameter_modifier
        ),
@@ -627,7 +640,7 @@ diff --git a/grammar.js b/grammar.js
      visibility_modifier: ($) =>
        seq(
          choice(
-@@ -2179,8 +2384,18 @@
+@@ -2179,8 +2397,18 @@
        ),
      ownership_modifier: ($) =>
        choice("weak", "unowned", "unowned(safe)", "unowned(unsafe)"),
@@ -647,7 +660,7 @@ diff --git a/grammar.js b/grammar.js
      use_site_target: ($) =>
        seq(
          choice(
-@@ -2225,6 +2440,10 @@
+@@ -2225,6 +2453,10 @@
            ),
            seq("canImport", "(", sep1($.simple_identifier, "."), ")"),
            seq("targetEnvironment", "(", $.simple_identifier, ")"),
@@ -658,7 +671,7 @@ diff --git a/grammar.js b/grammar.js
            $.boolean_literal,
            $.simple_identifier,
            seq("(", $._compilation_condition, ")"),
-@@ -2264,6 +2483,17 @@
+@@ -2264,6 +2496,17 @@
        choice(alias("unused1", "try?"), alias("unused2", "try!")),
    },
  });

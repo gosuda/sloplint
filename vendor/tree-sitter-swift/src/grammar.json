@@ -1396,8 +1396,17 @@
           {
             "type": "ALIAS",
             "content": {
-              "type": "SYMBOL",
-              "name": "_nominal_type_name"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_nominal_type_name"
+                },
+                {
+                  "type": "STRING",
+                  "value": "self"
+                }
+              ]
             },
             "named": true,
             "value": "type_identifier"
@@ -1984,8 +1993,17 @@
                 {
                   "type": "ALIAS",
                   "content": {
-                    "type": "SYMBOL",
-                    "name": "_nominal_type_name"
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "_nominal_type_name"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "self"
+                      }
+                    ]
                   },
                   "named": true,
                   "value": "type_identifier"
@@ -8578,8 +8596,17 @@
               {
                 "type": "ALIAS",
                 "content": {
-                  "type": "SYMBOL",
-                  "name": "_nominal_type_name"
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "_nominal_type_name"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "self"
+                    }
+                  ]
                 },
                 "named": true,
                 "value": "simple_identifier"
@@ -8624,8 +8651,17 @@
                         {
                           "type": "ALIAS",
                           "content": {
-                            "type": "SYMBOL",
-                            "name": "_nominal_type_name"
+                            "type": "CHOICE",
+                            "members": [
+                              {
+                                "type": "SYMBOL",
+                                "name": "_nominal_type_name"
+                              },
+                              {
+                                "type": "STRING",
+                                "value": "self"
+                              }
+                            ]
                           },
                           "named": true,
                           "value": "simple_identifier"
@@ -8642,8 +8678,17 @@
                               {
                                 "type": "ALIAS",
                                 "content": {
-                                  "type": "SYMBOL",
-                                  "name": "_nominal_type_name"
+                                  "type": "CHOICE",
+                                  "members": [
+                                    {
+                                      "type": "SYMBOL",
+                                      "name": "_nominal_type_name"
+                                    },
+                                    {
+                                      "type": "STRING",
+                                      "value": "self"
+                                    }
+                                  ]
                                 },
                                 "named": true,
                                 "value": "simple_identifier"

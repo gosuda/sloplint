@@ -531,7 +531,7 @@ module.exports = grammar({
       prec.right(
         PRECS.ty,
         seq(
-          alias($._nominal_type_name, $.type_identifier),
+          alias(choice($._nominal_type_name, "self"), $.type_identifier),
           optional($.type_arguments)
         )
       ),
@@ -641,7 +641,12 @@ module.exports = grammar({
         PRECS.ty,
         seq(
           choice($.array_type, $.dictionary_type),
-          repeat1(seq(".", alias($._nominal_type_name, $.type_identifier)))
+          repeat1(
+            seq(
+              ".",
+              alias(choice($._nominal_type_name, "self"), $.type_identifier)
+            )
+          )
         )
       ),
     _quest: ($) => "?",
@@ -1859,7 +1864,12 @@ module.exports = grammar({
     _constraint_identifier: ($) =>
       seq(
         alias($._type_name, $.simple_identifier),
-        repeat(seq($._dot, alias($._nominal_type_name, $.simple_identifier)))
+        repeat(
+          seq(
+            $._dot,
+            alias(choice($._nominal_type_name, "self"), $.simple_identifier)
+          )
+        )
       ),
     _constrained_type: ($) =>
       choice(
@@ -1869,7 +1879,10 @@ module.exports = grammar({
           optional(
             seq(
               ".",
-              sep1(alias($._nominal_type_name, $.simple_identifier), ".")
+              sep1(
+                alias(choice($._nominal_type_name, "self"), $.simple_identifier),
+                "."
+              )
             )
           )
         )

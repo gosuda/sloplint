@@ -103,6 +103,12 @@ for existing trees.
   an error, as `swiftc -parse` requires.
   Keep the tag's static type and expression precedence so consecutive
   casts to `Generic<T>` and `Generic<A, Type>` stay separate.
+- A nested type declared as ``struct `self` {}`` can be referenced as
+  `Outer.self` or `[Int].self` in a type. Only the qualified member can
+  omit the backticks. Bare `self` is still invalid as a type or declaration
+  name, and `let t = Outer.self` remains a navigation expression.
+  Qualified members also work on either side of a `where` requirement,
+  including `T.self: Sendable` and `T.self == T.self`.
 - Use upstream's dynamic priority of 1 for `type_arguments` (as in
   `38b1a7b4`). Swift's AST for `let x = MemoryLayout<Int>.size` shows a
   member reference, not two comparisons. The same correction applies to
@@ -214,7 +220,7 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
 
 ## Corpus results with tree-sitter-cli 0.27.1 `tree-sitter test`
 
-- All 296 upstream cases and 266 local guards pass. The tag retains all
+- All 296 upstream cases and 284 local guards pass. The tag retains all
   295 clean trees. Of 318 pin-clean inputs from the `1522fed8` corpus,
   317 keep identical trees. The exception is `MemoryLayout<T>.size`,
   now parsed as a member reference as Swift requires.

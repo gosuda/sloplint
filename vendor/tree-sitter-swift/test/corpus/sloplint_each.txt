@@ -643,3 +643,534 @@ typealias C = each & Q
             (MISSING "_type_name_token1"))))
       (user_type
         (type_identifier)))))
+
+================================================================================
+Nested self type without backticks on the reference
+================================================================================
+
+struct Outer { struct `self` {} }; typealias A = Outer.self
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)
+      (type_identifier))))
+
+================================================================================
+A class can have a nested self type
+================================================================================
+
+class C { struct `self` {} }; typealias A = C.self
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)
+      (type_identifier))))
+
+================================================================================
+A generic parent can have a nested self type
+================================================================================
+
+struct Outer<T> { struct `self` {} }; typealias A = Outer<Int>.self
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)
+      (type_arguments
+        (user_type
+          (type_identifier)))
+      (type_identifier))))
+
+================================================================================
+A nested self type at the end of a longer path
+================================================================================
+
+struct Outer { struct Inner { struct `self` {} } }; typealias A = Outer.Inner.self
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body
+          (class_declaration
+            (type_identifier)
+            (class_body))))))
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)
+      (type_identifier)
+      (type_identifier))))
+
+================================================================================
+An array can have a nested self type
+================================================================================
+
+extension Array { struct `self` {} }; typealias A = [Int].self
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (user_type
+      (type_identifier))
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (typealias_declaration
+    (type_identifier)
+    (bracket_qualified_type
+      (array_type
+        (user_type
+          (type_identifier)))
+      (type_identifier))))
+
+================================================================================
+A nested self type can have its own member types
+================================================================================
+
+struct Outer { struct `self` { struct Child {} } }; typealias A = Outer.self.Child
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body
+          (class_declaration
+            (type_identifier)
+            (class_body))))))
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)
+      (type_identifier)
+      (type_identifier))))
+
+================================================================================
+A qualified self type in a parameter
+================================================================================
+
+struct Outer { struct `self` {} }; func f(_ v: Outer.self) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)
+        (type_identifier)))
+    (function_body)))
+
+================================================================================
+A qualified self type in a generic argument
+================================================================================
+
+struct Outer { struct `self` {} }; typealias A = Optional<Outer.self>
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)
+      (type_arguments
+        (user_type
+          (type_identifier)
+          (type_identifier))))))
+
+================================================================================
+A conditional cast to a qualified self type
+================================================================================
+
+struct Outer { struct `self` {} }; func f(_ v: Any) { _ = v as? Outer.self }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (function_body
+      (statements
+        (assignment
+          (directly_assignable_expression
+            (simple_identifier))
+          (as_expression
+            (simple_identifier)
+            (as_operator)
+            (user_type
+              (type_identifier)
+              (type_identifier))))))))
+
+================================================================================
+An optional qualified self type
+================================================================================
+
+struct Outer { struct `self` {} }; typealias A = Outer.self?
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (typealias_declaration
+    (type_identifier)
+    (optional_type
+      (user_type
+        (type_identifier)
+        (type_identifier)))))
+
+================================================================================
+A qualified self type in a same-type requirement
+================================================================================
+
+struct Box<T> { struct `self` {} }; func f<T>(_ v: T) where T == Box<Int>.self {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (function_declaration
+    (simple_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (equality_constraint
+          (identifier
+            (simple_identifier))
+          (user_type
+            (type_identifier)
+            (type_arguments
+              (user_type
+                (type_identifier)))
+            (type_identifier)))))
+    (function_body)))
+
+================================================================================
+Reject bare self as a type name
+================================================================================
+
+typealias A = self
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)))
+  (ERROR
+    (UNEXPECTED '\n')))
+
+================================================================================
+Associated type named self on the left of an equality requirement
+================================================================================
+
+protocol P { associatedtype `self` }
+func f<T: P>(_ v: T) where T.self == Int {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body
+      (associatedtype_declaration
+        (type_identifier))))
+  (function_declaration
+    (simple_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (user_type
+          (type_identifier))))
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (equality_constraint
+          (identifier
+            (simple_identifier)
+            (simple_identifier))
+          (user_type
+            (type_identifier)))))
+    (function_body)))
+
+================================================================================
+Qualified self on the left of a conformance requirement
+================================================================================
+
+protocol P { associatedtype `self` }
+func f<T>(_ v: T) where T.self: Sendable {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body
+      (associatedtype_declaration
+        (type_identifier))))
+  (function_declaration
+    (simple_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (inheritance_constraint
+          (identifier
+            (simple_identifier)
+            (simple_identifier))
+          (user_type
+            (type_identifier)))))
+    (function_body)))
+
+================================================================================
+Qualified self on both sides of an equality requirement
+================================================================================
+
+protocol P { associatedtype `self` }
+func f<T>(_ v: T) where T.self == T.self {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body
+      (associatedtype_declaration
+        (type_identifier))))
+  (function_declaration
+    (simple_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (equality_constraint
+          (identifier
+            (simple_identifier)
+            (simple_identifier))
+          (user_type
+            (type_identifier)
+            (type_identifier)))))
+    (function_body)))
+
+================================================================================
+Nested type named self on the left of an equality requirement
+================================================================================
+
+struct Outer { struct `self` {} }
+func f<T>(_ v: T) where Outer.self == T {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (function_declaration
+    (simple_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)))
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (equality_constraint
+          (identifier
+            (simple_identifier)
+            (simple_identifier))
+          (user_type
+            (type_identifier)))))
+    (function_body)))
+
+================================================================================
+Associated type named self on the left of a conformance requirement
+================================================================================
+
+protocol P { associatedtype `self` }
+func f<T: P>(_ v: T) where T.self: Sendable {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body
+      (associatedtype_declaration
+        (type_identifier))))
+  (function_declaration
+    (simple_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (user_type
+          (type_identifier))))
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (inheritance_constraint
+          (identifier
+            (simple_identifier)
+            (simple_identifier))
+          (user_type
+            (type_identifier)))))
+    (function_body)))
+
+================================================================================
+Associated type named self on both sides of an equality requirement
+================================================================================
+
+protocol P { associatedtype `self` }
+func f<T: P>(_ v: T) where T.self == T.self {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body
+      (associatedtype_declaration
+        (type_identifier))))
+  (function_declaration
+    (simple_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (user_type
+          (type_identifier))))
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (equality_constraint
+          (identifier
+            (simple_identifier)
+            (simple_identifier))
+          (user_type
+            (type_identifier)
+            (type_identifier)))))
+    (function_body)))
