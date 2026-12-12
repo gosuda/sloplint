@@ -1,0 +1,55 @@
+========================================
+Type query with super and indexed access
+========================================
+type T = typeof super['foo'];
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (lookup_type
+      (type_query
+        (identifier))
+      (literal_type
+        (string
+          (string_fragment))))))
+
+========================================
+Type query with super alone
+========================================
+type T = typeof super;
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (type_query
+      (identifier))))
+
+========================================
+Type query with super and an array suffix
+========================================
+type T = typeof super[];
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (array_type
+      (type_query
+        (identifier)))))
+
+========================================
+Type query with super and type arguments
+========================================
+type T = typeof super<T>;
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (type_query
+      (instantiation_expression
+        function: (identifier)
+        type_arguments: (type_arguments
+          (type_identifier))))))

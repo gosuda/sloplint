@@ -487,7 +487,7 @@ abi = 15
 patch = "vendor/tree-sitter-typescript/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-typescript/pull/357"
-notes = "Tag commit matches the crate vcs_info. Builds typescript and tsx parsers (both ABI 15). Extends the sibling vendored javascript grammar, not the npm 0.23.1 base. Open draft PR #357 overlaps the using-hack removal and decorator hunks with a conflicting dependency approach."
+notes = "Both dialects extend the vendored JavaScript grammar (PR #357 overlaps using and decorator changes). Repair withdrawn PR #387 locally: treat super as an identifier in type queries without changing runtime expressions. Keep the @(super.decorate) keyword correction from identifier to super: tsc 7.0.2 --noCheck --noEmit accepts the class in both dialects."
 
 [[grammar]]
 name = "tree-sitter-zig"

@@ -1,7 +1,7 @@
 diff --git a/common/define-grammar.js b/common/define-grammar.js
 --- a/common/define-grammar.js
 +++ b/common/define-grammar.js
-@@ -1,6 +1,10 @@
+@@ -1,9 +1,17 @@
 -const JavaScript = require('tree-sitter-javascript/grammar');
 +// sloplint: extend the vendored tree-sitter-javascript grammar (vendor/tree-sitter-javascript)
 +// instead of the npm package `tree-sitter-javascript/grammar`. The grammar
@@ -14,7 +14,14 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
    return grammar(JavaScript, {
      name: dialect,
  
-@@ -59,6 +63,7 @@
++    reserved: {
++      type_query: _ => JavaScript.grammar.reserved.global.filter(word => word.value !== 'super'),
++    },
++
+     externals: ($, previous) => previous.concat([
+       $._function_signature_automatic_semicolon,
+       $.__error_recovery,
+@@ -59,6 +67,7 @@
        [$._type_query_call_expression, $.primary_expression],
        [$._type_query_instantiation_expression, $.primary_expression],
        [$.type_query, $.primary_expression],
@@ -22,16 +29,17 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        [$.override_modifier, $.primary_expression],
        [$.decorator_call_expression, $.decorator],
        [$.literal_type, $.pattern],
-@@ -73,6 +78,8 @@
+@@ -73,6 +82,9 @@
      conflicts: ($, previous) => previous.concat([
        [$.call_expression, $.instantiation_expression, $.binary_expression],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.unary_expression],
 +      [$.call_expression, $._type_query_import_call_expression],
 +      [$.call_expression, $._type_query_import_call_expression_in_type_annotation],
++      [$.primary_expression, $._qualified_super_name],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.update_expression],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.await_expression],
  
-@@ -177,12 +184,17 @@
+@@ -177,12 +189,17 @@
            field('arguments', $.arguments),
          )),
          prec('template_call', seq(
@@ -51,7 +59,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            field('type_arguments', optional($.type_arguments)),
            field('arguments', $.arguments),
          )),
-@@ -196,7 +208,6 @@
+@@ -196,7 +213,6 @@
        )),
  
        assignment_expression: $ => prec.right('assign', seq(
@@ -59,7 +67,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          field('left', choice($.parenthesized_expression, $._lhs_expression)),
          '=',
          field('right', $.expression),
-@@ -322,8 +333,11 @@
+@@ -322,8 +338,11 @@
          seq(
            'export',
            'type',
@@ -73,7 +81,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            $._semicolon,
          ),
          seq('export', '=', $.expression, $._semicolon),
-@@ -334,9 +348,12 @@
+@@ -334,9 +353,12 @@
          $.expression, '!',
        )),
  
@@ -87,7 +95,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            field('type', optional($.type_annotation)),
            optional($._initializer),
          ),
-@@ -410,13 +427,12 @@
+@@ -410,13 +432,12 @@
          field('arguments', $.arguments),
        )),
  
@@ -105,7 +113,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          ')',
        ),
  
-@@ -696,16 +712,22 @@
+@@ -696,16 +717,22 @@
            $.import,
            alias($._type_query_member_expression_in_type_annotation, $.member_expression),
            alias($._type_query_call_expression_in_type_annotation, $.call_expression),
@@ -130,7 +138,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression_in_type_annotation, $.member_expression),
          )),
          field('arguments', $.arguments),
-@@ -728,6 +750,7 @@
+@@ -728,6 +755,7 @@
          $.infer_type,
          prec(-1, alias($._type_query_member_expression_in_type_annotation, $.member_expression)),
          prec(-1, alias($._type_query_call_expression_in_type_annotation, $.call_expression)),
@@ -138,18 +146,13 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        ),
  
        tuple_parameter: $ => seq(
-@@ -841,19 +864,25 @@
-         seq(':', $.type_predicate),
-       ),
- 
-+      // sloplint: `typeof super.foo` in a type parsed before JS 0.25 reserved `super`.
-+      // The JS member_expression allows `super` as an object; this rule mirrors it.
+@@ -844,33 +872,40 @@
        // Type query expressions are more restrictive than regular expressions
        _type_query_member_expression: $ => seq(
          field('object', choice(
-           $.identifier,
+-          $.identifier,
++          reserved('type_query', $.identifier),
            $.this,
-+          $.super,
            alias($._type_query_subscript_expression, $.subscript_expression),
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_call_expression, $.call_expression),
@@ -166,7 +169,10 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          )),
        ),
        _type_query_subscript_expression: $ => seq(
-@@ -863,13 +892,17 @@
+         field('object', choice(
+-          $.identifier,
++          reserved('type_query', $.identifier),
+           $.this,
            alias($._type_query_subscript_expression, $.subscript_expression),
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_call_expression, $.call_expression),
@@ -183,18 +189,33 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        _type_query_call_expression: $ => seq(
          field('function', choice(
 -          $.import,
-           $.identifier,
+-          $.identifier,
++          reserved('type_query', $.identifier),
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_subscript_expression, $.subscript_expression),
-@@ -890,6 +923,7 @@
+         )),
+@@ -879,7 +914,7 @@
+       _type_query_instantiation_expression: $ => seq(
+         field('function', choice(
+           $.import,
+-          $.identifier,
++          reserved('type_query', $.identifier),
+           alias($._type_query_member_expression, $.member_expression),
+           alias($._type_query_subscript_expression, $.subscript_expression),
+         )),
+@@ -890,9 +925,10 @@
          choice(
            alias($._type_query_subscript_expression, $.subscript_expression),
            alias($._type_query_member_expression, $.member_expression),
 +          alias($._type_query_import_call_expression, $.call_expression),
            alias($._type_query_call_expression, $.call_expression),
            alias($._type_query_instantiation_expression, $.instantiation_expression),
-           $.identifier,
-@@ -903,7 +937,12 @@
+-          $.identifier,
++          reserved('type_query', $.identifier),
+           $.this,
+         ),
+       )),
+@@ -903,7 +939,12 @@
        ),
  
        lookup_type: $ => seq(
@@ -208,7 +229,58 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          '[',
          $.type,
          ']',
-@@ -1055,7 +1094,16 @@
+@@ -935,7 +976,49 @@
+ 
+       flow_maybe_type: $ => prec.right(seq('?', $.primary_type)),
+ 
+-      parenthesized_type: $ => seq('(', $.type, ')'),
++      _qualified_super_name: $ => prec('member', seq(
++        field('object', choice(
++          alias($.super, $.identifier),
++          alias($._qualified_super_name, $.member_expression),
++        )),
++        '.',
++        field('property', reserved('properties', alias($.identifier, $.property_identifier))),
++      )),
++
++      _qualified_super_instantiation: $ => seq(
++        field('function', alias($._qualified_super_name, $.member_expression)),
++        field('type_arguments', $.type_arguments),
++      ),
++
++      _qualified_super_query: $ => seq(
++        'typeof',
++        choice(
++          alias($._qualified_super_name, $.member_expression),
++          alias($._qualified_super_instantiation, $.instantiation_expression),
++        ),
++      ),
++
++      _grouped_query_type: $ => choice(
++        alias($._qualified_super_query, $.type_query),
++        alias($._grouped_query_array, $.array_type),
++        alias($._grouped_query_lookup, $.lookup_type),
++      ),
++
++      _grouped_query_array: $ => seq($._grouped_query_type, token.immediate('['), ']'),
++      _grouped_query_lookup: $ => seq($._grouped_query_type, token.immediate('['), $.type, ']'),
++      _grouped_query_union: $ => prec.left(seq($._grouped_query_type, '|', $.type)),
++      _grouped_query_intersection: $ => prec.left(seq($._grouped_query_type, '&', $.type)),
++
++      parenthesized_type: $ => seq(
++        '(',
++        choice(
++          $.type,
++          $._grouped_query_type,
++          alias($._grouped_query_union, $.union_type),
++          alias($._grouped_query_intersection, $.intersection_type),
++        ),
++        ')',
++      ),
+ 
+       predefined_type: _ => choice(
+         'any',
+@@ -1055,7 +1138,16 @@
          )),
        ),
  
@@ -226,7 +298,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        tuple_type: $ => seq(
          '[', commaSep($._tuple_type_member), optional(','), ']',
        ),
-@@ -1096,7 +1144,7 @@
+@@ -1096,7 +1188,7 @@
        ),
      },
    });
