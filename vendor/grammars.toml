@@ -455,7 +455,7 @@ abi = 15
 patch = "vendor/tree-sitter-swift/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "Tag (no v prefix) matches the crate vcs_info, which carries a dirty flag. Latest tag equals vendored; master is 27 commits ahead, none released. Upstream master commit 5ecda5d covers only the empty-tuple hunk with a conflicting encoding; the rest is self-authored."
+notes = "Tag 0.7.4 matches the crate vcs_info. Withdrew PR #679: the case-pattern alternative dropped range and navigation nodes on generic members. The other local patches are listed in SLOPLINT.md."
 
 [[grammar]]
 name = "tree-sitter-tlaplus"

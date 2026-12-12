@@ -1293,17 +1293,7 @@ module.exports = grammar({
         $.statements,
         optional("fallthrough")
       ),
-    // A range over a non-expression pattern (`case (a + 1)...b:`, `case .min..<0:`). The
-    // left-hand side shapes here never parse as expressions, so only this branch survives
-    // once the range operator appears; plain patterns and expression ranges are untouched.
-    switch_pattern: ($) =>
-      alias(choice($._binding_pattern_with_expr, $._pattern_range), $.pattern),
-    _pattern_range: ($) =>
-      seq(
-        field("start", choice($._tuple_pattern, $._case_pattern)),
-        field("op", $._range_operator),
-        field("end", $._expression)
-      ),
+    switch_pattern: ($) => alias($._binding_pattern_with_expr, $.pattern),
     do_statement: ($) =>
       prec.right(
         PRECS["do"],

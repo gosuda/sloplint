@@ -41,9 +41,8 @@ labeled closures) still error; see "still failing".
   `src/tree_sitter/*.h`. `src/scanner.c` is edited by hand and is not generated.
 - The crate's `src/scanner.c` is byte-identical to the tag's; only the `;` fix below
   touches it.
-- `test/corpus/sloplint_*.txt` holds 34 new guard cases (upstream corpus format).
-  They were produced by `tree-sitter test --update` and read by hand: none contains
-  an ERROR or MISSING node, and every source passes `swiftc -parse`.
+- `test/corpus/sloplint_*.txt` checks both accepted trees and known errors.
+  Use a private `TREE_SITTER_LIBDIR` and `XDG_CACHE_HOME` for each build.
 - A note on harnesses: `tree-sitter` CLI runs share one cached `swift.so` across
   grammar directories, so every CLI number above was measured after deleting the
   cache. Cargo-harness numbers use clean `cargo clean -p` rebuilds instead.
@@ -106,9 +105,10 @@ labeled closures) still error; see "still failing".
   mutate }`). New specifiers are ordinary keywords; `mutate` stays usable as an
   identifier outside accessor position (state-driven lexing) and the sweep shows
   no clean-file change from it.
-- Case ranges: `switch_pattern` gains `_pattern_range` (tuple or `.member`
-  pattern, range operator, expression), aliased to `$.pattern` so the adapter is
-  unaffected (`case (a + 1)...b:`, `case .min..<0:`).
+- Withdrew the case-pattern range alternative from upstream PR #679.
+  It stole ordinary range and navigation nodes from expressions such as
+  `MemoryLayout<Int>.size...10`. The switch now uses the 0.7.4 expression
+  grammar, including its precedence for custom operators such as `~=`.
 - Sending: `function_type` results accept `parameter_modifiers`
   (`() async throws -> sending R`), mirroring function declarations, which
   already allowed them.
@@ -129,7 +129,7 @@ labeled closures) still error; see "still failing".
   `if`/`while`/`guard`, unsafe calls and trailing closures in return position,
   borrow/mutate/unsafeAddress/unsafeMutableAddress accessors, typealias `where`,
   multi-bound associatedtypes, multiline dotted `where` constraints, attributes
-  around `#if`, local `nonisolated(unsafe)`, case ranges, `sending` results,
+  around `#if`, local `nonisolated(unsafe)`, `sending` results,
   spaced semicolons.
 
 ## Constructs known still failing
@@ -153,6 +153,8 @@ Valid Swift, documented for follow-up (each confirmed with `swiftc -parse`):
   `TestBigString.swift`), so the adapter's `global_scope` reads false there.
   Static and dynamic precedence both failed to flip it; the files parse cleanly
   and no error count changes.
+- Case patterns with parenthesized or implicit-member lower bounds, such
+  as `case (1 + 2)...10:` and `case .min..<0:`.
 
 Deliberately still errors (swiftc rejects them too):
 
@@ -177,9 +179,9 @@ where noted):
 Node kinds and fields read by `crates/sloplint-syntax/src/lang/swift.rs` are
 unchanged, except: (1) new specifier nodes (`borrow_specifier` etc.) appear only
 where the old grammar errored, folded under the existing `computed_*` nodes;
-(2) `_pattern_range` is aliased to `pattern`; (3) `nonisolated` keeps the
-`member_modifier` kind via alias; (4) repeated `must_inherit` fields on
-multi-bound associatedtypes (the adapter reads the first); (5) `class func`
+(2) `nonisolated` keeps the
+`member_modifier` kind via alias; (3) repeated `must_inherit` fields on
+multi-bound associatedtypes (the adapter reads the first); (4) `class func`
 loses the `property_modifier` node on two files (see above). The `unsafe:`
 `expr:` field now renders on `unsafe_expression` (matching the tag grammar
 source; the published `parser.c` was built from a dirty tree without it). The
@@ -193,12 +195,9 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
   one cached `swift.so` across grammar directories, so every measurement here
   cleared the cache first; an early 265/31 scare on all three configurations was
   stale-cache fiction, not a CLI effect).
-- New guard cases: 34 of 34 `test/corpus/sloplint_*.txt` cases pass (void 4,
-  lifetime 5, ownership 3, runtime 3, unsafe 8, assocwhere 3, modifiers 3,
-  ranges 2, sending 3).
-- Total with the patch: 330 of 330.
+- The patched grammar passes 296 upstream cases and 36 local guards.
 
-## Sweep result
+## Historical sweep before the upstream review
 
 Raw-tree verdicts (`root.has_error()`, which also sees hidden recovery MISSING
 nodes invisible to cursor walks; cursor output is diagnostics only). Tree

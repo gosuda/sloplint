@@ -194,26 +194,7 @@ diff --git a/grammar.js b/grammar.js
      switch_statement: ($) =>
        prec.right(
          PRECS["switch"],
-@@ -1214,7 +1293,17 @@
-         $.statements,
-         optional("fallthrough")
-       ),
--    switch_pattern: ($) => alias($._binding_pattern_with_expr, $.pattern),
-+    // A range over a non-expression pattern (`case (a + 1)...b:`, `case .min..<0:`). The
-+    // left-hand side shapes here never parse as expressions, so only this branch survives
-+    // once the range operator appears; plain patterns and expression ranges are untouched.
-+    switch_pattern: ($) =>
-+      alias(choice($._binding_pattern_with_expr, $._pattern_range), $.pattern),
-+    _pattern_range: ($) =>
-+      seq(
-+        field("start", choice($._tuple_pattern, $._case_pattern)),
-+        field("op", $._range_operator),
-+        field("end", $._expression)
-+      ),
-     do_statement: ($) =>
-       prec.right(
-         PRECS["do"],
-@@ -1527,8 +1616,20 @@
+@@ -1527,8 +1606,20 @@
            $.protocol_property_requirements
          )
        ),
@@ -235,7 +216,7 @@ diff --git a/grammar.js b/grammar.js
      property_declaration: ($) =>
        seq(optional($.modifiers), $._modifierless_property_declaration),
      _modifierless_property_declaration: ($) =>
-@@ -1592,7 +1693,9 @@
+@@ -1592,7 +1683,9 @@
          field("name", alias($.simple_identifier, $.type_identifier)),
          optional($.type_parameters),
          $._equal_sign,
@@ -246,7 +227,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      function_declaration: ($) =>
        prec.right(
-@@ -1718,8 +1821,11 @@
+@@ -1718,8 +1811,11 @@
          $.type_parameter_pack
        ),
  
@@ -259,7 +240,7 @@ diff --git a/grammar.js b/grammar.js
      type_constraint: ($) =>
        choice($.inheritance_constraint, $.equality_constraint),
      inheritance_constraint: ($) =>
-@@ -1944,14 +2050,26 @@
+@@ -1944,14 +2040,26 @@
          ),
          "}"
        ),
@@ -288,7 +269,7 @@ diff --git a/grammar.js b/grammar.js
          optional(seq("(", $.simple_identifier, ")")),
          optional($._block)
        ),
-@@ -1959,6 +2077,12 @@
+@@ -1959,6 +2067,12 @@
        seq(optional($.mutation_modifier), "get", optional($._getter_effects)),
      setter_specifier: ($) => seq(optional($.mutation_modifier), "set"),
      modify_specifier: ($) => seq(optional($.mutation_modifier), "_modify"),
@@ -301,7 +282,7 @@ diff --git a/grammar.js b/grammar.js
      _getter_effects: ($) =>
        repeat1(choice($._async_keyword, $.throws_clause, $.throws)),
      operator_declaration: ($) =>
-@@ -1992,7 +2116,8 @@
+@@ -1992,7 +2106,8 @@
          optional($.modifiers),
          "associatedtype",
          field("name", alias($.simple_identifier, $.type_identifier)),
@@ -311,7 +292,7 @@ diff --git a/grammar.js b/grammar.js
          optional($.type_constraints),
          optional(seq($._equal_sign, field("default_value", $._type)))
        ),
-@@ -2022,6 +2147,26 @@
+@@ -2022,6 +2137,26 @@
            ":",
            repeat1($.simple_identifier),
            sep1($.integer_literal, ".")
@@ -338,7 +319,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -2112,10 +2257,30 @@
+@@ -2112,10 +2247,30 @@
      // ==========
      // Modifiers
      // ==========
@@ -372,7 +353,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _locally_permitted_modifiers: ($) =>
-@@ -2132,26 +2297,31 @@
+@@ -2132,26 +2287,31 @@
          $.property_modifier,
          $.parameter_modifier
        ),
@@ -417,7 +398,7 @@ diff --git a/grammar.js b/grammar.js
      visibility_modifier: ($) =>
        seq(
          choice(
-@@ -2179,8 +2349,18 @@
+@@ -2179,8 +2339,18 @@
        ),
      ownership_modifier: ($) =>
        choice("weak", "unowned", "unowned(safe)", "unowned(unsafe)"),
@@ -437,7 +418,7 @@ diff --git a/grammar.js b/grammar.js
      use_site_target: ($) =>
        seq(
          choice(
-@@ -2225,6 +2405,10 @@
+@@ -2225,6 +2395,10 @@
            ),
            seq("canImport", "(", sep1($.simple_identifier, "."), ")"),
            seq("targetEnvironment", "(", $.simple_identifier, ")"),

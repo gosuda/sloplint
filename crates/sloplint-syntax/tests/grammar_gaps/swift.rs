@@ -203,17 +203,18 @@ fn local_nonisolated_parses() {
     );
 }
 
-// Case ranges over parenthesized and implicit-member bounds.
 #[test]
-fn case_range_patterns_parse() {
-    run_clean(
+fn unsupported_case_pattern_ranges_report_errors() {
+    let paren = run(
         "range_paren.swift",
         "func f(_ n: Int) {\n  switch n {\n  case (1 + 2)...10:\n    break\n  default:\n    break\n  }\n}\n",
     );
-    run_clean(
+    assert!(paren.parse_error.is_some());
+    let member = run(
         "range_dotmin.swift",
         "func f(_ n: Int) {\n  switch n {\n  case .min..<0:\n    break\n  default:\n    break\n  }\n}\n",
     );
+    assert!(member.parse_error.is_some());
 }
 
 // `sending` on function declarations and function types.
