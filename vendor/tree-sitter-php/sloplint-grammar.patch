@@ -1,6 +1,17 @@
+Interpolation: tree-sitter/tree-sitter-php PR #313, 93dec2c5bcc4cf7242deefe9ca1a90961e3b6ff9
+
 --- a/common/define-grammar.js
 +++ b/common/define-grammar.js
-@@ -106,7 +106,6 @@
+@@ -61,6 +61,8 @@
+   'trait', 'try', 'use', 'var', 'while', 'xor', 'yield from', 'yield',
+ ].map(r => keyword(r, false));
+ 
++const RESERVED_LABELS = BASE_RESERVED_KEYWORD_SET.filter(r => r instanceof RegExp && !r.source.includes(' '));
++
+ /**
+  * Other keywords that are reserved in PHP, and cannot be used as class names.
+  *
+@@ -106,7 +108,6 @@
        [$.if_statement],
  
        [$.namespace_name],
@@ -8,7 +19,7 @@
        [$.parenthesized_expression, $.argument],
      ],
  
-@@ -122,6 +121,13 @@
+@@ -122,6 +123,13 @@
        $.heredoc_start,
        $.heredoc_end,
        $.nowdoc_string,
@@ -22,7 +33,15 @@
        $.sentinel_error, // Unused token used to indicate error recovery mode
      ],
  
-@@ -314,7 +320,7 @@
+@@ -149,6 +157,7 @@
+         ...BASE_RESERVED_KEYWORD_SET,
+         ...OTHER_RESERVED_KEYWORD_SET,
+       ],
++      interpolation: _ => RESERVED_LABELS,
+       nothing: _ => [],
+     },
+ 
+@@ -314,7 +323,7 @@
          field('body', $.namespace_use_group),
        ),
  
@@ -31,7 +50,7 @@
  
        trait_declaration: $ => seq(
          optional(field('attributes', $.attribute_list)),
-@@ -1254,7 +1260,15 @@
+@@ -1254,7 +1263,15 @@
        ),
  
        function_call_expression: $ => prec(PREC.CALL, seq(
@@ -48,7 +67,7 @@
          field('arguments', $.arguments),
        )),
  
-@@ -1364,6 +1378,10 @@
+@@ -1364,6 +1381,10 @@
          $.parenthesized_expression,
          $._dereferencable_scalar,
          $._name,
@@ -59,19 +78,22 @@
        )),
  
        _dereferencable_scalar: $ => prec(PREC.DEREF, choice(
-@@ -1395,7 +1413,10 @@
+@@ -1395,7 +1416,13 @@
        _simple_string_member_access_expression: $ => prec(PREC.MEMBER, seq(
          field('object', $.variable_name),
          '->',
 -        field('name', $.name),
-+        // Mirror `_member_name`: semi-reserved words such as `class`,
-+        // `function` or `new` are valid property names, including inside
-+        // interpolation (e.g. `"$item->class"`).
-+        field('name', reserved('nothing', $.name)),
++        field('name', choice(
++          reserved('interpolation', $.name),
++          alias(token.immediate(seq(
++            choice(...RESERVED_LABELS),
++            optional(/[\u00a0\u200b\u2060\ufeff\u{10000}-\u{10ffff}][_a-zA-Z0-9\x80-\u{10ffff}]*/u),
++          )), $.name),
++        )),
        )),
  
        _simple_string_subscript_unary_expression: $ => prec.left(seq('-', $.integer)),
-@@ -1475,6 +1496,7 @@
+@@ -1475,6 +1502,7 @@
          repeat(choice(
            alias(token(choice('\\\\', '\\\'')), $.escape_sequence),
            $.string_content,
@@ -79,7 +101,7 @@
          )),
          '\'',
        ),
-@@ -1494,13 +1516,10 @@
+@@ -1494,13 +1522,10 @@
          optional('"'),
          field('identifier', $.heredoc_start),
          optional(token.immediate('"')),
@@ -152,11 +174,10 @@
  static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
      const bool is_error_recovery = valid_symbols[SENTINEL_ERROR];
  
-@@ -358,6 +390,23 @@
-     scanner->has_leading_whitespace = false;
+@@ -359,6 +391,23 @@
  
      lexer->mark_end(lexer);
-+
+ 
 +    if (valid_symbols[SINGLE_QUOTED_NUL]) {
 +        lexer->result_symbol = SINGLE_QUOTED_NUL;
 +        if (!lexer->eof(lexer) && lexer->lookahead == 0) {
@@ -173,6 +194,7 @@
 +        lexer->result_symbol = HEREDOC_FINAL_NEWLINE;
 +        return scan_heredoc_final_newline(scanner, lexer);
 +    }
- 
++
      if (valid_symbols[ENCAPSED_STRING_CHARS_AFTER_VARIABLE]) {
          lexer->result_symbol = ENCAPSED_STRING_CHARS_AFTER_VARIABLE;
+         return scan_encapsed_part_string(scanner, lexer,

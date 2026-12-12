@@ -1,0 +1,119 @@
+==============================================================
+Quoted properties keep supplementary letters but stop at spaces
+:language(php)
+:language(php_only)
+==============================================================
+
+<?php echo "$o->class𐐀";
+echo "$o->class more";
+
+---
+
+(program
+  (php_tag)
+  (echo_statement
+    (encapsed_string
+      (member_access_expression
+        object: (variable_name (name))
+        name: (name))))
+  (echo_statement
+    (encapsed_string
+      (member_access_expression
+        object: (variable_name (name))
+        name: (name))
+      (string_content))))
+
+============================================================
+Quoted properties keep no-break spaces but split yield from
+:language(php)
+:language(php_only)
+============================================================
+
+<?php echo "$o->function more";
+echo "$o->yield from";
+
+---
+
+(program
+  (php_tag)
+  (echo_statement
+    (encapsed_string
+      (member_access_expression
+        object: (variable_name (name))
+        name: (name))))
+  (echo_statement
+    (encapsed_string
+      (member_access_expression
+        object: (variable_name (name))
+        name: (name))
+      (string_content))))
+
+===============================================================
+Heredoc properties keep supplementary letters but stop at spaces
+:language(php)
+:language(php_only)
+===============================================================
+
+<?php echo <<<END
+$o->class𐐀
+END;
+echo <<<END
+$o->class more
+END;
+
+---
+
+(program
+  (php_tag)
+  (echo_statement
+    (heredoc
+      identifier: (heredoc_start)
+      value: (heredoc_body
+        (member_access_expression
+          object: (variable_name (name))
+          name: (name)))
+      end_tag: (heredoc_end)))
+  (echo_statement
+    (heredoc
+      identifier: (heredoc_start)
+      value: (heredoc_body
+        (member_access_expression
+          object: (variable_name (name))
+          name: (name))
+        (string_content))
+      end_tag: (heredoc_end))))
+
+=============================================================
+Heredoc properties keep no-break spaces but split yield from
+:language(php)
+:language(php_only)
+=============================================================
+
+<?php echo <<<END
+$o->function more
+END;
+echo <<<END
+$o->yield from
+END;
+
+---
+
+(program
+  (php_tag)
+  (echo_statement
+    (heredoc
+      identifier: (heredoc_start)
+      value: (heredoc_body
+        (member_access_expression
+          object: (variable_name (name))
+          name: (name)))
+      end_tag: (heredoc_end)))
+  (echo_statement
+    (heredoc
+      identifier: (heredoc_start)
+      value: (heredoc_body
+        (member_access_expression
+          object: (variable_name (name))
+          name: (name))
+        (string_content))
+      end_tag: (heredoc_end))))
