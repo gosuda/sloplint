@@ -180,6 +180,7 @@ struct S { associatedtype A: Equatable, Sendable }
 --------------------------------------------------------------------------------
 
 (ERROR
+  (type_identifier)
   (ERROR
     (UNEXPECTED 'A'))
   (inheritance_specifier

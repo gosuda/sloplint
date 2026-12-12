@@ -176,6 +176,19 @@
         }
       ]
     },
+    "_nominal_type_name": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_type_name"
+        },
+        {
+          "type": "STRING",
+          "value": "each"
+        }
+      ]
+    },
     "_contextual_simple_identifier": {
       "type": "CHOICE",
       "members": [
@@ -1367,12 +1380,42 @@
               },
               {
                 "type": "SYMBOL",
-                "name": "_simple_user_type"
+                "name": "_member_type"
               }
             ]
           }
         }
       ]
+    },
+    "_member_type": {
+      "type": "PREC_RIGHT",
+      "value": -1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_nominal_type_name"
+            },
+            "named": true,
+            "value": "type_identifier"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "type_arguments"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          }
+        ]
+      }
     },
     "_simple_user_type": {
       "type": "PREC_RIGHT",
@@ -1839,7 +1882,7 @@
                   "type": "ALIAS",
                   "content": {
                     "type": "SYMBOL",
-                    "name": "_type_name"
+                    "name": "_nominal_type_name"
                   },
                   "named": true,
                   "value": "type_identifier"
@@ -1979,7 +2022,7 @@
               "type": "ALIAS",
               "content": {
                 "type": "SYMBOL",
-                "name": "_type_name"
+                "name": "_nominal_type_name"
               },
               "named": true,
               "value": "type_identifier"
@@ -7309,7 +7352,7 @@
             "type": "ALIAS",
             "content": {
               "type": "SYMBOL",
-              "name": "_type_name"
+              "name": "_nominal_type_name"
             },
             "named": true,
             "value": "type_identifier"
@@ -7752,7 +7795,7 @@
                   "type": "ALIAS",
                   "content": {
                     "type": "SYMBOL",
-                    "name": "_type_name"
+                    "name": "_nominal_type_name"
                   },
                   "named": true,
                   "value": "type_identifier"
@@ -7917,7 +7960,7 @@
                   "type": "ALIAS",
                   "content": {
                     "type": "SYMBOL",
-                    "name": "_type_name"
+                    "name": "_nominal_type_name"
                   },
                   "named": true,
                   "value": "type_identifier"
@@ -8359,7 +8402,7 @@
                 "type": "ALIAS",
                 "content": {
                   "type": "SYMBOL",
-                  "name": "_type_name"
+                  "name": "_nominal_type_name"
                 },
                 "named": true,
                 "value": "simple_identifier"
@@ -8405,7 +8448,7 @@
                           "type": "ALIAS",
                           "content": {
                             "type": "SYMBOL",
-                            "name": "_type_name"
+                            "name": "_nominal_type_name"
                           },
                           "named": true,
                           "value": "simple_identifier"
@@ -8423,7 +8466,7 @@
                                 "type": "ALIAS",
                                 "content": {
                                   "type": "SYMBOL",
-                                  "name": "_type_name"
+                                  "name": "_nominal_type_name"
                                 },
                                 "named": true,
                                 "value": "simple_identifier"
@@ -9331,7 +9374,7 @@
               "type": "ALIAS",
               "content": {
                 "type": "SYMBOL",
-                "name": "_type_name"
+                "name": "_nominal_type_name"
               },
               "named": true,
               "value": "type_identifier"

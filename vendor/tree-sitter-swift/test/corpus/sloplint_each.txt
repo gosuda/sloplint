@@ -1,0 +1,148 @@
+================================================================================
+Contextual each as a typealias name
+================================================================================
+
+typealias each = Int
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier))))
+
+================================================================================
+Contextual each as a struct name
+================================================================================
+
+struct each {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body)))
+
+================================================================================
+Contextual each as an actor name
+================================================================================
+
+actor each {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body)))
+
+================================================================================
+Contextual each as an enum name
+================================================================================
+
+enum each {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (enum_class_body)))
+
+================================================================================
+Contextual each as a class name
+================================================================================
+
+class each {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body)))
+
+================================================================================
+Contextual each as a protocol name
+================================================================================
+
+protocol each {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body)))
+
+================================================================================
+Contextual each as a bracket-qualified member type
+================================================================================
+
+typealias Z = [Int].each
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (bracket_qualified_type
+      (array_type
+        (user_type
+          (type_identifier)))
+      (type_identifier))))
+
+================================================================================
+Contextual each as a suppressed constraint
+================================================================================
+
+typealias Z = ~each
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (suppressed_constraint
+      (type_identifier))))
+
+================================================================================
+Contextual each as a nested type declaration and reference
+================================================================================
+
+struct Outer { struct each {} }
+typealias S = Outer.each
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (class_declaration
+        (type_identifier)
+        (class_body))))
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)
+      (type_identifier))))
+
+================================================================================
+Contextual each in the middle of a member type path
+================================================================================
+
+typealias S = A.B.each.C
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (user_type
+      (type_identifier)
+      (type_identifier)
+      (type_identifier)
+      (type_identifier))))

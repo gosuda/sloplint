@@ -362,6 +362,7 @@ module.exports = grammar({
         token(seq("$", LEXICAL_IDENTIFIER)),
         $._contextual_simple_identifier
       ),
+    _nominal_type_name: ($) => choice($._type_name, "each"),
     // Keywords that were added after they were already legal as identifiers. `tree-sitter` will prefer exact matches
     // when parsing so unless we explicitly say that these are legal, the parser will interpret them as their keyword.
     _contextual_simple_identifier: ($) =>
@@ -522,7 +523,16 @@ module.exports = grammar({
         )
       ),
     // The grammar just calls this whole thing a `type-identifier` but that's a bit confusing.
-    user_type: ($) => sep1($._simple_user_type, $._dot),
+    user_type: ($) =>
+      seq($._simple_user_type, repeat(seq($._dot, $._member_type))),
+    _member_type: ($) =>
+      prec.right(
+        PRECS.ty,
+        seq(
+          alias($._nominal_type_name, $.type_identifier),
+          optional($.type_arguments)
+        )
+      ),
     _simple_user_type: ($) =>
       prec.right(
         PRECS.ty,
@@ -614,7 +624,7 @@ module.exports = grammar({
         PRECS.ty,
         seq(
           choice($.array_type, $.dictionary_type),
-          repeat1(seq(".", alias($._type_name, $.type_identifier)))
+          repeat1(seq(".", alias($._nominal_type_name, $.type_identifier)))
         )
       ),
     _quest: ($) => "?",
@@ -632,7 +642,10 @@ module.exports = grammar({
       ),
     suppressed_constraint: ($) =>
       prec.right(
-        seq("~", field("suppressed", alias($._type_name, $.type_identifier)))
+        seq(
+          "~",
+          field("suppressed", alias($._nominal_type_name, $.type_identifier))
+        )
       ),
     ////////////////////////////////
     // Expressions - https://docs.swift.org/swift-book/ReferenceManual/Expressions.html
@@ -1674,7 +1687,7 @@ module.exports = grammar({
     _modifierless_typealias_declaration: ($) =>
       seq(
         "typealias",
-        field("name", alias($._type_name, $.type_identifier)),
+        field("name", alias($._nominal_type_name, $.type_identifier)),
         optional($.type_parameters),
         $._equal_sign,
         field("value", $._type),
@@ -1748,7 +1761,7 @@ module.exports = grammar({
         choice(
           seq(
             field("declaration_kind", choice("class", "struct", "actor")),
-            field("name", alias($._type_name, $.type_identifier)),
+            field("name", alias($._nominal_type_name, $.type_identifier)),
             optional($.type_parameters),
             optional(seq(":", $._inheritance_specifiers)),
             optional($.type_constraints),
@@ -1765,7 +1778,7 @@ module.exports = grammar({
           seq(
             optional("indirect"),
             field("declaration_kind", "enum"),
-            field("name", alias($._type_name, $.type_identifier)),
+            field("name", alias($._nominal_type_name, $.type_identifier)),
             optional($.type_parameters),
             optional(seq(":", $._inheritance_specifiers)),
             optional($.type_constraints),
@@ -1824,13 +1837,21 @@ module.exports = grammar({
         field("must_equal", $._type)
       ),
     _constraint_identifier: ($) =>
-      sep1(alias($._type_name, $.simple_identifier), $._dot),
+      seq(
+        alias($._type_name, $.simple_identifier),
+        repeat(seq($._dot, alias($._nominal_type_name, $.simple_identifier)))
+      ),
     _constrained_type: ($) =>
       choice(
         alias($._constraint_identifier, $.identifier),
         seq(
           $._unannotated_type,
-          optional(seq(".", sep1(alias($._type_name, $.simple_identifier), ".")))
+          optional(
+            seq(
+              ".",
+              sep1(alias($._nominal_type_name, $.simple_identifier), ".")
+            )
+          )
         )
       ),
     _class_member_separator: ($) => choice($._semi, $.multiline_comment),
@@ -1955,7 +1976,7 @@ module.exports = grammar({
         seq(
           optional($.modifiers),
           field("declaration_kind", "protocol"),
-          field("name", alias($._type_name, $.type_identifier)),
+          field("name", alias($._nominal_type_name, $.type_identifier)),
           optional($.type_parameters),
           optional(seq(":", $._protocol_inheritance_specifiers)),
           optional($.type_constraints),

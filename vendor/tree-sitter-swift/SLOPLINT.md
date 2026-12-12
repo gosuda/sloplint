@@ -85,7 +85,9 @@ for existing trees.
   parameter tuple in function types and excludes reserved type names,
   while retaining `class` as a leading protocol constraint. The backport
   also checks the left side of a requirement and requires an operand for
-  `each` and `repeat` in type position. Keep the tag's precedence for
+  `each` and `repeat` at the start of a pack. In a nominal declaration,
+  qualified type or suppressed constraint, `each` can instead be a name.
+  Keep the tag's precedence for
   expressions and generic types: the unmodified patch read consecutive
   casts to `Generic<T>` and `Generic<A, Type>` as comparisons.
 - SW-ATTRCLASS: `modifiers` is a pinned-first `seq` (a lone directive still parses
@@ -190,7 +192,7 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
 
 ## Corpus results with tree-sitter-cli 0.27.1 `tree-sitter test`
 
-- All 296 upstream cases and 234 local guards pass. Both the 296-case
+- All 296 upstream cases and 244 local guards pass. Both the 296-case
   tag corpus and the 328-case corpus from `1522fed8` keep every tree that
   parsed cleanly at the pin (295 and 318 respectively).
 - Against 0.7.4, the old consume/copy shortcut changed 11 clean trees and

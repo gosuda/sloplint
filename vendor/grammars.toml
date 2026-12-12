@@ -455,7 +455,7 @@ abi = 15
 patch = "vendor/tree-sitter-swift/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/alex-pinkus/tree-sitter-swift/pull/684"
-notes = "Pinned to 0.7.4. Withdrew #679 (lost range/navigation nodes) and #677 (duplicate sending). Reverted #682 binary shortcuts (trailing closure and generic-call regressions); 3528dcb2 depends on newer rules. Backported #684 at 38b1a7b4d24564a33268ac5125f673b7d00bdfe8 to correct #675: require ==, put associated type defaults before where, and constrain type names. Keep 0.7.4 expression and generic precedence. Remaining local patches are listed in SLOPLINT.md."
+notes = "Pinned to 0.7.4. Withdrew #679 (lost range/navigation nodes) and #677 (duplicate sending). Reverted #682 binary shortcuts (trailing closure and generic-call regressions); 3528dcb2 depends on newer rules. Backported #684 at 38b1a7b4d24564a33268ac5125f673b7d00bdfe8 to correct #675: require ==, put associated type defaults before where, and constrain type names. Allow contextual each in nominal declarations and type members, not as a bare pack. Keep 0.7.4 expression and generic precedence. Remaining local patches are listed in SLOPLINT.md."
 
 [[grammar]]
 name = "tree-sitter-tlaplus"
