@@ -72,17 +72,23 @@ labeled closures) still error; see "still failing".
   `objectFormat(<ident>)` branches, mirroring the existing `os(...)`/`arch(...)`
   style, covering `#elseif (compiler(<6.1) && !os(WASI)) || (compiler(>=6.1) &&
   _runtime(_multithreaded))`.
-- SW-UNSAFE: `unsafe_expression`, `await_expression` and `consume_expression`
+- SW-UNSAFE: `unsafe_expression` and `await_expression`
   operand choices gain `prec.left(0, $._binary_expression)`, mirroring the
   long-standing `try_expression` shape (whose comment describes exactly this
   `if foo { ... }` brace ambiguity). This fixes `if unsafe a == b`,
-  `while unsafe ...`, `if await ...`, `if consume ...`. Declared conflicts
+  `while unsafe ...`, `if await ...`. Declared conflicts
   `[X, call_suffix]`, `[X]`, `[X, lambda_literal]` and direct condition/switch
   branches were all tried for the remaining bare-identifier shapes and reverted:
   the generator flags them unnecessary (the ambiguity resolves statically) and
   the extra derivations won merges wrongly. Bare-identifier/prefix/navigation
   operands before `{` (`if unsafe x {`, `if let y = unsafe z.w {`,
   `switch consume v {`) still fail; see below.
+- The original PR #682 shortcut for `consume` and `copy` took the first
+  block of `if consume a + b { 1 } { 2 }` as the if-body and attached the
+  second block to the if-expression. The repaired change at `3528dcb2`
+  needs condition and prefix rules absent from 0.7.4. Revert to the tag:
+  its first closure attaches to the sum, not to `b` as in Swift. This is
+  a known grouping limitation, not a complete fix for Swift precedence.
 - SW-ASSOCWHERE: `_modifierless_typealias_declaration` gains
   `optional($.type_constraints)` (`typealias R<B> = Range<B> where ...`);
   `associatedtype` bounds become `sep1(..., ",")`
@@ -125,7 +131,7 @@ labeled closures) still error; see "still failing".
 
 - Void values, all lifetime argument forms in the corpora (24 distinct, enumerated
   by sweeping `@_lifetime(`), `__consuming`/`__owned`/`__shared`, compound
-  `_runtime`/`objectFormat` conditions, binary-operand unsafe/await/consume in
+  `_runtime`/`objectFormat` conditions, binary-operand unsafe/await in
   `if`/`while`/`guard`, unsafe calls and trailing closures in return position,
   borrow/mutate/unsafeAddress/unsafeMutableAddress accessors, typealias `where`,
   multi-bound associatedtypes, multiline dotted `where` constraints, attributes
@@ -195,7 +201,10 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
   one cached `swift.so` across grammar directories, so every measurement here
   cleared the cache first; an early 265/31 scare on all three configurations was
   stale-cache fiction, not a CLI effect).
-- The patched grammar passes 296 upstream cases and 37 local guards.
+- The patched grammar passes 296 upstream cases and 120 local guards.
+- Against 0.7.4, the old consume/copy shortcut changed 11 clean trees and
+  accepted 72 rejected inputs. Swift 6.4.3 rejected five of those inputs,
+  and grouped the other 67 differently. The local corpus checks all 83.
 
 ## Historical sweep before the upstream review
 

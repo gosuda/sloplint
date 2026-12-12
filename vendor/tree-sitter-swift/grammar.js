@@ -992,9 +992,6 @@ module.exports = grammar({
             choice(
               // Prefer direct calls over indirect (same as with `try`).
               prec.right(-2, $._expression),
-              // Binary operands complete as a unit so `switch consume x { ... }` and
-              // `if consume x == y { ... }` award braces correctly, mirroring `try`.
-              prec.left(0, $._binary_expression),
               prec.left(0, $.call_expression),
               // Special case ternary to `consume` the whole thing (same as with `try`).
               prec.dynamic(1, prec.left(-1, $.ternary_expression))
