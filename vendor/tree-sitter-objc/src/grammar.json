@@ -23722,21 +23722,16 @@
           "value": "preproc_if"
         },
         {
-          "type": "ALIAS",
-          "content": {
-            "type": "SYMBOL",
-            "name": "preproc_ifdef_in_interface_declaration"
-          },
-          "named": true,
-          "value": "preproc_ifdef"
-        },
-        {
           "type": "SYMBOL",
           "name": "_standalone_annotation"
         },
         {
           "type": "SYMBOL",
           "name": "preproc_def"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "preproc_ifdef"
         },
         {
           "type": "SYMBOL",
@@ -23863,13 +23858,8 @@
             "value": "preproc_if"
           },
           {
-            "type": "ALIAS",
-            "content": {
-              "type": "SYMBOL",
-              "name": "preproc_ifdef_in_implementation_definition"
-            },
-            "named": true,
-            "value": "preproc_ifdef"
+            "type": "SYMBOL",
+            "name": "preproc_ifdef"
           },
           {
             "type": "SYMBOL",

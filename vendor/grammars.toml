@@ -263,7 +263,7 @@ abi = 15
 patch = "vendor/tree-sitter-objc/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "Tag commit matches the crate vcs_info. Regenerate against the vendored C base via NODE_PATH. Keep preproc_call argument ranges consistent with v3.0.2: the separating space belongs to neither directive nor argument."
+notes = "Regenerate against the vendored C base via NODE_PATH. Restore v3.0.2 preproc_call argument ranges and generic #ifdef/#ifndef blocks in member lists. The scoped rules from withdrawn tree-sitter-grammars/tree-sitter-objc#30 rejected valid declarations and protocol requirements. Guarded properties and method definitions still need preprocessing or #if defined(...)."
 
 [[grammar]]
 name = "tree-sitter-ocaml"

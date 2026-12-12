@@ -1,6 +1,6 @@
 # tree-sitter-objc, vendored for sloplint
 
-Date: 2026-10-20.
+Original import: 2026-10-20. Guard repair: 2026-12-13.
 
 ## Origin
 
@@ -13,8 +13,9 @@ Date: 2026-10-20.
   the published files (the crate ships no `LICENSE` file; the tag's is used).
 - Added from the upstream tag (the crate does not ship them): `LICENSE`,
   `grammar.js`, `tree-sitter.json`, `test/corpus/` (the upstream C regression
-  suite, the only corpus upstream ships). `test/` is byte-identical to the tag
-  apart from the new `sloplint_*.txt` files.
+  suite, the only corpus upstream ships). The inputs under `test/corpus/c/`
+  come from the tag. Two expected trees differ as described below. The
+  `sloplint_*.txt` files are local.
 - Added for packaging, not from upstream: `.gitattributes` pins
   `test/corpus/c/crlf.txt` to `-text`, so the CRLF fixture keeps its carriage
   returns on machines with `core.autocrlf=input` (without the pin, `git add`
@@ -59,14 +60,11 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   109/109 before and after; `grammars.sh verify tree-sitter-objc` passes.
 - Regenerating the unpatched grammar with 0.27.1 moves the parser from ABI 14
   to ABI 15 with no rule and no node-kind change (454 kinds before and after).
-- `test/corpus/sloplint_*.txt` holds 33 new guard cases (upstream corpus
-  format: 5 enum, 4 string-enum, 6 annotation, 5 preproc, 3 atomic
-  linkage, 1 signed-number call arg, 1 macro-argument enum, 4 member
-  macros, 1 signature preproc, 3 class-dump). They were produced
-  by `tree-sitter test --update` and read by hand: none contains an ERROR or
-  MISSING node, and the `enum_specifier` alias yields exactly one node per
-  `NS_ENUM` typedef (an early revision aliased an inline `seq` and produced
-  seven fragments; the corpus caught it before commit).
+- `test/corpus/sloplint_*.txt` holds 61 cases alongside the 75 upstream
+  inputs. The 27 cases in `sloplint_guarded_members.txt` use the v3.0.2
+  grammar as their oracle. The include cases pair an unguarded directive
+  with a guarded one so the corpus checks both node kinds. The Rust tests
+  check argument ranges separately.
 - A note on harnesses: the `tree-sitter` CLI caches compiled parsers by
   language name, so every CLI number below was measured with a private
   `XDG_CACHE_HOME`. Cargo-harness numbers use the vendored crate through the
@@ -130,15 +128,14 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   between the name and the `= value`
   (`Foo API_DEPRECATED("...", ...) = 1 << 18,`). One conflict is declared:
   `[$.enumerator]`.
-- `#ifdef` where `#if` already worked: `interface_declaration` and
-  `implementation_definition` now use the specialized
-  `preproc_ifdef_in_interface_declaration` /
-  `preproc_ifdef_in_implementation_definition` (generated all along, never
-  referenced) instead of the generic `preproc_ifdef`, so `#ifdef` around an
-  `@property` or a method definition parses as interface content rather than
-  misparsing as expressions. The generic entry was replaced, not added
-  alongside: keeping both parses `- (void)bar;` two ways and the expression
-  shaped one reports phantom calls.
+- As in v3.0.2, member guards use the generic `preproc_ifdef` in both
+  `interface_declaration` (shared with protocols) and
+  `implementation_definition`. The scoped alternatives proposed in
+  [withdrawn upstream PR #30](https://github.com/tree-sitter-grammars/tree-sitter-objc/pull/30)
+  rejected valid enums, unions, empty declarations, forward declarations
+  and protocol requirements. In this grammar they also turned calls into
+  declaration macros and added implementation wrappers. `#if` still
+  uses the scope-specific rules.
 
 - Member macro generators: `interface_declaration` and
   `implementation_definition` accept `$.macro_declaration`, so a bare
@@ -200,8 +197,6 @@ MISSING scan); each is clean now.
   SPARKLE_BUILD_LEGACY_DSA_SUPPORT` newline `dsa:(NSString *
   _Nullable)dsa` newline `#endif` newline `error:(NSError **)error;`
 - `#if __has_warning("...")`, `#if __has_include(<...>)/("...")`
-- `#ifdef` around `@property` in `@interface` and around a method definition
-  in `@implementation`
 - `- (void).cxx_destruct;` — clang's synthesized `.cxx_destruct` selector
   in class-dumped headers; `method_selector_no_list` accepts a leading
   `.` before the identifier
@@ -211,6 +206,47 @@ MISSING scan); each is clean now.
 - `SEL selector __unused = 0;` — `init_declarator` mirrors the C base's
   post-declarator `macro_attribute`/`macro_qualifier`/`ms_call_modifier`
   repeat (the ObjC override had dropped it)
+
+## Member guards and corpus comparison (2026-12-13)
+
+Regenerated with CLI 0.27.1, ABI 15 and `NODE_PATH=<repo>/vendor`.
+On the 22 Clang-valid examples from PR #30, v3.0.2 and this grammar
+produce byte-identical trees, including fields and ranges. Before the
+repair 12 had errors or missing nodes, three static assertions became
+declaration macros and seven includes had shifted argument ranges.
+
+Two valid inputs again need preprocessing, as in v3.0.2:
+
+- In an interface, `#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED` around
+  `@property (nonatomic, strong) NSImage *profileImage;` produces an
+  `ERROR`.
+- In an implementation, `#ifdef FOO` around `- (void)bar {}` produces
+  a missing semicolon and no `bar` method fact.
+
+The two `:error` cases in `sloplint_preproc.txt` retain these inputs.
+`#if defined(...)` still parses both, including the method fact.
+A scoped alternative generated a 114,297,167-byte parser, compared
+with 28,242,603 bytes at the upstream pin, so it was not adopted.
+
+Known over-acceptance: `F(x)` without a semicolon inside `#ifdef A`
+in `@implementation X` parses as a statement macro inherited from the
+vendored C grammar. Without a macro definition, Clang 23.1.7 with
+`-std=gnu23 -DA` rejects it: unknown type `F` and missing semicolon.
+The member-guard revert does not change that separate fallback.
+
+Of 75 upstream corpus inputs, 73 give byte-identical trees including
+ranges. Clang's raw tokens confirm the restored argument positions
+for `#undef A` and `#pragma mark`. Two local expectations remain:
+
+- `Top-level macro invocations`: `DEFINE_SOMETHING(...)` is a
+  `macro_declaration`, not an expression statement. The raw fixture
+  lacks its definition. With a variadic declaration macro, Clang
+  emits two variable declarations, not calls.
+- `Number literals`: Clang groups `-0.1f` as unary minus applied to a
+  floating literal. The complete upstream fixture also contains the
+  invalid exponent `0.1E`, so the sign was checked in isolation.
+
+The sweep counts below describe earlier revisions.
 
 ## Sweep evidence (AFNetworking + SDWebImage, 343 `.h`/`.m` sources)
 

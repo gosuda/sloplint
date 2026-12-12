@@ -5,12 +5,10 @@
 //! typedefs, trailing `NS_STRING_ENUM`-family annotations, bare
 //! `NS_ASSUME_NONNULL_BEGIN`/`END` and `NS_SWIFT_*` annotations, stacked and
 //! mid-enumerator availability attributes, `__has_warning` with a string
-//! operand, `__has_include` with an angle-bracket operand, the
-//! `NS_ENUM`/`NS_OPTIONS` fallback `#define`s, and `#ifdef` around an
-//! `@property` or a method definition. The vendored grammar under
-//! `vendor/tree-sitter-objc` accepts each one; the published crate reported a
-//! parse error for each one (proven by swapping the dependency to the registry
-//! version: 14 of these tests fail there). The guard tests pin inputs that
+//! operand, `__has_include` with an angle-bracket operand,
+//! and the `NS_ENUM`/`NS_OPTIONS` fallback `#define`s. An `#ifdef` around a
+//! property or a method definition still needs preprocessing. The equivalent
+//! `#if defined(...)` form parses. The guard tests pin inputs that
 //! already parsed (a lone trailing availability attribute, the `NS_ENUM`
 //! fallback defines, forward declarations, generics), and the control tests
 //! pin inputs that stay errors, so the grammar cannot drift toward accepting
@@ -329,7 +327,7 @@ fn member_include_arguments_exclude_leading_space() {
 }
 
 #[test]
-fn ifdef_around_property_in_interface_parses() {
+fn ifdef_around_property_in_interface_needs_preprocessing() {
     let source = concat!(
         "@interface User : NSObject\n",
         "@property (readonly, nonatomic, assign) NSUInteger userID;\n",
@@ -338,11 +336,16 @@ fn ifdef_around_property_in_interface_parses() {
         "#endif\n",
         "@end\n",
     );
-    run_clean(source);
+    let analysis = run(source);
+    assert!(!analysis.timed_out && analysis.parse_error.is_some());
+    run_clean(&source.replace(
+        "#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED",
+        "#if defined(__MAC_OS_X_VERSION_MIN_REQUIRED)",
+    ));
 }
 
 #[test]
-fn ifdef_around_method_definition_in_implementation_parses() {
+fn ifdef_around_method_definition_needs_preprocessing() {
     let source = concat!(
         "@implementation Foo\n",
         "#ifdef FOO\n",
@@ -351,12 +354,12 @@ fn ifdef_around_method_definition_in_implementation_parses() {
         "#endif\n",
         "@end\n",
     );
-    let analysis = run_clean(source);
-    assert!(
-        function_names(&analysis).contains(&"bar"),
-        "the method is still recorded: {:?}",
-        function_names(&analysis)
-    );
+    let analysis = run(source);
+    assert!(!analysis.timed_out && analysis.parse_error.is_some());
+    assert!(!function_names(&analysis).contains(&"bar"));
+
+    let supported = source.replace("#ifdef FOO", "#if defined(FOO)");
+    assert_eq!(function_names(&run_clean(&supported)), ["bar"]);
 }
 
 #[test]

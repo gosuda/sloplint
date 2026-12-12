@@ -6218,10 +6218,6 @@
           "named": true
         },
         {
-          "type": "implementation_definition",
-          "named": true
-        },
-        {
           "type": "initializer_list",
           "named": true
         },
@@ -6235,10 +6231,6 @@
         },
         {
           "type": "linkage_specification",
-          "named": true
-        },
-        {
-          "type": "method_declaration",
           "named": true
         },
         {
@@ -6287,10 +6279,6 @@
         },
         {
           "type": "preproc_undef",
-          "named": true
-        },
-        {
-          "type": "property_declaration",
           "named": true
         },
         {
