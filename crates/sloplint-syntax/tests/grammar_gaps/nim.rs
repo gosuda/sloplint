@@ -489,6 +489,26 @@ discard ident(`name` = "fixed")
 }
 
 #[test]
+fn named_arguments_keep_the_shape_of_their_value() {
+    let facts = run_clean(
+        r#"stderr.write("request completed successfully")
+stderr.write(s = "request completed successfully")
+stderr.write("request " & path)
+stderr.write(s = "request " & path)
+register(name = other)
+register(name: other)
+"#,
+    );
+    let shapes: Vec<_> = facts.calls.iter().map(|call| &call.args[0].shape).collect();
+    assert_eq!(shapes[0], &ArgShape::Str { longest_static: 30 });
+    assert_eq!(shapes[1], shapes[0]);
+    assert_eq!(shapes[2], &ArgShape::Concat { longest_static: 8 });
+    assert_eq!(shapes[3], shapes[2]);
+    assert_eq!(shapes[4], &ArgShape::NamedIdent("other"));
+    assert_eq!(shapes[5], shapes[4]);
+}
+
+#[test]
 fn named_assertions_classify_the_condition_independently_of_message_order() {
     let facts = run_clean(
         r#"doAssert(cond = ready)

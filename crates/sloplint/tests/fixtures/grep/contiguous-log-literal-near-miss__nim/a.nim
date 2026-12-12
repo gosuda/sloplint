@@ -9,3 +9,4 @@ proc report*(id: int, path: string) =
   warn fmt"retrying the upstream request {id}"
   error &"giving up on the upstream server {path}"
   stderr.writeLine("configuration file is missing")
+  stderr.write(s = "falling back to the default configuration")

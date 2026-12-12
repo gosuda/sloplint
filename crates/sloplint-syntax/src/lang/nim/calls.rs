@@ -154,7 +154,8 @@ fn shape_of<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
         "identifier" => ArgShape::Ident(text(cx, n)),
         "equal_expression" | "colon_expression" => match child_by_field(n, "right") {
             Some(value) if value.kind() == "identifier" => ArgShape::NamedIdent(text(cx, value)),
-            _ => ArgShape::Other,
+            Some(value) => shape_of(cx, value),
+            None => ArgShape::Other,
         },
         _ => ArgShape::Other,
     }
