@@ -467,6 +467,8 @@ discard ident(name = symbol)
 discard newIdentNode(i = symbol)
 discard symAddr(name = symbol, lib = handle)
 discard handle.checkedSymAddr(name = symbol)
+discard ident(`name` = symbol)
+discard ident(`name` = "fixed")
 "#,
     );
     let sites: Vec<_> = facts
@@ -480,7 +482,8 @@ discard handle.checkedSymAddr(name = symbol)
             ("ident", 6),
             ("newIdentNode", 7),
             ("symAddr", 8),
-            ("checkedSymAddr", 9)
+            ("checkedSymAddr", 9),
+            ("ident", 10)
         ]
     );
 }
@@ -492,6 +495,8 @@ fn named_assertions_classify_the_condition_independently_of_message_order() {
 assert(msg = "mismatch", cond = left != right)
 doAssert(cond = false, msg = "unreachable")
 assert(ready, msg = "not ready")
+doAssert(ready, `msg` = "not ready")
+assert(`msg` = "mismatch", `cond` = left != right)
 "#,
     );
     let checks: Vec<_> = facts
@@ -512,7 +517,9 @@ assert(ready, msg = "not ready")
             (&AssertShape::BareName, false, false, false),
             (&AssertShape::TopEqNe, true, true, false),
             (&AssertShape::BareName, true, false, true),
-            (&AssertShape::BareName, true, false, false)
+            (&AssertShape::BareName, true, false, false),
+            (&AssertShape::BareName, true, false, false),
+            (&AssertShape::TopEqNe, true, true, false)
         ]
     );
 }

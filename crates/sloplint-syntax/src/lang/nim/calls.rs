@@ -2,7 +2,7 @@ use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, Fiel
 use sloplint_core::text::{longest_static_chunk, longest_static_chunk_interp};
 use tree_sitter::Node;
 
-use super::{COMMENT_KINDS, STRING_KINDS, operator_text};
+use super::{COMMENT_KINDS, STRING_KINDS, name_text, operator_text};
 use crate::hooks::{
     CallHead, Cx, child_by_field, first_of_kind, ident_root, named_children, narrow, pos_of, slice,
     string_arg_shape, text, trimmed,
@@ -118,7 +118,7 @@ fn argument<'t>(
 ) -> Option<Node<'t>> {
     for &arg in args {
         if arg.kind() == "equal_expression"
-            && child_by_field(arg, "left").is_some_and(|name| text(cx, name) == parameter)
+            && child_by_field(arg, "left").is_some_and(|name| name_text(cx, name) == parameter)
         {
             return child_by_field(arg, "right");
         }
