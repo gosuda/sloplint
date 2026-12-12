@@ -40,7 +40,8 @@ func f(_ body: () async throws -> sending Int) {}
         (throws)
         (user_type
           (type_identifier))))
-    (ERROR)
+    (ERROR
+      (UNEXPECTED 'I'))
     (function_body)))
 
 ================================================================================

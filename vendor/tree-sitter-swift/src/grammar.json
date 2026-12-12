@@ -118,8 +118,33 @@
       "type": "CHOICE",
       "members": [
         {
+          "type": "PREC",
+          "value": -1,
+          "content": {
+            "type": "SYMBOL",
+            "name": "_type_name"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "each"
+        },
+        {
+          "type": "STRING",
+          "value": "repeat"
+        },
+        {
           "type": "PATTERN",
-          "value": "[_\\p{XID_Start}\\p{Emoji}&&[^0-9#*]](\\p{EMod}|\\x{FE0F}\\x{20E3}?)?([_\\p{XID_Continue}\\p{Emoji}\\x{200D}](\\p{EMod}|\\x{FE0F}\\x{20E3}?)?)*"
+          "value": "as|associatedtype|break|case|catch|class|continue|default|defer|deinit|do|else|enum|extension|fallthrough|false|fileprivate|for|func|guard|if|import|in|init|inout|internal|is|let|nil|operator|precedencegroup|private|protocol|public|rethrows|return|self|static|struct|subscript|super|switch|throw|throws|true|try|typealias|var|where|while|each|repeat"
+        }
+      ]
+    },
+    "_type_name": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "PATTERN",
+          "value": "((_|[^a-z\\P{XID_Start}]|[^0-9#*\\P{Emoji}])|[a-z]+([^a-z\\P{XID_Continue}]|[\\p{Emoji}\\x{200D}]))(\\p{EMod}|\\x{FE0F}\\x{20E3}?)?(([a-z]|([^a-z\\P{XID_Continue}]|[\\p{Emoji}\\x{200D}]))(\\p{EMod}|\\x{FE0F}\\x{20E3}?)?)*|(a(s(s(o(c(i(a(t(e(d(t(y(p(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnoqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstuvwxz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcefghijklmnopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrtuvwxyz][a-z]*)|[abcdefghijklmnopqrtuvwxyz][a-z]*)?|b(r(e(a(k([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijlmnopqrstuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|c(a(s(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|t(c(h([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefgijklmnopqrstuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqruvwxyz][a-z]*)?|l(a(s(s([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrtuvwxyz][a-z]*)?|[abcdefghijklmnopqrtuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|o(n(t(i(n(u(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstvwxyz][a-z]*)?|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[bcdefghijkmnpqrstuvwxyz][a-z]*)?|d(e(f(a(u(l(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstvwxyz][a-z]*)?|e(r([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[bcdfghijklmnopqrstuvwxyz][a-z]*)?|i(n(i(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[abcdeghjklmnopqrstuvwxyz][a-z]*)?|o([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnpqrstuvwxyz][a-z]*)?|e(l(s(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrtuvwxyz][a-z]*)?|n(u(m([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstvwxyz][a-z]*)?|x(t(e(n(s(i(o(n([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrtuvwxyz][a-z]*)?|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|a(c(h([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefgijklmnopqrstuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[bcdefghijkmopqrstuvwyz][a-z]*)?|f(a(l(l(t(h(r(o(u(g(h([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefgijklmnopqrstuvwxyz][a-z]*)?|[abcdefhijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstvwxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdefgijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|s(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijkmnopqrtuvwxyz][a-z]*)?|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|i(l(e(p(r(i(v(a(t(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstuwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdefghijklmnoqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|o(r([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqstuvwxyz][a-z]*)?|u(n(c([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[bcdefghjklmnpqrstvwxyz][a-z]*)?|g(u(a(r(d([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstvwxyz][a-z]*)?|i(f([abcdefghijklmnopqrstuvwxyz][a-z]*)|m(p(o(r(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghijklmnoqrstuvwxyz][a-z]*)?|n(i(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|o(u(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdefghijklmnopqrstvwxyz][a-z]*)?|t(e(r(n(a(l([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghjklmnpqrsuvwxyz][a-z]*)|s([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdeghijklopqrtuvwxyz][a-z]*)?|l(e(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|n(i(l([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|o(p(e(r(a(t(o(r([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnoqrstuvwxyz][a-z]*)?|p(r(e(c(e(d(e(n(c(e(g(r(o(u(p([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnoqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstvwxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdefhijklmnopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcefghijklmnopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|i(v(a(t(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstuwxyz][a-z]*)?|o(t(o(c(o(l([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdfghjklmnpqrstuvwxyz][a-z]*)?|u(b(l(i(c([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|[acdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstvwxyz][a-z]*)?|r(e(t(h(r(o(w(s([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrtuvwxyz][a-z]*)?|[abcdefghijklmnopqrstuvxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|u(r(n([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdefgijklmnopqrstvwxyz][a-z]*)?|p(e(a(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnoqrsuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|s(e(l(f([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdeghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|t(a(t(i(c([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|r(u(c(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrstvwxyz][a-z]*)?|[bcdefghijklmnopqstuvwxyz][a-z]*)?|u(b(s(c(r(i(p(t([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdefghijklmnoqrstuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrtuvwxyz][a-z]*)?|p(e(r([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[acdefghijklmnoqrstuvwxyz][a-z]*)?|w(i(t(c(h([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefgijklmnopqrstuvwxyz][a-z]*)?|[abdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqrsuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrsvxyz][a-z]*)?|t(h(r(o(w(s([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrtuvwxyz][a-z]*)|[abcdefghijklmnopqrstuvxyz][a-z]*)?|[abcdefghijklmnpqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|r(u(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|y([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrstvwxz][a-z]*)?|y(p(e(a(l(i(a(s([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqrtuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghjklmnopqrstuvwxyz][a-z]*)?|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnoqrstuvwxyz][a-z]*)?|[abcdefgijklmnopqstuvwxz][a-z]*)?|v(a(r([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdefghijklmnopqstuvwxyz][a-z]*)?|[bcdefghijklmnopqrstuvwxyz][a-z]*)?|w(h(e(r(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijklmnopqstuvwxyz][a-z]*)?|i(l(e([abcdefghijklmnopqrstuvwxyz][a-z]*)|[abcdfghijklmnopqrstuvwxyz][a-z]*)?|[abcdefghijkmnopqrstuvwxyz][a-z]*)?|[abcdfghjklmnopqrstuvwxyz][a-z]*)?|[abcdefgijklmnopqrstuvwxyz][a-z]*)?|[hjkmquxyz][a-z]*)"
         },
         {
           "type": "PATTERN",
@@ -140,7 +165,7 @@
               },
               {
                 "type": "PATTERN",
-                "value": "[_\\p{XID_Start}\\p{Emoji}&&[^0-9#*]](\\p{EMod}|\\x{FE0F}\\x{20E3}?)?([_\\p{XID_Continue}\\p{Emoji}\\x{200D}](\\p{EMod}|\\x{FE0F}\\x{20E3}?)?)*"
+                "value": "([a-z]|(_|[^a-z\\P{XID_Start}]|[^0-9#*\\P{Emoji}]))(\\p{EMod}|\\x{FE0F}\\x{20E3}?)?(([a-z]|([^a-z\\P{XID_Continue}]|[\\p{Emoji}\\x{200D}]))(\\p{EMod}|\\x{FE0F}\\x{20E3}?)?)*"
               }
             ]
           }
@@ -176,15 +201,7 @@
         },
         {
           "type": "STRING",
-          "value": "each"
-        },
-        {
-          "type": "STRING",
           "value": "lazy"
-        },
-        {
-          "type": "STRING",
-          "value": "repeat"
         },
         {
           "type": "STRING",
@@ -1367,7 +1384,7 @@
             "type": "ALIAS",
             "content": {
               "type": "SYMBOL",
-              "name": "simple_identifier"
+              "name": "_type_name"
             },
             "named": true,
             "value": "type_identifier"
@@ -1548,17 +1565,8 @@
           "type": "FIELD",
           "name": "params",
           "content": {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "tuple_type"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "_unannotated_type"
-              }
-            ]
+            "type": "SYMBOL",
+            "name": "tuple_type"
           }
         },
         {
@@ -1831,7 +1839,7 @@
                   "type": "ALIAS",
                   "content": {
                     "type": "SYMBOL",
-                    "name": "simple_identifier"
+                    "name": "_type_name"
                   },
                   "named": true,
                   "value": "type_identifier"
@@ -1971,7 +1979,7 @@
               "type": "ALIAS",
               "content": {
                 "type": "SYMBOL",
-                "name": "simple_identifier"
+                "name": "_type_name"
               },
               "named": true,
               "value": "type_identifier"
@@ -6572,10 +6580,6 @@
         },
         {
           "type": "SYMBOL",
-          "name": "associatedtype_declaration"
-        },
-        {
-          "type": "SYMBOL",
           "name": "macro_declaration"
         }
       ]
@@ -6626,10 +6630,6 @@
         {
           "type": "SYMBOL",
           "name": "precedence_group_declaration"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "associatedtype_declaration"
         }
       ]
     },
@@ -7309,7 +7309,7 @@
             "type": "ALIAS",
             "content": {
               "type": "SYMBOL",
-              "name": "simple_identifier"
+              "name": "_type_name"
             },
             "named": true,
             "value": "type_identifier"
@@ -7752,7 +7752,7 @@
                   "type": "ALIAS",
                   "content": {
                     "type": "SYMBOL",
-                    "name": "simple_identifier"
+                    "name": "_type_name"
                   },
                   "named": true,
                   "value": "type_identifier"
@@ -7917,7 +7917,7 @@
                   "type": "ALIAS",
                   "content": {
                     "type": "SYMBOL",
-                    "name": "simple_identifier"
+                    "name": "_type_name"
                   },
                   "named": true,
                   "value": "type_identifier"
@@ -8208,7 +8208,7 @@
           "type": "ALIAS",
           "content": {
             "type": "SYMBOL",
-            "name": "simple_identifier"
+            "name": "_type_name"
           },
           "named": true,
           "value": "type_identifier"
@@ -8321,17 +8321,8 @@
           }
         },
         {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "_equal_sign"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "_eq_eq"
-            }
-          ]
+          "type": "SYMBOL",
+          "name": "_eq_eq"
         },
         {
           "type": "FIELD",
@@ -8343,12 +8334,52 @@
         }
       ]
     },
+    "_constraint_identifier": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_type_name"
+          },
+          "named": true,
+          "value": "simple_identifier"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_dot"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_type_name"
+                },
+                "named": true,
+                "value": "simple_identifier"
+              }
+            ]
+          }
+        }
+      ]
+    },
     "_constrained_type": {
       "type": "CHOICE",
       "members": [
         {
-          "type": "SYMBOL",
-          "name": "identifier"
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_constraint_identifier"
+          },
+          "named": true,
+          "value": "identifier"
         },
         {
           "type": "SEQ",
@@ -8371,8 +8402,13 @@
                       "type": "SEQ",
                       "members": [
                         {
-                          "type": "SYMBOL",
-                          "name": "simple_identifier"
+                          "type": "ALIAS",
+                          "content": {
+                            "type": "SYMBOL",
+                            "name": "_type_name"
+                          },
+                          "named": true,
+                          "value": "simple_identifier"
                         },
                         {
                           "type": "REPEAT",
@@ -8384,8 +8420,13 @@
                                 "value": "."
                               },
                               {
-                                "type": "SYMBOL",
-                                "name": "simple_identifier"
+                                "type": "ALIAS",
+                                "content": {
+                                  "type": "SYMBOL",
+                                  "name": "_type_name"
+                                },
+                                "named": true,
+                                "value": "simple_identifier"
                               }
                             ]
                           }
@@ -9290,7 +9331,7 @@
               "type": "ALIAS",
               "content": {
                 "type": "SYMBOL",
-                "name": "simple_identifier"
+                "name": "_type_name"
               },
               "named": true,
               "value": "type_identifier"
@@ -9320,7 +9361,7 @@
                   },
                   {
                     "type": "SYMBOL",
-                    "name": "_inheritance_specifiers"
+                    "name": "_protocol_inheritance_specifiers"
                   }
                 ]
               },
@@ -9351,6 +9392,72 @@
           }
         ]
       }
+    },
+    "_protocol_inheritance_specifiers": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_inheritance_specifiers"
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_class_constraint"
+              },
+              "named": true,
+              "value": "inheritance_specifier"
+            },
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": ","
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "_inheritance_specifiers"
+                    }
+                  ]
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "_class_constraint": {
+      "type": "FIELD",
+      "name": "inherits_from",
+      "content": {
+        "type": "ALIAS",
+        "content": {
+          "type": "SYMBOL",
+          "name": "_class_constraint_type"
+        },
+        "named": true,
+        "value": "user_type"
+      }
+    },
+    "_class_constraint_type": {
+      "type": "ALIAS",
+      "content": {
+        "type": "STRING",
+        "value": "class"
+      },
+      "named": true,
+      "value": "type_identifier"
     },
     "protocol_body": {
       "type": "SEQ",
@@ -10310,7 +10417,7 @@
             "type": "ALIAS",
             "content": {
               "type": "SYMBOL",
-              "name": "simple_identifier"
+              "name": "_type_name"
             },
             "named": true,
             "value": "type_identifier"
@@ -10370,18 +10477,6 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "SYMBOL",
-              "name": "type_constraints"
-            },
-            {
-              "type": "BLANK"
-            }
-          ]
-        },
-        {
-          "type": "CHOICE",
-          "members": [
-            {
               "type": "SEQ",
               "members": [
                 {
@@ -10397,6 +10492,18 @@
                   }
                 }
               ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "type_constraints"
             },
             {
               "type": "BLANK"
@@ -12082,7 +12189,7 @@
     ],
     [
       "_simple_user_type",
-      "_expression"
+      "simple_identifier"
     ],
     [
       "user_type"
@@ -12116,11 +12223,6 @@
     [
       "capture_list_item",
       "_expression"
-    ],
-    [
-      "capture_list_item",
-      "_expression",
-      "_simple_user_type"
     ],
     [
       "_primary_expression",
@@ -12268,14 +12370,6 @@
     [
       "_contextual_simple_identifier",
       "parameter_modifier"
-    ],
-    [
-      "_contextual_simple_identifier",
-      "type_parameter_pack"
-    ],
-    [
-      "_contextual_simple_identifier",
-      "type_pack_expansion"
     ],
     [
       "_contextual_simple_identifier",

@@ -1,6 +1,6 @@
 # tree-sitter-swift, vendored for sloplint
 
-Date: 2026-10-20.
+Upstream review: 2026-12-13.
 
 ## Origin
 
@@ -16,21 +16,18 @@ Date: 2026-10-20.
   `tree-sitter.json`, `test/corpus/` (upstream cases).
 - `sloplint-grammar.patch` is the diff of `grammar.js` and `src/scanner.c` against
   the upstream tag. It applies with `git apply` in a clone of tag 0.7.4.
-- Upstream `main` has since gained ~15 lines of grammar fixes; they were read but
-  deliberately not taken, to keep this patch reviewable and pinned to 0.7.4.
+- Backport [PR #684](https://github.com/alex-pinkus/tree-sitter-swift/pull/684)
+  (`38b1a7b4d24564a33268ac5125f673b7d00bdfe8` against `9726bd4b`) to
+  correct the typealias and associated type changes from PR #675. Keep
+  the 0.7.4 pin and generator, not the rest of upstream main.
 
 ## Why
 
-The published grammar reports a parse error on valid Swift that ships in
-swift-nio and swift-collections (Swift 6 patterns: ownership modifiers, `unsafe`
-expressions, `sending`, lifetime attributes, `#if` between attributes). sloplint
-skips a whole file on any error node. These patches remove the errors reproduced
-on the two corpora (1290 Swift files).
-
-Every fix below was validated with `swiftc 6.4.1 -parse`: a construct was only
-accepted when swiftc parses it too. Invalid controls (`@_lifetime(self: consume
-self)`, `@_lifetime(consume self)`, trailing comma in `where`, `;`-terminated
-labeled closures) still error; see "still failing".
+sloplint skips a whole file on a parse error. The local changes cover
+Swift syntax used in swift-nio and swift-collections. Some shortcuts
+also changed valid trees or accepted invalid source. The guards below
+use Swift 6.4.3 syntax verdicts and the pinned grammar as the baseline
+for existing trees.
 
 ## Regenerating src/
 
@@ -39,18 +36,11 @@ labeled closures) still error; see "still failing".
 - Command, run in this directory: `tree-sitter generate`
 - It rewrites `src/parser.c`, `src/grammar.json`, `src/node-types.json` and
   `src/tree_sitter/*.h`. `src/scanner.c` is edited by hand and is not generated.
-- The crate's `src/scanner.c` is byte-identical to the tag's; only the `;` fix below
-  touches it.
-- `test/corpus/sloplint_*.txt` checks both accepted trees and known errors.
+- `test/corpus/sloplint_*.txt` checks accepted trees and known errors.
   Use a private `TREE_SITTER_LIBDIR` and `XDG_CACHE_HOME` for each build.
-- A note on harnesses: `tree-sitter` CLI runs share one cached `swift.so` across
-  grammar directories, so every CLI number above was measured after deleting the
-  cache. Cargo-harness numbers use clean `cargo clean -p` rebuilds instead.
-  Verdicts throughout are raw-tree `root.has_error()`, which also sees hidden
-  recovery MISSING nodes that cursor walks miss. Two files
-  (`NIOEchoClient/main.swift`, `NIOEchoServer/main.swift`) report hidden-only
-  recovery under the cargo runtime while parsing clean under the CLI runtime;
-  they are counted as residuals either way.
+- Compare the ranged trees without CLI timing lines. Also check the raw
+  root's `has_error()` with tree-sitter 0.27.2: a missing token under a
+  type alias can be invisible in the CLI's printed tree.
 
 ## Changes to grammar.js
 
@@ -90,6 +80,14 @@ labeled closures) still error; see "still failing".
   uses `sep1` instead of `sep1Opt` because swiftc rejects a trailing comma, and
   the trailing form let a newline after the comma end the list early
   (`A.C == B,\n A.D == B` in protocols).
+- PR #684 requires `==` in same-type requirements, puts defaults before
+  `where`, and restricts associated types to protocols. It requires a
+  parameter tuple in function types and excludes reserved type names,
+  while retaining `class` as a leading protocol constraint. The backport
+  also checks the left side of a requirement and requires an operand for
+  `each` and `repeat` in type position. Keep the tag's precedence for
+  expressions and generic types: the unmodified patch read consecutive
+  casts to `Generic<T>` and `Generic<A, Type>` as comparisons.
 - SW-ATTRCLASS: `modifiers` is a pinned-first `seq` (a lone directive still parses
   as a directive statement) whose tail admits `$.directive`, so attributes may
   wrap `#if` blocks (`@a #if X @b func`, `#if !DEBUG @exclusivity(unchecked)
@@ -108,7 +106,8 @@ labeled closures) still error; see "still failing".
 - Withdrew the case-pattern range alternative from upstream PR #679.
   It stole ordinary range and navigation nodes from expressions such as
   `MemoryLayout<Int>.size...10`. The switch now uses the 0.7.4 expression
-  grammar, including its precedence for custom operators such as `~=`.
+  grammar. Its `size...(10 ~= n)` grouping remains a limitation: the
+  later `1522fed8` grammar groups the range before `~=`.
 - Withdrew the function-type result change from PR #677. Reusing the
   parameter modifier list admitted duplicate `sending` specifiers. The
   declaration and parameter rules remain unchanged.
@@ -118,8 +117,7 @@ labeled closures) still error; see "still failing".
 - Explicit `;`: when `;` follows whitespace, the branch never assigned the result
   symbol and never marked the token end, emitting whatever was on the stack, so
   `{ 4 ; 5 }` and `let x = 4 ; let y = 5` failed while `{4; 5}` passed. The branch
-  now sets `*symbol_result = EXPLICIT_SEMI` and marks the end. No other scanner
-  change.
+  now sets `*symbol_result = EXPLICIT_SEMI` and marks the end.
 
 ## Verified fixed (each fails on the published crate, passes here)
 
@@ -157,6 +155,8 @@ Valid Swift, documented for follow-up (each confirmed with `swiftc -parse`):
 - Case patterns with parenthesized or implicit-member lower bounds, such
   as `case (1 + 2)...10:` and `case .min..<0:`.
 - A `sending` result on a function type, as in `() async throws -> sending Int`.
+- A newline before a constraint or bound separator, and value-generic
+  typealiases such as `typealias A<let N: Int> = [N of Int] where N == 4`.
 
 Deliberately still errors (swiftc rejects them too):
 
@@ -179,10 +179,9 @@ where noted):
 ## Adapter stability
 
 Node kinds and fields read by `crates/sloplint-syntax/src/lang/swift.rs` are
-unchanged, except: (1) new specifier nodes (`borrow_specifier` etc.) appear only
-where the old grammar errored, folded under the existing `computed_*` nodes;
-(2) `nonisolated` keeps the
-`member_modifier` kind via alias; (3) repeated `must_inherit` fields on
+unchanged, except: (1) new specifier nodes (`borrow_specifier` etc.) appear
+folded under the existing `computed_*` nodes;
+(2) `nonisolated` keeps the `member_modifier` kind via alias; (3) repeated `must_inherit` fields on
 multi-bound associatedtypes (the adapter reads the first); (4) `class func`
 loses the `property_modifier` node on two files (see above). The `unsafe:`
 `expr:` field now renders on `unsafe_expression` (matching the tag grammar
@@ -191,13 +190,9 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
 
 ## Corpus results with tree-sitter-cli 0.27.1 `tree-sitter test`
 
-- Upstream corpus at tag 0.7.4 (296 cases): 296 of 296 pass on the published
-  `parser.c`, 296 of 296 on a pristine CLI 0.27.1 regeneration, and 296 of 296
-  on the patched grammar. Each run used a freshly built parser (the CLI shares
-  one cached `swift.so` across grammar directories, so every measurement here
-  cleared the cache first; an early 265/31 scare on all three configurations was
-  stale-cache fiction, not a CLI effect).
-- The patched grammar passes 296 upstream cases and 223 local guards.
+- All 296 upstream cases and 234 local guards pass. Both the 296-case
+  tag corpus and the 328-case corpus from `1522fed8` keep every tree that
+  parsed cleanly at the pin (295 and 318 respectively).
 - Against 0.7.4, the old consume/copy shortcut changed 11 clean trees and
   accepted 72 rejected inputs. Swift 6.4.3 rejected five of those inputs,
   and grouped the other 67 differently. The local corpus checks all 83.
@@ -205,6 +200,15 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
   that 0.7.4 rejects. Only 27 grouped as Swift does. The other 66 treated
   generic calls as comparisons or misplaced operators. All 103 changed
   inputs, including the ten originally clean trees, have guards.
+- The 613-input operand matrix preserves all 372 clean tag trees. All
+  other inputs still report errors; stricter type names change recovery
+  on six of them.
+- On 334 targeted constraint probes, the grammar rejects all 150 inputs
+  rejected by `swiftc -parse`, including 31 that the tag accepted. It
+  accepts 181 of 184 valid inputs. The other three also fail at the pin.
+- Of the 34 original local guards, four clean trees retain intentional
+  changes to the tag: two `objectFormat` conditions and the `borrow` and
+  `borrow`/`mutate` accessor cases. Swift 6.4.3 accepts all four.
 
 ## Historical sweep before the upstream review
 

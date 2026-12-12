@@ -453,9 +453,9 @@ crate_version = "0.7.4"
 generator = "0.27.1"
 abi = 15
 patch = "vendor/tree-sitter-swift/sloplint-grammar.patch"
-patch_status = "local"
-patch_upstream = ""
-notes = "Tag 0.7.4 matches the crate vcs_info. Withdrew PR #679: the case-pattern alternative dropped range and navigation nodes on generic members. Withdrew PR #677 because function types accepted repeated sending specifiers. Reverted PR #682 binary shortcuts for consume/copy, await and unsafe: they moved trailing closures and misread generic calls. The repaired 3528dcb2 depends on condition and prefix rules absent from the tag. The other local patches are listed in SLOPLINT.md."
+patch_status = "upstream-pending"
+patch_upstream = "https://github.com/alex-pinkus/tree-sitter-swift/pull/684"
+notes = "Pinned to 0.7.4. Withdrew #679 (lost range/navigation nodes) and #677 (duplicate sending). Reverted #682 binary shortcuts (trailing closure and generic-call regressions); 3528dcb2 depends on newer rules. Backported #684 at 38b1a7b4d24564a33268ac5125f673b7d00bdfe8 to correct #675: require ==, put associated type defaults before where, and constrain type names. Keep 0.7.4 expression and generic precedence. Remaining local patches are listed in SLOPLINT.md."
 
 [[grammar]]
 name = "tree-sitter-tlaplus"

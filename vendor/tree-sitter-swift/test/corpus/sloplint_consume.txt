@@ -914,18 +914,19 @@ if consume try f() == b {}
 
 (source_file
   (ERROR
-    (consume_expression
-      (call_expression
-        (equality_expression
-          (try_expression
-            (try_operator)
-            (call_expression
-              (simple_identifier)
-              (call_suffix
-                (value_arguments))))
-          (simple_identifier))
-        (call_suffix
-          (lambda_literal))))))
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (try_expression
+              (try_operator)
+              (call_expression
+                (simple_identifier)
+                (call_suffix
+                  (value_arguments))))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
 
 ================================================================================
 Reject if consume try f().z == b {}
@@ -937,21 +938,22 @@ if consume try f().z == b {}
 
 (source_file
   (ERROR
-    (consume_expression
-      (call_expression
-        (equality_expression
-          (navigation_expression
-            (try_expression
-              (try_operator)
-              (call_expression
-                (simple_identifier)
-                (call_suffix
-                  (value_arguments))))
-            (navigation_suffix
-              (simple_identifier)))
-          (simple_identifier))
-        (call_suffix
-          (lambda_literal))))))
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (navigation_expression
+              (try_expression
+                (try_operator)
+                (call_expression
+                  (simple_identifier)
+                  (call_suffix
+                    (value_arguments))))
+              (navigation_suffix
+                (simple_identifier)))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
 
 ================================================================================
 Reject if consume try f()! == b {}
@@ -963,20 +965,21 @@ if consume try f()! == b {}
 
 (source_file
   (ERROR
-    (consume_expression
-      (call_expression
-        (equality_expression
-          (postfix_expression
-            (try_expression
-              (try_operator)
-              (call_expression
-                (simple_identifier)
-                (call_suffix
-                  (value_arguments))))
-            (bang))
-          (simple_identifier))
-        (call_suffix
-          (lambda_literal))))))
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (postfix_expression
+              (try_expression
+                (try_operator)
+                (call_expression
+                  (simple_identifier)
+                  (call_suffix
+                    (value_arguments))))
+              (bang))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
 
 ================================================================================
 Reject if copy try f().z == b {}
@@ -988,21 +991,22 @@ if copy try f().z == b {}
 
 (source_file
   (ERROR
-    (consume_expression
-      (call_expression
-        (equality_expression
-          (navigation_expression
-            (try_expression
-              (try_operator)
-              (call_expression
-                (simple_identifier)
-                (call_suffix
-                  (value_arguments))))
-            (navigation_suffix
-              (simple_identifier)))
-          (simple_identifier))
-        (call_suffix
-          (lambda_literal))))))
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (navigation_expression
+              (try_expression
+                (try_operator)
+                (call_expression
+                  (simple_identifier)
+                  (call_suffix
+                    (value_arguments))))
+              (navigation_suffix
+                (simple_identifier)))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
 
 ================================================================================
 Reject if copy try f()! == b {}
@@ -1014,20 +1018,21 @@ if copy try f()! == b {}
 
 (source_file
   (ERROR
-    (consume_expression
-      (call_expression
-        (equality_expression
-          (postfix_expression
-            (try_expression
-              (try_operator)
-              (call_expression
-                (simple_identifier)
-                (call_suffix
-                  (value_arguments))))
-            (bang))
-          (simple_identifier))
-        (call_suffix
-          (lambda_literal))))))
+    (directly_assignable_expression
+      (consume_expression
+        (call_expression
+          (equality_expression
+            (postfix_expression
+              (try_expression
+                (try_operator)
+                (call_expression
+                  (simple_identifier)
+                  (call_suffix
+                    (value_arguments))))
+              (bang))
+            (simple_identifier))
+          (call_suffix
+            (lambda_literal)))))))
 
 ================================================================================
 Preserve recovery for if consume Box<Int>(x).flag {}

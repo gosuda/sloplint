@@ -3066,19 +3066,20 @@ if await unsafe Box<Int>(x).count == b {}
 
 (source_file
   (ERROR
-    (await_expression
-      (unsafe_expression
-        (call_expression
-          (comparison_expression
-            (simple_identifier)
+    (directly_assignable_expression
+      (await_expression
+        (unsafe_expression
+          (call_expression
             (comparison_expression
               (simple_identifier)
-              (equality_expression
-                (navigation_expression
-                  (tuple_expression
-                    (simple_identifier))
-                  (navigation_suffix
-                    (simple_identifier)))
-                (simple_identifier))))
-          (call_suffix
-            (lambda_literal)))))))
+              (comparison_expression
+                (simple_identifier)
+                (equality_expression
+                  (navigation_expression
+                    (tuple_expression
+                      (simple_identifier))
+                    (navigation_suffix
+                      (simple_identifier)))
+                  (simple_identifier))))
+            (call_suffix
+              (lambda_literal))))))))
