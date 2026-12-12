@@ -1,0 +1,84 @@
+================================================================================
+Prefer a generic type member over a pair of comparisons
+================================================================================
+
+let x = MemoryLayout<Int>.size
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (navigation_expression
+      (user_type
+        (type_identifier)
+        (type_arguments
+          (user_type
+            (type_identifier))))
+      (navigation_suffix
+        (simple_identifier)))))
+
+================================================================================
+Consecutive generic casts keep separate type arguments
+================================================================================
+
+something as Generic<T>
+something as Generic<A, Type>
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (as_expression
+    (simple_identifier)
+    (as_operator)
+    (user_type
+      (type_identifier)
+      (type_arguments
+        (user_type
+          (type_identifier)))))
+  (as_expression
+    (simple_identifier)
+    (as_operator)
+    (user_type
+      (type_identifier)
+      (type_arguments
+        (user_type
+          (type_identifier))
+        (user_type
+          (type_identifier))))))
+
+================================================================================
+Keep a generic constructor and trailing closure inside the try condition
+================================================================================
+
+func f() { if try Box<Int>(x) { 1 } { return } }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (function_body
+      (statements
+        (if_statement
+          (try_expression
+            (try_operator)
+            (call_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (call_suffix
+                (lambda_literal
+                  (statements
+                    (integer_literal))))))
+          (statements
+            (control_transfer_statement)))))))

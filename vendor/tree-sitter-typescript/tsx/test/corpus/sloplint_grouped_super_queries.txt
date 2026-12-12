@@ -1,0 +1,65 @@
+========================================
+Grouped super query permits a line break before the closing parenthesis
+========================================
+
+type T = (typeof super.foo);
+type U = (typeof super.foo
+);
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (type_query
+        (member_expression
+          object: (identifier)
+          property: (property_identifier)))))
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (type_query
+        (member_expression
+          object: (identifier)
+          property: (property_identifier))))))
+
+========================================
+Grouped super query retains surrounding type operators
+========================================
+
+type T = (typeof super.foo | number);
+type U = (typeof super.foo['p']);
+type V = (typeof super.foo[]);
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (union_type
+        (type_query
+          (member_expression
+            object: (identifier)
+            property: (property_identifier)))
+        (predefined_type))))
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (lookup_type
+        (type_query
+          (member_expression
+            object: (identifier)
+            property: (property_identifier)))
+        (literal_type
+          (string
+            (string_fragment))))))
+  (type_alias_declaration
+    name: (type_identifier)
+    value: (parenthesized_type
+      (array_type
+        (type_query
+          (member_expression
+            object: (identifier)
+            property: (property_identifier)))))))

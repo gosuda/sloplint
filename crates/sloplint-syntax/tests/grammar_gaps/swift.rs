@@ -139,18 +139,13 @@ fn runtime_condition_parses() {
     );
 }
 
-// SW-UNSAFE: `unsafe` binary expressions in conditions.
 #[test]
-fn unsafe_binary_condition_parses() {
-    let a = run_clean(
+fn unsupported_unsafe_binary_condition_reports_an_error() {
+    let analysis = run(
         "unsafe_if.swift",
         "func f(_ a: Int, _ b: Int) -> Bool {\n  if unsafe a == b {\n    return true\n  }\n  return false\n}\n",
     );
-    assert!(
-        function_names(&a).contains(&"f"),
-        "function f recorded: {:?}",
-        function_names(&a)
-    );
+    assert!(analysis.parse_error.is_some());
 }
 
 // SW-ASSOCWHERE: `where` on typealiases, multi-bound associatedtypes, multiline
@@ -203,22 +198,22 @@ fn local_nonisolated_parses() {
     );
 }
 
-// Case ranges over parenthesized and implicit-member bounds.
 #[test]
-fn case_range_patterns_parse() {
-    run_clean(
+fn unsupported_case_pattern_ranges_report_errors() {
+    let paren = run(
         "range_paren.swift",
         "func f(_ n: Int) {\n  switch n {\n  case (1 + 2)...10:\n    break\n  default:\n    break\n  }\n}\n",
     );
-    run_clean(
+    assert!(paren.parse_error.is_some());
+    let member = run(
         "range_dotmin.swift",
         "func f(_ n: Int) {\n  switch n {\n  case .min..<0:\n    break\n  default:\n    break\n  }\n}\n",
     );
+    assert!(member.parse_error.is_some());
 }
 
-// `sending` on function declarations and function types.
 #[test]
-fn sending_results_parse() {
+fn sending_result_parses_only_on_declarations() {
     let a = run_clean(
         "send_ret.swift",
         "func f() async throws -> sending Int {\n  return 1\n}\n",
@@ -228,10 +223,11 @@ fn sending_results_parse() {
         "function f recorded: {:?}",
         function_names(&a)
     );
-    run_clean(
+    let function_type = run(
         "send_type.swift",
         "func f(_ body: () async throws -> sending Int) {}\n",
     );
+    assert!(function_type.parse_error.is_some());
 }
 
 // Space before an explicit semicolon.

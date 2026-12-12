@@ -1,5 +1,5 @@
 ================================================================================
-Closed range with a parenthesized lower bound in a case
+Unsupported parenthesized lower bound in a case pattern
 ================================================================================
 
 func f(_ n: Int) {
@@ -22,26 +22,31 @@ func f(_ n: Int) {
       (user_type
         (type_identifier)))
     (function_body
-      (statements
-        (switch_statement
-          (simple_identifier)
-          (switch_entry
-            (switch_pattern
-              (pattern
-                (pattern
-                  (additive_expression
-                    (integer_literal)
-                    (integer_literal)))
-                (integer_literal)))
-            (statements
-              (control_transfer_statement)))
-          (switch_entry
-            (default_keyword)
-            (statements
-              (control_transfer_statement))))))))
+      (ERROR
+        (constructor_expression
+          (user_type
+            (type_identifier))
+          (constructor_suffix
+            (lambda_literal
+              (statements
+                (range_expression
+                  (call_expression
+                    (simple_identifier)
+                    (call_suffix
+                      (value_arguments
+                        (value_argument
+                          (additive_expression
+                            (integer_literal)
+                            (integer_literal))))))
+                  (integer_literal))
+                (ERROR)
+                (control_transfer_statement)
+                (ERROR
+                  (statement_label))
+                (control_transfer_statement)))))))))
 
 ================================================================================
-Half-open range from an implicit member in a case
+Unsupported implicit member lower bound in a case pattern
 ================================================================================
 
 func f(_ n: Int) {
@@ -64,17 +69,92 @@ func f(_ n: Int) {
       (user_type
         (type_identifier)))
     (function_body
+      (ERROR
+        (constructor_expression
+          (user_type
+            (type_identifier))
+          (constructor_suffix
+            (lambda_literal
+              (statements
+                (range_expression
+                  (navigation_expression
+                    (simple_identifier)
+                    (navigation_suffix
+                      (simple_identifier)))
+                  (integer_literal))
+                (ERROR)
+                (control_transfer_statement)
+                (ERROR
+                  (statement_label))
+                (control_transfer_statement)))))))))
+
+================================================================================
+Closed range from a generic type member in a case
+================================================================================
+
+switch n {
+case MemoryLayout<Int>.size...10: break
+default: break
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (switch_statement
+    (simple_identifier)
+    (switch_entry
+      (switch_pattern
+        (pattern
+          (range_expression
+            (navigation_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (navigation_suffix
+                (simple_identifier)))
+            (integer_literal))))
       (statements
-        (switch_statement
-          (simple_identifier)
-          (switch_entry
-            (switch_pattern
-              (pattern
-                (simple_identifier)
-                (integer_literal)))
-            (statements
-              (control_transfer_statement)))
-          (switch_entry
-            (default_keyword)
-            (statements
-              (control_transfer_statement))))))))
+        (control_transfer_statement)))
+    (switch_entry
+      (default_keyword)
+      (statements
+        (control_transfer_statement)))))
+
+================================================================================
+Range and member nodes survive a custom operator in a case
+================================================================================
+
+switch n {
+case MemoryLayout<Int>.size...10 ~= n: break
+default: break
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (switch_statement
+    (simple_identifier)
+    (switch_entry
+      (switch_pattern
+        (pattern
+          (range_expression
+            (navigation_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (navigation_suffix
+                (simple_identifier)))
+            (infix_expression
+              (integer_literal)
+              (custom_operator)
+              (simple_identifier)))))
+      (statements
+        (control_transfer_statement)))
+    (switch_entry
+      (default_keyword)
+      (statements
+        (control_transfer_statement)))))

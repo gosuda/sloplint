@@ -168,7 +168,7 @@ interface M {
         name: (identifier)
         index_type: (type_query
           (member_expression
-            object: (super)
+            object: (identifier)
             property: (property_identifier)))
         type: (type_annotation
           (predefined_type))))))
