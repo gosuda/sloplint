@@ -142,6 +142,22 @@ impl LangHooks for NimHooks {
         ShadowKind::Decls
     }
 
+    fn shadow_decl_kind(&self, kind: &str) -> bool {
+        matches!(kind, "let_section" | "statement_list")
+    }
+
+    fn shadow_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&'s str>) {
+        let mut names = Vec::new();
+        if n.kind() == "let_section" {
+            items::section_names(n, &mut names);
+        } else if let Some(parent) = cx.parent().filter(|parent| parent.kind() == "for")
+            && let Some(targets) = child_by_field(parent, "left")
+        {
+            declared_names(targets, &mut names);
+        }
+        out.extend(names.into_iter().map(|name| name_text(cx, name)));
+    }
+
     fn block_scoped_binds(&self) -> bool {
         true
     }

@@ -282,6 +282,34 @@ fn mutable_bindings_require_var_even_for_result() {
 }
 
 #[test]
+fn let_and_for_targets_hide_globals_only_inside_their_scope() {
+    let facts = run_clean(
+        "var box = Box()\nvar item = 0\nproc reset(items: var seq[int]) =\n  block:\n    let box = Box()\n    box.n = 1\n  box.n = 2\n  for item in items.mitems:\n    item = 1\n  item = 2\n",
+    );
+    let writes: Vec<_> = facts
+        .ambient
+        .iter()
+        .filter(|site| site.kind == AmbientKind::GlobalWrite)
+        .map(|site| (site.name, site.pos.line))
+        .collect();
+    assert_eq!(writes, [("box", 7), ("item", 10)]);
+    assert!(facts.bindings.is_empty());
+}
+
+#[test]
+fn grouped_shadows_do_not_extend_outer_mutable_spans() {
+    let facts = run_clean(
+        "proc reset(items: var seq[int]) =\n  var box = Box()\n  var item = 0\n  block:\n    let (n, box) = pair()\n    box.n = n\n  for i, item in items.mpairs:\n    item = i\n",
+    );
+    let spans: Vec<_> = facts
+        .bindings
+        .iter()
+        .map(|binding| (binding.name, binding.last_write_line))
+        .collect();
+    assert_eq!(spans, [("box", 2), ("item", 3)]);
+}
+
+#[test]
 fn quoted_search_paths_and_group_aliases_keep_their_module_names() {
     let facts = run_clean(
         "import \"../dist/nimony/src/lib\" / nifreader as rd\nimport std / [syncio, tables as tbl]\nexport tbl\n",

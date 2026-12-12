@@ -21,7 +21,7 @@ pub(super) fn decl_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s st
     }
 }
 
-fn section_names<'t>(section: Node<'t>, out: &mut Vec<Node<'t>>) {
+pub(super) fn section_names<'t>(section: Node<'t>, out: &mut Vec<Node<'t>>) {
     for declaration in named_children(section) {
         for list in named_children(declaration) {
             if list.kind() == "symbol_declaration_list" {
