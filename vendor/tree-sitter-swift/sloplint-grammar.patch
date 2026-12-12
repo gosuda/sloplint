@@ -75,23 +75,7 @@ diff --git a/grammar.js b/grammar.js
    ],
    extras: ($) => [
      $.comment,
-@@ -491,12 +542,15 @@
-           ":"
-         )
-       ),
-+    // A function type result may carry `sending` (`() async throws -> sending R`), mirroring
-+    // the function declaration rule which already allows parameter modifiers there.
-     function_type: ($) =>
-       seq(
-         field("params", choice($.tuple_type, $._unannotated_type)),
-         optional($._async_keyword),
-         optional(choice($.throws_clause, $.throws)),
-         $._arrow_operator,
-+        optional($.parameter_modifiers),
-         field("return_type", $._type)
-       ),
-     array_type: ($) =>
-@@ -625,6 +679,10 @@
+@@ -625,6 +676,10 @@
            $.constructor_suffix
          )
        ),
@@ -102,7 +86,7 @@ diff --git a/grammar.js b/grammar.js
      _parenthesized_type: ($) =>
        seq(
          "(",
-@@ -914,6 +972,9 @@
+@@ -914,6 +969,9 @@
              choice(
                // Prefer direct calls over indirect (same as with `try`).
                prec.right(-2, $._expression),
@@ -112,7 +96,7 @@ diff --git a/grammar.js b/grammar.js
                prec.left(0, $.call_expression),
                // Also special-case `await unsafe foo()`, for the same reason as `try await foo()` above.
                prec.left(0, $.unsafe_expression),
-@@ -934,6 +995,9 @@
+@@ -934,6 +992,9 @@
              choice(
                // Prefer direct calls over indirect (same as with `try`).
                prec.right(-2, $._expression),
@@ -122,7 +106,7 @@ diff --git a/grammar.js b/grammar.js
                prec.left(0, $.call_expression),
                // Special case ternary to `consume` the whole thing (same as with `try`).
                prec.dynamic(1, prec.left(-1, $.ternary_expression))
-@@ -956,6 +1020,9 @@
+@@ -956,6 +1017,9 @@
              choice(
                // Prefer direct calls over indirect (same as with `try`/`consume`).
                prec.right(-2, $._expression),
@@ -132,7 +116,7 @@ diff --git a/grammar.js b/grammar.js
                prec.left(0, $.call_expression),
                // Also special-case `unsafe try foo()` and `unsafe await foo()`, for the same reason `try` special-cases
                // `await`: without this, `try_expression`/`await_expression` are only reachable through the
-@@ -1014,6 +1081,8 @@
+@@ -1014,6 +1078,8 @@
            )
          )
        ),
@@ -141,7 +125,7 @@ diff --git a/grammar.js b/grammar.js
      _primary_expression: ($) =>
        choice(
          $.tuple_expression,
-@@ -1038,19 +1107,24 @@
+@@ -1038,19 +1104,24 @@
            alias($._three_dot_operator, $.fully_open_range)
          )
        ),
@@ -175,7 +159,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      array_literal: ($) =>
-@@ -1165,6 +1239,9 @@
+@@ -1165,6 +1236,9 @@
            optional(seq($["else"], $._else_options))
          )
        ),
@@ -185,7 +169,7 @@ diff --git a/grammar.js b/grammar.js
      _if_condition_sequence_item: ($) =>
        choice($._if_let_binding, $._expression, $.availability_condition),
      _if_let_binding: ($) =>
-@@ -1183,6 +1260,8 @@
+@@ -1183,6 +1257,8 @@
            $._block
          )
        ),
@@ -194,7 +178,7 @@ diff --git a/grammar.js b/grammar.js
      switch_statement: ($) =>
        prec.right(
          PRECS["switch"],
-@@ -1527,8 +1606,20 @@
+@@ -1527,8 +1603,20 @@
            $.protocol_property_requirements
          )
        ),
@@ -216,7 +200,7 @@ diff --git a/grammar.js b/grammar.js
      property_declaration: ($) =>
        seq(optional($.modifiers), $._modifierless_property_declaration),
      _modifierless_property_declaration: ($) =>
-@@ -1592,7 +1683,9 @@
+@@ -1592,7 +1680,9 @@
          field("name", alias($.simple_identifier, $.type_identifier)),
          optional($.type_parameters),
          $._equal_sign,
@@ -227,7 +211,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      function_declaration: ($) =>
        prec.right(
-@@ -1718,8 +1811,11 @@
+@@ -1718,8 +1808,11 @@
          $.type_parameter_pack
        ),
  
@@ -240,7 +224,7 @@ diff --git a/grammar.js b/grammar.js
      type_constraint: ($) =>
        choice($.inheritance_constraint, $.equality_constraint),
      inheritance_constraint: ($) =>
-@@ -1944,14 +2040,26 @@
+@@ -1944,14 +2037,26 @@
          ),
          "}"
        ),
@@ -269,7 +253,7 @@ diff --git a/grammar.js b/grammar.js
          optional(seq("(", $.simple_identifier, ")")),
          optional($._block)
        ),
-@@ -1959,6 +2067,12 @@
+@@ -1959,6 +2064,12 @@
        seq(optional($.mutation_modifier), "get", optional($._getter_effects)),
      setter_specifier: ($) => seq(optional($.mutation_modifier), "set"),
      modify_specifier: ($) => seq(optional($.mutation_modifier), "_modify"),
@@ -282,7 +266,7 @@ diff --git a/grammar.js b/grammar.js
      _getter_effects: ($) =>
        repeat1(choice($._async_keyword, $.throws_clause, $.throws)),
      operator_declaration: ($) =>
-@@ -1992,7 +2106,8 @@
+@@ -1992,7 +2103,8 @@
          optional($.modifiers),
          "associatedtype",
          field("name", alias($.simple_identifier, $.type_identifier)),
@@ -292,7 +276,7 @@ diff --git a/grammar.js b/grammar.js
          optional($.type_constraints),
          optional(seq($._equal_sign, field("default_value", $._type)))
        ),
-@@ -2022,6 +2137,26 @@
+@@ -2022,6 +2134,26 @@
            ":",
            repeat1($.simple_identifier),
            sep1($.integer_literal, ".")
@@ -319,7 +303,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -2112,10 +2247,30 @@
+@@ -2112,10 +2244,30 @@
      // ==========
      // Modifiers
      // ==========
@@ -353,7 +337,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _locally_permitted_modifiers: ($) =>
-@@ -2132,26 +2287,31 @@
+@@ -2132,26 +2284,31 @@
          $.property_modifier,
          $.parameter_modifier
        ),
@@ -398,7 +382,7 @@ diff --git a/grammar.js b/grammar.js
      visibility_modifier: ($) =>
        seq(
          choice(
-@@ -2179,8 +2339,18 @@
+@@ -2179,8 +2336,18 @@
        ),
      ownership_modifier: ($) =>
        choice("weak", "unowned", "unowned(safe)", "unowned(unsafe)"),
@@ -418,7 +402,7 @@ diff --git a/grammar.js b/grammar.js
      use_site_target: ($) =>
        seq(
          choice(
-@@ -2225,6 +2395,10 @@
+@@ -2225,6 +2392,10 @@
            ),
            seq("canImport", "(", sep1($.simple_identifier, "."), ")"),
            seq("targetEnvironment", "(", $.simple_identifier, ")"),

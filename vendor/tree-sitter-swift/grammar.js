@@ -542,15 +542,12 @@ module.exports = grammar({
           ":"
         )
       ),
-    // A function type result may carry `sending` (`() async throws -> sending R`), mirroring
-    // the function declaration rule which already allows parameter modifiers there.
     function_type: ($) =>
       seq(
         field("params", choice($.tuple_type, $._unannotated_type)),
         optional($._async_keyword),
         optional(choice($.throws_clause, $.throws)),
         $._arrow_operator,
-        optional($.parameter_modifiers),
         field("return_type", $._type)
       ),
     array_type: ($) =>

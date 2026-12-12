@@ -109,9 +109,9 @@ labeled closures) still error; see "still failing".
   It stole ordinary range and navigation nodes from expressions such as
   `MemoryLayout<Int>.size...10`. The switch now uses the 0.7.4 expression
   grammar, including its precedence for custom operators such as `~=`.
-- Sending: `function_type` results accept `parameter_modifiers`
-  (`() async throws -> sending R`), mirroring function declarations, which
-  already allowed them.
+- Withdrew the function-type result change from PR #677. Reusing the
+  parameter modifier list admitted duplicate `sending` specifiers. The
+  declaration and parameter rules remain unchanged.
 
 ## Changes to src/scanner.c
 
@@ -129,8 +129,7 @@ labeled closures) still error; see "still failing".
   `if`/`while`/`guard`, unsafe calls and trailing closures in return position,
   borrow/mutate/unsafeAddress/unsafeMutableAddress accessors, typealias `where`,
   multi-bound associatedtypes, multiline dotted `where` constraints, attributes
-  around `#if`, local `nonisolated(unsafe)`, `sending` results,
-  spaced semicolons.
+  around `#if`, local `nonisolated(unsafe)`, spaced semicolons.
 
 ## Constructs known still failing
 
@@ -155,6 +154,7 @@ Valid Swift, documented for follow-up (each confirmed with `swiftc -parse`):
   and no error count changes.
 - Case patterns with parenthesized or implicit-member lower bounds, such
   as `case (1 + 2)...10:` and `case .min..<0:`.
+- A `sending` result on a function type, as in `() async throws -> sending Int`.
 
 Deliberately still errors (swiftc rejects them too):
 
@@ -195,7 +195,7 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
   one cached `swift.so` across grammar directories, so every measurement here
   cleared the cache first; an early 265/31 scare on all three configurations was
   stale-cache fiction, not a CLI effect).
-- The patched grammar passes 296 upstream cases and 36 local guards.
+- The patched grammar passes 296 upstream cases and 37 local guards.
 
 ## Historical sweep before the upstream review
 

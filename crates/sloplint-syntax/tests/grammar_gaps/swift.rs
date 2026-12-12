@@ -217,9 +217,8 @@ fn unsupported_case_pattern_ranges_report_errors() {
     assert!(member.parse_error.is_some());
 }
 
-// `sending` on function declarations and function types.
 #[test]
-fn sending_results_parse() {
+fn sending_result_parses_only_on_declarations() {
     let a = run_clean(
         "send_ret.swift",
         "func f() async throws -> sending Int {\n  return 1\n}\n",
@@ -229,10 +228,11 @@ fn sending_results_parse() {
         "function f recorded: {:?}",
         function_names(&a)
     );
-    run_clean(
+    let function_type = run(
         "send_type.swift",
         "func f(_ body: () async throws -> sending Int) {}\n",
     );
+    assert!(function_type.parse_error.is_some());
 }
 
 // Space before an explicit semicolon.

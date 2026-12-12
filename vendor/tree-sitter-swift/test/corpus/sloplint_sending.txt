@@ -22,7 +22,7 @@ func f() async throws -> sending Int {
           (integer_literal))))))
 
 ================================================================================
-Sending result on a function type
+Unsupported sending result on a function type
 ================================================================================
 
 func f(_ body: () async throws -> sending Int) {}
@@ -38,10 +38,9 @@ func f(_ body: () async throws -> sending Int) {}
       (function_type
         (tuple_type)
         (throws)
-        (parameter_modifiers
-          (parameter_modifier))
         (user_type
           (type_identifier))))
+    (ERROR)
     (function_body)))
 
 ================================================================================
@@ -66,3 +65,22 @@ func f(_ x: sending @escaping () -> Void) {}
         (user_type
           (type_identifier))))
     (function_body)))
+
+================================================================================
+Reject a duplicate sending specifier before a newline
+================================================================================
+
+typealias F = () -> sending sending
+Int
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (function_type
+      (tuple_type)
+      (user_type
+        (type_identifier))))
+  (ERROR)
+  (simple_identifier))
