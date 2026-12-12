@@ -1,4 +1,5 @@
 Heredoc serialization: tree-sitter/tree-sitter-ruby@ad907a69da0c8a4f7a943a7fe012712208da6dee (Luke Francl).
+Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a69a7fd4e7 (tree-sitter/tree-sitter-ruby#317, metaphoric-dev).
 
 --- a/grammar.js
 +++ b/grammar.js
@@ -16,7 +17,64 @@ Heredoc serialization: tree-sitter/tree-sitter-ruby@ad907a69da0c8a4f7a943a7fe012
      $.heredoc_body,
      /\s/,
      /\\\r?\n/,
-@@ -644,6 +647,11 @@
+@@ -142,7 +145,10 @@
+       $._expression,
+     ),
+ 
+-    method: $ => seq('def', $._method_rest),
++    method: $ => seq('def', choice(
++      seq(field('name', choice($._method_name, $._keyword_method_name)), $._method_rest),
++      seq(field('name', alias($._keyword_setter, $.setter)), $._method_body),
++    )),
+ 
+     singleton_method: $ => seq(
+       'def',
+@@ -153,30 +159,31 @@
+         ),
+         choice('.', '::'),
+       ),
++      field('name', $._method_name),
+       $._method_rest,
+     ),
+ 
+-    _method_rest: $ => seq(
+-      field('name', $._method_name),
+-      choice(
++    _method_rest: $ => choice(
++      $._method_body,
++      seq(
++        optional(field('parameters', alias($.parameters, $.method_parameters))),
+         $._body_expr,
++      ),
++    ),
++
++    _method_body: $ => seq(
++      choice(
+         seq(
+           field('parameters', alias($.parameters, $.method_parameters)),
+-          choice(
+-            seq(optional($._terminator), optional(field('body', $.body_statement)), 'end'),
+-            $._body_expr,
+-          ),
+-
++          optional($._terminator),
+         ),
+         seq(
+-          optional(
+-            field('parameters', alias($.bare_parameters, $.method_parameters)),
+-          ),
++          optional(field('parameters', alias($.bare_parameters, $.method_parameters))),
+           $._terminator,
+-          optional(field('body', $.body_statement)),
+-          'end',
+         ),
+       ),
++      optional(field('body', $.body_statement)),
++      'end',
+     ),
+ 
+     rescue_modifier_arg: $ => prec(PREC.RESCUE,
+@@ -644,6 +651,11 @@
      // This naming convention is based on Ruby's standard grammar.
      _expression: $ => choice(
        alias($.command_binary, $.binary),
@@ -28,7 +86,7 @@ Heredoc serialization: tree-sitter/tree-sitter-ruby@ad907a69da0c8a4f7a943a7fe012
        alias($.command_unary, $.unary),
        alias($.command_assignment, $.assignment),
        alias($.command_operator_assignment, $.operator_assignment),
-@@ -819,7 +827,7 @@
+@@ -819,7 +831,7 @@
      )),
  
      _argument: $ => prec.left(choice(
@@ -37,7 +95,7 @@ Heredoc serialization: tree-sitter/tree-sitter-ruby@ad907a69da0c8a4f7a943a7fe012
        $.splat_argument,
        $.hash_splat_argument,
        $.forward_argument,
-@@ -936,7 +944,6 @@
+@@ -936,7 +948,6 @@
      unary: $ => {
        const operators = [
          [prec, PREC.DEFINED, 'defined?'],
@@ -45,7 +103,7 @@ Heredoc serialization: tree-sitter/tree-sitter-ruby@ad907a69da0c8a4f7a943a7fe012
          [prec.right, PREC.UNARY_MINUS, choice(alias($._unary_minus, '-'), alias($._binary_minus, '-'), '+')],
          [prec.right, PREC.COMPLEMENT, choice('!', '~')],
        ];
-@@ -948,10 +955,14 @@
+@@ -948,10 +959,14 @@
        ))));
      },
  
@@ -61,15 +119,7 @@ Heredoc serialization: tree-sitter/tree-sitter-ruby@ad907a69da0c8a4f7a943a7fe012
          [prec.right, PREC.UNARY_MINUS, choice(alias($._unary_minus, '-'), '+')],
          [prec.right, PREC.COMPLEMENT, choice('!', '~')],
        ];
-@@ -1030,6 +1041,7 @@
- 
-     _method_name: $ => choice(
-       $.identifier,
-+      $._keyword_method_name,
-       $._function_identifier,
-       $.constant,
-       $.setter,
-@@ -1039,13 +1051,25 @@
+@@ -1039,6 +1054,15 @@
        $._nonlocal_variable,
      ),
  
@@ -85,18 +135,16 @@ Heredoc serialization: tree-sitter/tree-sitter-ruby@ad907a69da0c8a4f7a943a7fe012
      _nonlocal_variable: $ => choice(
        $.instance_variable,
        $.class_variable,
-       $.global_variable,
-     ),
+@@ -1047,6 +1071,8 @@
  
--    setter: $ => seq(field('name', $.identifier), token.immediate('=')),
-+    setter: $ => seq(
-+      field('name', choice($.identifier, $._keyword_method_name)),
-+      token.immediate('='),
-+    ),
+     setter: $ => seq(field('name', $.identifier), token.immediate('=')),
  
++    _keyword_setter: $ => seq(field('name', $._keyword_method_name), token.immediate('=')),
++
      undef: $ => seq('undef', commaSep1($._method_name)),
      alias: $ => seq(
-@@ -1054,19 +1078,12 @@
+       'alias',
+@@ -1054,19 +1080,12 @@
        field('alias', $._method_name),
      ),
  
