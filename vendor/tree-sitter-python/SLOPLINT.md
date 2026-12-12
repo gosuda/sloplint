@@ -1,24 +1,21 @@
 # tree-sitter-python, vendored for sloplint
 
-Date: 2026-10-20.
+Updated: 2026-12-13.
 
 ## Origin
 
 - Upstream repository: https://github.com/tree-sitter/tree-sitter-python
-- Upstream tag: v0.25.0
-- Published crate: tree-sitter-python 0.25.0 (crates.io). Name and version are unchanged.
-- This directory is the published crate plus the patch below. `README.md`, `LICENSE`,
-  `queries/`, `bindings/rust/`, `tree-sitter.json` and `Cargo.toml` are the published files.
-  Cargo's `.cargo_vcs_info.json`, `Cargo.lock` and `Cargo.toml.orig` are not kept.
-- `sloplint-grammar.patch` is the diff of `grammar.js` and `src/scanner.c` against the
+- Upstream tag: v0.25.0, commit `293fdc02038ee2bf0e2e206711b69c90ac0d413f`
+- Published crate: tree-sitter-python 0.25.0 (crates.io).
+- `sloplint-grammar.patch` is the diff of `grammar.js` against the
   upstream tag. It applies with `git apply` in a clone of tag v0.25.0.
 - tree-sitter-starlark is built on this grammar. It is a separate crate and was not touched.
 
 ## Why
 
-The published grammar reports a parse error on valid Python. sloplint skips a whole file on
-any error node. These patches remove the errors that were reproduced on real files and on
-parser test fixtures, and that CPython accepts.
+sloplint reports parse errors and can recover only some facts. These patches
+cover valid Python from real files and parser test fixtures that the published
+grammar rejected.
 
 CPython versions used to check the repros: Python 3.15.0 (final, 2026-10-09) accepts every
 repro below. Python 3.14.7 rejects three of them: `lazy import`, `{**x for x in y}` and
@@ -26,10 +23,10 @@ repro below. Python 3.14.7 rejects three of them: `lazy import`, `{**x for x in 
 
 ## Regenerating src/
 
-- Tool: tree-sitter-cli 0.27.1, JavaScript runtime node v26.12.0 (the default).
+- Tool: tree-sitter-cli 0.27.1, JavaScript runtime node v26.15.0 (the default).
 - Command, run in this directory: `tree-sitter generate`
 - It rewrites `src/parser.c`, `src/grammar.json`, `src/node-types.json` and
-  `src/tree_sitter/*.h`. `src/scanner.c` is edited by hand and is not generated.
+  `src/tree_sitter/*.h`. `src/scanner.c` comes from the upstream tag.
 - Regenerating the unpatched grammar with 0.27.1 alone changes `node-types.json`: the hidden
   supertypes `_simple_statement` and `_compound_statement` leave the child lists of `module`
   and `block`, and the named alias `as_pattern_target` appears. It adds or removes no other
@@ -74,14 +71,13 @@ repro below. Python 3.14.7 rejects three of them: `lazy import`, `{**x for x in 
   `complex_pattern` accepts `+` as well as `-` (`case +1:`, `case +1 + 2j:`,
   `case [+1, -2]:`, `case {+1: a}:`).
 
-## Changes to src/scanner.c
+## Withdrawn scanner change
 
-- Backslash continuation at the start of a block line: CPython takes the indentation of a
-  logical line from the whitespace before its first backslash. The scanner added the
-  whitespace of the lines that the backslash joins in. The scanner now remembers the
-  indentation seen before the first backslash on a line and uses it when that value is
-  not 0 (`if True:` newline `    \` newline `        1` newline `    \` newline `2`
-  newline `else:` newline `    3`). A backslash at column 0 keeps the old behavior.
+Upstream tree-sitter-python PR #369 saved the indentation before a backslash
+and restored it after scanning the continuation. That broke a parenthesized
+sum and moved a statement out of an if block after a form feed. The PR was
+withdrawn. `src/scanner.c` is now identical to v0.25.0. The grammar changes
+above do not depend on the scanner change.
 
 ## Constructs verified fixed
 
@@ -94,17 +90,16 @@ Each was a parse error with the published crate and is valid for CPython 3.15.0.
 - `_ = *[x],` and `_ = a, *[x]` and `_ = *(x), y` and `for a in *[x], y: pass`
 - `data[*(x := y)]`, `data[*[a]]`
 - `async def g():` newline `    *await y,`
-- `if True:` newline `    \` newline `        1` newline `    \` newline `2` newline
-  `else:` newline `    3`
 - `lazy import foo`, `lazy from foo import bar`, `lazy from . import x`
 - `{**x for x in y}`
 - `match foo:` newline `    case +1: ...`
 
 ## Constructs known still failing
 
-These are valid for the CPython parser. They are not in the gap list, so they were not
-widened.
+The pinned and vendored parsers still have these gaps:
 
+- `if True:` newline `    \` newline `        1` newline `    \` newline `2` newline
+  `else:` newline `    3`
 - A starred bracket, literal or unary operand that goes on with an operator, a call or a
   subscript: `_ = *(a) + b,`, `_ = *-x + y,`, `_ = *(a)(x),`. The operand is taken as one
   atom. `_ = *[x][0],` and `_ = *[x].a,` still parse, through `list_splat_pattern`.
@@ -134,29 +129,13 @@ error, although CPython rejects them while parsing: the type parameter default s
 
 ## Corpus results
 
-- Upstream `tree-sitter test` at tag v0.25.0, before: 117 of 117 pass.
-- After the patch: 117 of 117 upstream cases pass.
-- New cases in `test/corpus/sloplint_*.txt`: 23 cases (17 repros, 6 controls).
-  The unpatched grammar fails 17 of the 23. The patched grammar passes all 23.
-- Total with the patch: 140 of 140.
-
-## Sweep result
-
-Tree comparison between the published parser and this one on 5645 `.py` and `.pyi` files
-from the cargo registry (1926), the Go module cache (46), the miniconda site-packages
-(2730) and `~/compiler` (943): files with an error node 831 before, 751 after.
-
-- Error to clean: 80 files. All are in ruff parser fixture crates (ruff_python_parser
-  0.0.18, rustpython-ruff_python_parser 0.15.8 and 0.16.10: 28 distinct fixture names, 3
-  versions each).
-- Clean to error: 0 files.
-- Clean to clean with a different tree: 0 files.
-- Error to error with a different error tree: 40 files (error recovery shapes only).
-- The 751 files that still fail: 2 are SageMath files in the Go module cache, 749 are in
-  ruff parser fixture crates. Of those 749, CPython 3.15 `ast.parse` accepts 6 files (2
-  distinct names, 3 versions each): `inline/err/assign_stmt_starred_expr_value.py` and
-  `valid/expressions/starred.py`. Both hold the single starred expression statements
-  listed above, which the compiler rejects.
+- All 117 upstream cases pass on v0.25.0 and on the patched grammar. The 115
+  clean trees and two recovery trees match byte for byte, including fields
+  and ranges.
+- All 25 local cases pass, for 142 total. The original block-continuation
+  case now checks the published recovery tree. Both new cases in
+  `sloplint_regressions.txt` pass on v0.25.0 and fail on sloplint commit
+  `f4437817`.
 
 ## Size
 

@@ -1,0 +1,38 @@
+==================
+Keep a continued sum inside the parenthesized expression
+==================
+if a:
+  (1 +
+ \
+  2)
+---
+
+(module
+  (if_statement
+    condition: (identifier)
+    consequence: (block
+      (expression_statement
+        (parenthesized_expression
+          (binary_operator
+            left: (integer)
+            (line_continuation)
+            right: (integer)))))))
+
+==================
+Keep both statements in the block after a form feed
+==================
+if a:
+ 	\
+        x
+        y
+---
+
+(module
+  (if_statement
+    condition: (identifier)
+    (line_continuation)
+    consequence: (block
+      (expression_statement
+        (identifier))
+      (expression_statement
+        (identifier)))))

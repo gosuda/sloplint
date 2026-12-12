@@ -343,7 +343,7 @@ abi = 15
 patch = "vendor/tree-sitter-python/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-python/issues/346"
-notes = "Annotated tag; commit is the ^{} dereference and matches the crate vcs_info. Master has one non-grammar commit past the tag. PEP 696 defaults (#346), starred lists (#355), lazy import (#336), and PEP 798 (#353) have open issues or PRs; the rest is self-authored."
+notes = "Annotated tag; commit is the ^{} dereference and matches the crate vcs_info. PEP 696 defaults (#346), starred lists (#355), lazy import (#336), and PEP 798 (#353) have open issues or PRs; the rest is self-authored. Withdrawn PR #369 broke continued expressions and changed block scope after a form feed. The scanner matches v0.25.0."
 
 [[grammar]]
 name = "tree-sitter-quint"

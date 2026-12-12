@@ -12,19 +12,19 @@ else:
 ---
 
 (module
-  (if_statement
-    (true)
-    (line_continuation)
-    (block
-      (expression_statement
-        (integer))
+  (ERROR
+    (if_statement
+      (true)
       (line_continuation)
-      (expression_statement
-        (integer)))
-    (else_clause
       (block
         (expression_statement
-          (integer))))))
+          (integer))))
+    (line_continuation)
+    (expression_statement
+      (integer))
+    (ERROR)
+    (expression_statement
+      (integer))))
 
 ==================
 Backslash continuations before blank and comment lines
