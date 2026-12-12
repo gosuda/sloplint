@@ -22,9 +22,12 @@ const CODE_BODY_KINDS: &[&str] = &[
     "iterator_expression",
 ];
 
-const DYNAMIC_NAMES: &[&str] = &["ident", "newIdentNode", "symAddr", "checkedSymAddr"];
-
-const NAMED_SYMBOL_LOOKUPS: &[&str] = &["symAddr", "checkedSymAddr"];
+const DYNAMIC_NAMES: &[(&str, &str, usize)] = &[
+    ("ident", "name", 0),
+    ("newIdentNode", "i", 0),
+    ("symAddr", "name", 1),
+    ("checkedSymAddr", "name", 1),
+];
 
 pub(super) fn callee_of<'s>(
     cx: &Cx<'_, 's>,
@@ -105,6 +108,24 @@ fn arguments(n: Node<'_>) -> Vec<Node<'_>> {
     list.named_children(&mut cursor)
         .filter(|arg| !COMMENT_KINDS.contains(&arg.kind()))
         .collect()
+}
+
+fn argument<'t>(
+    cx: &Cx<'_, '_>,
+    args: &[Node<'t>],
+    parameter: &str,
+    position: usize,
+) -> Option<Node<'t>> {
+    for &arg in args {
+        if arg.kind() == "equal_expression"
+            && child_by_field(arg, "left").is_some_and(|name| text(cx, name) == parameter)
+        {
+            return child_by_field(arg, "right");
+        }
+    }
+    args.get(position)
+        .copied()
+        .filter(|arg| arg.kind() != "equal_expression")
 }
 
 fn initializes_binding(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
@@ -237,16 +258,15 @@ pub(super) fn dynamic_symbol(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static st
         Some(_) => child_by_field(function, "right")?,
         None => function,
     };
-    let what = DYNAMIC_NAMES
+    let name = text(cx, name);
+    let &(what, parameter, position) = DYNAMIC_NAMES
         .iter()
-        .copied()
-        .find(|candidate| *candidate == text(cx, name))?;
-    let position = usize::from(NAMED_SYMBOL_LOOKUPS.contains(&what));
+        .find(|(candidate, ..)| *candidate == name)?;
     let args = arguments(n);
-    let operand = if let Some(&argument) = args.get(position) {
-        argument
-    } else {
-        receiver.into_iter().chain(args).nth(position)?
+    let operand = match receiver.filter(|_| args.len() <= position) {
+        Some(receiver) if position == 0 => receiver,
+        Some(_) => argument(cx, &args, parameter, position - 1)?,
+        None => argument(cx, &args, parameter, position)?,
     };
     (!STRING_KINDS.contains(&operand.kind())).then_some(what)
 }
@@ -260,7 +280,7 @@ pub(super) fn assertion(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
         return None;
     }
     let args = arguments(n);
-    let tested = *args.first()?;
+    let tested = argument(cx, &args, "cond", 0)?;
     let shape = match tested.kind() {
         "identifier" => AssertShape::BareName,
         "infix_expression" if matches!(operator_text(cx, tested), Some("==" | "!=")) => {
@@ -270,7 +290,7 @@ pub(super) fn assertion(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
     };
     Some(Assertion {
         pos: pos_of(n),
-        has_message: args.len() > 1,
+        has_message: argument(cx, &args, "msg", 1).is_some(),
         comparison: shape == AssertShape::TopEqNe,
         shape,
         in_typecheck: false,

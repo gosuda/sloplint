@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use sloplint_core::facts::{
-    AmbientKind, ArgShape, FileFacts, ImportKind, PrimitiveKind, Visibility,
+    AmbientKind, ArgShape, AssertShape, FileFacts, ImportKind, PrimitiveKind, Visibility,
 };
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
@@ -401,6 +401,68 @@ discard handle.checkedSymAddr(name)
         .map(|site| (site.what, site.pos.line))
         .collect();
     assert_eq!(sites, [("newIdentNode", 4), ("checkedSymAddr", 7)]);
+}
+
+#[test]
+fn named_symbol_operands_ignore_parameter_labels_and_library_handles() {
+    let facts = run_clean(
+        r#"discard ident(name = "fixed")
+discard newIdentNode(i = "fixed")
+discard dynlib.symAddr(name = "fixed", lib = handle)
+discard checkedSymAddr(handle, name = "fixed")
+discard handle.symAddr(name = "fixed")
+discard ident(name = symbol)
+discard newIdentNode(i = symbol)
+discard symAddr(name = symbol, lib = handle)
+discard handle.checkedSymAddr(name = symbol)
+"#,
+    );
+    let sites: Vec<_> = facts
+        .dynamic_symbols
+        .iter()
+        .map(|site| (site.what, site.pos.line))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            ("ident", 6),
+            ("newIdentNode", 7),
+            ("symAddr", 8),
+            ("checkedSymAddr", 9)
+        ]
+    );
+}
+
+#[test]
+fn named_assertions_classify_the_condition_independently_of_message_order() {
+    let facts = run_clean(
+        r#"doAssert(cond = ready)
+assert(msg = "mismatch", cond = left != right)
+doAssert(cond = false, msg = "unreachable")
+assert(ready, msg = "not ready")
+"#,
+    );
+    let checks: Vec<_> = facts
+        .assertions
+        .iter()
+        .map(|a| {
+            (
+                &a.shape,
+                a.has_message,
+                a.comparison,
+                a.value_is_bool_literal,
+            )
+        })
+        .collect();
+    assert_eq!(
+        checks,
+        [
+            (&AssertShape::BareName, false, false, false),
+            (&AssertShape::TopEqNe, true, true, false),
+            (&AssertShape::BareName, true, false, true),
+            (&AssertShape::BareName, true, false, false)
+        ]
+    );
 }
 
 #[test]
