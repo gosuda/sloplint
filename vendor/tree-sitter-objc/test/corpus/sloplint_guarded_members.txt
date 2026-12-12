@@ -314,7 +314,7 @@ _Static_assert(1, "ok");
           (identifier))))))
 
 ================================================================================
-@protocol: ifdef around optional method
+@protocol: an optional method under ifdef stays an expression
 ================================================================================
 
 @protocol X
@@ -341,7 +341,7 @@ _Static_assert(1, "ok");
               value: (identifier))))))))
 
 ================================================================================
-@protocol: ifdef around required method
+@protocol: a required method under ifdef stays an expression
 ================================================================================
 
 @protocol X
@@ -562,7 +562,7 @@ _Static_assert(1, "ok");
             (string_content)))))))
 
 ================================================================================
-Interface methods on both sides of elifdef
+Interface methods in ifdef and elifdef arms stay expressions
 ================================================================================
 
 @interface X
@@ -684,3 +684,172 @@ Two identifiers do not form a guarded method declaration
 @end
 
 ---
+
+================================================================================
+@implementation: #ifdef arm around @synthesize and @dynamic
+================================================================================
+
+@interface X
+@property int p;
+@property int q;
+@end
+
+@implementation X
+#ifdef A
+@synthesize p;
+@dynamic q;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier))))
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (property_implementation
+          (identifier))
+        (property_implementation
+          (identifier))))))
+
+================================================================================
+@implementation: #ifndef arm around @synthesize and @dynamic
+================================================================================
+
+@interface X
+@property int p;
+@property int q;
+@end
+
+@implementation X
+#ifndef A
+@synthesize p;
+@dynamic q;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier))))
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (property_implementation
+          (identifier))
+        (property_implementation
+          (identifier))))))
+
+================================================================================
+@implementation: #elifdef arm around @synthesize and @dynamic
+================================================================================
+
+@interface X
+@property int p;
+@property int q;
+@end
+
+@implementation X
+#ifdef B
+#elifdef A
+@synthesize p;
+@dynamic q;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier))))
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        alternative: (preproc_elifdef
+          name: (identifier)
+          (property_implementation
+            (identifier))
+          (property_implementation
+            (identifier)))))))
+
+================================================================================
+@implementation: #else arm around @synthesize and @dynamic
+================================================================================
+
+@interface X
+@property int p;
+@property int q;
+@end
+
+@implementation X
+#ifdef A
+#else
+@synthesize p;
+@dynamic q;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier))))
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        alternative: (preproc_else
+          (property_implementation
+            (identifier))
+          (property_implementation
+            (identifier)))))))

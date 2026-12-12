@@ -679,7 +679,7 @@ module.exports = grammar(C, {
       ';',
     ),
 
-    ...preprocIf('', $ => choice($._block_item, $.attribute_specifier, $.property_implementation)),
+    ...preprocIf('', preprocItem),
     ...preprocIf('_in_implementation_definition', $ => $.implementation_definition),
     ...preprocIf('_in_interface_declaration', $ => $.interface_declaration),
     ...preprocIf('_in_enumerator', $ => seq($.enumerator, ',')),
@@ -742,11 +742,12 @@ module.exports = grammar(C, {
     ),
 
     // The generic `#ifdef` / `#elifdef` with the macro-name rule above, so
-    // `#ifndef NS_ENUM` keeps parsing once `NS_ENUM` is a keyword.
+    // `#ifndef NS_ENUM` keeps parsing once `NS_ENUM` is a keyword. Their items
+    // match `preprocIf('')`; an `#elifdef` may follow another `#elifdef`.
     preproc_ifdef: $ => seq(
       choice(preprocessor('ifdef'), preprocessor('ifndef')),
       field('name', $._preproc_macro_name),
-      repeat($._block_item),
+      repeat(prec(2, preprocItem($))),
       field('alternative', optional(choice($.preproc_else, $.preproc_elif, $.preproc_elifdef))),
       preprocessor('endif'),
     ),
@@ -754,7 +755,7 @@ module.exports = grammar(C, {
     preproc_elifdef: $ => seq(
       choice(preprocessor('elifdef'), preprocessor('elifndef')),
       field('name', $._preproc_macro_name),
-      repeat($._block_item),
+      repeat(prec(2, preprocItem($))),
       field('alternative', optional(choice($.preproc_else, $.preproc_elif, $.preproc_elifdef))),
     ),
 
@@ -1635,6 +1636,17 @@ module.exports = grammar(C, {
     ),
   },
 });
+
+/**
+ * Items of the generic preprocessor blocks.
+ *
+ * @param {GrammarSymbols<string>} $
+ *
+ * @returns {ChoiceRule}
+ */
+function preprocItem($) {
+  return choice($._block_item, $.attribute_specifier, $.property_implementation);
+}
 
 /**
  *

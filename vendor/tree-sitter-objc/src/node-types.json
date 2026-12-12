@@ -5407,6 +5407,10 @@
           "named": true
         },
         {
+          "type": "attribute_specifier",
+          "named": true
+        },
+        {
           "type": "class_declaration",
           "named": true
         },
@@ -5504,6 +5508,10 @@
         },
         {
           "type": "preproc_undef",
+          "named": true
+        },
+        {
+          "type": "property_implementation",
           "named": true
         },
         {
@@ -6170,6 +6178,10 @@
           "named": true
         },
         {
+          "type": "attribute_specifier",
+          "named": true
+        },
+        {
           "type": "class_declaration",
           "named": true
         },
@@ -6279,6 +6291,10 @@
         },
         {
           "type": "preproc_undef",
+          "named": true
+        },
+        {
+          "type": "property_implementation",
           "named": true
         },
         {

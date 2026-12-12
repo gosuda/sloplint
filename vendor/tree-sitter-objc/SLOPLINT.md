@@ -60,8 +60,8 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   109/109 before and after; `grammars.sh verify tree-sitter-objc` passes.
 - Regenerating the unpatched grammar with 0.27.1 moves the parser from ABI 14
   to ABI 15 with no rule and no node-kind change (454 kinds before and after).
-- `test/corpus/sloplint_*.txt` holds 62 cases alongside the 75 upstream
-  inputs. The 27 cases in `sloplint_guarded_members.txt` use the v3.0.2
+- `test/corpus/sloplint_*.txt` holds 66 cases alongside the 75 upstream
+  inputs. The 31 cases in `sloplint_guarded_members.txt` use the v3.0.2
   grammar as their oracle. The include cases pair an unguarded directive
   with a guarded one so the corpus checks both node kinds. The Rust tests
   check argument ranges separately.
@@ -136,10 +136,13 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   between the name and the `= value`
   (`Foo API_DEPRECATED("...", ...) = 1 << 18,`). One conflict is declared:
   `[$.enumerator]`.
-- As in v3.0.2, member guards use the generic `preproc_ifdef` in both
-  `interface_declaration` (shared with protocols) and
-  `implementation_definition`. The scoped alternatives proposed in
-  [withdrawn upstream PR #30](https://github.com/tree-sitter-grammars/tree-sitter-objc/pull/30)
+- Member guards: `#ifdef` and `#ifndef` blocks in `interface_declaration`
+  (shared with protocols) and `implementation_definition` use the generic
+  `preproc_ifdef`, as in v3.0.2. Its override and the `preproc_elifdef`
+  override take the same items as `preprocIf('')`: block items, attribute
+  specifiers and `@synthesize`/`@dynamic` lines. They add only the keyword
+  macro names and a chained `#elifdef`. The scoped alternatives proposed
+  in [withdrawn upstream PR #30](https://github.com/tree-sitter-grammars/tree-sitter-objc/pull/30)
   rejected valid enums, unions, empty declarations, forward declarations
   and protocol requirements. In this grammar they also turned calls into
   declaration macros and added implementation wrappers. `#if` still
@@ -223,24 +226,54 @@ produce byte-identical trees, including fields and ranges. Before the
 repair 12 had errors or missing nodes, three static assertions became
 declaration macros and seven includes had shifted argument ranges.
 
-Two valid inputs again need preprocessing, as in v3.0.2:
+These valid members need preprocessing again, as in v3.0.2. Sloplint
+f4437817 parsed them with the withdrawn scoped rules:
 
-- In an interface, `#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED` around
-  `@property (nonatomic, strong) NSImage *profileImage;` produces an
-  `ERROR`.
-- In an implementation, `#ifdef FOO` around `- (void)bar {}` produces
-  a missing semicolon and no `bar` method fact.
+- `@property` under `#ifdef` or `#ifndef`, or in an `#elif` arm, in an
+  `@interface` or `@protocol`: an `ERROR` or a missing node. Example:
+  `#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED` around
+  `@property (nonatomic, strong) NSImage *profileImage;`.
+- A method declaration with several selector parts, such as
+  `- (void)m:(int)a b:(int)c;`, under `#ifdef` or `#ifndef` in an
+  `@interface` or `@protocol`: an `ERROR`.
+- A method definition under `#ifdef` or `#ifndef` in an `@implementation`,
+  also after `@synthesize`: a missing semicolon and no method fact.
+  Example: `#ifdef FOO` around `- (void)bar {}`.
+- `- (void)m;` or `+ (int)n;` under `#ifdef`, `#ifndef`, `#else` or
+  `#elifdef` in an `@interface` or `@protocol`: no error, but an
+  `expression_statement` instead of a `method_declaration`.
 
-The two `:error` cases in `sloplint_preproc.txt` retain these inputs.
-`#if defined(...)` still parses both, including the method fact.
-A scoped alternative generated a 114,297,167-byte parser, compared
-with 28,242,603 bytes at the upstream pin, so it was not adopted.
+The two `:error` cases in `sloplint_preproc.txt` and the grammar_gaps
+tests `ifdef_around_property_in_interface_needs_preprocessing` and
+`ifdef_around_method_definition_needs_preprocessing` keep the examples.
+The `sloplint_guarded_members.txt` cases named "stays an expression"
+pin the last class. `#if defined(...)` parses every class above with
+property, method declaration and method definition nodes.
+
+Generated `src/parser.c` sizes: 28,242,603 bytes at the v3.0.2 pin,
+96,545,932 at sloplint f4437817 and 97,834,908 here. A scoped-rule
+prototype (not committed) measured 114,297,167 bytes and was not adopted.
 
 Known over-acceptance: `F(x)` without a semicolon inside `#ifdef A`
 in `@implementation X` parses as a statement macro inherited from the
 vendored C grammar. Without a macro definition, Clang 23.1.7 with
 `-std=gnu23 -DA` rejects it: unknown type `F` and missing semicolon.
-The member-guard revert does not change that separate fallback.
+The member-guard revert does not change that separate fallback. Other
+guarded members that Clang rejects, such as `int v;` or `@class Y;` in
+an interface and `- (void)m;` in an implementation, parse as in v3.0.2.
+
+Known differences in directive lines:
+
+- A comment inside a `preproc_call` argument is in the `argument` field,
+  as in the vendored C grammar. v3.0.2 keeps it as an unnamed child.
+- With blanks after that comment, v3.0.2 ends the directive at the
+  comment through a hidden missing newline. Here the directive ends at
+  the newline.
+- `#pragma mark /* c */ x` parses, and the argument after the comment
+  starts on the separating space. v3.0.2 rejects the line.
+- A top-level `#include "ok.h" ` with trailing blanks gets a hidden
+  missing newline in v3.0.2 and here. `tree-sitter parse` reports both
+  trees as clean, but `has_error` is true.
 
 Of 75 upstream corpus inputs, 73 give byte-identical trees including
 ranges. Clang's raw tokens confirm the restored argument positions
