@@ -225,7 +225,19 @@ diff --git a/grammar.js b/grammar.js
      _parenthesized_type: ($) =>
        seq(
          "(",
-@@ -1014,6 +1095,8 @@
+@@ -840,7 +921,10 @@
+       sep1($.lambda_literal, seq(field("name", $.simple_identifier), ":")),
+     type_arguments: ($) =>
+       prec.left(
+-        seq("<", sep1Opt(choice($._type, $.integer_literal), ","), ">")
++        prec.dynamic(
++          1,
++          seq("<", sep1Opt(choice($._type, $.integer_literal), ","), ">")
++        )
+       ),
+     value_arguments: ($) =>
+       seq(
+@@ -1014,6 +1098,8 @@
            )
          )
        ),
@@ -234,7 +246,7 @@ diff --git a/grammar.js b/grammar.js
      _primary_expression: ($) =>
        choice(
          $.tuple_expression,
-@@ -1038,19 +1121,24 @@
+@@ -1038,19 +1124,24 @@
            alias($._three_dot_operator, $.fully_open_range)
          )
        ),
@@ -268,7 +280,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      array_literal: ($) =>
-@@ -1454,7 +1542,6 @@
+@@ -1454,7 +1545,6 @@
          $.protocol_declaration,
          $.operator_declaration,
          $.precedence_group_declaration,
@@ -276,7 +288,7 @@ diff --git a/grammar.js b/grammar.js
          $.macro_declaration
        ),
      _type_level_declaration: ($) =>
-@@ -1469,8 +1556,7 @@
+@@ -1469,8 +1559,7 @@
          $.deinit_declaration,
          $.subscript_declaration,
          $.operator_declaration,
@@ -286,7 +298,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      _local_declaration: ($) =>
        choice(
-@@ -1527,8 +1613,20 @@
+@@ -1527,8 +1616,20 @@
            $.protocol_property_requirements
          )
        ),
@@ -308,7 +320,7 @@ diff --git a/grammar.js b/grammar.js
      property_declaration: ($) =>
        seq(optional($.modifiers), $._modifierless_property_declaration),
      _modifierless_property_declaration: ($) =>
-@@ -1589,10 +1687,12 @@
+@@ -1589,10 +1690,12 @@
      _modifierless_typealias_declaration: ($) =>
        seq(
          "typealias",
@@ -323,7 +335,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      function_declaration: ($) =>
        prec.right(
-@@ -1661,7 +1761,7 @@
+@@ -1661,7 +1764,7 @@
          choice(
            seq(
              field("declaration_kind", choice("class", "struct", "actor")),
@@ -332,7 +344,7 @@ diff --git a/grammar.js b/grammar.js
              optional($.type_parameters),
              optional(seq(":", $._inheritance_specifiers)),
              optional($.type_constraints),
-@@ -1678,7 +1778,7 @@
+@@ -1678,7 +1781,7 @@
            seq(
              optional("indirect"),
              field("declaration_kind", "enum"),
@@ -341,7 +353,7 @@ diff --git a/grammar.js b/grammar.js
              optional($.type_parameters),
              optional(seq(":", $._inheritance_specifiers)),
              optional($.type_constraints),
-@@ -1713,13 +1813,13 @@
+@@ -1713,13 +1816,13 @@
          optional(seq(":", $._type))
        ),
      _type_parameter_possibly_packed: ($) =>
@@ -360,7 +372,7 @@ diff --git a/grammar.js b/grammar.js
      type_constraint: ($) =>
        choice($.inheritance_constraint, $.equality_constraint),
      inheritance_constraint: ($) =>
-@@ -1733,15 +1833,25 @@
+@@ -1733,15 +1836,25 @@
        seq(
          repeat($.attribute),
          field("constrained_type", $._constrained_type),
@@ -389,7 +401,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _class_member_separator: ($) => choice($._semi, $.multiline_comment),
-@@ -1866,13 +1976,24 @@
+@@ -1866,13 +1979,24 @@
          seq(
            optional($.modifiers),
            field("declaration_kind", "protocol"),
@@ -416,7 +428,7 @@ diff --git a/grammar.js b/grammar.js
      protocol_body: ($) =>
        seq("{", optional($._protocol_member_declarations), "}"),
      _protocol_member_declarations: ($) =>
-@@ -1944,14 +2065,26 @@
+@@ -1944,14 +2068,26 @@
          ),
          "}"
        ),
@@ -445,7 +457,7 @@ diff --git a/grammar.js b/grammar.js
          optional(seq("(", $.simple_identifier, ")")),
          optional($._block)
        ),
-@@ -1959,6 +2092,12 @@
+@@ -1959,6 +2095,12 @@
        seq(optional($.mutation_modifier), "get", optional($._getter_effects)),
      setter_specifier: ($) => seq(optional($.mutation_modifier), "set"),
      modify_specifier: ($) => seq(optional($.mutation_modifier), "_modify"),
@@ -458,7 +470,7 @@ diff --git a/grammar.js b/grammar.js
      _getter_effects: ($) =>
        repeat1(choice($._async_keyword, $.throws_clause, $.throws)),
      operator_declaration: ($) =>
-@@ -1991,10 +2130,11 @@
+@@ -1991,10 +2133,11 @@
        seq(
          optional($.modifiers),
          "associatedtype",
@@ -474,7 +486,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      ////////////////////////////////
      // Attributes - https://docs.swift.org/swift-book/ReferenceManual/Attributes.html
-@@ -2022,6 +2162,26 @@
+@@ -2022,6 +2165,26 @@
            ":",
            repeat1($.simple_identifier),
            sep1($.integer_literal, ".")
@@ -501,7 +513,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -2112,10 +2272,30 @@
+@@ -2112,10 +2275,30 @@
      // ==========
      // Modifiers
      // ==========
@@ -535,7 +547,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _locally_permitted_modifiers: ($) =>
-@@ -2132,26 +2312,31 @@
+@@ -2132,26 +2315,31 @@
          $.property_modifier,
          $.parameter_modifier
        ),
@@ -580,7 +592,7 @@ diff --git a/grammar.js b/grammar.js
      visibility_modifier: ($) =>
        seq(
          choice(
-@@ -2179,8 +2364,18 @@
+@@ -2179,8 +2367,18 @@
        ),
      ownership_modifier: ($) =>
        choice("weak", "unowned", "unowned(safe)", "unowned(unsafe)"),
@@ -600,7 +612,7 @@ diff --git a/grammar.js b/grammar.js
      use_site_target: ($) =>
        seq(
          choice(
-@@ -2225,6 +2420,10 @@
+@@ -2225,6 +2423,10 @@
            ),
            seq("canImport", "(", sep1($.simple_identifier, "."), ")"),
            seq("targetEnvironment", "(", $.simple_identifier, ")"),

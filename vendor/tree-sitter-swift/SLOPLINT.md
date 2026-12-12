@@ -87,9 +87,14 @@ for existing trees.
   also checks the left side of a requirement and requires an operand for
   `each` and `repeat` at the start of a pack. In a nominal declaration,
   qualified type or suppressed constraint, `each` can instead be a name.
-  Keep the tag's precedence for
-  expressions and generic types: the unmodified patch read consecutive
-  casts to `Generic<T>` and `Generic<A, Type>` as comparisons.
+  Keep the tag's static type and expression precedence so consecutive
+  casts to `Generic<T>` and `Generic<A, Type>` stay separate.
+- Use upstream's dynamic priority of 1 for `type_arguments` (as in
+  `38b1a7b4`). Swift's AST for `let x = MemoryLayout<Int>.size` shows a
+  member reference, not two comparisons. The same correction applies to
+  `MemoryLayout<T>.size` and the constructor in `if try Box<Int>(x) { 1 }`
+  `{ return }`. The first closure is now inside the condition, although
+  the grammar still nests the call rather than using one Swift call.
 - SW-ATTRCLASS: `modifiers` is a pinned-first `seq` (a lone directive still parses
   as a directive statement) whose tail admits `$.directive`, so attributes may
   wrap `#if` blocks (`@a #if X @b func`, `#if !DEBUG @exclusivity(unchecked)
@@ -154,6 +159,10 @@ Valid Swift, documented for follow-up (each confirmed with `swiftc -parse`):
   and no error count changes.
 - Binary conditions such as `if unsafe a == b {}`, `while await a + b {}`
   and `switch consume a == b { default: break }` can report errors again.
+- Generic calls without a binary operator also lose coverage, including
+  `if await Box<Int>(x) {}`, `switch consume Box<Int>(x) { default: break }`,
+  and `while let b = await Queue<Job>(on: q) {}`. The earlier grammar
+  often read type arguments as comparisons but still analyzed the file.
 - Case patterns with parenthesized or implicit-member lower bounds, such
   as `case (1 + 2)...10:` and `case .min..<0:`.
 - A `sending` result on a function type, as in `() async throws -> sending Int`.
@@ -162,8 +171,7 @@ Valid Swift, documented for follow-up (each confirmed with `swiftc -parse`):
 
 Deliberately still errors (swiftc rejects them too):
 
-- Trailing comma in `where` clauses; `@_lifetime(self: consume self)`;
-  `@_lifetime(consume self)`; `;`-terminated labeled closures.
+- Trailing comma in `where` clauses; `;`-terminated labeled closures.
 - BPFTraceParser/DTraceParser/HeaptrackParser regex literals (`/^]: …/`): swiftc
   hard-errors as well; out of scope per brief.
 
@@ -192,9 +200,10 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
 
 ## Corpus results with tree-sitter-cli 0.27.1 `tree-sitter test`
 
-- All 296 upstream cases and 244 local guards pass. Both the 296-case
-  tag corpus and the 328-case corpus from `1522fed8` keep every tree that
-  parsed cleanly at the pin (295 and 318 respectively).
+- All 296 upstream cases and 247 local guards pass. The tag retains all
+  295 clean trees. Of 318 pin-clean inputs from the `1522fed8` corpus,
+  317 keep identical trees. The exception is `MemoryLayout<T>.size`,
+  now parsed as a member reference as Swift requires.
 - Against 0.7.4, the old consume/copy shortcut changed 11 clean trees and
   accepted 72 rejected inputs. Swift 6.4.3 rejected five of those inputs,
   and grouped the other 67 differently. The local corpus checks all 83.
@@ -202,9 +211,10 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
   that 0.7.4 rejects. Only 27 grouped as Swift does. The other 66 treated
   generic calls as comparisons or misplaced operators. All 103 changed
   inputs, including the ten originally clean trees, have guards.
-- The 613-input operand matrix preserves all 372 clean tag trees. All
-  other inputs still report errors; stricter type names change recovery
-  on six of them.
+- Of 372 clean tag trees in the 613-input operand matrix, 371 stay
+  identical. The `try Box<Int>(x)` trailing-closure case above is the
+  exception. All 241 other inputs still report errors. Recovery trees
+  differ on 40 of them.
 - On 334 targeted constraint probes, the grammar rejects all 150 inputs
   rejected by `swiftc -parse`, including 31 that the tag accepted. It
   accepts 181 of 184 valid inputs. The other three also fail at the pin.

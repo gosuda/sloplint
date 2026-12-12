@@ -1426,15 +1426,19 @@ switch unsafe Box<Int>(x).flag { default: break }
   (ERROR
     (unsafe_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (navigation_expression
-              (tuple_expression
-                (simple_identifier))
-              (navigation_suffix
-                (simple_identifier)))))
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -1508,14 +1512,18 @@ switch unsafe Box<Int>(x)! { default: break }
   (ERROR
     (unsafe_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (postfix_expression
-              (tuple_expression
-                (simple_identifier))
-              (bang))))
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -1597,18 +1605,22 @@ switch unsafe Box<Int>(x).value?.flag { default: break }
   (ERROR
     (unsafe_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (navigation_expression
-              (navigation_expression
-                (tuple_expression
-                  (simple_identifier))
-                (navigation_suffix
-                  (simple_identifier)))
-              (navigation_suffix
-                (simple_identifier)))))
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -1684,15 +1696,19 @@ switch unsafe Box<Int>(x)?.flag { default: break }
   (ERROR
     (unsafe_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (navigation_expression
-              (tuple_expression
-                (simple_identifier))
-              (navigation_suffix
-                (simple_identifier)))))
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -1772,17 +1788,21 @@ switch unsafe Box<Int>(x)!.flag { default: break }
   (ERROR
     (unsafe_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (navigation_expression
-              (postfix_expression
-                (tuple_expression
-                  (simple_identifier))
-                (bang))
-              (navigation_suffix
-                (simple_identifier)))))
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -1868,20 +1888,24 @@ switch unsafe Box<Int>(x).next!.flag { default: break }
   (ERROR
     (unsafe_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
+        (navigation_expression
+          (postfix_expression
             (navigation_expression
-              (postfix_expression
-                (navigation_expression
-                  (tuple_expression
-                    (simple_identifier))
-                  (navigation_suffix
-                    (simple_identifier)))
-                (bang))
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
               (navigation_suffix
-                (simple_identifier)))))
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -1957,15 +1981,19 @@ switch await Box<Int>(x).flag { default: break }
   (ERROR
     (await_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (navigation_expression
-              (tuple_expression
-                (simple_identifier))
-              (navigation_suffix
-                (simple_identifier)))))
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -2039,14 +2067,18 @@ switch await Box<Int>(x)! { default: break }
   (ERROR
     (await_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (postfix_expression
-              (tuple_expression
-                (simple_identifier))
-              (bang))))
+        (postfix_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (bang))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -2128,18 +2160,22 @@ switch await Box<Int>(x).value?.flag { default: break }
   (ERROR
     (await_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (navigation_expression
-              (navigation_expression
-                (tuple_expression
-                  (simple_identifier))
-                (navigation_suffix
-                  (simple_identifier)))
-              (navigation_suffix
-                (simple_identifier)))))
+        (navigation_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -2215,15 +2251,19 @@ switch await Box<Int>(x)?.flag { default: break }
   (ERROR
     (await_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (navigation_expression
-              (tuple_expression
-                (simple_identifier))
-              (navigation_suffix
-                (simple_identifier)))))
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -2303,17 +2343,21 @@ switch await Box<Int>(x)!.flag { default: break }
   (ERROR
     (await_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (navigation_expression
-              (postfix_expression
-                (tuple_expression
-                  (simple_identifier))
-                (bang))
-              (navigation_suffix
-                (simple_identifier)))))
+        (navigation_expression
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -2399,20 +2443,24 @@ switch await Box<Int>(x).next!.flag { default: break }
   (ERROR
     (await_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
+        (navigation_expression
+          (postfix_expression
             (navigation_expression
-              (postfix_expression
-                (navigation_expression
-                  (tuple_expression
-                    (simple_identifier))
-                  (navigation_suffix
-                    (simple_identifier)))
-                (bang))
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
               (navigation_suffix
-                (simple_identifier)))))
+                (simple_identifier)))
+            (bang))
+          (navigation_suffix
+            (simple_identifier)))
         (call_suffix
           (lambda_literal
             (ERROR
@@ -2491,15 +2539,19 @@ switch await unsafe Box<Int>(x).flag { default: break }
     (await_expression
       (unsafe_expression
         (call_expression
-          (comparison_expression
-            (simple_identifier)
-            (comparison_expression
-              (simple_identifier)
-              (navigation_expression
-                (tuple_expression
-                  (simple_identifier))
-                (navigation_suffix
-                  (simple_identifier)))))
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
           (call_suffix
             (lambda_literal
               (ERROR
@@ -2576,14 +2628,18 @@ switch await unsafe Box<Int>(x)! { default: break }
     (await_expression
       (unsafe_expression
         (call_expression
-          (comparison_expression
-            (simple_identifier)
-            (comparison_expression
-              (simple_identifier)
-              (postfix_expression
-                (tuple_expression
-                  (simple_identifier))
-                (bang))))
+          (postfix_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (bang))
           (call_suffix
             (lambda_literal
               (ERROR
@@ -2668,18 +2724,22 @@ switch await unsafe Box<Int>(x).value?.flag { default: break }
     (await_expression
       (unsafe_expression
         (call_expression
-          (comparison_expression
-            (simple_identifier)
-            (comparison_expression
-              (simple_identifier)
-              (navigation_expression
-                (navigation_expression
-                  (tuple_expression
-                    (simple_identifier))
-                  (navigation_suffix
-                    (simple_identifier)))
-                (navigation_suffix
-                  (simple_identifier)))))
+          (navigation_expression
+            (navigation_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (navigation_suffix
+                (simple_identifier)))
+            (navigation_suffix
+              (simple_identifier)))
           (call_suffix
             (lambda_literal
               (ERROR
@@ -2758,15 +2818,19 @@ switch await unsafe Box<Int>(x)?.flag { default: break }
     (await_expression
       (unsafe_expression
         (call_expression
-          (comparison_expression
-            (simple_identifier)
-            (comparison_expression
-              (simple_identifier)
-              (navigation_expression
-                (tuple_expression
-                  (simple_identifier))
-                (navigation_suffix
-                  (simple_identifier)))))
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
           (call_suffix
             (lambda_literal
               (ERROR
@@ -2849,17 +2913,21 @@ switch await unsafe Box<Int>(x)!.flag { default: break }
     (await_expression
       (unsafe_expression
         (call_expression
-          (comparison_expression
-            (simple_identifier)
-            (comparison_expression
-              (simple_identifier)
-              (navigation_expression
-                (postfix_expression
-                  (tuple_expression
-                    (simple_identifier))
-                  (bang))
-                (navigation_suffix
-                  (simple_identifier)))))
+          (navigation_expression
+            (postfix_expression
+              (constructor_expression
+                (user_type
+                  (type_identifier)
+                  (type_arguments
+                    (user_type
+                      (type_identifier))))
+                (constructor_suffix
+                  (value_arguments
+                    (value_argument
+                      (simple_identifier)))))
+              (bang))
+            (navigation_suffix
+              (simple_identifier)))
           (call_suffix
             (lambda_literal
               (ERROR
@@ -2948,20 +3016,24 @@ switch await unsafe Box<Int>(x).next!.flag { default: break }
     (await_expression
       (unsafe_expression
         (call_expression
-          (comparison_expression
-            (simple_identifier)
-            (comparison_expression
-              (simple_identifier)
+          (navigation_expression
+            (postfix_expression
               (navigation_expression
-                (postfix_expression
-                  (navigation_expression
-                    (tuple_expression
-                      (simple_identifier))
-                    (navigation_suffix
-                      (simple_identifier)))
-                  (bang))
+                (constructor_expression
+                  (user_type
+                    (type_identifier)
+                    (type_arguments
+                      (user_type
+                        (type_identifier))))
+                  (constructor_suffix
+                    (value_arguments
+                      (value_argument
+                        (simple_identifier)))))
                 (navigation_suffix
-                  (simple_identifier)))))
+                  (simple_identifier)))
+              (bang))
+            (navigation_suffix
+              (simple_identifier)))
           (call_suffix
             (lambda_literal
               (ERROR
@@ -2985,18 +3057,22 @@ func t() async { switch await unsafe Box<Int>(x).value?.flag { default: break } 
         (await_expression
           (unsafe_expression
             (call_expression
-              (comparison_expression
-                (simple_identifier)
-                (comparison_expression
-                  (simple_identifier)
-                  (navigation_expression
-                    (navigation_expression
-                      (tuple_expression
-                        (simple_identifier))
-                      (navigation_suffix
-                        (simple_identifier)))
-                    (navigation_suffix
-                      (simple_identifier)))))
+              (navigation_expression
+                (navigation_expression
+                  (constructor_expression
+                    (user_type
+                      (type_identifier)
+                      (type_arguments
+                        (user_type
+                          (type_identifier))))
+                    (constructor_suffix
+                      (value_arguments
+                        (value_argument
+                          (simple_identifier)))))
+                  (navigation_suffix
+                    (simple_identifier)))
+                (navigation_suffix
+                  (simple_identifier)))
               (call_suffix
                 (lambda_literal
                   (ERROR
@@ -3016,17 +3092,21 @@ if unsafe Box<Int>(x).count == b {}
   (ERROR
     (unsafe_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (equality_expression
-              (navigation_expression
-                (tuple_expression
-                  (simple_identifier))
-                (navigation_suffix
-                  (simple_identifier)))
-              (simple_identifier))))
+        (equality_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (simple_identifier))
         (call_suffix
           (lambda_literal))))))
 
@@ -3042,17 +3122,21 @@ if await Box<Int>(x).count == b {}
   (ERROR
     (await_expression
       (call_expression
-        (comparison_expression
-          (simple_identifier)
-          (comparison_expression
-            (simple_identifier)
-            (equality_expression
-              (navigation_expression
-                (tuple_expression
-                  (simple_identifier))
-                (navigation_suffix
-                  (simple_identifier)))
-              (simple_identifier))))
+        (equality_expression
+          (navigation_expression
+            (constructor_expression
+              (user_type
+                (type_identifier)
+                (type_arguments
+                  (user_type
+                    (type_identifier))))
+              (constructor_suffix
+                (value_arguments
+                  (value_argument
+                    (simple_identifier)))))
+            (navigation_suffix
+              (simple_identifier)))
+          (simple_identifier))
         (call_suffix
           (lambda_literal))))))
 
@@ -3070,16 +3154,20 @@ if await unsafe Box<Int>(x).count == b {}
       (await_expression
         (unsafe_expression
           (call_expression
-            (comparison_expression
-              (simple_identifier)
-              (comparison_expression
-                (simple_identifier)
-                (equality_expression
-                  (navigation_expression
-                    (tuple_expression
-                      (simple_identifier))
-                    (navigation_suffix
-                      (simple_identifier)))
-                  (simple_identifier))))
+            (equality_expression
+              (navigation_expression
+                (constructor_expression
+                  (user_type
+                    (type_identifier)
+                    (type_arguments
+                      (user_type
+                        (type_identifier))))
+                  (constructor_suffix
+                    (value_arguments
+                      (value_argument
+                        (simple_identifier)))))
+                (navigation_suffix
+                  (simple_identifier)))
+              (simple_identifier))
             (call_suffix
               (lambda_literal))))))))

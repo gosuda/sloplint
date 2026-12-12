@@ -921,7 +921,10 @@ module.exports = grammar({
       sep1($.lambda_literal, seq(field("name", $.simple_identifier), ":")),
     type_arguments: ($) =>
       prec.left(
-        seq("<", sep1Opt(choice($._type, $.integer_literal), ","), ">")
+        prec.dynamic(
+          1,
+          seq("<", sep1Opt(choice($._type, $.integer_literal), ","), ">")
+        )
       ),
     value_arguments: ($) =>
       seq(
