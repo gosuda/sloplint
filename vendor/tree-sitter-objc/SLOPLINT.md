@@ -116,9 +116,8 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   newline, only after a comment. A blank-led token in the internal lexer
   shares its lex state with the next argument and comment, and started
   them on the separator (`#pragma mark /* c */ x`, `/* c */ /* d */`).
-  v3.0.2 accepts such a line only by inserting a hidden missing newline,
-  so its directive ends at the comment; here it ends at the newline and
-  the next line keeps its own node.
+  Here the directive ends at the newline and the next line keeps its
+  own node. See the directive limits below for v3.0.2.
   `blanks_after_a_trailing_directive_comment_end_the_directive`,
   `directive_items_after_a_comment_exclude_the_separator` and the
   `sloplint_preproc.txt` case cover member, struct, function and
@@ -258,23 +257,25 @@ its input and the test that pins it:
   `@synthesize p;` and `- (void)m {}`. Test:
   `sloplint_guarded_members.txt` "@implementation: a method definition
   after @synthesize under ifdef still needs preprocessing".
-- `- (void)m;` or `+ (int)n;` under `#ifdef`, `#ifndef`, `#else` or
-  `#elifdef` in an `@interface` or `@protocol` parses without error, but
-  as an `expression_statement` instead of a `method_declaration`. Inputs:
-  `#ifdef A` around `@optional` or `@required` and `- (void)run;` in a
-  protocol, and `- (void)one;` / `#elifdef B` / `- (void)two;` in an
-  interface. Tests: `sloplint_guarded_members.txt` "@protocol: an
-  optional method under ifdef stays an expression", "@protocol: a
-  required method under ifdef stays an expression" and "Interface
-  methods in ifdef and elifdef arms stay expressions".
+- `- (void)m;` or `+ (int)n;` under `#ifdef`, `#ifndef` or `#else` in an
+  `@interface` or `@protocol` parses without error, but as an
+  `expression_statement` instead of the `method_declaration` that
+  sloplint f4437817 gave. Inputs: `#ifdef A`, `#ifndef A` or
+  `#ifdef A` / `#else` around `- (void)m;` or `+ (int)n;`. In an
+  `#elifdef` arm the line is an `expression_statement` in all three.
+  Test: `sloplint_guarded_members.txt` "Interface methods in ifdef and
+  elifdef arms stay expressions" (its `#ifdef` arm). The "@protocol: an
+  optional method under ifdef stays an expression" and "@protocol: a
+  required method under ifdef stays an expression" cases keep the v3.0.2
+  trees; sloplint f4437817 gave an `ERROR` for them, so they are not
+  losses.
 
 `#if defined(...)` parses every class above with property, method
 declaration and method definition nodes. grammar_gaps checks this for
 the first and fourth items.
 
 Generated `src/parser.c` sizes: 28,242,603 bytes at the v3.0.2 pin,
-96,545,932 at sloplint f4437817 and 97,836,070 here. A scoped-rule
-prototype (not committed) measured 114,297,167 bytes and was not adopted.
+96,545,932 at sloplint main (f4437817 and 54acc9ff) and 97,836,070 here.
 
 Known over-acceptance: `F(x)` without a semicolon inside `#ifdef A`
 in `@implementation X` parses as a statement macro inherited from the
@@ -288,14 +289,70 @@ Known differences in directive lines:
 
 - A comment inside a `preproc_call` argument is in the `argument` field,
   as in the vendored C grammar. v3.0.2 keeps it as an unnamed child.
-- With blanks after that comment, v3.0.2 ends the directive at the
-  comment through a hidden missing newline. Here the directive ends at
-  the newline.
+- With blanks after a trailing block comment, a `preproc_call` here
+  ends at the newline. In v3.0.2 the result can depend on what follows.
 - `#pragma mark /* c */ x` parses, with the argument starting at `x`.
   v3.0.2 rejects the line.
-- A top-level `#include "ok.h" ` with trailing blanks gets a hidden
-  missing newline in v3.0.2 and here. `tree-sitter parse` reports both
-  trees as clean, but `has_error` is true.
+- A hidden missing newline sets `has_error` even when
+  `tree-sitter parse` reports a clean tree. Sloplint reports a parse
+  error for the file. Clang accepts these examples with `-std=gnu23 -DA`
+  and an empty `ok.h` on the include path.
+  - `#define M 1 /* c */ ` and `#define F(x) x /* c */ ` (blanks after
+    a trailing comment) get a hidden missing newline in v3.0.2, in
+    sloplint main and here at top level and in function, method and
+    struct bodies. In the unguarded member examples, a following
+    method gives the same hidden newline. With `@property int p;` next
+    in `@interface` or `@protocol`, all three report a visible `ERROR`
+    inside `preproc_def` instead. In an enum body both definitions
+    give an `ERROR` in all three.
+  - If `@end` follows either unguarded definition, with or without an
+    empty line before `@end`, all three give an `ERROR` without a
+    missing newline and `tree-sitter parse` exits 1. In a file with
+    just that class or protocol and no other member, the root is
+    `ERROR`. With a preceding method, or a preceding property in an
+    interface or protocol, the `ERROR` inside `preproc_def` runs from
+    the macro name through the `@` of `@end`, and the tree has a
+    missing `@end`. Adding `int y;` before or after the otherwise
+    isolated class or protocol also gives the nested `ERROR` and
+    missing `@end`.
+  - `#include "ok.h"`, `#include <ok.h>`, `#import "ok.h"` and
+    `#import <ok.h>` followed by blanks, or by a block comment and
+    blanks, get a hidden missing newline in all three at top level
+    and in function and method bodies.
+  - In `@interface`, `@protocol` and `@implementation` bodies all four
+    unguarded header forms parse as a `preproc_call` without error
+    in sloplint main and here. In v3.0.2 they do so with trailing
+    blanks alone. With a block comment and blanks, v3.0.2 gives a
+    hidden missing newline in the examples with a following method.
+    For `#include "ok.h" /* c */ ` before `@property int p;` in an
+    `@interface` or `@protocol`, v3.0.2 reports a visible `ERROR`
+    instead. If `@end` follows the include, recovery depends on the
+    rest of the file. In an isolated `@interface X` the error covers
+    the interface. With `int y;` after it, the error spans the include
+    through `@end` and the tree has a missing `@end`.
+  - With a trailing block comment and blanks, put either definition
+    or any of the four header forms alone in an `#ifdef` or `#ifndef`
+    arm, or in its `#else` or `#elif defined(A)` arm. At top level
+    and in function and method bodies, all six get a hidden missing
+    newline in all three grammars. In the three member bodies, the
+    same holds for both definitions.
+  - In those member guards the four header forms give a `preproc_include`
+    with a hidden missing newline in v3.0.2 and here, even with blanks
+    alone. Sloplint main gives a `preproc_call` without error. In
+    member guards opened by `#if defined(...)` instead, with the
+    comment and blanks, all three give a `preproc_call` and only
+    v3.0.2 has the hidden missing newline.
+  - At top level, `#undef M`, `# 1 "ok.h"`, `#line 1 "ok.h"` and
+    `#pragma mark` with a trailing block comment and blanks get a
+    hidden missing newline in v3.0.2. Sloplint main and this grammar
+    parse each as a `preproc_call` without error.
+
+Known difference in guarded attributes: in a function or method body,
+`#ifdef A` or `#if defined(A)` around `__attribute__((unused)) int q;`
+gives a `declaration` that contains the `attribute_specifier`, as
+sloplint main does and as the unguarded line does. v3.0.2 makes the
+`attribute_specifier` and the `declaration` siblings in the guard. At
+top level and in an `@implementation` the guarded tree matches v3.0.2.
 
 Of 75 upstream corpus inputs, 73 give byte-identical trees including
 ranges. Clang's raw tokens confirm the restored argument positions
