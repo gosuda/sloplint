@@ -126,8 +126,11 @@ protocol P { associatedtype A: Equatable, let }
       (associatedtype_declaration
         (type_identifier)
         (user_type
+          (type_identifier))
+        (user_type
           (type_identifier)))
-      (ERROR))))
+      (ERROR
+        (UNEXPECTED ' ')))))
 
 ================================================================================
 Reject an unescaped reserved word as a typealias bound
@@ -144,11 +147,17 @@ typealias A<T> = T where T: let
       (type_parameter
         (type_identifier)))
     (user_type
-      (type_identifier)))
+      (type_identifier))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (inheritance_constraint
+          (identifier
+            (simple_identifier))
+          (user_type
+            (type_identifier))))))
   (ERROR
-    (where_keyword)
-    (identifier
-      (simple_identifier))))
+    (UNEXPECTED '\n')))
 
 ================================================================================
 Reject an unescaped reserved word on the left of a requirement
@@ -165,11 +174,17 @@ typealias A<T> = T where let: Hashable
       (type_parameter
         (type_identifier)))
     (user_type
-      (type_identifier)))
-  (ERROR
-    (where_keyword)
-    (UNEXPECTED 'H')
-    (UNEXPECTED 'h')))
+      (type_identifier))
+    (type_constraints
+      (where_keyword)
+      (type_constraint
+        (inheritance_constraint
+          (identifier
+            (simple_identifier))
+          (ERROR
+            (UNEXPECTED ':'))
+          (user_type
+            (type_identifier)))))))
 
 ================================================================================
 Reject associated types outside protocols

@@ -51,16 +51,18 @@ diff --git a/grammar.js b/grammar.js
  }
  
  module.exports = grammar({
-@@ -91,7 +118,7 @@
+@@ -91,7 +118,9 @@
      [$.attribute],
      [$._attribute_argument],
      // Is `foo { ... }` a constructor invocation or function invocation?
 -    [$._simple_user_type, $._expression],
 +    [$._simple_user_type, $.simple_identifier],
++    [$._each_user_type, $.type_parameter_pack],
++    [$._each_user_type],
      // To support nested types A.B not being interpreted as `(navigation_expression ... (type_identifier)) (navigation_suffix)`
      [$.user_type],
      // How to tell the difference between Foo.bar(with:and:), and Foo.bar(with: smth, and: other)? You need GLR
-@@ -110,7 +137,6 @@
+@@ -110,7 +139,6 @@
      [$._referenceable_operator, $._prefix_unary_operator],
      // `{ [self, b, c] ...` could be a capture list or an array literal depending on what else happens.
      [$.capture_list_item, $._expression],
@@ -68,7 +70,7 @@ diff --git a/grammar.js b/grammar.js
      [$._primary_expression, $.capture_list_item],
      // a ? b : c () could be calling c(), or it could be calling a function that's produced by the result of
      // `(a ? b : c)`. We have a small hack to force it to be the former of these by intentionally introducing a
-@@ -151,7 +177,18 @@
+@@ -151,7 +179,18 @@
        $.computed_modify,
        $.computed_setter,
      ],
@@ -88,7 +90,7 @@ diff --git a/grammar.js b/grammar.js
      [$._bodyless_function_declaration, $.property_modifier],
      [$.init_declaration, $.property_modifier],
      // Patterns, man
-@@ -168,6 +205,33 @@
+@@ -168,6 +207,33 @@
        $._local_function_declaration,
        $._local_class_declaration,
      ],
@@ -122,7 +124,7 @@ diff --git a/grammar.js b/grammar.js
  
      // We want `foo() { }` to be treated as one function call, but we _also_ want `if foo() { ... }` to be treated as a
      // full if-statement. This means we have to treat it as a conflict rather than purely a left or right associative
-@@ -188,8 +252,6 @@
+@@ -188,8 +254,6 @@
      [$._contextual_simple_identifier, $._modifierless_class_declaration],
      [$._contextual_simple_identifier, $.property_behavior_modifier],
      [$._contextual_simple_identifier, $.parameter_modifier],
@@ -131,7 +133,7 @@ diff --git a/grammar.js b/grammar.js
      [$._contextual_simple_identifier, $.visibility_modifier],
      // `consume` is a contextual keyword: identifier in most positions, operator in `consume x`.
      [$._contextual_simple_identifier, $._consume_operator],
-@@ -287,12 +349,20 @@
+@@ -287,12 +351,20 @@
      // Identifiers
      simple_identifier: ($) =>
        choice(
@@ -153,7 +155,7 @@ diff --git a/grammar.js b/grammar.js
      // Keywords that were added after they were already legal as identifiers. `tree-sitter` will prefer exact matches
      // when parsing so unless we explicitly say that these are legal, the parser will interpret them as their keyword.
      _contextual_simple_identifier: ($) =>
-@@ -302,9 +372,7 @@
+@@ -302,9 +374,7 @@
          "consume",
          "copy",
          "discard",
@@ -163,7 +165,7 @@ diff --git a/grammar.js b/grammar.js
          "package",
          "unsafe",
          $._parameter_ownership_modifier
-@@ -455,12 +523,21 @@
+@@ -455,15 +525,39 @@
          )
        ),
      // The grammar just calls this whole thing a `type-identifier` but that's a bit confusing.
@@ -187,7 +189,25 @@ diff --git a/grammar.js b/grammar.js
            optional($.type_arguments)
          )
        ),
-@@ -493,7 +570,7 @@
++    _each_user_type: ($) =>
++      seq(
++        prec.right(
++          PRECS.ty,
++          seq(alias("each", $.type_identifier), optional($.type_arguments))
++        ),
++        repeat(seq($._dot, $._member_type))
++      ),
++    _each_composition: ($) =>
++      prec.left(
++        seq(
++          alias($._each_user_type, $.user_type),
++          repeat1(seq("&", prec.right(named_type_operand($))))
++        )
++      ),
+     tuple_type: ($) =>
+       choice(
+         seq(
+@@ -493,7 +587,7 @@
        ),
      function_type: ($) =>
        seq(
@@ -196,7 +216,7 @@ diff --git a/grammar.js b/grammar.js
          optional($._async_keyword),
          optional(choice($.throws_clause, $.throws)),
          $._arrow_operator,
-@@ -547,7 +624,7 @@
+@@ -547,27 +641,27 @@
          PRECS.ty,
          seq(
            choice($.array_type, $.dictionary_type),
@@ -205,7 +225,22 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _quest: ($) => "?",
-@@ -567,7 +644,7 @@
+     _immediate_quest: ($) => token.immediate("?"),
+-    opaque_type: ($) => prec.right(seq("some", $._unannotated_type)),
+-    existential_type: ($) => prec.right(seq("any", $._unannotated_type)),
++    opaque_type: ($) => prec.right(seq("some", quantified_type_operand($))),
++    existential_type: ($) => prec.right(seq("any", quantified_type_operand($))),
+     type_parameter_pack: ($) => prec.left(seq("each", $._unannotated_type)),
+     type_pack_expansion: ($) => prec.left(seq("repeat", $._unannotated_type)),
+     protocol_composition_type: ($) =>
+       prec.left(
+         seq(
+           $._unannotated_type,
+-          repeat1(seq("&", prec.right($._unannotated_type)))
++          repeat1(seq("&", prec.right(named_type_operand($))))
+         )
+       ),
+     suppressed_constraint: ($) =>
        prec.right(
          seq(
            "~",
@@ -214,7 +249,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -625,6 +702,10 @@
+@@ -625,6 +719,10 @@
            $.constructor_suffix
          )
        ),
@@ -225,7 +260,7 @@ diff --git a/grammar.js b/grammar.js
      _parenthesized_type: ($) =>
        seq(
          "(",
-@@ -840,7 +921,10 @@
+@@ -840,7 +938,10 @@
        sep1($.lambda_literal, seq(field("name", $.simple_identifier), ":")),
      type_arguments: ($) =>
        prec.left(
@@ -237,7 +272,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      value_arguments: ($) =>
        seq(
-@@ -1014,6 +1098,8 @@
+@@ -1014,6 +1115,8 @@
            )
          )
        ),
@@ -246,7 +281,7 @@ diff --git a/grammar.js b/grammar.js
      _primary_expression: ($) =>
        choice(
          $.tuple_expression,
-@@ -1038,19 +1124,24 @@
+@@ -1038,19 +1141,24 @@
            alias($._three_dot_operator, $.fully_open_range)
          )
        ),
@@ -280,7 +315,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      array_literal: ($) =>
-@@ -1454,7 +1545,6 @@
+@@ -1454,7 +1562,6 @@
          $.protocol_declaration,
          $.operator_declaration,
          $.precedence_group_declaration,
@@ -288,7 +323,7 @@ diff --git a/grammar.js b/grammar.js
          $.macro_declaration
        ),
      _type_level_declaration: ($) =>
-@@ -1469,8 +1559,7 @@
+@@ -1469,8 +1576,7 @@
          $.deinit_declaration,
          $.subscript_declaration,
          $.operator_declaration,
@@ -298,7 +333,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      _local_declaration: ($) =>
        choice(
-@@ -1527,8 +1616,20 @@
+@@ -1527,8 +1633,20 @@
            $.protocol_property_requirements
          )
        ),
@@ -320,7 +355,7 @@ diff --git a/grammar.js b/grammar.js
      property_declaration: ($) =>
        seq(optional($.modifiers), $._modifierless_property_declaration),
      _modifierless_property_declaration: ($) =>
-@@ -1589,10 +1690,12 @@
+@@ -1589,10 +1707,12 @@
      _modifierless_typealias_declaration: ($) =>
        seq(
          "typealias",
@@ -335,7 +370,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      function_declaration: ($) =>
        prec.right(
-@@ -1661,7 +1764,7 @@
+@@ -1661,7 +1781,7 @@
          choice(
            seq(
              field("declaration_kind", choice("class", "struct", "actor")),
@@ -344,7 +379,7 @@ diff --git a/grammar.js b/grammar.js
              optional($.type_parameters),
              optional(seq(":", $._inheritance_specifiers)),
              optional($.type_constraints),
-@@ -1678,7 +1781,7 @@
+@@ -1678,7 +1798,7 @@
            seq(
              optional("indirect"),
              field("declaration_kind", "enum"),
@@ -353,7 +388,7 @@ diff --git a/grammar.js b/grammar.js
              optional($.type_parameters),
              optional(seq(":", $._inheritance_specifiers)),
              optional($.type_constraints),
-@@ -1713,13 +1816,13 @@
+@@ -1713,13 +1833,13 @@
          optional(seq(":", $._type))
        ),
      _type_parameter_possibly_packed: ($) =>
@@ -372,7 +407,7 @@ diff --git a/grammar.js b/grammar.js
      type_constraint: ($) =>
        choice($.inheritance_constraint, $.equality_constraint),
      inheritance_constraint: ($) =>
-@@ -1733,15 +1836,25 @@
+@@ -1733,15 +1853,25 @@
        seq(
          repeat($.attribute),
          field("constrained_type", $._constrained_type),
@@ -401,7 +436,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _class_member_separator: ($) => choice($._semi, $.multiline_comment),
-@@ -1866,13 +1979,24 @@
+@@ -1866,13 +1996,24 @@
          seq(
            optional($.modifiers),
            field("declaration_kind", "protocol"),
@@ -428,7 +463,7 @@ diff --git a/grammar.js b/grammar.js
      protocol_body: ($) =>
        seq("{", optional($._protocol_member_declarations), "}"),
      _protocol_member_declarations: ($) =>
-@@ -1944,14 +2068,26 @@
+@@ -1944,14 +2085,26 @@
          ),
          "}"
        ),
@@ -457,7 +492,7 @@ diff --git a/grammar.js b/grammar.js
          optional(seq("(", $.simple_identifier, ")")),
          optional($._block)
        ),
-@@ -1959,6 +2095,12 @@
+@@ -1959,6 +2112,12 @@
        seq(optional($.mutation_modifier), "get", optional($._getter_effects)),
      setter_specifier: ($) => seq(optional($.mutation_modifier), "set"),
      modify_specifier: ($) => seq(optional($.mutation_modifier), "_modify"),
@@ -470,7 +505,7 @@ diff --git a/grammar.js b/grammar.js
      _getter_effects: ($) =>
        repeat1(choice($._async_keyword, $.throws_clause, $.throws)),
      operator_declaration: ($) =>
-@@ -1991,10 +2133,11 @@
+@@ -1991,10 +2150,11 @@
        seq(
          optional($.modifiers),
          "associatedtype",
@@ -486,7 +521,7 @@ diff --git a/grammar.js b/grammar.js
        ),
      ////////////////////////////////
      // Attributes - https://docs.swift.org/swift-book/ReferenceManual/Attributes.html
-@@ -2022,6 +2165,26 @@
+@@ -2022,6 +2182,26 @@
            ":",
            repeat1($.simple_identifier),
            sep1($.integer_literal, ".")
@@ -513,7 +548,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -2112,10 +2275,30 @@
+@@ -2112,10 +2292,30 @@
      // ==========
      // Modifiers
      // ==========
@@ -547,7 +582,7 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      _locally_permitted_modifiers: ($) =>
-@@ -2132,26 +2315,31 @@
+@@ -2132,26 +2332,31 @@
          $.property_modifier,
          $.parameter_modifier
        ),
@@ -592,7 +627,7 @@ diff --git a/grammar.js b/grammar.js
      visibility_modifier: ($) =>
        seq(
          choice(
-@@ -2179,8 +2367,18 @@
+@@ -2179,8 +2384,18 @@
        ),
      ownership_modifier: ($) =>
        choice("weak", "unowned", "unowned(safe)", "unowned(unsafe)"),
@@ -612,7 +647,7 @@ diff --git a/grammar.js b/grammar.js
      use_site_target: ($) =>
        seq(
          choice(
-@@ -2225,6 +2423,10 @@
+@@ -2225,6 +2440,10 @@
            ),
            seq("canImport", "(", sep1($.simple_identifier, "."), ")"),
            seq("targetEnvironment", "(", $.simple_identifier, ")"),
@@ -623,6 +658,24 @@ diff --git a/grammar.js b/grammar.js
            $.boolean_literal,
            $.simple_identifier,
            seq("(", $._compilation_condition, ")"),
+@@ -2264,6 +2483,17 @@
+       choice(alias("unused1", "try?"), alias("unused2", "try!")),
+   },
+ });
++function named_type_operand($) {
++  return choice($._unannotated_type, alias($._each_user_type, $.user_type));
++}
++
++function quantified_type_operand($) {
++  return choice(
++    named_type_operand($),
++    alias($._each_composition, $.protocol_composition_type)
++  );
++}
++
+ function sep1(rule, separator) {
+   return seq(rule, repeat(seq(separator, rule)));
+ }
 diff --git a/src/scanner.c b/src/scanner.c
 --- a/src/scanner.c
 +++ b/src/scanner.c

@@ -146,3 +146,500 @@ typealias S = A.B.each.C
       (type_identifier)
       (type_identifier)
       (type_identifier))))
+
+================================================================================
+Contextual each after any in a property type
+================================================================================
+
+protocol Q {}
+protocol each {}
+let v: any each
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (type_annotation
+      (existential_type
+        (user_type
+          (type_identifier))))))
+
+================================================================================
+Contextual each after any in a parameter type
+================================================================================
+
+protocol Q {}
+protocol each {}
+func f(_ v: any each) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (existential_type
+        (user_type
+          (type_identifier))))
+    (function_body)))
+
+================================================================================
+Contextual each after some in a parameter type
+================================================================================
+
+protocol Q {}
+protocol each {}
+func f(_ v: some each) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (opaque_type
+        (user_type
+          (type_identifier))))
+    (function_body)))
+
+================================================================================
+Contextual each after some in a result type
+================================================================================
+
+protocol Q {}
+protocol each {}
+func f() -> some each { fatalError() }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (function_declaration
+    (simple_identifier)
+    (opaque_type
+      (user_type
+        (type_identifier)))
+    (function_body
+      (statements
+        (call_expression
+          (simple_identifier)
+          (call_suffix
+            (value_arguments)))))))
+
+================================================================================
+Contextual each after & under any
+================================================================================
+
+protocol Q {}
+protocol each {}
+func f(_ v: any Q & each) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (existential_type
+        (protocol_composition_type
+          (user_type
+            (type_identifier))
+          (user_type
+            (type_identifier)))))
+    (function_body)))
+
+================================================================================
+Contextual each after & in a generic bound
+================================================================================
+
+protocol Q {}
+protocol each {}
+func f<T: Q & each>(_ t: T) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (function_declaration
+    (simple_identifier)
+    (type_parameters
+      (type_parameter
+        (type_identifier)
+        (protocol_composition_type
+          (user_type
+            (type_identifier))
+          (user_type
+            (type_identifier)))))
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (function_body)))
+
+================================================================================
+Contextual each after & in a typealias
+================================================================================
+
+protocol Q {}
+protocol each {}
+typealias C = Q & each
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (typealias_declaration
+    (type_identifier)
+    (protocol_composition_type
+      (user_type
+        (type_identifier))
+      (user_type
+        (type_identifier)))))
+
+================================================================================
+Contextual each after any inside an optional type
+================================================================================
+
+protocol Q {}
+protocol each {}
+let v: (any each)? = nil
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (type_annotation
+      (optional_type
+        (tuple_type
+          (tuple_type_item
+            (existential_type
+              (user_type
+                (type_identifier)))))))
+    (nil_literal)))
+
+================================================================================
+Contextual each after any inside an array type
+================================================================================
+
+protocol Q {}
+protocol each {}
+let v: [any each] = []
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (type_annotation
+      (array_type
+        (existential_type
+          (user_type
+            (type_identifier)))))
+    (array_literal)))
+
+================================================================================
+Contextual each after any with a metatype member
+================================================================================
+
+protocol Q {}
+protocol each {}
+func f(_ t: any each.Type) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (existential_type
+        (user_type
+          (type_identifier)
+          (type_identifier))))
+    (function_body)))
+
+================================================================================
+Contextual each after any in a conditional cast
+================================================================================
+
+protocol Q {}
+protocol each {}
+let x: Any = 1
+let y = x as? any each
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (type_annotation
+      (user_type
+        (type_identifier)))
+    (integer_literal))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (as_expression
+      (simple_identifier)
+      (as_operator)
+      (existential_type
+        (user_type
+          (type_identifier))))))
+
+================================================================================
+Contextual each after any in a type check
+================================================================================
+
+protocol Q {}
+protocol each {}
+let x: Any = 1
+let b = x is any each
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (type_annotation
+      (user_type
+        (type_identifier)))
+    (integer_literal))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (check_expression
+      (simple_identifier)
+      (existential_type
+        (user_type
+          (type_identifier))))))
+
+================================================================================
+Composition after any starting with contextual each
+================================================================================
+
+protocol Q {}
+protocol each {}
+func f(_ v: any each & Q) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (existential_type
+        (protocol_composition_type
+          (user_type
+            (type_identifier))
+          (user_type
+            (type_identifier)))))
+    (function_body)))
+
+================================================================================
+Reject a bare each as a typealias value
+================================================================================
+
+typealias A = each
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (type_parameter_pack
+      (user_type
+        (type_identifier
+          (MISSING "_type_name_token1"))))))
+
+================================================================================
+Reject a bare repeat as a typealias value
+================================================================================
+
+typealias A = repeat
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (type_pack_expansion
+      (user_type
+        (type_identifier
+          (MISSING "_type_name_token1"))))))
+
+================================================================================
+Reject a bare each as a parameter type
+================================================================================
+
+func f(_ v: each) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (type_parameter_pack
+        (user_type
+          (type_identifier
+            (MISSING "_type_name_token1")))))
+    (function_body)))
+
+================================================================================
+Reject a bare each in parentheses
+================================================================================
+
+typealias A = (each)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (tuple_type
+      (ERROR))))
+
+================================================================================
+Reject a bare each as an array element
+================================================================================
+
+typealias A = [each]
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (typealias_declaration
+    (type_identifier)
+    (array_type
+      (type_parameter_pack
+        (user_type
+          (type_identifier
+            (MISSING "_type_name_token1")))))))
+
+================================================================================
+Reject a bare each at the start of a composition
+================================================================================
+
+protocol Q {}
+protocol each {}
+typealias C = each & Q
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (protocol_declaration
+    (type_identifier)
+    (protocol_body))
+  (typealias_declaration
+    (type_identifier)
+    (protocol_composition_type
+      (type_parameter_pack
+        (user_type
+          (type_identifier
+            (MISSING "_type_name_token1"))))
+      (user_type
+        (type_identifier)))))

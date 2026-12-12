@@ -85,8 +85,12 @@ for existing trees.
   parameter tuple in function types and excludes reserved type names,
   while retaining `class` as a leading protocol constraint. The backport
   also checks the left side of a requirement and requires an operand for
-  `each` and `repeat` at the start of a pack. In a nominal declaration,
-  qualified type or suppressed constraint, `each` can instead be a name.
+  `each` and `repeat` at the start of a pack. `each` can instead name a
+  type in a typealias, struct, class, actor, enum or protocol declaration,
+  after a dot (`Outer.each`, `[Int].each`), after `~`, after `any` or
+  `some`, and after `&` in a composition (`any each & Q`, `Q & each`).
+  A bare `each` type, such as `typealias A = each` or `each & Q`, stays
+  an error, as `swiftc -parse` requires.
   Keep the tag's static type and expression precedence so consecutive
   casts to `Generic<T>` and `Generic<A, Type>` stay separate.
 - Use upstream's dynamic priority of 1 for `type_arguments` (as in
@@ -200,7 +204,7 @@ adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
 
 ## Corpus results with tree-sitter-cli 0.27.1 `tree-sitter test`
 
-- All 296 upstream cases and 247 local guards pass. The tag retains all
+- All 296 upstream cases and 266 local guards pass. The tag retains all
   295 clean trees. Of 318 pin-clean inputs from the `1522fed8` corpus,
   317 keep identical trees. The exception is `MemoryLayout<T>.size`,
   now parsed as a member reference as Swift requires.

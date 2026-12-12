@@ -1447,6 +1447,109 @@
         ]
       }
     },
+    "_each_user_type": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "PREC_RIGHT",
+          "value": -1,
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "STRING",
+                  "value": "each"
+                },
+                "named": true,
+                "value": "type_identifier"
+              },
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "type_arguments"
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "_dot"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "_member_type"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "_each_composition": {
+      "type": "PREC_LEFT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "ALIAS",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_each_user_type"
+            },
+            "named": true,
+            "value": "user_type"
+          },
+          {
+            "type": "REPEAT1",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "&"
+                },
+                {
+                  "type": "PREC_RIGHT",
+                  "value": 0,
+                  "content": {
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "_unannotated_type"
+                      },
+                      {
+                        "type": "ALIAS",
+                        "content": {
+                          "type": "SYMBOL",
+                          "name": "_each_user_type"
+                        },
+                        "named": true,
+                        "value": "user_type"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
     "tuple_type": {
       "type": "CHOICE",
       "members": [
@@ -1915,8 +2018,36 @@
             "value": "some"
           },
           {
-            "type": "SYMBOL",
-            "name": "_unannotated_type"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "_unannotated_type"
+                  },
+                  {
+                    "type": "ALIAS",
+                    "content": {
+                      "type": "SYMBOL",
+                      "name": "_each_user_type"
+                    },
+                    "named": true,
+                    "value": "user_type"
+                  }
+                ]
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_each_composition"
+                },
+                "named": true,
+                "value": "protocol_composition_type"
+              }
+            ]
           }
         ]
       }
@@ -1932,8 +2063,36 @@
             "value": "any"
           },
           {
-            "type": "SYMBOL",
-            "name": "_unannotated_type"
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "_unannotated_type"
+                  },
+                  {
+                    "type": "ALIAS",
+                    "content": {
+                      "type": "SYMBOL",
+                      "name": "_each_user_type"
+                    },
+                    "named": true,
+                    "value": "user_type"
+                  }
+                ]
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_each_composition"
+                },
+                "named": true,
+                "value": "protocol_composition_type"
+              }
+            ]
           }
         ]
       }
@@ -1995,8 +2154,22 @@
                   "type": "PREC_RIGHT",
                   "value": 0,
                   "content": {
-                    "type": "SYMBOL",
-                    "name": "_unannotated_type"
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "_unannotated_type"
+                      },
+                      {
+                        "type": "ALIAS",
+                        "content": {
+                          "type": "SYMBOL",
+                          "name": "_each_user_type"
+                        },
+                        "named": true,
+                        "value": "user_type"
+                      }
+                    ]
                   }
                 }
               ]
@@ -12237,6 +12410,13 @@
     [
       "_simple_user_type",
       "simple_identifier"
+    ],
+    [
+      "_each_user_type",
+      "type_parameter_pack"
+    ],
+    [
+      "_each_user_type"
     ],
     [
       "user_type"

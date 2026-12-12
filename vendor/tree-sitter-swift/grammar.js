@@ -119,6 +119,8 @@ module.exports = grammar({
     [$._attribute_argument],
     // Is `foo { ... }` a constructor invocation or function invocation?
     [$._simple_user_type, $.simple_identifier],
+    [$._each_user_type, $.type_parameter_pack],
+    [$._each_user_type],
     // To support nested types A.B not being interpreted as `(navigation_expression ... (type_identifier)) (navigation_suffix)`
     [$.user_type],
     // How to tell the difference between Foo.bar(with:and:), and Foo.bar(with: smth, and: other)? You need GLR
@@ -541,6 +543,21 @@ module.exports = grammar({
           optional($.type_arguments)
         )
       ),
+    _each_user_type: ($) =>
+      seq(
+        prec.right(
+          PRECS.ty,
+          seq(alias("each", $.type_identifier), optional($.type_arguments))
+        ),
+        repeat(seq($._dot, $._member_type))
+      ),
+    _each_composition: ($) =>
+      prec.left(
+        seq(
+          alias($._each_user_type, $.user_type),
+          repeat1(seq("&", prec.right(named_type_operand($))))
+        )
+      ),
     tuple_type: ($) =>
       choice(
         seq(
@@ -629,15 +646,15 @@ module.exports = grammar({
       ),
     _quest: ($) => "?",
     _immediate_quest: ($) => token.immediate("?"),
-    opaque_type: ($) => prec.right(seq("some", $._unannotated_type)),
-    existential_type: ($) => prec.right(seq("any", $._unannotated_type)),
+    opaque_type: ($) => prec.right(seq("some", quantified_type_operand($))),
+    existential_type: ($) => prec.right(seq("any", quantified_type_operand($))),
     type_parameter_pack: ($) => prec.left(seq("each", $._unannotated_type)),
     type_pack_expansion: ($) => prec.left(seq("repeat", $._unannotated_type)),
     protocol_composition_type: ($) =>
       prec.left(
         seq(
           $._unannotated_type,
-          repeat1(seq("&", prec.right($._unannotated_type)))
+          repeat1(seq("&", prec.right(named_type_operand($))))
         )
       ),
     suppressed_constraint: ($) =>
@@ -2466,6 +2483,17 @@ module.exports = grammar({
       choice(alias("unused1", "try?"), alias("unused2", "try!")),
   },
 });
+function named_type_operand($) {
+  return choice($._unannotated_type, alias($._each_user_type, $.user_type));
+}
+
+function quantified_type_operand($) {
+  return choice(
+    named_type_operand($),
+    alias($._each_composition, $.protocol_composition_type)
+  );
+}
+
 function sep1(rule, separator) {
   return seq(rule, repeat(seq(separator, rule)));
 }
