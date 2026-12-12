@@ -82,10 +82,14 @@ Method named `self` or `super`:
   line, including CR, up to but not including LF. A missing closer still
   gives an error. Indented `=end` and `=endx` stay inside the comment.
 - Form feed and vertical tab are skipped as whitespace. A form feed or
-  vertical tab at column zero immediately before `=begin` still starts
-  the comment, as on the upstream base. This means `\f=begin` and
-  `\v=begin` stay clean although Ruby 3.3.8 rejects them. Indentation
-  after a page break on an earlier line is still an error. A leading
+  vertical tab directly before `=begin` starts the comment only when it
+  is the first byte of the input or directly follows a continued block
+  comment. `\f=begin\n=end\n` is clean, as on the upstream base. With
+  `K` as defined below, `K + "\f=begin\n=end\n1"` is clean with this
+  grammar only. Ruby 3.3.8 rejects both. After an ordinary line,
+  `puts 1\n\f=begin\n=end\n` reports an error, as on sloplint main,
+  while the upstream base reads a comment there. Ruby rejects it too.
+  Indentation after a page break on an earlier line is an error. A leading
   UTF-8 BOM works with the 0.27.1 runtime. The `uninterpreted` external
   tells the scanner to leave the data after `__END__` to the grammar.
 - After a backslash continuation, the comment consumes the closing
@@ -129,19 +133,36 @@ identical with the vendored grammar (sexp compared for each).
 
 ## Constructs known still failing
 
-- With `K = "puts \\\n=begin\n=end\n"`, `K + "+1"` remains a binary
-  addition. `K + "(2) * 3"` keeps multiplication outside the call.
-  `K + "=begin\n=end\n1"` separates `puts` from `1`. Ruby accepts all
-  three. Sloplint main parses them with the same shapes, while the
-  upstream base errors.
-- Ruby 3.3.8 rejects three inputs that the parser still accepts:
-  `K + "{a: 1}"`, `K + "not (true)"` and `\f=begin` or `\v=begin` at
-  the start of a line. Sloplint main also accepts the two continuation
-  forms; it rejects the page-break form. The upstream base accepts the
-  page-break form only.
-- Three inputs that the upstream base accepts now report errors. Ruby
-  3.3.8 rejects all three: `=begin!`, `1` + backslash + LF + a block
-  comment + `2`, and `puts not false`.
+- With `K = "puts \\\n=begin\n=end\n"`, Ruby 3.3.8 reads each input below
+  as one `puts` command with one argument. The parser groups them
+  differently. The upstream base reports an error for all five.
+  - `K + "+1"`: one binary addition `puts + 1`. Sloplint main gives two
+    statements, `puts` and a unary `+1`.
+  - `K + "(2) * 3"`: a binary whose left side is the call `puts(2)`.
+    Main gives two statements, `puts` and `(2) * 3`.
+  - `K + "(2)"`: the call `puts(2)` with an argument list, where Ripper
+    reads a parenthesized argument. Main gives two statements.
+  - `K + "::Foo"`: the scope resolution `puts::Foo`, where Ripper reads a
+    top-level constant argument. Main gives two statements, `puts` and
+    `::Foo`.
+  - `K + "=begin\n=end\n1"`: two statements, `puts` and `1`. Main gives
+    the same tree.
+- Ruby 3.3.8 rejects these inputs, but the parser accepts them:
+  - `K + "{a: 1}"` and `K + "not (true)"`. Sloplint main accepts both;
+    the upstream base reports errors.
+  - A form feed or vertical tab directly before `=begin` at the start of
+    the input or after a continued block comment (see the scanner notes).
+  - Inherited from the upstream base and sloplint main: `puts not (x)`,
+    `x = not false`, `foo(a and b)`, and `puts \` + LF + `{a: 1}`.
+- Some inputs that the upstream base and sloplint main accept now report
+  errors. Ruby 3.3.8 rejects all of them:
+  - `=begin!` + LF + `=end`, because `!` does not end a block marker.
+  - `1` + backslash + LF + a block comment + `2`.
+  - Bare `not` used as an argument or operand: `puts not false`,
+    `return not false`, `x && not y`, `foo(not x)` and `f(1, not false)`.
+    Bare `not` now parses only where a command expression is allowed.
+    `not x` as a statement, `if not x`, `x while not y` and
+    `puts not(x)` stay valid.
 - A heredoc opened inside a string interpolation when the heredoc bodies nest.
   Minimal forms, all valid for `ruby -c`:
   `x do` newline `a = <<B` newline `#{<<A}` newline `A` newline `B` newline `end`

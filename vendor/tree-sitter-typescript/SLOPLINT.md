@@ -59,18 +59,24 @@ The published crate extended tree-sitter-javascript 0.23.1.
   line-terminating character. It also treats intersections before
   unions, as the TypeScript compiler does. Type queries use an
   `identifier` leaf; expression-level `super` stays a keyword.
-- These compiler-rejected inputs still parse cleanly in both dialects:
-  `type T = (typeof super.foo/*\n*/[0]);`,
-  `type T = (typeof super.foo/*\n*/<T>);`,
-  `type T = [(typeof super.foo)\n[0]];`,
-  `const y = x as (typeof super.foo)();`,
-  `type T = number | typeof super?.foo;`,
-  `type T = number | typeof super.#x;`,
-  `type T = number | typeof super.foo();`,
-  `type T = typeof super();`, `type T = typeof super()[];` and
-  ``type T = typeof super?.['p'];``. The last three matched the upstream
-  base and the others matched sloplint main. A line break before `<T>`
-  now reports an error, as it does in the compiler.
+- These inputs parse cleanly in both dialects, although `tsc` 7.0.2
+  rejects them:
+  - Sloplint main accepts them too; the upstream base reports errors:
+    `type T = (typeof super.foo/*\n*/[0]);`,
+    `type T = (typeof super.foo/*\n*/<T>);`,
+    `type T = (typeof super.foo\n extends A ? B : C);`,
+    `type T = [(typeof super.foo)\n[0]];` and
+    `const y = x as (typeof super.foo)();`.
+  - Sloplint main and the upstream base accept them too:
+    `type T = number | typeof super?.foo;`,
+    `type T = number | typeof super.#x;`,
+    `type T = number | typeof super.foo();` and
+    `type T = typeof super.foo\n<T>;` (no parentheses).
+  - The upstream base accepts them; sloplint main reports errors:
+    `type T = typeof super();`, `type T = typeof super()[];` and
+    ``type T = typeof super?.['p'];``.
+- Inside parentheses, a line break before `<T>` reports an error, as it
+  does in the compiler: `type T = (typeof super.foo\n<T>);`.
 - One TypeScript adapter change in crates/sloplint-syntax/src/lang/typescript.rs:
   `exported_names` skips empty names. The grammar gives the anonymous keyword `default`
   no named node, so a bare `default` in an export list reads as an empty name and would
@@ -143,6 +149,13 @@ The published crate extended tree-sitter-javascript 0.23.1.
   The published grammar fails on these too.
 - Reserved words as type names, as in `class void {}` or `interface void {}`.
   They are invalid, but the published grammar accepted them.
+- Bare `super` inside a parenthesized type query reports an error,
+  although `tsc` 7.0.2 accepts it: `type T = (typeof super);`,
+  `(typeof super['x'])`, `(typeof super[])`, `(typeof super<T>)`,
+  `(typeof super | B)`, `(typeof super [0])` and
+  `interface I { m(): (typeof super); }`. The upstream base and sloplint
+  main report errors for all seven. A qualified name such as
+  `(typeof super.foo)` parses.
 - Flow annotations in `.js` files.
 
 ## Upstream `tree-sitter test` corpus
