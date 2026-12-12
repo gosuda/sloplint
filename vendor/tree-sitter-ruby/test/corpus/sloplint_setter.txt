@@ -1,0 +1,166 @@
+==================
+endless setter named self
+:error
+==================
+
+def self=(v) = v
+
+---
+
+(program
+  (ERROR
+    (setter
+      name: (identifier))
+    (method_parameters
+      (identifier))
+    (assignment
+      left: (MISSING identifier)
+      right: (identifier))))
+
+==================
+endless setter named super
+:error
+==================
+
+def super=(v) = v
+
+---
+
+(program
+  (ERROR
+    (setter
+      name: (identifier))
+    (method_parameters
+      (identifier))
+    (assignment
+      left: (MISSING identifier)
+      right: (identifier))))
+
+==================
+double equals after self
+:error
+==================
+
+def self==1
+
+---
+
+(program
+  (ERROR
+    (setter
+      name: (identifier)))
+  (integer))
+
+==================
+endless singleton method
+==================
+
+def self.name = v
+
+---
+
+(program
+  (singleton_method
+    object: (self)
+    name: (identifier)
+    body: (identifier)))
+
+==================
+endless method
+==================
+
+def name = v
+
+---
+
+(program
+  (method
+    name: (identifier)
+    body: (identifier)))
+
+==================
+endless singleton method with a call body
+==================
+
+def self.name = other.name
+
+---
+
+(program
+  (singleton_method
+    object: (self)
+    name: (identifier)
+    body: (call
+      receiver: (identifier)
+      method: (identifier))))
+
+==================
+endless singleton method with a spaced minus body
+==================
+
+def self.f = f -1
+
+---
+
+(program
+  (singleton_method
+    object: (self)
+    name: (identifier)
+    body: (binary
+      left: (identifier)
+      right: (integer))))
+
+==================
+endless method named self with a spaced equals before parentheses
+:error
+==================
+
+def self = (v) = v
+
+---
+
+(program
+  (method
+    name: (identifier)
+    (ERROR
+      body: (parenthesized_statements
+        (identifier)))
+    body: (identifier)))
+
+==================
+setters named self and super outside endless definitions
+==================
+
+def super=(v) v end
+
+def self.self=(v)
+end
+
+alias self= foo
+undef self=, super=
+
+---
+
+(program
+  (method
+    name: (setter
+      name: (identifier))
+    parameters: (method_parameters
+      (identifier))
+    body: (body_statement
+      (identifier)))
+  (singleton_method
+    object: (self)
+    name: (setter
+      name: (identifier))
+    parameters: (method_parameters
+      (identifier)))
+  (alias
+    name: (setter
+      name: (identifier))
+    alias: (identifier))
+  (undef
+    (setter
+      name: (identifier))
+    (setter
+      name: (identifier))))

@@ -58,13 +58,30 @@ Method named `self` or `super`:
   `self`. `super` is in the same state. Every other reserved word (`end`, `class`,
   `nil`, `defined?`, `BEGIN` and the rest) already lexed as `identifier` there.
 - A new hidden rule `_keyword_method_name` is `alias($.self, $.identifier)` or
-  `alias($.super, $.identifier)`. `_method_name` takes it. The node kind is
-  `identifier`, the same kind as for `def end` and `def class`.
-- `setter` takes it too, so `def self=(v)` is one setter method named `self=`.
-  Without this, `def self=(v)` parsed as an endless `def self` with a loose `(v)`
-  body and the lines after it as top-level statements.
+  `alias($.super, $.identifier)`. The `method` rule takes it beside `_method_name`.
+  The node kind is `identifier`, the same kind as for `def end` and `def class`.
+- A hidden rule `_keyword_setter`, aliased to `setter`, makes `def self=(v)` one
+  setter method named `self=`. Without this, `def self=(v)` parsed as an endless
+  `def self` with a loose `(v)` body and the lines after it as top-level statements.
 - `alias self foo` and `undef self, super` are unchanged: they gave the same tree
   before.
+
+Setter named `self` or `super`, the grammar change of upstream
+[PR #317](https://github.com/tree-sitter/tree-sitter-ruby/pull/317), commit
+[519decea](https://github.com/tree-sitter/tree-sitter-ruby/pull/317/commits/519deceaf5bcd37fcedd78f1da9408a69a7fd4e7):
+
+- `_keyword_setter` is valid only in `method`, and only before a body that ends
+  with `end` (the new hidden rule `_method_body`). `def self=(v) = v`,
+  `def super=(v) = v` and `def self==1` are now errors. Ruby 3.3.8 rejects all
+  three.
+- The method name moved from `_method_rest` to `method` and `singleton_method`.
+  `_method_rest` is now `_method_body` or an endless body. The `grammar.js` change
+  is the 519decea hunk.
+- All other trees are unchanged, including `def self.f = f -1` (a binary, see the
+  endless command body below), `def name=(v) = v` and `def self.name=(v) = v`.
+  Ruby 3.3.8 rejects the last two, as it does `def self.self=(v) = v`, which also
+  keeps its tree.
+- `node-types.json` is byte for byte the same (checked with `cmp`).
 
 ## Changes to src/scanner.c
 
@@ -219,6 +236,9 @@ Inputs that are not valid Ruby and so stay errors: `=begin` with no closing
   sloplint `f4437817` or the previous branch tip. All 291 corpus
   inputs from upstream `ad907a6` have byte-identical ranged trees,
   including CRLF comments.
+- `test/corpus/sloplint_setter.txt` (9 cases) guards the setter change. Total:
+  331 of 331. Of its four error cases, the parser before the change fails
+  three and passes the spaced equals case. Ruby 3.3.8 rejects all four.
 
 ## Sweep result
 
@@ -247,4 +267,4 @@ crates export the same C symbol, so one process cannot load both), on 3154 `.rb`
 
 ## Size
 
-`src/parser.c`: 15,784,778 bytes (published: 15,277,808).
+`src/parser.c`: 15,903,190 bytes (published: 15,277,808).
