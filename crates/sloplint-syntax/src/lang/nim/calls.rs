@@ -22,14 +22,7 @@ const CODE_BODY_KINDS: &[&str] = &[
     "iterator_expression",
 ];
 
-const DYNAMIC_NAMES: &[&str] = &[
-    "ident",
-    "newIdentNode",
-    "parseExpr",
-    "parseStmt",
-    "symAddr",
-    "checkedSymAddr",
-];
+const DYNAMIC_NAMES: &[&str] = &["ident", "newIdentNode", "symAddr", "checkedSymAddr"];
 
 const NAMED_SYMBOL_LOOKUPS: &[&str] = &["symAddr", "checkedSymAddr"];
 

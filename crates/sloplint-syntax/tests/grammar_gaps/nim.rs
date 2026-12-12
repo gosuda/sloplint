@@ -324,15 +324,7 @@ discard handle.checkedSymAddr(name)
         .iter()
         .map(|site| (site.what, site.pos.line))
         .collect();
-    assert_eq!(
-        sites,
-        [
-            ("newIdentNode", 4),
-            ("parseExpr", 5),
-            ("parseStmt", 6),
-            ("checkedSymAddr", 7)
-        ]
-    );
+    assert_eq!(sites, [("newIdentNode", 4), ("checkedSymAddr", 7)]);
 }
 
 #[test]

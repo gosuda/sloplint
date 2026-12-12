@@ -1,3 +1,2 @@
 a.nim:4 info grep/no-dynamic-symbol
 a.nim:7 info grep/no-dynamic-symbol
-a.nim:10 info grep/no-dynamic-symbol

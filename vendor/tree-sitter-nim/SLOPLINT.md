@@ -59,7 +59,7 @@ Every value below was fetched on 2026-12-12.
 | `case` with `of` and `else` | Match. An `else` over identifier or dotted labels is a wildcard. Object variants are type shapes. |
 | Calls, command syntax, dot syntax and generic calls | One call per invocation. `assert` and `doAssert` take an optional message. Colon fields in an object constructor can form a field copy. |
 | `echo`, `debugEcho`, stream writes and logging calls | Log arguments retain literal runs through concatenation and `fmt` or `&` interpolation. Arrays, sequences, sets, tables and tuples are collections. |
-| `ident`, `newIdentNode`, `parseExpr`, `parseStmt`, `symAddr`, `checkedSymAddr` | Dynamic lookup when the symbol or source is not a string literal. |
+| `ident`, `newIdentNode`, `symAddr`, `checkedSymAddr` | Dynamic lookup when the symbol is not a string literal. |
 | `var`, assignments, `inc`, `dec` | Mutable bindings and writes. `let`, `const` and implicit `result` introduce no mutable binding. Module variables include thread-local state. |
 | `getEnv`, `existsEnv`, `putEnv`, `delEnv` | Environment reads and writes. |
 | `import`, `include`, `from`, `export` | Open imports are wildcards. `from` is named, or namespace-only with `nil`. Only an imported module can be re-exported. Only `pkg/` supplies third-party roots. |

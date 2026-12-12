@@ -6,5 +6,5 @@ macro build*(): untyped =
 proc load*(lib: LibHandle): pointer =
   lib.symAddr("init")
 
-macro run*(): untyped =
-  parseExpr("1 + 2")
+macro run*(p: static string): untyped =
+  parseExpr(p)
