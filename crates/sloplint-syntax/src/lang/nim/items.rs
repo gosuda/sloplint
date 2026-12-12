@@ -35,13 +35,31 @@ pub(super) fn write_root<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, P
     let target = match n.kind() {
         "assignment" => child_by_field(n, "left")?,
         "infix_expression" if is_assignment_operator(cx, n) => child_by_field(n, "left")?,
-        "call" if matches!(callee_of(cx, n)?.0, "inc" | "dec") => named_children(n)
-            .into_iter()
-            .find(|child| child.kind() == "argument_list")?
-            .named_child(0)?,
+        "call" => increment_target(cx, n)?,
         _ => return None,
     };
     ident_root(cx, target, &["left"])
+}
+
+fn increment_target<'t>(cx: &Cx<'_, '_>, n: Node<'t>) -> Option<Node<'t>> {
+    let function = child_by_field(n, "function")?;
+    let receiver = (function.kind() == "dot_expression")
+        .then(|| child_by_field(function, "left"))
+        .flatten();
+    let name = match receiver {
+        Some(_) => child_by_field(function, "right")?,
+        None => function,
+    };
+    if !matches!(text(cx, name), "inc" | "dec") {
+        return None;
+    }
+    match receiver {
+        Some(left) if text(cx, left) != "system" => Some(left),
+        _ => named_children(n)
+            .into_iter()
+            .find(|child| child.kind() == "argument_list")?
+            .named_child(0),
+    }
 }
 
 fn is_assignment_operator(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {

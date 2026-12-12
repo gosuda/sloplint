@@ -509,6 +509,20 @@ register(name: other)
 }
 
 #[test]
+fn qualified_and_method_increments_write_their_target() {
+    let facts = run_clean(
+        "var a = 0\nvar b = 0\nvar c = 0\nvar obj = Counter()\nvar d = 0\nproc bump() =\n  system.inc(a)\n  b.inc()\n  c.dec(2)\n  obj.field.inc()\n  d.increment()\n",
+    );
+    let writes: Vec<_> = facts
+        .ambient
+        .iter()
+        .filter(|site| site.kind == AmbientKind::GlobalWrite)
+        .map(|site| (site.name, site.pos.line))
+        .collect();
+    assert_eq!(writes, [("a", 7), ("b", 8), ("c", 9), ("obj", 10)]);
+}
+
+#[test]
 fn named_assertions_classify_the_condition_independently_of_message_order() {
     let facts = run_clean(
         r#"doAssert(cond = ready)

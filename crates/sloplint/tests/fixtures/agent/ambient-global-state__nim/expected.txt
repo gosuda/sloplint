@@ -2,3 +2,4 @@ a.nim:3 info agent/ambient-global-state
 a.nim:4 info agent/ambient-global-state
 a.nim:13 info agent/ambient-global-state
 a.nim:17 info agent/ambient-global-state
+a.nim:19 info agent/ambient-global-state
