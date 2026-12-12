@@ -1,10 +1,6 @@
-//! Valid Python that the pinned tree-sitter-python 0.25.0 grammar rejected.
-//!
-//! Every repro here is accepted by CPython 3.15.0 (`ast.parse`). The vendored
-//! grammar under `vendor/tree-sitter-python` accepts it; the published crate
-//! reported a parse error for each repro and parsed each control as it does
-//! now. The control tests read facts from the parsed tree, so a node-shape
-//! regression shows up as a changed fact and not only as a new error.
+//! Python 0.25.0 grammar gaps and controls, checked against CPython 3.15.
+//! The original block-continuation gap remains after withdrawing the scanner
+//! change that broke continued expressions and changed block scope.
 
 use std::sync::LazyLock;
 
@@ -27,7 +23,7 @@ fn run(source: &str) -> Analysis<'_> {
 
 /// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
 /// `parse_error` alone could false-green; the raw tree must be healthy too.
-fn assert_raw_clean(source: &str) {
+fn assert_raw_clean(source: &str) -> tree_sitter::Tree {
     let language: tree_sitter::Language = tree_sitter_python::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     parser
@@ -40,6 +36,7 @@ fn assert_raw_clean(source: &str) {
         "raw tree must be error-free, sexp: {}",
         root.to_sexp()
     );
+    tree
 }
 
 fn run_clean(source: &str) -> Analysis<'_> {
@@ -252,8 +249,24 @@ fn signed_complex_case_patterns_parse() {
 // --- Backslash continuation at the start of a block -----------------------------
 
 #[test]
-fn backslash_continuation_before_an_indented_block_parses() {
-    run_clean("if True:\n    \\\n        1\n    \\\n2\nelse:\n    3\n");
+fn a_leading_continuation_can_still_break_an_indented_block() {
+    let analysis = run("if True:\n    \\\n        1\n    \\\n2\nelse:\n    3\n");
+    assert!(analysis.parse_error.is_some());
+}
+
+#[test]
+fn a_continued_sum_inside_parentheses_keeps_its_block() {
+    run_clean("if a:\n  (1 +\n \\\n  2)");
+}
+
+#[test]
+fn a_form_feed_after_a_continuation_keeps_both_statements_in_the_if() {
+    let tree = assert_raw_clean("if a:\n \t\\\n\x0c        x\n        y");
+    let statement = tree.root_node().named_child(0).expect("if statement");
+    let block = statement
+        .child_by_field_name("consequence")
+        .expect("if block");
+    assert_eq!(block.named_child_count(), 2);
 }
 
 #[test]

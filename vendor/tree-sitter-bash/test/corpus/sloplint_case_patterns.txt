@@ -14,14 +14,16 @@ case "$(echo x)" in *"Copyright (c) "*"Uber"*) ;; esac
           (command_name
             (word))
           (word))))
+    (ERROR
+      (extglob_pattern)
+      (string
+        (string_content))
+      (extglob_pattern))
     (case_item
-      (extglob_pattern)
-      (string
-        (string_content))
-      (extglob_pattern)
-      (string
-        (string_content))
-      (extglob_pattern))))
+      (concatenation
+        (string
+          (string_content))
+        (word)))))
 
 ================================================================================
 Case pattern ending in a quoted chunk
@@ -34,11 +36,12 @@ case x in *"a b"*"c d") ;; esac
 (program
   (case_statement
     (word)
-    (case_item
+    (ERROR
       (extglob_pattern)
       (string
         (string_content))
-      (extglob_pattern)
+      (extglob_pattern))
+    (case_item
       (string
         (string_content)))))
 

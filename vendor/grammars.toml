@@ -55,7 +55,7 @@ abi = 15
 patch = "vendor/tree-sitter-bash/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-bash/pull/368"
-notes = "Tag v0.25.1 is lightweight (no ^{} dereference) and matches the crate vcs_info. Latest release equals vendored. Patch is 14 hunks (7 grammar.js plus 7 scanner.c: 4 functional and 3 deserialize guards D1-D3); open PR #368 covers 2 of the 14 (for/select-do separator, <> redirect); issues #232 and #260 cover the herestring shape; the rest is self-authored, including the D1-D3 guards, which validate lengths and reset on malformed input."
+notes = "Tag v0.25.1 matches the crate vcs_info. PR #368 covers the for/select-do separator and <> redirect. Withdrawn PRs #373, #375, #377, #379 and #380 are excluded: they misread heredoc text, assignment-prefixed commands, base prefixes and escaped newlines, or accepted separate case words. Keep single-quoted glob chunks, heredoc operators, parameter alternates and the D1-D3 deserializer guards."
 
 [[grammar]]
 name = "tree-sitter-c"
@@ -343,7 +343,7 @@ abi = 15
 patch = "vendor/tree-sitter-python/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-python/issues/346"
-notes = "Annotated tag; commit is the ^{} dereference and matches the crate vcs_info. Master has one non-grammar commit past the tag. PEP 696 defaults (#346), starred lists (#355), lazy import (#336), and PEP 798 (#353) have open issues or PRs; the rest is self-authored."
+notes = "Annotated tag; commit is the ^{} dereference and matches the crate vcs_info. PEP 696 defaults (#346), starred lists (#355), lazy import (#336), and PEP 798 (#353) have open issues or PRs; the rest is self-authored. Withdrawn PR #369 broke continued expressions and changed block scope after a form feed. The scanner matches v0.25.0."
 
 [[grammar]]
 name = "tree-sitter-quint"

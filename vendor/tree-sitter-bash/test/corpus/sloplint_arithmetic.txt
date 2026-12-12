@@ -14,15 +14,15 @@ echo 16#$h
   (variable_assignment
     (variable_name)
     (arithmetic_expansion
-      (number
-        (simple_expansion
-          (variable_name)))))
+      (ERROR)
+      (simple_expansion
+        (variable_name))))
   (command
     (command_name
       (word))
-    (number
-      (simple_expansion
-        (variable_name)))))
+    (ERROR)
+    (simple_expansion
+      (variable_name))))
 
 ================================================================================
 Base-prefixed number with a literal or braced variable
