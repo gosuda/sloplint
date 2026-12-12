@@ -10,7 +10,6 @@
 - `common/scanner.h` is patched (external cppo/opa directive tokens, shared `#`-dispatch with `line_number_directive`; see change 6). The per-grammar `grammars/*/src/scanner.c` shims are upstream files and need no edits — the shared header carries the scan logic.
 - Files dropped: `Cargo.toml.orig`, `Cargo.lock`, `.cargo_vcs_info.json`, `.cargo-ok`.
 - The crate ships three grammars — `grammars/ocaml` (scope `source.ocaml`, `.ml`), `grammars/interface` (`source.ocaml.interface`, `.mli`), and `grammars/type` (`source.ocaml.type`). `interface` and `type` `import` the ocaml `grammar.js`, so all grammar edits live in `grammars/ocaml/grammar.js` and all three `src/` trees must be regenerated together.
-- `ocaml.so` at the crate root is the compiled `grammars/ocaml` parser (built with `tree-sitter build`); it exists for external tool dogfooding only — the Rust crate compiles all three parsers statically via `bindings/rust/build.rs`.
 
 ## Why
 

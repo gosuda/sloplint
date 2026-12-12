@@ -89,8 +89,7 @@ Date: 2026-11-26.
   empty `[workspace]` table after the `[dev-dependencies]` section.
   Without the table `cargo fmt --all` reports the vendored package as
   belonging to the parent workspace and fails. `.gitignore` is replaced
-  by one that ignores `src/parser.c` and `lean.so`. No other packaging
-  change.
+  by one that ignores `src/parser.c`. No other packaging change.
 - Files kept from the revision: `Cargo.toml`, `LICENSE`, `README.md`,
   `grammar.js`, `queries/` (`folds`, `highlights`, `indents`, `injections`,
   `locals`), `src/` (`grammar.json`, `node-types.json`, `parser.c.zst`,
