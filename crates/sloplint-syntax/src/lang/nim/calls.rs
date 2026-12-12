@@ -4,8 +4,8 @@ use tree_sitter::Node;
 
 use super::{COMMENT_KINDS, STRING_KINDS, operator_text};
 use crate::hooks::{
-    CallHead, Cx, child_by_field, first_of_kind, has_child_kind, ident_root, named_children,
-    narrow, pos_of, slice, string_arg_shape, text, trimmed,
+    CallHead, Cx, child_by_field, first_of_kind, ident_root, named_children, narrow, pos_of, slice,
+    string_arg_shape, text, trimmed,
 };
 
 const COLLECTION_KINDS: &[&str] = &[
@@ -73,7 +73,7 @@ pub(super) fn call_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHead<'s>
         .filter(|function| function.kind() == "generalized_string")
         .filter(|_| {
             first_of_kind(host, &["argument_list"])
-                .is_some_and(|args| has_child_kind(args, "statement_list"))
+                .is_some_and(|args| first_of_kind(args, &["statement_list", "do_block"]).is_some())
         });
     if block.is_some() && host != n {
         return None;
@@ -168,7 +168,9 @@ fn content_of<'s>(cx: &Cx<'_, 's>, literal: Node<'_>) -> &'s str {
 }
 
 fn generalized_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
-    if child_by_field(n, "function").is_some_and(|function| text(cx, function) == "fmt") {
+    if child_by_field(n, "function")
+        .is_some_and(|function| matches!(text(cx, function), "fmt" | "strformat.fmt"))
+    {
         return ArgShape::Str {
             longest_static: longest_static_chunk_interp(content_of(cx, n)),
         };

@@ -279,6 +279,35 @@ fn a_generalized_string_result_is_not_literal_log_text() {
 }
 
 #[test]
+fn qualified_strformat_interpolation_counts_only_static_runs() {
+    let facts = run_clean(
+        r#"echo strformat.fmt"request failed for {id}", other.fmt"request failed for {id}"
+"#,
+    );
+    let args = &facts.calls[0].args;
+    assert_eq!(args[0].shape, ArgShape::Str { longest_static: 19 });
+    assert_eq!(args[1].shape, ArgShape::Other);
+}
+
+#[test]
+fn a_generalized_string_and_trailing_do_block_belong_to_one_call() {
+    let facts = run_clean("run\"label\" do (x: int): echo x\n");
+    let calls = &facts.calls;
+    assert_eq!(
+        calls.iter().map(|call| call.callee).collect::<Vec<_>>(),
+        ["run", "echo"]
+    );
+    assert_eq!(
+        calls[0]
+            .args
+            .iter()
+            .map(|arg| &arg.shape)
+            .collect::<Vec<_>>(),
+        [&ArgShape::Str { longest_static: 5 }, &ArgShape::CodeBody]
+    );
+}
+
+#[test]
 fn generalized_example_blocks_have_one_call_with_flags_and_a_body() {
     let facts = run_clean("runnableExamples\"flags\":\n  discard\n");
     assert_eq!(facts.role_at(2), CodeRole::Example);
