@@ -14,8 +14,9 @@
   tree-sitter generate   # in php_only/
   ```
 
-- PHP validator: `php:8.5.8-cli` Docker image (`php -l`, PHP 8.5.8). An early
-  exploration run used a PHP 8.5.11 image; every acceptance check used 8.5.8.
+- PHP validators: `php:8.5.8-cli` for the original `php -l` checks, and
+  Ubuntu PHP 8.5.4 CLI (`php -l` and `token_get_all` with `TOKEN_PARSE`)
+  for the P6 boundary repair.
 
 ## Files
 
@@ -35,13 +36,13 @@
   - `node-types.json` lists the same 305 (type, named) entries as the published
     grammar, so no node kinds were added or removed.
 - Added: `test/corpus/` (upstream v0.25.2 corpus, verbatim) and
-  `test/corpus/sloplint_*.txt` (six files, seven cases), `sloplint-grammar.patch`
+  `test/corpus/sloplint_*.txt` (eight files, 13 cases), `sloplint-grammar.patch`
   (unified diff of the two hand-edited files against the pinned upstream tree), and
   this file.
 
 ## Fixed shapes
 
-Each fix was checked against `php -l` 8.5.8. Corpus cases are in
+All 13 sloplint cases pass `php -l` 8.5.4. Corpus cases are in
 `test/corpus/sloplint_*.txt`; Rust tests are in
 `crates/sloplint-syntax/tests/grammar_gaps/php.rs`.
 
@@ -65,9 +66,14 @@ Each fix was checked against `php -l` 8.5.8. Corpus cases are in
   `\xHH` escapes in single quotes were already accepted by the published grammar
   (single-quoted backslashes are literal), so they need no fix and no test
   that fails on the published grammar.
-- P6 keyword property inside double-quoted interpolation
-  (`"$item->class"`, `"$item->function"`): `_simple_string_member_access_expression`
-  uses `reserved('nothing', $.name)`, the same rule `_member_name` uses.
+- P6 keyword properties in double-quoted strings and heredocs follow
+  [tree-sitter-php PR #313](https://github.com/tree-sitter/tree-sitter-php/pull/313),
+  repaired in `93dec2c5bcc4cf7242deefe9ca1a90961e3b6ff9`. Allowing a keyword
+  as an ordinary `name` left supplementary letters and no-break spaces in
+  `string_content`. The immediate token after `->` now keeps those suffixes
+  in the property name. It matches only single-word keywords, so an ASCII
+  space ends the name even in `"$o->yield from"`: `yield` is the property
+  and ` from` is string content.
 - P7 heredoc body containing a line `<?php` and a multi-line `/* ... */` comment,
   followed by more lines. The body's last newline was a second, ambiguous path
   (`choice` of `body _new_line` and `body`). The generated parser kept an "ended
@@ -114,13 +120,21 @@ Comment facts are therefore reduced by 15 across these four files, and two varia
 read facts are added. No other clean file changes tree shape.
 
 ## Verification
-- Upstream corpus plus the seven sloplint files, pinned CLI regen: 172/172
-  (`tree-sitter test`, no update flag). The upstream corpus grew by 15 cases
-  since v0.25.1 (cast, clone, and match coverage); all pass.
-- The 9 extracted sloplint inputs parse clean on both dialects (`php` and
-  `php_only`), and the 7 carried-over parse trees are byte-identical to the
-  ones the v0.25.1-based vendored tree produced, so no corpus rewrite was
-  needed. The 2 new P8 inputs fail on the unpatched v0.25.2 tree.
+
+- `tree-sitter test` with CLI 0.27.1: 180/180 parses passed (174 `php`,
+  6 `php_only`). The four paired P6 cases run in both dialects. All eight
+  failed against the previous vendored parsers at `f4437817`.
+- Replaying all 163 upstream inputs in each dialect preserved every clean
+  v0.25.2 tree byte for byte, including ranges: 158/158 for `php` and
+  149/149 for `php_only`. No rejected upstream input became clean.
+- Both dialects parse all 13 sloplint cases without errors. The nine
+  existing cases keep their `f4437817` trees. On the new inputs, the
+  `name` ranges match PHP's `T_STRING` tokens for `class𐐀`,
+  `function` followed by U+00A0 and `more`, `class more` and `yield from`
+  in both string forms.
+
+### Earlier v0.25.2 checks
+
 - Rust tests (`grammar_gaps/php.rs`, 8 tests): green on the vendored grammar.
   P1-P3 now pass through upstream rules (kept as regression guards); P4-P8
   still fail on the unpatched v0.25.2 tree and pass with the reduced patch.

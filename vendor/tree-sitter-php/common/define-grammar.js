@@ -61,6 +61,8 @@ const BASE_RESERVED_KEYWORD_SET = [
   'trait', 'try', 'use', 'var', 'while', 'xor', 'yield from', 'yield',
 ].map(r => keyword(r, false));
 
+const RESERVED_LABELS = BASE_RESERVED_KEYWORD_SET.filter(r => r instanceof RegExp && !r.source.includes(' '));
+
 /**
  * Other keywords that are reserved in PHP, and cannot be used as class names.
  *
@@ -155,6 +157,7 @@ module.exports = function defineGrammar(dialect) {
         ...BASE_RESERVED_KEYWORD_SET,
         ...OTHER_RESERVED_KEYWORD_SET,
       ],
+      interpolation: _ => RESERVED_LABELS,
       nothing: _ => [],
     },
 
@@ -1413,10 +1416,13 @@ module.exports = function defineGrammar(dialect) {
       _simple_string_member_access_expression: $ => prec(PREC.MEMBER, seq(
         field('object', $.variable_name),
         '->',
-        // Mirror `_member_name`: semi-reserved words such as `class`,
-        // `function` or `new` are valid property names, including inside
-        // interpolation (e.g. `"$item->class"`).
-        field('name', reserved('nothing', $.name)),
+        field('name', choice(
+          reserved('interpolation', $.name),
+          alias(token.immediate(seq(
+            choice(...RESERVED_LABELS),
+            optional(/[\u00a0\u200b\u2060\ufeff\u{10000}-\u{10ffff}][_a-zA-Z0-9\x80-\u{10ffff}]*/u),
+          )), $.name),
+        )),
       )),
 
       _simple_string_subscript_unary_expression: $ => prec.left(seq('-', $.integer)),
