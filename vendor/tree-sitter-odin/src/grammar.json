@@ -1451,41 +1451,27 @@
           ]
         },
         {
-          "type": "CHOICE",
+          "type": "SEQ",
           "members": [
             {
-              "type": "SEQ",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "expression"
-                },
-                {
-                  "type": "REPEAT",
-                  "content": {
-                    "type": "SEQ",
-                    "members": [
-                      {
-                        "type": "STRING",
-                        "value": ","
-                      },
-                      {
-                        "type": "SYMBOL",
-                        "name": "expression"
-                      }
-                    ]
-                  }
-                }
-              ]
+              "type": "SYMBOL",
+              "name": "expression"
             },
             {
-              "type": "ALIAS",
+              "type": "REPEAT",
               "content": {
-                "type": "STRING",
-                "value": "proc"
-              },
-              "named": true,
-              "value": "identifier"
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": ","
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "expression"
+                  }
+                ]
+              }
             }
           ]
         },
@@ -1506,15 +1492,6 @@
                 {
                   "type": "SYMBOL",
                   "name": "procedure"
-                },
-                {
-                  "type": "ALIAS",
-                  "content": {
-                    "type": "SYMBOL",
-                    "name": "_procedure_call"
-                  },
-                  "named": true,
-                  "value": "call_expression"
                 }
               ]
             },
@@ -1537,15 +1514,6 @@
                       {
                         "type": "SYMBOL",
                         "name": "procedure"
-                      },
-                      {
-                        "type": "ALIAS",
-                        "content": {
-                          "type": "SYMBOL",
-                          "name": "_procedure_call"
-                        },
-                        "named": true,
-                        "value": "call_expression"
                       }
                     ]
                   }
@@ -2848,41 +2816,27 @@
             ]
           },
           {
-            "type": "CHOICE",
+            "type": "SEQ",
             "members": [
               {
-                "type": "SEQ",
-                "members": [
-                  {
-                    "type": "SYMBOL",
-                    "name": "expression"
-                  },
-                  {
-                    "type": "REPEAT",
-                    "content": {
-                      "type": "SEQ",
-                      "members": [
-                        {
-                          "type": "STRING",
-                          "value": ","
-                        },
-                        {
-                          "type": "SYMBOL",
-                          "name": "expression"
-                        }
-                      ]
-                    }
-                  }
-                ]
+                "type": "SYMBOL",
+                "name": "expression"
               },
               {
-                "type": "ALIAS",
+                "type": "REPEAT",
                 "content": {
-                  "type": "STRING",
-                  "value": "proc"
-                },
-                "named": true,
-                "value": "identifier"
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": ","
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "expression"
+                    }
+                  ]
+                }
               }
             ]
           },
@@ -2924,15 +2878,6 @@
                   {
                     "type": "SYMBOL",
                     "name": "procedure"
-                  },
-                  {
-                    "type": "ALIAS",
-                    "content": {
-                      "type": "SYMBOL",
-                      "name": "_procedure_call"
-                    },
-                    "named": true,
-                    "value": "call_expression"
                   }
                 ]
               },
@@ -2955,15 +2900,6 @@
                         {
                           "type": "SYMBOL",
                           "name": "procedure"
-                        },
-                        {
-                          "type": "ALIAS",
-                          "content": {
-                            "type": "SYMBOL",
-                            "name": "_procedure_call"
-                          },
-                          "named": true,
-                          "value": "call_expression"
                         }
                       ]
                     }
@@ -4752,15 +4688,6 @@
                                   "name": "call_expression"
                                 },
                                 {
-                                  "type": "ALIAS",
-                                  "content": {
-                                    "type": "SYMBOL",
-                                    "name": "_procedure_call"
-                                  },
-                                  "named": true,
-                                  "value": "call_expression"
-                                },
-                                {
                                   "type": "SYMBOL",
                                   "name": "selector_call_expression"
                                 },
@@ -4779,6 +4706,10 @@
                                 {
                                   "type": "SYMBOL",
                                   "name": "parenthesized_expression"
+                                },
+                                {
+                                  "type": "SYMBOL",
+                                  "name": "or_return_expression"
                                 }
                               ]
                             }
@@ -4835,36 +4766,6 @@
         {
           "type": "SYMBOL",
           "name": "tagged_call_expression"
-        },
-        {
-          "type": "SYMBOL",
-          "name": "procedure"
-        },
-        {
-          "type": "ALIAS",
-          "content": {
-            "type": "SYMBOL",
-            "name": "_procedure_call"
-          },
-          "named": true,
-          "value": "call_expression"
-        }
-      ]
-    },
-    "_procedure_call": {
-      "type": "SEQ",
-      "members": [
-        {
-          "type": "FIELD",
-          "name": "function",
-          "content": {
-            "type": "SYMBOL",
-            "name": "procedure"
-          }
-        },
-        {
-          "type": "SYMBOL",
-          "name": "_call_arguments"
         }
       ]
     },
@@ -5133,6 +5034,10 @@
         {
           "type": "SYMBOL",
           "name": "member_expression"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "procedure"
         },
         {
           "type": "SYMBOL",
@@ -6133,19 +6038,6 @@
             }
           },
           {
-            "type": "SYMBOL",
-            "name": "_call_arguments"
-          }
-        ]
-      }
-    },
-    "_call_arguments": {
-      "type": "PREC_LEFT",
-      "value": 17,
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
             "type": "STRING",
             "value": "("
           },
@@ -6866,6 +6758,10 @@
           {
             "type": "SYMBOL",
             "name": "conditional_type"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "simd_type"
           },
           {
             "type": "SYMBOL",
@@ -9706,7 +9602,7 @@
     ],
     [
       "tag_call",
-      "_call_arguments"
+      "call_expression"
     ],
     [
       "union_declaration",
@@ -9735,6 +9631,26 @@
     [
       "_expression_no_tag",
       "type"
+    ],
+    [
+      "_expression_no_tag",
+      "_procedure_type"
+    ],
+    [
+      "variable_declaration",
+      "_expression_no_tag"
+    ],
+    [
+      "defer_statement",
+      "_expression_no_tag"
+    ],
+    [
+      "_expression_no_tag",
+      "call_expression"
+    ],
+    [
+      "assignment_statement",
+      "_expression_no_tag"
     ],
     [
       "tagged_call_expression",

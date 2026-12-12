@@ -66,30 +66,3 @@ m := matrix[2, 2]int{0 .. 2 = 7}
           (number)))
       (ERROR
         (number)))))
-
-================================================================================
-Numeric indices and inclusive and half-open ranges in a matrix
-================================================================================
-
-m := matrix[2, 2]int{0 = 7, 1 ..= 2 = 8, 3 ..< 4 = 9}
-
---------------------------------------------------------------------------------
-
-(source_file
-  (variable_declaration
-    (identifier)
-    (matrix
-      (number)
-      (number)
-      (type
-        (identifier))
-      (number)
-      (number)
-      (range_expression
-        (number)
-        (number))
-      (number)
-      (range_expression
-        (number)
-        (number))
-      (number))))

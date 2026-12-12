@@ -56,7 +56,7 @@ module.exports = grammar({
     [$.soa_type, $.polymorphic_type],
     [$.soa_type, $.specialized_type],
     // `tag(args)` at declaration scope vs a call on a tag expression
-    [$.tag_call, $._call_arguments],
+    [$.tag_call, $.call_expression],
     // `X :: union #tag {..}` — container declaration vs an anonymous
     // container type heading a literal
     [$.union_declaration, $.union_type],
@@ -70,6 +70,12 @@ module.exports = grammar({
     [$.type, $._tag_operand],
     [$._expression_no_tag, $.type, $.struct],
     [$._expression_no_tag, $.type],
+    [$._expression_no_tag, $._procedure_type],
+    // `x := proc(){}, ..` — proc literal in a `:=` RHS list vs expression
+    [$.variable_declaration, $._expression_no_tag],
+    [$.defer_statement, $._expression_no_tag],
+    [$._expression_no_tag, $.call_expression],
+    [$.assignment_statement, $._expression_no_tag],
     [$.tagged_call_expression, $._expression_no_tag],
     // `#word a.b(...)` — a directive-led call vs the `#partial`-literal
     // struct prefix whose `'#partial'` accepts any tag token
@@ -310,9 +316,9 @@ module.exports = grammar({
 
     variable_declaration: $ => seq(
       optional($.attributes),
-      choice(commaSep1($.expression), alias('proc', $.identifier)),
+      commaSep1($.expression),
       ':=',
-      commaSep1(choice($.expression, $.procedure, alias($._procedure_call, $.call_expression))),
+      commaSep1(choice($.expression, $.procedure)),
       optional(','),
     ),
 
@@ -477,10 +483,10 @@ module.exports = grammar({
 
     assignment_statement: $ => prec(PREC.ASSIGNMENT, seq(
       optional(seq($.attributes, optional($.tag))),
-      choice(commaSep1($.expression), alias('proc', $.identifier)),
+      commaSep1($.expression),
       choice('=', ':='),
       optional($.tag),
-      commaSep1(choice($.expression, $.procedure, alias($._procedure_call, $.call_expression))),
+      commaSep1(choice($.expression, $.procedure)),
     )),
 
     update_statement: $ => seq(
@@ -690,6 +696,9 @@ module.exports = grammar({
           $.type,
           optional(seq(choice('=', ':'), commaSep1($.expression))),
         ),
+        // `x: = expr` — upstream PR #43 (22bb063b): only names may precede
+        // the empty type slot, and a tag still needs a type. Several names
+        // take as many values or one call-like value.
         prec.dynamic(-1, seq(
           $._inferred_name,
           choice(
@@ -699,12 +708,12 @@ module.exports = grammar({
               choice(
                 seq($._inferred_value, ',', commaSep1($._inferred_value)),
                 $.call_expression,
-                alias($._procedure_call, $.call_expression),
                 $.selector_call_expression,
                 $.tagged_call_expression,
                 $.index_expression,
                 $.member_expression,
                 $.parenthesized_expression,
+                $.or_return_expression,
               ),
             ),
           ),
@@ -718,14 +727,7 @@ module.exports = grammar({
       alias($.nil, $.identifier),
     ),
 
-    _inferred_value: $ => choice(
-      $._expression_no_tag,
-      $.tagged_call_expression,
-      $.procedure,
-      alias($._procedure_call, $.call_expression),
-    ),
-
-    _procedure_call: $ => seq(field('function', $.procedure), $._call_arguments),
+    _inferred_value: $ => choice($._expression_no_tag, $.tagged_call_expression),
 
     return_statement: $ => prec.right(1, seq(
       'return',
@@ -770,6 +772,7 @@ module.exports = grammar({
       $.call_expression,
       $.selector_call_expression,
       $.member_expression,
+      $.procedure,
       $.index_expression,
       $.slice_expression,
       $.range_expression,
@@ -850,10 +853,6 @@ module.exports = grammar({
 
     call_expression: $ => prec.left(PREC.CALL, seq(
       field('function', choice(seq($.tag, choice($.identifier, $.member_expression)), $._expression_no_tag, $.tag)),
-      $._call_arguments,
-    )),
-
-    _call_arguments: $ => prec.left(PREC.CALL, seq(
       '(',
       optional(seq(
         // `f(, x)` — an empty first argument (ObjC runtime calls)
@@ -950,6 +949,7 @@ module.exports = grammar({
       $.empty_type,
       $.polymorphic_type,
       $.conditional_type,
+      $.simd_type,
       $.soa_type,
       '...',
     )),

@@ -104,6 +104,10 @@
         "named": true
       },
       {
+        "type": "procedure",
+        "named": true
+      },
+      {
         "type": "procedure_declaration",
         "named": true
       },
@@ -239,6 +243,10 @@
       },
       {
         "type": "parenthesized_expression",
+        "named": true
+      },
+      {
+        "type": "procedure",
         "named": true
       },
       {
@@ -462,6 +470,10 @@
         "named": true
       },
       {
+        "type": "procedure",
+        "named": true
+      },
+      {
         "type": "procedure_declaration",
         "named": true
       },
@@ -583,10 +595,6 @@
         },
         {
           "type": "expression",
-          "named": true
-        },
-        {
-          "type": "procedure",
           "named": true
         }
       ]
@@ -891,10 +899,6 @@
           },
           {
             "type": "pointer_type",
-            "named": true
-          },
-          {
-            "type": "procedure",
             "named": true
           },
           {
@@ -1227,10 +1231,6 @@
       "types": [
         {
           "type": "expression",
-          "named": true
-        },
-        {
-          "type": "procedure",
           "named": true
         },
         {
@@ -2133,10 +2133,6 @@
         {
           "type": "expression",
           "named": true
-        },
-        {
-          "type": "procedure",
-          "named": true
         }
       ]
     }
@@ -2735,6 +2731,10 @@
             "named": true
           },
           {
+            "type": "procedure",
+            "named": true
+          },
+          {
             "type": "range_expression",
             "named": true
           },
@@ -2869,6 +2869,10 @@
         },
         {
           "type": "procedure_type",
+          "named": true
+        },
+        {
+          "type": "simd_type",
           "named": true
         },
         {
@@ -3065,10 +3069,6 @@
           "named": true
         },
         {
-          "type": "procedure",
-          "named": true
-        },
-        {
           "type": "type",
           "named": true
         }
@@ -3089,10 +3089,6 @@
         },
         {
           "type": "expression",
-          "named": true
-        },
-        {
-          "type": "procedure",
           "named": true
         }
       ]
