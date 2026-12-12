@@ -42,6 +42,10 @@ module.exports = grammar({
     // lol: size_of(Map_Cell(T){}.data) / size_of(T) when size_of(T) > 0 else 1
     [$._expression_no_tag, $.struct],
     [$.literal, $._matrix_key_number],
+    [$.statement, $._simple_do_statement],
+    [$.if_statement, $._simple_do_statement],
+    [$._continued_if],
+    [$._simple_do_statement, $._expression_no_tag],
     // `#simd[N]T` is both a type and an expression-position operand
     [$.simd_type, $.polymorphic_type],
     [$.simd_type, $.specialized_type],
@@ -478,7 +482,16 @@ module.exports = grammar({
       commaSep1($.expression),
     ),
 
-    if_statement: $ => prec.right(seq(
+    if_statement: $ => choice(
+      prec.right(seq($._if_header, $._if_body, repeat($.else_if_clause), optional($.else_clause))),
+      seq($._continued_if, choice(
+        alias($._do_else_if, $.else_if_clause),
+        alias($._block_else, $.else_clause),
+      )),
+      $._closed_do_if,
+    ),
+
+    _if_header: $ => seq(
       'if',
       optional(seq(
         optional(field('initializer', choice($.assignment_statement, $.update_statement, $.var_declaration))),
@@ -486,19 +499,26 @@ module.exports = grammar({
       )),
       optional($.tag),
       field('condition', $.expression),
+    ),
+
+    _continued_if: $ => prec.dynamic(1, seq(
+      $._if_header,
       choice(
-        field('consequence', $.block),
-        seq('do', field('consequence', $.statement)),
+        seq('do', field('consequence', $._simple_do_statement)),
+        seq($._if_body, repeat($.else_if_clause), alias($._do_else_if, $.else_if_clause)),
       ),
-      repeat($.else_if_clause),
-      optional($.else_clause),
+      ';',
+      repeat(seq(alias($._do_else_if, $.else_if_clause), ';')),
     )),
 
-    // `;` before/after an else-branch is legal Odin (`do g(); else ...`,
-    // `else do pos = 1;`). The external scanner already suppresses a newline
-    // before `else`, so only `;` needs absorbing inside the clause.
-    else_if_clause: $ => prec.left(seq(
-      optional(';'),
+    _closed_do_if: $ => seq($._continued_if, alias($._do_else, $.else_clause)),
+
+    _if_body: $ => choice(
+      field('consequence', $.block),
+      seq('do', field('consequence', $.statement)),
+    ),
+
+    _else_if_header: $ => seq(
       'else',
       'if',
       optional(seq(
@@ -506,42 +526,60 @@ module.exports = grammar({
         ';',
       )),
       field('condition', $.expression),
-      choice(
-        field('consequence', $.block),
-        seq('do', field('consequence', $.statement)),
-      ),
-      optional(';'),
-    )),
+    ),
 
-    // prec.left: a `;` after the else-branch belongs to the statement list,
-    // not to this clause.
-    else_clause: $ => prec.left(seq(
-      optional(';'),
-      'else',
-      choice(
-        field('consequence', $.block),
-        seq('do', field('consequence', $.statement)),
-      ),
-      optional(';'),
-    )),
+    else_if_clause: $ => seq($._else_if_header, $._if_body),
+
+    else_clause: $ => seq('else', $._if_body),
 
     when_statement: $ => prec.right(seq(
       'when',
       $.expression,
-      choice($.block, seq('do', $.statement)),
-      repeat($.else_when_clause),
-      optional($.else_clause),
+      choice(
+        seq(
+          choice($.block, seq('do', $.statement)),
+          repeat($.else_when_clause),
+          optional($.else_clause),
+        ),
+        prec.dynamic(1, seq(
+          'do', $._simple_do_statement, ';',
+          repeat(seq(alias($._do_else_when, $.else_when_clause), ';')),
+          choice(
+            alias($._do_else_when, $.else_when_clause),
+            alias($._do_else, $.else_clause),
+            alias($._block_else, $.else_clause),
+          ),
+        )),
+      ),
     )),
 
-    // `else when X do stmt` is real Odin (upstream only allows a block).
-    else_when_clause: $ => prec.left(seq(
-      optional(';'),
+    else_when_clause: $ => seq(
       'else',
       'when',
       $.expression,
-      choice($.block, seq('do', $.statement)),
-      optional(';'),
-    )),
+      choice($.block, seq('do', $._simple_do_statement)),
+    ),
+
+    _do_else_if: $ => seq($._else_if_header, 'do', field('consequence', $._simple_do_statement)),
+
+    _do_else_when: $ => seq('else', 'when', $.expression, 'do', $._simple_do_statement),
+
+    _do_else: $ => seq('else', 'do', field('consequence', $._simple_do_statement)),
+
+    _block_else: $ => seq('else', field('consequence', $.block)),
+
+    _simple_do_statement: $ => choice(
+      $.call_expression,
+      $.selector_call_expression,
+      alias($._closed_do_if, $.if_statement),
+      prec(1, choice(
+        $.assignment_statement,
+        $.update_statement,
+        $.return_statement,
+        $.break_statement,
+        $.continue_statement,
+      )),
+    ),
 
     for_statement: $ => seq(
       'for',
@@ -659,7 +697,7 @@ module.exports = grammar({
     label_statement: $ => seq(
       $.expression,
       ':',
-      choice($.if_statement, $.for_statement, $.switch_statement, $.partial_switch_statement, $.when_statement, $.block),
+      choice($.if_statement, $.for_statement, $.switch_statement, $.partial_switch_statement, $.block),
     ),
 
     // `using strings, fmt` — several names may be bound in one statement

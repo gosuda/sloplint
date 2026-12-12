@@ -1,0 +1,137 @@
+================================================================================
+An else belongs to the inner conditional through a wrapper
+================================================================================
+
+f :: proc(a, b: bool) {
+    if a do if b do g(); else {h()}
+    when false do defer when true do g(); else {absent()}
+    if a do for a do if b do g(); else {h()}
+    if a do l: if b do g(); else {h()}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters
+        (parameter
+          (identifier)
+          (identifier)
+          (type
+            (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (if_statement
+            (identifier)
+            (call_expression
+              (identifier))
+            (else_clause
+              (block
+                (call_expression
+                  (identifier))))))
+        (when_statement
+          (boolean)
+          (defer_statement
+            (when_statement
+              (boolean)
+              (call_expression
+                (identifier))
+              (else_clause
+                (block
+                  (call_expression
+                    (identifier)))))))
+        (if_statement
+          (identifier)
+          (for_statement
+            (identifier)
+            (if_statement
+              (identifier)
+              (call_expression
+                (identifier))
+              (else_clause
+                (block
+                  (call_expression
+                    (identifier)))))))
+        (if_statement
+          (identifier)
+          (label_statement
+            (identifier)
+            (if_statement
+              (identifier)
+              (call_expression
+                (identifier))
+              (else_clause
+                (block
+                  (call_expression
+                    (identifier)))))))))))
+
+================================================================================
+A second else can follow a closed inner if
+================================================================================
+
+f :: proc(a, b: bool) { if a do if b do g(); else do h(); else do i() }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters
+        (parameter
+          (identifier)
+          (identifier)
+          (type
+            (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (if_statement
+            (identifier)
+            (call_expression
+              (identifier))
+            (else_clause
+              (call_expression
+                (identifier))))
+          (else_clause
+            (call_expression
+              (identifier))))))))
+
+================================================================================
+A semicolon after a block detaches the else
+:error
+================================================================================
+
+f :: proc(a, b: bool) { if a do if b {g()}; else do h() }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+An else if cannot pass through a when
+:error
+================================================================================
+
+f :: proc(a, b: bool) { if a do when true do g(); else if b do h() }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A label cannot introduce a when body
+:error
+================================================================================
+
+f :: proc() { when false do l: when true do g(); else {absent()} }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A loop cannot hide a block after else do
+:error
+================================================================================
+
+f :: proc(a, b: bool) { if a do g(); else do for b do {i()} }
+
+--------------------------------------------------------------------------------
