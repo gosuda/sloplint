@@ -709,6 +709,12 @@ module.exports = grammar(C, {
       seq(token(/#[ \t]+/), token.immediate(/\r?\n/)),
     ),
 
+    preproc_call: $ => seq(
+      field('directive', $.preproc_directive),
+      field('argument', repeat(choice($.preproc_arg, $.comment))),
+      token.immediate(/\r?\n/),
+    ),
+
     preproc_undef: $ => seq(
       preprocessor('undef'),
       field('name', $._preproc_macro_name),

@@ -590,7 +590,7 @@
           "type": "IMMEDIATE_TOKEN",
           "content": {
             "type": "PATTERN",
-            "value": "[ \\t]*\\r?\\n"
+            "value": "\\r?\\n"
           }
         }
       ]

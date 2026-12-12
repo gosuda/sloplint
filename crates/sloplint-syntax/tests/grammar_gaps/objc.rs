@@ -301,6 +301,34 @@ fn ns_enum_fallback_defines_parse() {
 }
 
 #[test]
+fn member_include_arguments_exclude_leading_space() {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_objc::LANGUAGE.into())
+        .expect("objc language loads");
+
+    for scope in ["interface", "protocol", "implementation"] {
+        for (prefix, argument) in [
+            ("", "\"ok.h\" "),
+            ("", "\"ok.h\"   "),
+            ("#define H(x) \"ok.h\"\n", "H(a.b)"),
+        ] {
+            let source = format!("@{scope} X\n{prefix}#include {argument}\n@end\n");
+            let tree = parser
+                .parse(&source, None)
+                .expect("source parses to a tree");
+            let start = source.find(argument).expect("include argument");
+            let node = tree
+                .root_node()
+                .named_descendant_for_byte_range(start, start + 1)
+                .expect("preprocessor argument");
+            assert_eq!(node.kind(), "preproc_arg", "{source}");
+            assert_eq!(&source[node.byte_range()], argument, "{source}");
+        }
+    }
+}
+
+#[test]
 fn ifdef_around_property_in_interface_parses() {
     let source = concat!(
         "@interface User : NSObject\n",

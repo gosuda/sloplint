@@ -263,7 +263,7 @@ abi = 15
 patch = "vendor/tree-sitter-objc/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "Tag commit matches the crate vcs_info. Master is byte-identical to the tag in grammar.js. Regen rides the vendored patched C base via NODE_PATH. No upstream PR source; master is static since 2025-01-31."
+notes = "Tag commit matches the crate vcs_info. Regenerate against the vendored C base via NODE_PATH. Keep preproc_call argument ranges consistent with v3.0.2: the separating space belongs to neither directive nor argument."
 
 [[grammar]]
 name = "tree-sitter-ocaml"

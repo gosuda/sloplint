@@ -104,6 +104,15 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   `preproc_function_def`, the generic `preproc_ifdef` / `preproc_elifdef`, the
   objc `preproc_undef`, and every `preproc_ifdef`/`preproc_elifdef` the
   `preprocIf` helper generates.
+- Preprocessor argument ranges: `preproc_call` keeps the vendored C
+  grammar's comment handling, but only matches the newline in its final
+  immediate token. Including horizontal whitespace in that token moved
+  the start of the argument back onto the separator. Clang's raw tokens
+  put `A` in `#undef A` and `mark` in `#pragma mark` after that space,
+  as does v3.0.2. The same applies to an unguarded `#include` in a
+  class or protocol body. The tree-sitter corpus does not compare byte
+  ranges, so `member_include_arguments_exclude_leading_space` checks
+  the source slices, including trailing spaces and `H(a.b)`.
 - Feature checks in `#if`: `preproc_argument_list` also accepts
   `string_literal` and `system_lib_string`, so `#if
   __has_warning("-Wunguarded-availability-new")` and `#if
