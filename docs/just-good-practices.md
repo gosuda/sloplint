@@ -13,7 +13,7 @@ Each language adapter supplies only the facts its syntax can establish.
 | Rule | Supported languages |
 |---|---|
 | `slop/redundant-else` | C, C++, C#, Go, Java, JavaScript/JSX, Python, Rust, TypeScript/TSX |
-| `agent/no-sleep-in-tests` | C#, Go, Java, Python, Rust |
+| `agent/no-sleep-in-tests` | C#, Go, Java, Kotlin, Python, Rust, Scala |
 
 Both rules start **off at minimal, basic, and standard**, and **info with low
 confidence at strict**. Their precision has not yet been measured on the
@@ -98,6 +98,7 @@ test-support roles, including inline test regions.
 | Rust | `std::thread::sleep`, leading `::std` paths, and explicit source-file-level `use` aliases or grouped imports |
 | Java | `java.lang.Thread.sleep`, unambiguous `Thread.sleep`, and static imports from that exact type |
 | C# | `System.Threading.Thread.Sleep`, `global::` paths, file-scope namespace imports, direct type aliases, and static imports from that exact type |
+| Kotlin, Scala | `java.lang.Thread.sleep`, and `Thread.sleep` unless a top-level import names another `Thread` |
 
 ```go
 go rebuildIndex()
@@ -144,7 +145,8 @@ two-argument overload is checked for both milliseconds and nanoseconds. A
 nonzero nanosecond argument still waits. Literal Java delays that immediately
 throw, such as negative milliseconds or nanoseconds outside `0..999999`, are
 omitted. C#'s `Sleep(-1)` is an infinite wait and is reported; numeric literals
-below `-1` are omitted because they throw. These are bounded literal checks,
+below `-1` are omitted because they throw. Kotlin and Scala omit the literals
+`0` and `0L`. These are bounded literal checks,
 not general constant evaluation. Zero-delay exemptions are intentional even
 on runtimes where a zero sleep can yield the thread.
 

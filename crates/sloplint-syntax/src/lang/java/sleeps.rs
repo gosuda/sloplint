@@ -6,7 +6,8 @@ use sloplint_core::facts::Pos;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    Cx, FileSetKind, child_by_field, first_of_kind, has_child_kind, named_children, pos_of, text,
+    Cx, FileSetKind, any_named_child, child_by_field, first_of_kind, has_child_kind,
+    named_children, pos_of, text,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +60,36 @@ pub(crate) fn blocking_sleep(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
         return None;
     }
     Some(pos_of(n))
+}
+
+// Kotlin and Scala import `java.lang` by default.
+pub(crate) fn thread_sleep(
+    cx: &Cx<'_, '_>,
+    call: Node<'_>,
+    callee: &str,
+    delay: Option<Node<'_>>,
+    import_kind: &str,
+) -> Option<Pos> {
+    let resolved = match callee {
+        "java.lang.Thread.sleep" => true,
+        "Thread.sleep" => !imports_other_thread(cx, import_kind),
+        _ => false,
+    };
+    let zero = delay.is_some_and(|delay| matches!(text(cx, delay), "0" | "0L"));
+    (resolved && !zero).then(|| pos_of(call))
+}
+
+fn imports_other_thread(cx: &Cx<'_, '_>, import_kind: &str) -> bool {
+    cx.root().is_some_and(|root| {
+        any_named_child(root, |import| {
+            let line = text(cx, import);
+            import.kind() == import_kind
+                && !line.ends_with("java.lang.Thread")
+                && line
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| word == "Thread")
+        })
+    })
 }
 
 fn imported_names<'s>(cx: &Cx<'_, 's>, wanted: ImportForm) -> Vec<&'s str> {

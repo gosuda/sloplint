@@ -11,7 +11,7 @@ mod ambient;
 mod calls;
 mod funcs;
 mod items;
-mod sleeps;
+pub(crate) mod sleeps;
 
 pub(crate) static TABLE: &[(&str, Role)] = &[
     ("method_declaration", Role::Function),

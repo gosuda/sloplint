@@ -1,4 +1,4 @@
-use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, FieldCopy};
+use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, FieldCopy, Pos};
 use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
@@ -326,6 +326,13 @@ pub(crate) fn struct_copy<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<
         source: if source == Some("this") { None } else { source },
     })
 }
+
+pub(crate) fn blocking_sleep(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
+    let callee = text(cx, callee_node(n)?);
+    let delay = value_args(n).first().copied();
+    crate::lang::java::sleeps::thread_sleep(cx, n, callee, delay, "import")
+}
+
 pub(crate) fn dynamic_site(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str> {
     if n.kind() != "call_expression" {
         return None;
