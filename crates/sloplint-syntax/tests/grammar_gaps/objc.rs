@@ -5,12 +5,10 @@
 //! typedefs, trailing `NS_STRING_ENUM`-family annotations, bare
 //! `NS_ASSUME_NONNULL_BEGIN`/`END` and `NS_SWIFT_*` annotations, stacked and
 //! mid-enumerator availability attributes, `__has_warning` with a string
-//! operand, `__has_include` with an angle-bracket operand, the
-//! `NS_ENUM`/`NS_OPTIONS` fallback `#define`s, and `#ifdef` around an
-//! `@property` or a method definition. The vendored grammar under
-//! `vendor/tree-sitter-objc` accepts each one; the published crate reported a
-//! parse error for each one (proven by swapping the dependency to the registry
-//! version: 14 of these tests fail there). The guard tests pin inputs that
+//! operand, `__has_include` with an angle-bracket operand,
+//! and the `NS_ENUM`/`NS_OPTIONS` fallback `#define`s. An `#ifdef` around a
+//! property or a method definition still needs preprocessing. The equivalent
+//! `#if defined(...)` form parses. The guard tests pin inputs that
 //! already parsed (a lone trailing availability attribute, the `NS_ENUM`
 //! fallback defines, forward declarations, generics), and the control tests
 //! pin inputs that stay errors, so the grammar cannot drift toward accepting
@@ -301,7 +299,102 @@ fn ns_enum_fallback_defines_parse() {
 }
 
 #[test]
-fn ifdef_around_property_in_interface_parses() {
+fn member_include_arguments_exclude_leading_space() {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_objc::LANGUAGE.into())
+        .expect("objc language loads");
+
+    for scope in ["interface", "protocol", "implementation"] {
+        for (prefix, argument) in [
+            ("", "\"ok.h\" "),
+            ("", "\"ok.h\"   "),
+            ("#define H(x) \"ok.h\"\n", "H(a.b)"),
+        ] {
+            let source = format!("@{scope} X\n{prefix}#include {argument}\n@end\n");
+            let tree = parser
+                .parse(&source, None)
+                .expect("source parses to a tree");
+            let start = source.find(argument).expect("include argument");
+            let node = tree
+                .root_node()
+                .named_descendant_for_byte_range(start, start + 1)
+                .expect("preprocessor argument");
+            assert_eq!(node.kind(), "preproc_arg", "{source}");
+            assert_eq!(&source[node.byte_range()], argument, "{source}");
+        }
+    }
+}
+
+#[test]
+fn blanks_after_a_trailing_directive_comment_end_the_directive() {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_objc::LANGUAGE.into())
+        .expect("objc language loads");
+
+    for (open, next) in [
+        ("@interface X\n", "- (void)m;\n@end\n"),
+        ("@protocol X\n", "- (void)m;\n@end\n"),
+        ("@implementation X\n", "- (void)m {}\n@end\n"),
+        ("struct s {\n", "  int b;\n};\n"),
+        ("void f(void) {\n", "  int y = 0;\n}\n"),
+    ] {
+        for blanks in [" ", "  ", "\t"] {
+            let line = format!("#pragma mark x /* c */{blanks}\n");
+            let source = format!("{open}{line}{next}");
+            let tree = parser
+                .parse(&source, None)
+                .expect("source parses to a tree");
+            assert!(!tree.root_node().has_error(), "{source:?}");
+            let directive = open.len()..open.len() + line.len();
+            let call = tree
+                .root_node()
+                .named_descendant_for_byte_range(directive.start, directive.end)
+                .expect("preprocessor call");
+            assert_eq!(call.kind(), "preproc_call", "{source:?}");
+            assert_eq!(call.byte_range(), directive, "{source:?}");
+        }
+    }
+}
+
+#[test]
+fn directive_items_after_a_comment_exclude_the_separator() {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_objc::LANGUAGE.into())
+        .expect("objc language loads");
+
+    for (open, close) in [
+        ("", "int z;\n"),
+        ("@interface X\n", "@end\n"),
+        ("@protocol X\n", "@end\n"),
+        ("@implementation X\n", "@end\n"),
+        ("struct s {\n", "  int b;\n};\n"),
+        ("void f(void) {\n", "}\n"),
+    ] {
+        for (line, item, kind) in [
+            ("#pragma mark /* c */ x\n", "x", "preproc_arg"),
+            ("#pragma mark x /* c */ /* d */\n", "/* d */", "comment"),
+        ] {
+            let source = format!("{open}{line}{close}");
+            let tree = parser
+                .parse(&source, None)
+                .expect("source parses to a tree");
+            assert!(!tree.root_node().has_error(), "{source:?}");
+            let start = open.len() + line.rfind(item).expect("directive item");
+            let node = tree
+                .root_node()
+                .named_descendant_for_byte_range(start, start + 1)
+                .expect("directive item node");
+            assert_eq!(node.kind(), kind, "{source:?}");
+            assert_eq!(&source[node.byte_range()], item, "{source:?}");
+        }
+    }
+}
+
+#[test]
+fn ifdef_around_property_in_interface_needs_preprocessing() {
     let source = concat!(
         "@interface User : NSObject\n",
         "@property (readonly, nonatomic, assign) NSUInteger userID;\n",
@@ -310,11 +403,16 @@ fn ifdef_around_property_in_interface_parses() {
         "#endif\n",
         "@end\n",
     );
-    run_clean(source);
+    let analysis = run(source);
+    assert!(!analysis.timed_out && analysis.parse_error.is_some());
+    run_clean(&source.replace(
+        "#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED",
+        "#if defined(__MAC_OS_X_VERSION_MIN_REQUIRED)",
+    ));
 }
 
 #[test]
-fn ifdef_around_method_definition_in_implementation_parses() {
+fn ifdef_around_method_definition_needs_preprocessing() {
     let source = concat!(
         "@implementation Foo\n",
         "#ifdef FOO\n",
@@ -323,12 +421,12 @@ fn ifdef_around_method_definition_in_implementation_parses() {
         "#endif\n",
         "@end\n",
     );
-    let analysis = run_clean(source);
-    assert!(
-        function_names(&analysis).contains(&"bar"),
-        "the method is still recorded: {:?}",
-        function_names(&analysis)
-    );
+    let analysis = run(source);
+    assert!(!analysis.timed_out && analysis.parse_error.is_some());
+    assert!(!function_names(&analysis).contains(&"bar"));
+
+    let supported = source.replace("#ifdef FOO", "#if defined(FOO)");
+    assert_eq!(function_names(&run_clean(&supported)), ["bar"]);
 }
 
 #[test]

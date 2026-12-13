@@ -68,3 +68,59 @@ p :: proc() -> string {
             (return_statement
               (string
                 (string_content)))))))))
+
+================================================================================
+A continued when can end in a struct declaration
+================================================================================
+
+when USE_INT do T :: int; else do T :: struct { x: int }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (when_statement
+    (identifier)
+    (const_declaration (identifier) (identifier))
+    (else_clause
+      consequence: (struct_declaration
+        (identifier)
+        (field (identifier) (type (identifier)))))))
+
+================================================================================
+Container declarations can continue a when chain before its next sibling
+================================================================================
+
+when A do T :: enum { X }; else when B do T :: union { int, bool }; else do T :: bit_field u8 { x: u8 | 1 }; N :: 1
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (when_statement
+    (identifier)
+    (enum_declaration (identifier) (identifier))
+    (else_when_clause
+      (identifier)
+      (union_declaration (identifier) (type (identifier)) (type (identifier))))
+    (else_clause
+      consequence: (bit_field_declaration
+        (identifier)
+        (type (identifier))
+        (identifier)
+        (type (identifier))
+        (number))))
+  (const_declaration (identifier) (number)))
+
+================================================================================
+A continued when keeps a procedure group declaration in each branch
+================================================================================
+
+when USE_A do f :: proc{a}; else do f :: proc{b}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (when_statement
+    (identifier)
+    (overloaded_procedure_declaration (identifier) (identifier))
+    (else_clause
+      consequence: (overloaded_procedure_declaration (identifier) (identifier)))))

@@ -1,0 +1,209 @@
+================================================================================
+A newline closes the inner do body before the outer semicolon and else
+================================================================================
+
+f :: proc(a, b: bool) {
+    if a do if b do return
+    else do return; else do return
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters (parameter (identifier) (identifier) (type (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (if_statement
+            (identifier)
+            (return_statement)
+            (else_clause (return_statement)))
+          (else_clause (return_statement)))))))
+
+================================================================================
+A label passes a closed if to the outer conditional
+================================================================================
+
+f :: proc(a, b: bool) {
+    if a do L: if b do return; else do return; else do return
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters (parameter (identifier) (identifier) (type (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (label_statement
+            (identifier)
+            (if_statement
+              (identifier)
+              (return_statement)
+              (else_clause (return_statement))))
+          (else_clause (return_statement)))))))
+
+================================================================================
+Mixed separators keep all else if clauses on the inner if
+================================================================================
+
+f :: proc(a, b: bool) {
+    if a do if b do g()
+    else if a do h(); else if b do g()
+    else do h(); else do g()
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters (parameter (identifier) (identifier) (type (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (if_statement
+            (identifier)
+            (call_expression (identifier))
+            (else_if_clause (identifier) (call_expression (identifier)))
+            (else_if_clause (identifier) (call_expression (identifier)))
+            (else_clause (call_expression (identifier))))
+          (else_clause (call_expression (identifier))))))))
+
+================================================================================
+A closed when chain leaves the next else for its enclosing when
+================================================================================
+
+f :: proc() {
+    when true do when false do g()
+    else when true do h(); else do g(); else do h()
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters)
+      (block
+        (when_statement
+          (boolean)
+          (when_statement
+            (boolean)
+            (call_expression (identifier))
+            (else_when_clause (boolean) (call_expression (identifier)))
+            (else_clause (call_expression (identifier))))
+          (else_clause (call_expression (identifier))))))))
+
+================================================================================
+A deferred loop may end an else do body
+================================================================================
+
+f :: proc(a, b: bool) { if a do return; else do defer for b {} }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters (parameter (identifier) (identifier) (type (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (return_statement)
+          (else_clause (defer_statement (for_statement (identifier) (block)))))))))
+
+================================================================================
+A loop in else do may contain another loop or a switch
+================================================================================
+
+f :: proc(a, b: bool) {
+    if a do g(); else do for b do for a {}
+    if a do g(); else do for b do switch {case a: g()}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters (parameter (identifier) (identifier) (type (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (call_expression (identifier))
+          (else_clause
+            (for_statement (identifier) (for_statement (identifier) (block)))))
+        (if_statement
+          (identifier)
+          (call_expression (identifier))
+          (else_clause
+            (for_statement
+              (identifier)
+              (switch_statement (switch_case (identifier) (call_expression (identifier)))))))))))
+
+================================================================================
+An open if under for and defer keeps its else but not the next sibling
+================================================================================
+
+f :: proc(a, b: bool) {
+    if a do g(); else do for b do defer if a do g()
+    if a do g(); else do for b do defer if a do g()
+    else do h(); g()
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters (parameter (identifier) (identifier) (type (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (call_expression (identifier))
+          (else_clause
+            (for_statement
+              (identifier)
+              (defer_statement (if_statement (identifier) (call_expression (identifier)))))))
+        (if_statement
+          (identifier)
+          (call_expression (identifier))
+          (else_clause
+            (for_statement
+              (identifier)
+              (defer_statement
+                (if_statement
+                  (identifier)
+                  (call_expression (identifier))
+                  (else_clause (call_expression (identifier))))))))
+        (call_expression (identifier))))))
+
+================================================================================
+A closed inner call still needs a separator before else
+:error
+================================================================================
+
+f :: proc(a, b: bool) { if a do if b do g() else do h(); else do g() }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A deferred loop cannot hide a bare block after do
+:error
+================================================================================
+
+f :: proc(a, b: bool) { if a do g(); else do defer for b do {g()} }
+
+--------------------------------------------------------------------------------

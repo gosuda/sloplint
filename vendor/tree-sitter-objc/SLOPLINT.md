@@ -1,6 +1,6 @@
 # tree-sitter-objc, vendored for sloplint
 
-Date: 2026-10-20.
+Original import: 2026-10-20. Guard repair: 2026-12-13.
 
 ## Origin
 
@@ -13,8 +13,9 @@ Date: 2026-10-20.
   the published files (the crate ships no `LICENSE` file; the tag's is used).
 - Added from the upstream tag (the crate does not ship them): `LICENSE`,
   `grammar.js`, `tree-sitter.json`, `test/corpus/` (the upstream C regression
-  suite, the only corpus upstream ships). `test/` is byte-identical to the tag
-  apart from the new `sloplint_*.txt` files.
+  suite, the only corpus upstream ships). The inputs under `test/corpus/c/`
+  come from the tag. Two expected trees differ as described below. The
+  `sloplint_*.txt` files are local.
 - Added for packaging, not from upstream: `.gitattributes` pins
   `test/corpus/c/crlf.txt` to `-text`, so the CRLF fixture keeps its carriage
   returns on machines with `core.autocrlf=input` (without the pin, `git add`
@@ -49,7 +50,7 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   `NODE_PATH=<repo>/vendor tree-sitter generate`, then
   `NODE_PATH=<repo>/vendor tree-sitter test`.
 - It rewrites `src/parser.c`, `src/grammar.json`, `src/node-types.json` and
-  `src/tree_sitter/*.h`. There is no `src/scanner.c`.
+  `src/tree_sitter/*.h`. `src/scanner.c` is hand-written and not generated.
 - 2026-11-26 refresh: regenerated against the current patched C base after
   lane #94 carried the upstream tree-sitter-c PR #331/#329 shapes into
   `vendor/tree-sitter-c` (optional case-range `end`, inline enum underlying
@@ -59,14 +60,11 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   109/109 before and after; `grammars.sh verify tree-sitter-objc` passes.
 - Regenerating the unpatched grammar with 0.27.1 moves the parser from ABI 14
   to ABI 15 with no rule and no node-kind change (454 kinds before and after).
-- `test/corpus/sloplint_*.txt` holds 33 new guard cases (upstream corpus
-  format: 5 enum, 4 string-enum, 6 annotation, 5 preproc, 3 atomic
-  linkage, 1 signed-number call arg, 1 macro-argument enum, 4 member
-  macros, 1 signature preproc, 3 class-dump). They were produced
-  by `tree-sitter test --update` and read by hand: none contains an ERROR or
-  MISSING node, and the `enum_specifier` alias yields exactly one node per
-  `NS_ENUM` typedef (an early revision aliased an inline `seq` and produced
-  seven fragments; the corpus caught it before commit).
+- `test/corpus/sloplint_*.txt` holds 70 cases alongside the 75 upstream
+  inputs. The 34 cases in `sloplint_guarded_members.txt` use the v3.0.2
+  grammar as their oracle. The include cases pair an unguarded directive
+  with a guarded one so the corpus checks both node kinds. The Rust tests
+  check argument ranges separately.
 - A note on harnesses: the `tree-sitter` CLI caches compiled parsers by
   language name, so every CLI number below was measured with a private
   `XDG_CACHE_HOME`. Cargo-harness numbers use the vendored crate through the
@@ -104,6 +102,28 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   `preproc_function_def`, the generic `preproc_ifdef` / `preproc_elifdef`, the
   objc `preproc_undef`, and every `preproc_ifdef`/`preproc_elifdef` the
   `preprocIf` helper generates.
+- Preprocessor argument ranges: `preproc_call` keeps the vendored C
+  grammar's comment handling, but only matches the newline in its final
+  immediate token. Including horizontal whitespace in that token moved
+  the start of the argument back onto the separator. Clang's raw tokens
+  put `A` in `#undef A` and `mark` in `#pragma mark` after that space,
+  as does v3.0.2. The same applies to an unguarded `#include` in a
+  class or protocol body. The tree-sitter corpus does not compare byte
+  ranges, so `member_include_arguments_exclude_leading_space` checks
+  the source slices, including trailing spaces and `H(a.b)`.
+  Blanks may follow the directive name alone or a trailing block comment.
+  The external scanner in `src/scanner.c` reads them together with the
+  newline in either case. A blank-led token in the internal lexer
+  shares its lex state with the next argument and comment, and started
+  them on the separator (`#pragma mark /* c */ x`, `/* c */ /* d */`).
+  Here the directive ends at the newline and the next line keeps its
+  own node. See the directive limits below for v3.0.2.
+  `blanks_after_a_trailing_directive_comment_end_the_directive`,
+  `directive_items_after_a_comment_exclude_the_separator` and the
+  `sloplint_preproc.txt` case cover member, struct, function and
+  top-level positions with spaces and tabs.
+  `sloplint_blank_directives.txt` checks that spaces or a tab after
+  `#pragma` leave the next declaration outside the directive.
 - Feature checks in `#if`: `preproc_argument_list` also accepts
   `string_literal` and `system_lib_string`, so `#if
   __has_warning("-Wunguarded-availability-new")` and `#if
@@ -121,15 +141,17 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   between the name and the `= value`
   (`Foo API_DEPRECATED("...", ...) = 1 << 18,`). One conflict is declared:
   `[$.enumerator]`.
-- `#ifdef` where `#if` already worked: `interface_declaration` and
-  `implementation_definition` now use the specialized
-  `preproc_ifdef_in_interface_declaration` /
-  `preproc_ifdef_in_implementation_definition` (generated all along, never
-  referenced) instead of the generic `preproc_ifdef`, so `#ifdef` around an
-  `@property` or a method definition parses as interface content rather than
-  misparsing as expressions. The generic entry was replaced, not added
-  alongside: keeping both parses `- (void)bar;` two ways and the expression
-  shaped one reports phantom calls.
+- Member guards: `#ifdef` and `#ifndef` blocks in `interface_declaration`
+  (shared with protocols) and `implementation_definition` use the generic
+  `preproc_ifdef`, as in v3.0.2. Its override and the `preproc_elifdef`
+  override take the same items as `preprocIf('')`: block items, attribute
+  specifiers and `@synthesize`/`@dynamic` lines. They add only the keyword
+  macro names and a chained `#elifdef`. The scoped alternatives proposed
+  in [withdrawn upstream PR #30](https://github.com/tree-sitter-grammars/tree-sitter-objc/pull/30)
+  rejected valid enums, unions, empty declarations, forward declarations
+  and protocol requirements. In this grammar they also turned calls into
+  declaration macros and added implementation wrappers. `#if` still
+  uses the scope-specific rules.
 
 - Member macro generators: `interface_declaration` and
   `implementation_definition` accept `$.macro_declaration`, so a bare
@@ -191,8 +213,6 @@ MISSING scan); each is clean now.
   SPARKLE_BUILD_LEGACY_DSA_SUPPORT` newline `dsa:(NSString *
   _Nullable)dsa` newline `#endif` newline `error:(NSError **)error;`
 - `#if __has_warning("...")`, `#if __has_include(<...>)/("...")`
-- `#ifdef` around `@property` in `@interface` and around a method definition
-  in `@implementation`
 - `- (void).cxx_destruct;` — clang's synthesized `.cxx_destruct` selector
   in class-dumped headers; `method_selector_no_list` accepts a leading
   `.` before the identifier
@@ -202,6 +222,153 @@ MISSING scan); each is clean now.
 - `SEL selector __unused = 0;` — `init_declarator` mirrors the C base's
   post-declarator `macro_attribute`/`macro_qualifier`/`ms_call_modifier`
   repeat (the ObjC override had dropped it)
+
+## Member guards and corpus comparison (2026-12-13)
+
+Regenerated with CLI 0.27.1, ABI 15 and `NODE_PATH=<repo>/vendor`.
+On the 22 Clang-valid examples from PR #30, v3.0.2 and this grammar
+produce byte-identical trees, including fields and ranges. Before the
+repair 12 had errors or missing nodes, three static assertions became
+declaration macros and seven includes had shifted argument ranges.
+
+These valid members need preprocessing again, as in v3.0.2. Sloplint
+f4437817 parsed them with the withdrawn scoped rules. Each item names
+its input and the test that pins it:
+
+- A property under `#ifdef` or `#ifndef`, or in an `#elif` arm, in an
+  `@interface` gives an `ERROR` or a missing node. Input:
+  `#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED` around
+  `@property (nonatomic, strong) NSImage *profileImage;`. Tests:
+  `sloplint_preproc.txt` "An ifdef around an interface property still
+  needs preprocessing" and grammar_gaps
+  `ifdef_around_property_in_interface_needs_preprocessing`.
+- The same property forms in an `@protocol`. Input: `#ifdef A` around
+  `@property int p;`. Test: `sloplint_guarded_members.txt` "@protocol: a
+  property under ifdef still needs preprocessing".
+- A method declaration with several selector parts under `#ifdef` or
+  `#ifndef` in an `@interface` or `@protocol` gives an `ERROR`. Input:
+  `#ifdef A` around `- (void)m:(int)a b:(int)c;`. Test:
+  `sloplint_guarded_members.txt` "@interface: a multi-part method
+  declaration under ifdef still needs preprocessing".
+- A method definition under `#ifdef` or `#ifndef` in an `@implementation`
+  gives a missing semicolon and no method fact. Input: `#ifdef FOO`
+  around `- (void)bar {}`. Tests: `sloplint_preproc.txt` "An ifdef
+  around a method definition still needs preprocessing" and grammar_gaps
+  `ifdef_around_method_definition_needs_preprocessing`.
+- The same after `@synthesize p;` in the guard. Input: `#ifdef A` around
+  `@synthesize p;` and `- (void)m {}`. Test:
+  `sloplint_guarded_members.txt` "@implementation: a method definition
+  after @synthesize under ifdef still needs preprocessing".
+- `- (void)m;` or `+ (int)n;` under `#ifdef`, `#ifndef` or `#else` in an
+  `@interface` or `@protocol` parses without error, but as an
+  `expression_statement` instead of the `method_declaration` that
+  sloplint f4437817 gave. Inputs: `#ifdef A`, `#ifndef A` or
+  `#ifdef A` / `#else` around `- (void)m;` or `+ (int)n;`. In an
+  `#elifdef` arm the line is an `expression_statement` in all three.
+  Test: `sloplint_guarded_members.txt` "Interface methods in ifdef and
+  elifdef arms stay expressions" (its `#ifdef` arm). The "@protocol: an
+  optional method under ifdef stays an expression" and "@protocol: a
+  required method under ifdef stays an expression" cases keep the v3.0.2
+  trees; sloplint f4437817 gave an `ERROR` for them, so they are not
+  losses.
+
+`#if defined(...)` parses every class above with property, method
+declaration and method definition nodes. grammar_gaps checks this for
+the first and fourth items.
+
+Generated `src/parser.c` sizes: 28,242,603 bytes at the v3.0.2 pin,
+96,545,932 at sloplint main (f4437817 and 54acc9ff) and 97,836,070 here.
+
+Known over-acceptance: `F(x)` without a semicolon inside `#ifdef A`
+in `@implementation X` parses as a statement macro inherited from the
+vendored C grammar. Without a macro definition, Clang 23.1.7 with
+`-std=gnu23 -DA` rejects it: unknown type `F` and missing semicolon.
+The member-guard revert does not change that separate fallback. Other
+guarded members that Clang rejects, such as `int v;` or `@class Y;` in
+an interface and `- (void)m;` in an implementation, parse as in v3.0.2.
+
+Known differences in directive lines:
+
+- A comment inside a `preproc_call` argument is in the `argument` field,
+  as in the vendored C grammar. v3.0.2 keeps it as an unnamed child.
+- With blanks after a trailing block comment, a `preproc_call` here
+  ends at the newline. In v3.0.2 the result can depend on what follows.
+- `#pragma mark /* c */ x` parses, with the argument starting at `x`.
+  v3.0.2 rejects the line.
+- A hidden missing newline sets `has_error` even when
+  `tree-sitter parse` reports a clean tree. Sloplint reports a parse
+  error for the file. Clang accepts these examples with `-std=gnu23 -DA`
+  and an empty `ok.h` on the include path.
+  - `#define M 1 /* c */ ` and `#define F(x) x /* c */ ` (blanks after
+    a trailing comment) get a hidden missing newline in v3.0.2, in
+    sloplint main and here at top level and in function, method and
+    struct bodies. In the unguarded member examples, a following
+    method gives the same hidden newline. With `@property int p;` next
+    in `@interface` or `@protocol`, all three report a visible `ERROR`
+    inside `preproc_def` instead. In an enum body both definitions
+    give an `ERROR` in all three.
+  - If `@end` follows either unguarded definition, with or without an
+    empty line before `@end`, all three give an `ERROR` without a
+    missing newline and `tree-sitter parse` exits 1. In a file with
+    just that class or protocol and no other member, the root is
+    `ERROR`. With a preceding method, or a preceding property in an
+    interface or protocol, the `ERROR` inside `preproc_def` runs from
+    the macro name through the `@` of `@end`, and the tree has a
+    missing `@end`. Adding `int y;` before or after the otherwise
+    isolated class or protocol also gives the nested `ERROR` and
+    missing `@end`.
+  - `#include "ok.h"`, `#include <ok.h>`, `#import "ok.h"` and
+    `#import <ok.h>` followed by blanks, or by a block comment and
+    blanks, get a hidden missing newline in all three at top level
+    and in function and method bodies.
+  - In `@interface`, `@protocol` and `@implementation` bodies all four
+    unguarded header forms parse as a `preproc_call` without error
+    in sloplint main and here. In v3.0.2 they do so with trailing
+    blanks alone. With a block comment and blanks, v3.0.2 gives a
+    hidden missing newline in the examples with a following method.
+    For `#include "ok.h" /* c */ ` before `@property int p;` in an
+    `@interface` or `@protocol`, v3.0.2 reports a visible `ERROR`
+    instead. If `@end` follows the include, recovery depends on the
+    rest of the file. In an isolated `@interface X` the error covers
+    the interface. With `int y;` after it, the error spans the include
+    through `@end` and the tree has a missing `@end`.
+  - With a trailing block comment and blanks, put either definition
+    or any of the four header forms alone in an `#ifdef` or `#ifndef`
+    arm, or in its `#else` or `#elif defined(A)` arm. At top level
+    and in function and method bodies, all six get a hidden missing
+    newline in all three grammars. In the three member bodies, the
+    same holds for both definitions.
+  - In those member guards the four header forms give a `preproc_include`
+    with a hidden missing newline in v3.0.2 and here, even with blanks
+    alone. Sloplint main gives a `preproc_call` without error. In
+    member guards opened by `#if defined(...)` instead, with the
+    comment and blanks, all three give a `preproc_call` and only
+    v3.0.2 has the hidden missing newline.
+  - At top level, `#undef M`, `# 1 "ok.h"`, `#line 1 "ok.h"` and
+    `#pragma mark` with a trailing block comment and blanks get a
+    hidden missing newline in v3.0.2. Sloplint main and this grammar
+    parse each as a `preproc_call` without error.
+
+Known difference in guarded attributes: in a function or method body,
+`#ifdef A` or `#if defined(A)` around `__attribute__((unused)) int q;`
+gives a `declaration` that contains the `attribute_specifier`, as
+sloplint main does and as the unguarded line does. v3.0.2 makes the
+`attribute_specifier` and the `declaration` siblings in the guard. At
+top level and in an `@implementation` the guarded tree matches v3.0.2.
+
+Of 75 upstream corpus inputs, 73 give byte-identical trees including
+ranges. Clang's raw tokens confirm the restored argument positions
+for `#undef A` and `#pragma mark`. Two local expectations remain:
+
+- `Top-level macro invocations`: `DEFINE_SOMETHING(...)` is a
+  `macro_declaration`, not an expression statement. The raw fixture
+  lacks its definition. With a variadic declaration macro, Clang
+  emits two variable declarations, not calls.
+- `Number literals`: Clang groups `-0.1f` as unary minus applied to a
+  floating literal. The complete upstream fixture also contains the
+  invalid exponent `0.1E`, so the sign was checked in isolation.
+
+The sweep counts below describe earlier revisions.
 
 ## Sweep evidence (AFNetworking + SDWebImage, 343 `.h`/`.m` sources)
 
