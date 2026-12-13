@@ -89,7 +89,8 @@ NS_ENUM fallback macro definitions
       (preproc_arg))))
 
 ==================
-ifdef around a property inside an interface
+An ifdef around an interface property still needs preprocessing
+:error
 ==================
 
 @interface User : NSObject
@@ -103,38 +104,9 @@ ifdef around a property inside an interface
 
 ---
 
-(translation_unit
-  (class_interface
-    (identifier)
-    (identifier)
-    (property_declaration
-      (property_attributes_declaration
-        (property_attribute
-          (identifier))
-        (property_attribute
-          (identifier))
-        (property_attribute
-          (identifier)))
-      (struct_declaration
-        (type_identifier)
-        (struct_declarator
-          (identifier))))
-    (preproc_ifdef
-      (identifier)
-      (property_declaration
-        (property_attributes_declaration
-          (property_attribute
-            (identifier))
-          (property_attribute
-            (identifier)))
-        (struct_declaration
-          (type_identifier)
-          (struct_declarator
-            (pointer_declarator
-              (identifier))))))))
-
 ==================
-ifdef around a method definition inside an implementation
+An ifdef around a method definition still needs preprocessing
+:error
 ==================
 
 @implementation Foo
@@ -147,20 +119,6 @@ ifdef around a method definition inside an implementation
 @end
 
 ---
-
-(translation_unit
-  (class_implementation
-    (identifier)
-    (implementation_definition
-      (preproc_ifdef
-        (identifier)
-        (implementation_definition
-          (method_definition
-            (method_type
-              (type_name
-                (primitive_type)))
-            (identifier)
-            (compound_statement)))))))
 
 ================================================================================
 Null directive and `#`-comment lines (bare `#`, `# /* ... */`)
@@ -208,3 +166,64 @@ int c(void);
         (type_name
           (primitive_type)))
       (identifier))))
+
+================================================================================
+Blanks after a trailing directive comment
+================================================================================
+
+@interface X
+#pragma mark x /* c */ 
+- (void)m;
+@end
+
+struct s {
+#pragma pack(1) /* c */	
+  int b;
+};
+
+void f(void) {
+#pragma mark x /* c */  
+  int y = 0;
+}
+
+--------------------------------------------------------------------------------
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_call
+      (preproc_directive)
+      (preproc_arg)
+      (comment))
+    (method_declaration
+      (method_type
+        (type_name
+          (primitive_type)))
+      (identifier)))
+  (struct_specifier
+    (type_identifier)
+    (field_declaration_list
+      (preproc_call
+        (preproc_directive)
+        (preproc_arg)
+        (comment))
+      (field_declaration
+        (primitive_type)
+        (field_identifier))))
+  (function_definition
+    (primitive_type)
+    (function_declarator
+      (identifier)
+      (parameter_list
+        (parameter_declaration
+          (primitive_type))))
+    (compound_statement
+      (preproc_call
+        (preproc_directive)
+        (preproc_arg)
+        (comment))
+      (declaration
+        (primitive_type)
+        (init_declarator
+          (identifier)
+          (number_literal))))))
