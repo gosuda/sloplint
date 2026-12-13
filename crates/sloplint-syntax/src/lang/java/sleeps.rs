@@ -67,7 +67,7 @@ pub(crate) fn thread_sleep(
     cx: &Cx<'_, '_>,
     call: Node<'_>,
     callee: &str,
-    delay: Option<Node<'_>>,
+    args: &[Node<'_>],
     import_kind: &str,
 ) -> Option<Pos> {
     let resolved = match callee {
@@ -75,20 +75,26 @@ pub(crate) fn thread_sleep(
         "Thread.sleep" => !imports_other_thread(cx, import_kind),
         _ => false,
     };
-    let zero = delay.is_some_and(|delay| matches!(text(cx, delay), "0" | "0L"));
+    let zero = args.iter().all(|arg| matches!(text(cx, *arg), "0" | "0L"));
     (resolved && !zero).then(|| pos_of(call))
 }
 
 fn imports_other_thread(cx: &Cx<'_, '_>, import_kind: &str) -> bool {
     cx.root().is_some_and(|root| {
         any_named_child(root, |import| {
-            let line = text(cx, import);
-            import.kind() == import_kind
-                && !line.ends_with("java.lang.Thread")
-                && line
-                    .split(|c: char| !c.is_alphanumeric())
-                    .any(|word| word == "Thread")
+            import.kind() == import_kind && binds_other_thread(text(cx, import))
         })
+    })
+}
+
+// An import binds a name that ends a path, a selector, or an alias.
+fn binds_other_thread(import: &str) -> bool {
+    import.match_indices("Thread").any(|(start, name)| {
+        let before = &import[..start];
+        let after = import[start + name.len()..].trim_start();
+        let standard = before.ends_with("java.lang.") || before.ends_with("java.lang.{");
+        let bound = after.is_empty() || after.starts_with([',', '}']);
+        bound && !standard && !before.ends_with(char::is_alphanumeric)
     })
 }
 

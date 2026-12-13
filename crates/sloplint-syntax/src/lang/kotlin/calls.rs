@@ -329,8 +329,7 @@ pub(crate) fn struct_copy<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<
 
 pub(crate) fn blocking_sleep(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
     let callee = text(cx, callee_node(n)?);
-    let delay = value_args(n).first().copied();
-    crate::lang::java::sleeps::thread_sleep(cx, n, callee, delay, "import")
+    crate::lang::java::sleeps::thread_sleep(cx, n, callee, &value_args(n), "import")
 }
 
 pub(crate) fn dynamic_site(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str> {

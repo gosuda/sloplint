@@ -307,7 +307,7 @@ fn first_arg_count(n: Node<'_>) -> usize {
 
 pub(crate) fn blocking_sleep(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
     let callee = text(cx, func_node(n)?);
-    crate::lang::java::sleeps::thread_sleep(cx, n, callee, first_arg(n), "import_declaration")
+    crate::lang::java::sleeps::thread_sleep(cx, n, callee, &arg_nodes(n), "import_declaration")
 }
 
 pub(crate) fn assertion_head(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
