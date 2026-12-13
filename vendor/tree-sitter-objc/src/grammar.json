@@ -587,11 +587,20 @@
           }
         },
         {
-          "type": "IMMEDIATE_TOKEN",
-          "content": {
-            "type": "PATTERN",
-            "value": "[ \\t]*\\r?\\n"
-          }
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "IMMEDIATE_TOKEN",
+              "content": {
+                "type": "PATTERN",
+                "value": "\\r?\\n"
+              }
+            },
+            {
+              "type": "SYMBOL",
+              "name": "_directive_blank_end"
+            }
+          ]
         }
       ]
     },
@@ -716,8 +725,25 @@
         {
           "type": "REPEAT",
           "content": {
-            "type": "SYMBOL",
-            "name": "_block_item"
+            "type": "PREC",
+            "value": 2,
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_block_item"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "attribute_specifier"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "property_implementation"
+                }
+              ]
+            }
           }
         },
         {
@@ -910,8 +936,25 @@
         {
           "type": "REPEAT",
           "content": {
-            "type": "SYMBOL",
-            "name": "_block_item"
+            "type": "PREC",
+            "value": 2,
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_block_item"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "attribute_specifier"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "property_implementation"
+                }
+              ]
+            }
           }
         },
         {
@@ -23722,21 +23765,16 @@
           "value": "preproc_if"
         },
         {
-          "type": "ALIAS",
-          "content": {
-            "type": "SYMBOL",
-            "name": "preproc_ifdef_in_interface_declaration"
-          },
-          "named": true,
-          "value": "preproc_ifdef"
-        },
-        {
           "type": "SYMBOL",
           "name": "_standalone_annotation"
         },
         {
           "type": "SYMBOL",
           "name": "preproc_def"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "preproc_ifdef"
         },
         {
           "type": "SYMBOL",
@@ -23863,13 +23901,8 @@
             "value": "preproc_if"
           },
           {
-            "type": "ALIAS",
-            "content": {
-              "type": "SYMBOL",
-              "name": "preproc_ifdef_in_implementation_definition"
-            },
-            "named": true,
-            "value": "preproc_ifdef"
+            "type": "SYMBOL",
+            "name": "preproc_ifdef"
           },
           {
             "type": "SYMBOL",
@@ -27483,7 +27516,16 @@
     ]
   ],
   "precedences": [],
-  "externals": [],
+  "externals": [
+    {
+      "type": "SYMBOL",
+      "name": "_directive_blank_end"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_error_sentinel"
+    }
+  ],
   "inline": [
     "_type_identifier",
     "_field_identifier",
