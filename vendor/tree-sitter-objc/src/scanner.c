@@ -23,9 +23,7 @@ void tree_sitter_objc_external_scanner_deserialize(void *payload, const char *bu
 
 static bool is_blank(int32_t c) { return c == ' ' || c == '\t'; }
 
-// Blanks and the newline that end a directive line after a trailing block
-// comment. An internal blank-led token would share its lex state with the
-// next argument and start that argument on the separator.
+// A blank-led internal token would start the next argument on its separator.
 bool tree_sitter_objc_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
   (void)payload;
   if (valid_symbols[ERROR_SENTINEL] || !valid_symbols[DIRECTIVE_BLANK_END] || !is_blank(lexer->lookahead)) {

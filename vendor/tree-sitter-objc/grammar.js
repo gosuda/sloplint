@@ -717,13 +717,7 @@ module.exports = grammar(C, {
     preproc_call: $ => seq(
       field('directive', $.preproc_directive),
       field('argument', repeat(choice($.preproc_arg, $.comment))),
-      choice(
-        token.immediate(/\r?\n/),
-        // Blanks may follow a trailing block comment. The external scanner
-        // reads them with the newline, so the internal lexer keeps skipping
-        // the separator before a following argument.
-        seq(field('argument', $.comment), $._directive_blank_end),
-      ),
+      choice(token.immediate(/\r?\n/), $._directive_blank_end),
     ),
 
     preproc_undef: $ => seq(

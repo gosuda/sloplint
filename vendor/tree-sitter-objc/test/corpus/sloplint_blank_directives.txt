@@ -1,0 +1,29 @@
+================================================================================
+Blank-only directive lines leave the next declaration separate
+================================================================================
+
+#pragma   
+int x;
+
+@interface X
+#pragma	
+- (void)m;
+@end
+
+--------------------------------------------------------------------------------
+
+(translation_unit
+  (preproc_call
+    (preproc_directive))
+  (declaration
+    (primitive_type)
+    (identifier))
+  (class_interface
+    (identifier)
+    (preproc_call
+      (preproc_directive))
+    (method_declaration
+      (method_type
+        (type_name
+          (primitive_type)))
+      (identifier))))

@@ -597,21 +597,8 @@
               }
             },
             {
-              "type": "SEQ",
-              "members": [
-                {
-                  "type": "FIELD",
-                  "name": "argument",
-                  "content": {
-                    "type": "SYMBOL",
-                    "name": "comment"
-                  }
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "_directive_blank_end"
-                }
-              ]
+              "type": "SYMBOL",
+              "name": "_directive_blank_end"
             }
           ]
         }

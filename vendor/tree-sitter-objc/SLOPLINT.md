@@ -60,7 +60,7 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   109/109 before and after; `grammars.sh verify tree-sitter-objc` passes.
 - Regenerating the unpatched grammar with 0.27.1 moves the parser from ABI 14
   to ABI 15 with no rule and no node-kind change (454 kinds before and after).
-- `test/corpus/sloplint_*.txt` holds 69 cases alongside the 75 upstream
+- `test/corpus/sloplint_*.txt` holds 70 cases alongside the 75 upstream
   inputs. The 34 cases in `sloplint_guarded_members.txt` use the v3.0.2
   grammar as their oracle. The include cases pair an unguarded directive
   with a guarded one so the corpus checks both node kinds. The Rust tests
@@ -111,9 +111,9 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   class or protocol body. The tree-sitter corpus does not compare byte
   ranges, so `member_include_arguments_exclude_leading_space` checks
   the source slices, including trailing spaces and `H(a.b)`.
-  Blanks may follow a trailing block comment (`#pragma mark x /* c */ `).
+  Blanks may follow the directive name alone or a trailing block comment.
   The external scanner in `src/scanner.c` reads them together with the
-  newline, only after a comment. A blank-led token in the internal lexer
+  newline in either case. A blank-led token in the internal lexer
   shares its lex state with the next argument and comment, and started
   them on the separator (`#pragma mark /* c */ x`, `/* c */ /* d */`).
   Here the directive ends at the newline and the next line keeps its
@@ -122,6 +122,8 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   `directive_items_after_a_comment_exclude_the_separator` and the
   `sloplint_preproc.txt` case cover member, struct, function and
   top-level positions with spaces and tabs.
+  `sloplint_blank_directives.txt` checks that spaces or a tab after
+  `#pragma` leave the next declaration outside the directive.
 - Feature checks in `#if`: `preproc_argument_list` also accepts
   `string_literal` and `system_lib_string`, so `#if
   __has_warning("-Wunguarded-availability-new")` and `#if

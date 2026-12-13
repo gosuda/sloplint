@@ -419,7 +419,7 @@
      ),
  
      attribute: $ => seq(
-@@ -353,17 +684,105 @@
+@@ -353,17 +684,99 @@
        ';',
      ),
  
@@ -457,13 +457,7 @@
 +    preproc_call: $ => seq(
 +      field('directive', $.preproc_directive),
 +      field('argument', repeat(choice($.preproc_arg, $.comment))),
-+      choice(
-+        token.immediate(/\r?\n/),
-+        // Blanks may follow a trailing block comment. The external scanner
-+        // reads them with the newline, so the internal lexer keeps skipping
-+        // the separator before a following argument.
-+        seq(field('argument', $.comment), $._directive_blank_end),
-+      ),
++      choice(token.immediate(/\r?\n/), $._directive_blank_end),
 +    ),
  
      preproc_undef: $ => seq(
@@ -527,7 +521,7 @@
      preproc_linemarker: $ => seq(
        '#',
        $.number_literal,
-@@ -422,6 +841,7 @@
+@@ -422,6 +835,7 @@
            'NS_EXTENSION_UNAVAILABLE_IOS',
            'NS_CLASS_AVAILABLE_IOS',
            'NS_CLASS_DEPRECATED_IOS',
@@ -535,7 +529,7 @@
            '__OSX_AVAILABLE_STARTING',
          ),
          '(',
-@@ -481,6 +901,9 @@
+@@ -481,6 +895,9 @@
  
      enumerator: $ => seq(
        field('name', $.identifier),
@@ -545,7 +539,7 @@
        optional(seq('=', field('value', $.expression))),
      ),
  
-@@ -499,7 +922,10 @@
+@@ -499,7 +916,10 @@
      )),
  
      protocol_forward_declaration: $ => seq(
@@ -557,7 +551,7 @@
        '@protocol',
        commaSep1($.identifier),
        ';',
-@@ -523,7 +949,7 @@
+@@ -523,7 +943,7 @@
      ),
  
      _class_interface_header: $ => seq(
@@ -566,7 +560,7 @@
        '@interface',
        $.identifier,
        optional(';'),
-@@ -549,7 +975,7 @@
+@@ -549,7 +969,7 @@
      ),
  
      _class_implementation_header: $ => seq(
@@ -575,7 +569,7 @@
        '@implementation',
        $.identifier,
        optional(';'),
-@@ -590,7 +1016,10 @@
+@@ -590,7 +1010,10 @@
      instance_variable: $ => choice(
        $.visibility_specification,
        $.struct_declaration,
@@ -587,7 +581,7 @@
        $.preproc_ifdef,
        $.preproc_if,
      ),
-@@ -603,7 +1032,7 @@
+@@ -603,7 +1026,7 @@
      ),
  
      protocol_declaration: $ => seq(
@@ -596,7 +590,7 @@
        '@protocol',
        $.identifier,
        optional($.protocol_reference_list),
-@@ -625,10 +1054,16 @@
+@@ -625,10 +1048,16 @@
        $.function_definition,
        $.type_definition,
        alias($.preproc_if_in_interface_declaration, $.preproc_if),
@@ -613,7 +607,7 @@
        seq($.struct_specifier, ';'),
      ),
  
-@@ -651,7 +1086,11 @@
+@@ -651,7 +1080,11 @@
        $.preproc_undef,
        $.preproc_def,
        $.preproc_call,
@@ -626,7 +620,7 @@
  
      property_implementation: $ => choice(
        seq(
-@@ -671,17 +1110,21 @@
+@@ -671,17 +1104,21 @@
            $.method_selector_no_list,
            optional(seq(
              $.method_parameter,
@@ -651,7 +645,7 @@
        optional(';'),
        $.compound_statement,
        optional(';'),
-@@ -700,6 +1143,9 @@
+@@ -700,6 +1137,9 @@
  
      method_selector_no_list: $ => choice(
        $.identifier,
@@ -661,7 +655,7 @@
        $.keyword_selector,
        seq($.keyword_selector, ',', '...'),
      ),
-@@ -718,7 +1164,7 @@
+@@ -718,7 +1158,7 @@
        '@property',
        optional($.property_attributes_declaration),
        optional(choice($.attribute_specifier, $.attribute_declaration)),
@@ -670,7 +664,7 @@
      )),
  
      property_attributes_declaration: $ => seq(
-@@ -743,9 +1189,11 @@
+@@ -743,9 +1183,11 @@
            optional($.method_parameter),
          ),
          $.method_parameter,
@@ -683,7 +677,7 @@
        repeat1(prec.right(';')),
      ),
  
-@@ -768,17 +1216,47 @@
+@@ -768,17 +1210,47 @@
      struct_declaration: $ => seq(
        repeat1($.specifier_qualifier),
        commaSep1($.struct_declarator),
@@ -739,7 +733,7 @@
      ),
  
      preproc_block: $ => prec.right(seq(
-@@ -1001,7 +1479,9 @@
+@@ -1001,7 +1473,9 @@
  
      init_declarator: $ => seq(
        field('declarator', $._declarator),
@@ -750,7 +744,7 @@
        '=',
        field('value', choice($.initializer_list, $.expression)),
      ),
-@@ -1050,6 +1530,7 @@
+@@ -1050,6 +1524,7 @@
        $.preproc_def,
        $.preproc_function_def,
        $.preproc_call,
@@ -758,7 +752,7 @@
        alias($.preproc_if_in_field_declaration_list, $.preproc_if),
        alias($.preproc_ifdef_in_field_declaration_list, $.preproc_ifdef),
        $.atdef_field,
-@@ -1082,7 +1563,6 @@
+@@ -1082,7 +1557,6 @@
        const hexDigits = seq(repeat1(hex), repeat(seq(separator, repeat1(hex))));
        const decimalDigits = seq(repeat1(decimal), repeat(seq(separator, repeat1(decimal))));
        return token(seq(
@@ -766,7 +760,7 @@
          optional(choice('0x', '0b')),
          choice(
            seq(
-@@ -1164,6 +1644,17 @@
+@@ -1164,6 +1638,17 @@
  });
  
  /**
@@ -784,7 +778,7 @@
   *
   * @param {string} suffix
   *
-@@ -1197,7 +1688,7 @@
+@@ -1197,7 +1682,7 @@
  
      ['preproc_ifdef' + suffix]: $ => seq(
        choice(preprocessor('ifdef'), preprocessor('ifndef')),
@@ -793,7 +787,7 @@
        repeat(prec(2, content($))),
        field('alternative', optional(choice(elseBlock($), $.preproc_elifdef))),
        preprocessor('endif'),
-@@ -1218,7 +1709,7 @@
+@@ -1218,7 +1703,7 @@
  
      ['preproc_elifdef' + suffix]: $ => seq(
        choice(preprocessor('elifdef'), preprocessor('elifndef')),
@@ -804,7 +798,7 @@
      ),
 --- /dev/null
 +++ b/src/scanner.c
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,44 @@
 +#include "tree_sitter/parser.h"
 +
 +enum TokenType {
@@ -830,9 +824,7 @@
 +
 +static bool is_blank(int32_t c) { return c == ' ' || c == '\t'; }
 +
-+// Blanks and the newline that end a directive line after a trailing block
-+// comment. An internal blank-led token would share its lex state with the
-+// next argument and start that argument on the separator.
++// A blank-led internal token would start the next argument on its separator.
 +bool tree_sitter_objc_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
 +  (void)payload;
 +  if (valid_symbols[ERROR_SENTINEL] || !valid_symbols[DIRECTIVE_BLANK_END] || !is_blank(lexer->lookahead)) {
