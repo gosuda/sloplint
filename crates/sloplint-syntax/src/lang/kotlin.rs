@@ -207,6 +207,10 @@ impl LangHooks for KotlinHooks {
         items::is_else_if(n, parent)
     }
 
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        items::redundant_else(cx, n)
+    }
+
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         items::decl_names(cx, n, out);
     }

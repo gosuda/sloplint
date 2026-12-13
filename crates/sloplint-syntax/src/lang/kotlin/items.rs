@@ -293,6 +293,37 @@ pub(crate) fn is_else_if(n: Node<'_>, parent: Option<Node<'_>>) -> bool {
         && super::previous_code_sibling(n).is_some_and(|sibling| sibling.kind() == "else")
 }
 
+pub(crate) fn redundant_else(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
+    let block = cx.parent().filter(|parent| parent.kind() == "block")?;
+    // An `if` that ends any other block can be the value of that block.
+    if !cx.parent_of(block).is_some_and(|owner| {
+        matches!(
+            owner.kind(),
+            "function_body" | "for_statement" | "while_statement" | "do_while_statement"
+        )
+    }) {
+        return None;
+    }
+    let otherwise = first_of_kind(n, &["else"])?;
+    let consequence = otherwise.prev_named_sibling()?;
+    let alternative = otherwise.next_named_sibling()?;
+    let last = match consequence.kind() {
+        "block" => code_children(consequence).pop()?,
+        _ => consequence,
+    };
+    let exits = matches!(last.kind(), "return_expression" | "throw_expression")
+        || matches!(text(cx, last), "break" | "continue");
+    let flat = match alternative.kind() {
+        "if_expression" => false,
+        "block" => {
+            let body = code_children(alternative);
+            !body.is_empty() && !body.iter().any(|s| s.kind().ends_with("_declaration"))
+        }
+        _ => true,
+    };
+    (exits && flat).then(|| pos_of(otherwise))
+}
+
 fn global_scope(cx: &Cx<'_, '_>) -> bool {
     match cx.parent() {
         Some(parent) if parent.kind() == "source_file" => true,

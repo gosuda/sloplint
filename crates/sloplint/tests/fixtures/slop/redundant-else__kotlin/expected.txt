@@ -1,0 +1,3 @@
+Checks.kt:5 info slop/redundant-else
+Checks.kt:11 info slop/redundant-else
+Checks.kt:18 info slop/redundant-else
