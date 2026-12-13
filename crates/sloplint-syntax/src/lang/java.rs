@@ -1,4 +1,4 @@
-use sloplint_core::facts::{AmbientKind, Assertion, Handler, Import, Pos, WildcardArm};
+use sloplint_core::facts::{AmbientKind, Assertion, FieldCopy, Handler, Import, Pos, WildcardArm};
 use tree_sitter::Node;
 
 use crate::hooks::{
@@ -216,6 +216,10 @@ impl LangHooks for JavaHooks {
         out: &mut Vec<(AmbientKind, &'s str, Pos)>,
     ) {
         ambient::ambient_sites(cx, n, out);
+    }
+
+    fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
+        calls::struct_copy(cx, n)
     }
 
     fn dynamic(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {

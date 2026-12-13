@@ -1,6 +1,6 @@
 //! Java call heads, argument shapes, dynamic uses, and assertions.
 
-use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind};
+use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, FieldCopy};
 use tree_sitter::Node;
 
 use super::{COMMENTS, REFLECTION, code_children};
@@ -339,6 +339,32 @@ fn assert_statement(cx: &Cx<'_, '_>, n: Node<'_>) -> Assertion {
         in_typecheck: false,
         value_is_bool_literal: false,
     }
+}
+
+pub(crate) fn struct_copy<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<'s>> {
+    if n.kind() != "object_creation_expression" {
+        return None;
+    }
+    let args = arguments_of(n);
+    let mut source = None;
+    for arg in &args {
+        let getter = arg.kind() == "method_invocation" && arguments_of(*arg).is_empty();
+        if !getter && arg.kind() != "field_access" {
+            return None;
+        }
+        let object = child_by_field(*arg, "object").filter(|o| o.kind() == "identifier")?;
+        let name = text(cx, object);
+        // An uppercase name is a type, so its members are constants.
+        if name.starts_with(char::is_uppercase) || source.is_some_and(|known| known != name) {
+            return None;
+        }
+        source = Some(name);
+    }
+    source.map(|_| FieldCopy {
+        pos: pos_of(n),
+        fields: narrow(args.len()),
+        source,
+    })
 }
 
 pub(crate) fn assertion_site(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
