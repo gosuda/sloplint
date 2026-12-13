@@ -1,0 +1,899 @@
+================================================================================
+@interface: ifdef around enum without a declarator
+================================================================================
+
+@interface X
+#ifdef A
+enum E { Cat, Dog };
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (enum_specifier
+        name: (type_identifier)
+        body: (enumerator_list
+          (enumerator
+            name: (identifier))
+          (enumerator
+            name: (identifier)))))))
+
+================================================================================
+@interface: ifdef around union without a declarator
+================================================================================
+
+@interface X
+#ifdef A
+union U { int a; long b; };
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (union_specifier
+        name: (type_identifier)
+        body: (field_declaration_list
+          (field_declaration
+            type: (primitive_type)
+            declarator: (field_identifier))
+          (field_declaration
+            type: (sized_type_specifier)
+            declarator: (field_identifier)))))))
+
+================================================================================
+@interface: ifdef around static assertion
+================================================================================
+
+@interface X
+#ifdef A
+_Static_assert(1, "ok");
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (expression_statement
+        (call_expression
+          function: (identifier)
+          arguments: (argument_list
+            (number_literal)
+            (string_literal
+              (string_content))))))))
+
+================================================================================
+@protocol: ifdef around enum without a declarator
+================================================================================
+
+@protocol X
+#ifdef A
+enum E { Cat, Dog };
+#endif
+@end
+
+---
+
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (enum_specifier
+        name: (type_identifier)
+        body: (enumerator_list
+          (enumerator
+            name: (identifier))
+          (enumerator
+            name: (identifier)))))))
+
+================================================================================
+@protocol: ifdef around union without a declarator
+================================================================================
+
+@protocol X
+#ifdef A
+union U { int a; long b; };
+#endif
+@end
+
+---
+
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (union_specifier
+        name: (type_identifier)
+        body: (field_declaration_list
+          (field_declaration
+            type: (primitive_type)
+            declarator: (field_identifier))
+          (field_declaration
+            type: (sized_type_specifier)
+            declarator: (field_identifier)))))))
+
+================================================================================
+@protocol: ifdef around static assertion
+================================================================================
+
+@protocol X
+#ifdef A
+_Static_assert(1, "ok");
+#endif
+@end
+
+---
+
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (expression_statement
+        (call_expression
+          function: (identifier)
+          arguments: (argument_list
+            (number_literal)
+            (string_literal
+              (string_content))))))))
+
+================================================================================
+@implementation: ifdef around enum without a declarator
+================================================================================
+
+@implementation X
+#ifdef A
+enum E { Cat, Dog };
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (enum_specifier
+          name: (type_identifier)
+          body: (enumerator_list
+            (enumerator
+              name: (identifier))
+            (enumerator
+              name: (identifier))))))))
+
+================================================================================
+@implementation: ifdef around union without a declarator
+================================================================================
+
+@implementation X
+#ifdef A
+union U { int a; long b; };
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (union_specifier
+          name: (type_identifier)
+          body: (field_declaration_list
+            (field_declaration
+              type: (primitive_type)
+              declarator: (field_identifier))
+            (field_declaration
+              type: (sized_type_specifier)
+              declarator: (field_identifier))))))))
+
+================================================================================
+@implementation: ifdef around static assertion
+================================================================================
+
+@implementation X
+#ifdef A
+_Static_assert(1, "ok");
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (expression_statement
+          (call_expression
+            function: (identifier)
+            arguments: (argument_list
+              (number_literal)
+              (string_literal
+                (string_content)))))))))
+
+================================================================================
+@interface: ifdef around empty declaration
+================================================================================
+
+@interface X
+#ifdef A
+;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (expression_statement))))
+
+================================================================================
+@implementation: ifdef around empty declaration
+================================================================================
+
+@implementation X
+#ifdef A
+;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (expression_statement)))))
+
+================================================================================
+@implementation: ifdef around forward class declaration
+================================================================================
+
+@implementation X
+#ifdef A
+@class Y;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (class_declaration
+          (identifier))))))
+
+================================================================================
+@implementation: ifdef around forward protocol declaration
+================================================================================
+
+@implementation X
+#ifdef A
+@protocol Y;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (protocol_forward_declaration
+          (identifier))))))
+
+================================================================================
+@protocol: an optional method under ifdef stays an expression
+================================================================================
+
+@protocol X
+#ifdef A
+@optional
+- (void)run;
+#endif
+@end
+
+---
+
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (expression_statement
+        (at_expression
+          (binary_expression
+            left: (identifier)
+            right: (cast_expression
+              type: (type_descriptor
+                type: (primitive_type))
+              value: (identifier))))))))
+
+================================================================================
+@protocol: a required method under ifdef stays an expression
+================================================================================
+
+@protocol X
+#ifdef A
+@required
+- (void)run;
+#endif
+@end
+
+---
+
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (expression_statement
+        (at_expression
+          (binary_expression
+            left: (identifier)
+            right: (cast_expression
+              type: (type_descriptor
+                type: (primitive_type))
+              value: (identifier))))))))
+
+================================================================================
+@interface: guarded include after a quoted include with one trailing space
+================================================================================
+
+@interface X
+#include "ok.h" 
+#ifdef A
+#include "ok.h"
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_call
+      directive: (preproc_directive)
+      argument: (preproc_arg))
+    (preproc_ifdef
+      name: (identifier)
+      (preproc_include
+        path: (string_literal
+          (string_content))))))
+
+================================================================================
+@interface: guarded include after a quoted include with three trailing spaces
+================================================================================
+
+@interface X
+#include "ok.h"   
+#ifdef A
+#include "ok.h"
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_call
+      directive: (preproc_directive)
+      argument: (preproc_arg))
+    (preproc_ifdef
+      name: (identifier)
+      (preproc_include
+        path: (string_literal
+          (string_content))))))
+
+================================================================================
+@interface: guarded include after a macro include with a dotted argument
+================================================================================
+
+@interface X
+#define H(x) "ok.h"
+#include H(a.b)
+#ifdef A
+#include "ok.h"
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_def
+      name: (identifier)
+      value: (preproc_arg))
+    (preproc_call
+      directive: (preproc_directive)
+      argument: (preproc_arg))
+    (preproc_ifdef
+      name: (identifier)
+      (preproc_include
+        path: (string_literal
+          (string_content))))))
+
+================================================================================
+@protocol: guarded include after a quoted include with three trailing spaces
+================================================================================
+
+@protocol X
+#include "ok.h"   
+#ifdef A
+#include "ok.h"
+#endif
+@end
+
+---
+
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_call
+      directive: (preproc_directive)
+      argument: (preproc_arg))
+    (preproc_ifdef
+      name: (identifier)
+      (preproc_include
+        path: (string_literal
+          (string_content))))))
+
+================================================================================
+@protocol: guarded include after a macro include with a dotted argument
+================================================================================
+
+@protocol X
+#define H(x) "ok.h"
+#include H(a.b)
+#ifdef A
+#include "ok.h"
+#endif
+@end
+
+---
+
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_def
+      name: (identifier)
+      value: (preproc_arg))
+    (preproc_call
+      directive: (preproc_directive)
+      argument: (preproc_arg))
+    (preproc_ifdef
+      name: (identifier)
+      (preproc_include
+        path: (string_literal
+          (string_content))))))
+
+================================================================================
+@implementation: guarded include after a quoted include with three trailing spaces
+================================================================================
+
+@implementation X
+#include "ok.h"   
+#ifdef A
+#include "ok.h"
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_call
+        directive: (preproc_directive)
+        argument: (preproc_arg)))
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (preproc_include
+          path: (string_literal
+            (string_content)))))))
+
+================================================================================
+@implementation: guarded include after a macro include with a dotted argument
+================================================================================
+
+@implementation X
+#define H(x) "ok.h"
+#include H(a.b)
+#ifdef A
+#include "ok.h"
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_function_def
+        name: (identifier)
+        parameters: (preproc_params
+          (identifier))
+        value: (preproc_arg)))
+    (implementation_definition
+      (preproc_call
+        directive: (preproc_directive)
+        argument: (preproc_arg)))
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (preproc_include
+          path: (string_literal
+            (string_content)))))))
+
+================================================================================
+Interface methods in ifdef and elifdef arms stay expressions
+================================================================================
+
+@interface X
+#ifdef A
+- (void)one;
+#elifdef B
+- (void)two;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (expression_statement
+        (unary_expression
+          argument: (cast_expression
+            type: (type_descriptor
+              type: (primitive_type))
+            value: (identifier))))
+      alternative: (preproc_elifdef
+        name: (identifier)
+        (expression_statement
+          (unary_expression
+            argument: (cast_expression
+              type: (type_descriptor
+                type: (primitive_type))
+              value: (identifier))))))))
+
+================================================================================
+An ifndef typedef inside an implementation has no extra member wrapper
+================================================================================
+
+@implementation X
+#ifndef B
+typedef unsigned Count;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (type_definition
+          type: (sized_type_specifier)
+          declarator: (type_identifier))))))
+
+================================================================================
+An else arm accepts an enum without a declarator
+================================================================================
+
+@interface X
+#ifdef B
+#else
+enum Pet { Cat, Dog };
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      alternative: (preproc_else
+        (enum_specifier
+          name: (type_identifier)
+          body: (enumerator_list
+            (enumerator
+              name: (identifier))
+            (enumerator
+              name: (identifier))))))))
+
+================================================================================
+An elif arm accepts an enum without a declarator
+================================================================================
+
+@protocol X
+#ifdef B
+#elif A
+enum Pet { Cat, Dog };
+#endif
+@end
+
+---
+
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      alternative: (preproc_elif
+        condition: (identifier)
+        (enum_specifier
+          name: (type_identifier)
+          body: (enumerator_list
+            (enumerator
+              name: (identifier))
+            (enumerator
+              name: (identifier))))))))
+
+================================================================================
+Two identifiers do not form a guarded method declaration
+:error
+================================================================================
+
+@interface X
+#ifdef A
+- (void)foo bar;
+#endif
+@end
+
+---
+
+================================================================================
+@implementation: #ifdef arm around @synthesize and @dynamic
+================================================================================
+
+@interface X
+@property int p;
+@property int q;
+@end
+
+@implementation X
+#ifdef A
+@synthesize p;
+@dynamic q;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier))))
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (property_implementation
+          (identifier))
+        (property_implementation
+          (identifier))))))
+
+================================================================================
+@implementation: #ifndef arm around @synthesize and @dynamic
+================================================================================
+
+@interface X
+@property int p;
+@property int q;
+@end
+
+@implementation X
+#ifndef A
+@synthesize p;
+@dynamic q;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier))))
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (property_implementation
+          (identifier))
+        (property_implementation
+          (identifier))))))
+
+================================================================================
+@implementation: #elifdef arm around @synthesize and @dynamic
+================================================================================
+
+@interface X
+@property int p;
+@property int q;
+@end
+
+@implementation X
+#ifdef B
+#elifdef A
+@synthesize p;
+@dynamic q;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier))))
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        alternative: (preproc_elifdef
+          name: (identifier)
+          (property_implementation
+            (identifier))
+          (property_implementation
+            (identifier)))))))
+
+================================================================================
+@implementation: #else arm around @synthesize and @dynamic
+================================================================================
+
+@interface X
+@property int p;
+@property int q;
+@end
+
+@implementation X
+#ifdef A
+#else
+@synthesize p;
+@dynamic q;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier))))
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator
+          (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        alternative: (preproc_else
+          (property_implementation
+            (identifier))
+          (property_implementation
+            (identifier)))))))
+
+================================================================================
+@interface: a multi-part method declaration under ifdef still needs preprocessing
+:error
+================================================================================
+
+@interface X
+#ifdef A
+- (void)m:(int)a b:(int)c;
+#endif
+@end
+
+---
+
+================================================================================
+@protocol: a property under ifdef still needs preprocessing
+:error
+================================================================================
+
+@protocol X
+#ifdef A
+@property int p;
+#endif
+@end
+
+---
+
+================================================================================
+@implementation: a method definition after @synthesize under ifdef still needs preprocessing
+:error
+================================================================================
+
+@interface X
+@property int p;
+@end
+
+@implementation X
+#ifdef A
+@synthesize p;
+- (void)m {}
+#endif
+@end
+
+---
