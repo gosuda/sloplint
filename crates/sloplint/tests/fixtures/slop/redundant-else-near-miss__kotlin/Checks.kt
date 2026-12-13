@@ -35,6 +35,15 @@ class Checks {
         }
     }
 
+    fun commented(stop: Boolean) {
+        if (stop) {
+            return
+        } else /* scoped */ {
+            val next = proceed()
+            consume(next)
+        }
+    }
+
     fun continues(stop: Boolean) {
         if (stop) {
             proceed()

@@ -305,8 +305,9 @@ pub(crate) fn redundant_else(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
         return None;
     }
     let otherwise = first_of_kind(n, &["else"])?;
-    let consequence = otherwise.prev_named_sibling()?;
-    let alternative = otherwise.next_named_sibling()?;
+    let [_, consequence, alternative] = code_children(n)[..] else {
+        return None;
+    };
     let last = match consequence.kind() {
         "block" => code_children(consequence).pop()?,
         _ => consequence,
