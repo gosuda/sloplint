@@ -1,0 +1,72 @@
+================================================================================
+Arithmetic in a matrix range key binds tighter than the range
+================================================================================
+
+m := matrix[2, 2]int{0 ..< 1 + 2 = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type
+        (identifier))
+      (range_expression
+        (number)
+        (binary_expression
+          (number)
+          (number)))
+      (number))))
+
+================================================================================
+A shift in a matrix key binds like multiplication
+================================================================================
+
+m := matrix[2, 2]int{0 ..< 1 << 1 + 1 = 7, 3 = 8}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type
+        (identifier))
+      (range_expression
+        (number)
+        (binary_expression
+          (binary_expression
+            (number)
+            (number))
+          (number)))
+      (number)
+      (number)
+      (number))))
+
+================================================================================
+Reject a bare double dot in a matrix key
+================================================================================
+
+m := matrix[2, 2]int{0 .. 2 = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type
+        (identifier))
+      (member_expression
+        (number)
+        (member_expression
+          (number)))
+      (ERROR
+        (number)))))

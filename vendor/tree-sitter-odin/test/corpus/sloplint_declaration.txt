@@ -1,0 +1,229 @@
+================================================================================
+Spaced inference accepts an expansion alone or before another value
+================================================================================
+
+f :: proc(v: [2]int) {
+    x, y: = **v
+    a, b, c: = **v, 1
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters
+        (parameter
+          (identifier)
+          (type
+            (array_type
+              (number)
+              (type
+                (identifier))))))
+      (block
+        (var_declaration
+          (identifier)
+          (identifier)
+          (unary_expression
+            (identifier)))
+        (var_declaration
+          (identifier)
+          (identifier)
+          (identifier)
+          (unary_expression
+            (identifier))
+          (number))))))
+
+================================================================================
+Spaced inference keeps the remaining results after or_break and or_continue
+================================================================================
+
+f :: proc() {
+    for {
+        x, y: = pair() or_break
+        a, b: = pair() or_continue
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters)
+      (block
+        (for_statement
+          (block
+            (var_declaration
+              (identifier)
+              (identifier)
+              (or_break_expression
+                (call_expression
+                  (identifier))))
+            (var_declaration
+              (identifier)
+              (identifier)
+              (or_continue_expression
+                (call_expression
+                  (identifier))))))))))
+
+================================================================================
+Reserving inferred names leaves context assignments and typeid parameters intact
+================================================================================
+
+f :: proc(t: typeid) {
+    context.user_ptr = nil
+    x, y: = context, t
+    other := cast(typeid)t
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters
+        (parameter
+          (identifier)
+          (type
+            (identifier))))
+      (block
+        (assignment_statement
+          (member_expression
+            (identifier)
+            (identifier))
+          (nil))
+        (var_declaration
+          (identifier)
+          (identifier)
+          (identifier)
+          (identifier))
+        (assignment_statement
+          (identifier)
+          (cast_expression
+            (type
+              (identifier))
+            (identifier)))))))
+
+================================================================================
+Spaced inference cannot use asm as a name
+:error
+================================================================================
+
+x, asm: = 1, 2
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Spaced inference cannot use typeid as a name
+:error
+================================================================================
+
+x, typeid: = 1, 2
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Spaced inference cannot use context as a name
+:error
+================================================================================
+
+x, context: = 1, 2
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Spaced inference cannot start a declaration with context
+:error
+================================================================================
+
+context: = 1
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A scalar unary expression cannot initialize two inferred names
+:error
+================================================================================
+
+x, y: = -1
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Spaced inference preserves multiple results through fallback and auto_cast
+================================================================================
+
+a, b: = triple() or_else pair()
+c, d: = auto_cast pair()
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (var_declaration
+    (identifier)
+    (identifier)
+    (binary_expression
+      (call_expression
+        (identifier))
+      (call_expression
+        (identifier))))
+  (var_declaration
+    (identifier)
+    (identifier)
+    (cast_expression
+      (call_expression
+        (identifier)))))
+
+================================================================================
+A scalar auto_cast cannot supply two inferred results
+:error
+================================================================================
+
+c, d: = auto_cast 1
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Typeid calls at the start of if and for conditions stay expressions
+================================================================================
+
+f :: proc(t: typeid) {
+    if typeid(t) == typeid_of(int) do return
+    for typeid(t) != typeid_of(int) { break }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters
+        (parameter
+          (identifier)
+          (type
+            (identifier))))
+      (block
+        (if_statement
+          condition: (binary_expression
+            left: (call_expression
+              function: (identifier)
+              argument: (identifier))
+            right: (call_expression
+              function: (identifier)
+              argument: (identifier)))
+          consequence: (return_statement))
+        (for_statement
+          condition: (binary_expression
+            left: (call_expression
+              function: (identifier)
+              argument: (identifier))
+            right: (call_expression
+              function: (identifier)
+              argument: (identifier)))
+          consequence: (block
+            (break_statement)))))))

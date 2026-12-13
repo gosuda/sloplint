@@ -1,0 +1,63 @@
+================================================================================
+A call after an if do body is a sibling
+================================================================================
+
+f :: proc(a: bool) { if a do g(); h() }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters
+        (parameter
+          (identifier)
+          (type
+            (identifier))))
+      (block
+        (if_statement
+          (identifier)
+          (call_expression
+            (identifier)))
+        (call_expression
+          (identifier))))))
+
+================================================================================
+A call after a when do body is a sibling
+================================================================================
+
+f :: proc() { when true do g(); h() }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (procedure_declaration
+    (identifier)
+    (procedure
+      (parameters)
+      (block
+        (when_statement
+          (boolean)
+          (call_expression
+            (identifier)))
+        (call_expression
+          (identifier))))))
+
+================================================================================
+File-scope declarations after a when body
+================================================================================
+
+when true do x :: 1; y :: 2
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (when_statement
+    (boolean)
+    (const_declaration
+      (identifier)
+      (number)))
+  (const_declaration
+    (identifier)
+    (number)))
