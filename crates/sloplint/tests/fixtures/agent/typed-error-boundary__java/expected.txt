@@ -1,1 +1,2 @@
 src/Loader.java:2 info agent/typed-error-boundary
+src/Loader.java:6 info agent/typed-error-boundary

@@ -216,7 +216,8 @@ fn has_string_array_param<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
 pub(crate) fn untyped_throws(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
     first_of_kind(n, &["throws"]).is_some_and(|clause| {
         any_named_child(clause, |ty| {
-            matches!(text(cx, ty), "Exception" | "Throwable")
+            let name = text(cx, ty).trim_start_matches("java.lang.");
+            matches!(name, "Exception" | "Throwable")
         })
     })
 }
