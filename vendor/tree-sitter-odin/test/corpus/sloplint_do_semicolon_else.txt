@@ -109,3 +109,18 @@ when A do T :: enum { X }; else when B do T :: union { int, bool }; else do T ::
         (type (identifier))
         (number))))
   (const_declaration (identifier) (number)))
+
+================================================================================
+A continued when keeps a procedure group declaration in each branch
+================================================================================
+
+when USE_A do f :: proc{a}; else do f :: proc{b}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (when_statement
+    (identifier)
+    (overloaded_procedure_declaration (identifier) (identifier))
+    (else_clause
+      consequence: (overloaded_procedure_declaration (identifier) (identifier)))))

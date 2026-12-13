@@ -4213,6 +4213,10 @@
               },
               {
                 "type": "SYMBOL",
+                "name": "overloaded_procedure_declaration"
+              },
+              {
+                "type": "SYMBOL",
                 "name": "struct_declaration"
               },
               {
@@ -10808,6 +10812,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "tag"
+        },
+        {
+          "type": "SYMBOL",
           "name": "character"
         },
         {
@@ -11020,8 +11028,17 @@
             "type": "FIELD",
             "name": "function",
             "content": {
-              "type": "SYMBOL",
-              "name": "_matrix_operand"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_matrix_operand"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "tag"
+                }
+              ]
             }
           },
           {
@@ -11768,6 +11785,20 @@
     [
       "literal",
       "_matrix_operand"
+    ],
+    [
+      "call_expression",
+      "_matrix_call"
+    ],
+    [
+      "call_expression",
+      "cast_expression",
+      "_matrix_call"
+    ],
+    [
+      "call_expression",
+      "parenthesized_expression",
+      "_matrix_call"
     ],
     [
       "_expression_no_tag",

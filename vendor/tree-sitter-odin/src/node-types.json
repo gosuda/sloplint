@@ -1448,6 +1448,10 @@
           "named": true
         },
         {
+          "type": "overloaded_procedure_declaration",
+          "named": true
+        },
+        {
           "type": "partial_switch_statement",
           "named": true
         },
@@ -3362,6 +3366,10 @@
           },
           {
             "type": "or_return_expression",
+            "named": true
+          },
+          {
+            "type": "overloaded_procedure_declaration",
             "named": true
           },
           {

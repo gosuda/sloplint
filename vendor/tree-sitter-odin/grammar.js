@@ -42,6 +42,9 @@ module.exports = grammar({
     // lol: size_of(Map_Cell(T){}.data) / size_of(T) when size_of(T) > 0 else 1
     [$._expression_no_tag, $.struct],
     [$.literal, $._matrix_operand],
+    [$.call_expression, $._matrix_call],
+    [$.call_expression, $.cast_expression, $._matrix_call],
+    [$.call_expression, $.parenthesized_expression, $._matrix_call],
     [$._expression_no_tag, $._matrix_operand],
     [$._expression_no_tag, $.struct, $._matrix_operand],
     [$._expression_no_tag, $._inferred_name],
@@ -692,6 +695,7 @@ module.exports = grammar({
         $.assignment_statement,
         $.update_statement,
         $.var_declaration,
+        $.overloaded_procedure_declaration,
         $.struct_declaration,
         $.enum_declaration,
         $.union_declaration,
@@ -1369,6 +1373,7 @@ module.exports = grammar({
     _matrix_operand: $ => choice(
       $.number,
       $.identifier,
+      $.tag,
       $.character,
       $.string,
       $.boolean,
@@ -1394,7 +1399,7 @@ module.exports = grammar({
     _matrix_member: $ => prec.left(PREC.MEMBER, seq($._matrix_operand, '.', $.identifier)),
 
     _matrix_call: $ => prec.left(PREC.CALL, seq(
-      field('function', $._matrix_operand),
+      field('function', choice($._matrix_operand, $.tag)),
       '(',
       optional(seq(
         commaSep1(field('argument', choice(
