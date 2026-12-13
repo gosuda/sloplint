@@ -19,6 +19,11 @@ module.exports = grammar(C, {
     $.comment,
   ],
 
+  externals: $ => [
+    $._directive_blank_end,
+    $._error_sentinel,
+  ],
+
   conflicts: ($, original) => original.filter(
     (e) => !(e.length == 2 && e[0].name == 'type_qualifier' && e[1].name == 'extension_expression')
       && !(e.length == 2
@@ -679,7 +684,7 @@ module.exports = grammar(C, {
       ';',
     ),
 
-    ...preprocIf('', $ => choice($._block_item, $.attribute_specifier, $.property_implementation)),
+    ...preprocIf('', preprocItem),
     ...preprocIf('_in_implementation_definition', $ => $.implementation_definition),
     ...preprocIf('_in_interface_declaration', $ => $.interface_declaration),
     ...preprocIf('_in_enumerator', $ => seq($.enumerator, ',')),
@@ -709,6 +714,12 @@ module.exports = grammar(C, {
       seq(token(/#[ \t]+/), token.immediate(/\r?\n/)),
     ),
 
+    preproc_call: $ => seq(
+      field('directive', $.preproc_directive),
+      field('argument', repeat(choice($.preproc_arg, $.comment))),
+      choice(token.immediate(/\r?\n/), $._directive_blank_end),
+    ),
+
     preproc_undef: $ => seq(
       preprocessor('undef'),
       field('name', $._preproc_macro_name),
@@ -731,11 +742,12 @@ module.exports = grammar(C, {
     ),
 
     // The generic `#ifdef` / `#elifdef` with the macro-name rule above, so
-    // `#ifndef NS_ENUM` keeps parsing once `NS_ENUM` is a keyword.
+    // `#ifndef NS_ENUM` keeps parsing once `NS_ENUM` is a keyword. Their items
+    // match `preprocIf('')`; an `#elifdef` may follow another `#elifdef`.
     preproc_ifdef: $ => seq(
       choice(preprocessor('ifdef'), preprocessor('ifndef')),
       field('name', $._preproc_macro_name),
-      repeat($._block_item),
+      repeat(prec(2, preprocItem($))),
       field('alternative', optional(choice($.preproc_else, $.preproc_elif, $.preproc_elifdef))),
       preprocessor('endif'),
     ),
@@ -743,7 +755,7 @@ module.exports = grammar(C, {
     preproc_elifdef: $ => seq(
       choice(preprocessor('elifdef'), preprocessor('elifndef')),
       field('name', $._preproc_macro_name),
-      repeat($._block_item),
+      repeat(prec(2, preprocItem($))),
       field('alternative', optional(choice($.preproc_else, $.preproc_elif, $.preproc_elifdef))),
     ),
 
@@ -1036,9 +1048,9 @@ module.exports = grammar(C, {
       $.function_definition,
       $.type_definition,
       alias($.preproc_if_in_interface_declaration, $.preproc_if),
-      alias($.preproc_ifdef_in_interface_declaration, $.preproc_ifdef),
       $._standalone_annotation,
       $.preproc_def,
+      $.preproc_ifdef,
       $.preproc_undef,
       $.preproc_call,
       $.preproc_null,
@@ -1063,8 +1075,8 @@ module.exports = grammar(C, {
       $.preproc_function_def,
       $.macro_type_specifier,
       $.type_definition,
-            alias($.preproc_if_in_implementation_definition, $.preproc_if),
-      alias($.preproc_ifdef_in_implementation_definition, $.preproc_ifdef),
+      alias($.preproc_if_in_implementation_definition, $.preproc_if),
+      $.preproc_ifdef,
       $.preproc_undef,
       $.preproc_def,
       $.preproc_call,
@@ -1624,6 +1636,17 @@ module.exports = grammar(C, {
     ),
   },
 });
+
+/**
+ * Items of the generic preprocessor blocks.
+ *
+ * @param {GrammarSymbols<string>} $
+ *
+ * @returns {ChoiceRule}
+ */
+function preprocItem($) {
+  return choice($._block_item, $.attribute_specifier, $.property_implementation);
+}
 
 /**
  *
