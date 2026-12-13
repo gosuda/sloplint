@@ -342,7 +342,7 @@
        'else',
        'if',
        optional(seq(
-@@ -410,59 +569,193 @@
+@@ -410,59 +569,197 @@
          ';',
        )),
        field('condition', $.expression),
@@ -375,14 +375,14 @@
 +    _continued_body: $ => choice(
 +      field('consequence', $.block),
 +      seq('do', field('consequence', $._do_statement)),
-+    ),
-+
+     ),
+ 
 +    // A first body that an else chain may follow on the same line
 +    _closed_body: $ => choice(
 +      field('consequence', $.block),
 +      seq('do', field('consequence', $._terminated_statement)),
-     ),
- 
++    ),
++
 +    // An if that already took its final `else do` statement; as a do body it
 +    // consumes the `;` that follows, so a later else belongs to the outer one
 +    _closed_if: $ => prec.dynamic(1, seq(
@@ -409,8 +409,8 @@
 +        ),
 +        $._continued_when,
 +      ),
-     )),
- 
++    )),
++
 +    _continued_when: $ => prec.dynamic(1, seq($._when_continued_head, $._do_separator, $._when_continuation)),
 +
 +    _open_when: $ => prec.right(seq(
@@ -424,8 +424,8 @@
 +        ),
 +        $._continued_when,
 +      ),
-+    )),
-+
+     )),
+ 
 +    _when_continued_head: $ => choice(
 +      seq('do', $._terminated_statement),
 +      seq(
@@ -452,8 +452,8 @@
        $.expression,
 -      $.block,
 +      choice($.block, seq('do', $._do_statement)),
-     ),
- 
++    ),
++
 +    _terminated_else_when: $ => seq('else', 'when', $.expression, 'do', $._terminated_statement),
 +
 +    _block_else_when: $ => seq('else', 'when', $.expression, $.block),
@@ -483,6 +483,10 @@
 +        $.assignment_statement,
 +        $.update_statement,
 +        $.var_declaration,
++        $.struct_declaration,
++        $.enum_declaration,
++        $.union_declaration,
++        $.bit_field_declaration,
 +        $.const_declaration,
 +        $.import_declaration,
 +        $.using_statement,
@@ -517,8 +521,8 @@
 +      alias($._block_for, $.for_statement),
 +      alias($._open_for, $.for_statement),
 +      alias($._open_label, $.label_statement),
-+    ),
-+
+     ),
+ 
 +    _terminated_label: $ => seq($.expression, ':', choice(
 +      alias($._terminated_for, $.for_statement),
 +      alias($._closed_if, $.if_statement),
@@ -570,7 +574,7 @@
      _for_in_expression: $ => seq(
        commaSep($.expression),
        'in',
-@@ -497,7 +790,21 @@
+@@ -497,7 +794,21 @@
        sep(seq(optional($.tag), $.statement), $._separator),
      ),
  
@@ -593,7 +597,7 @@
  
      break_statement: $ => seq('break', optional($.identifier)),
  
-@@ -507,15 +814,66 @@
+@@ -507,15 +818,66 @@
  
      var_declaration: $ => prec.right(seq(
        optional($.attributes),
@@ -665,7 +669,7 @@
      return_statement: $ => prec.right(1, seq(
        'return',
        optional($.tag),
-@@ -528,23 +886,38 @@
+@@ -528,23 +890,38 @@
      label_statement: $ => seq(
        $.expression,
        ':',
@@ -707,7 +711,7 @@
        $.index_expression,
        $.slice_expression,
        $.range_expression,
-@@ -556,16 +929,19 @@
+@@ -556,16 +933,19 @@
        $.or_continue_expression,
        $.or_break_expression,
        $.identifier,
@@ -729,7 +733,7 @@
        field('argument', $.expression),
      )),
  
-@@ -624,9 +1000,11 @@
+@@ -624,9 +1004,11 @@
      )),
  
      call_expression: $ => prec.left(PREC.CALL, seq(
@@ -742,7 +746,7 @@
          commaSep1(seq(
            field('argument', choice($.expression, $.array_type, $.struct_type, $.pointer_type, $.procedure)),
            optional(seq('=', choice($.expression))),
-@@ -674,7 +1052,8 @@
+@@ -674,7 +1056,8 @@
      cast_expression: $ => prec.left(PREC.CAST, seq(
        choice(
          seq('(', choice($.pointer_type, $.array_type, $._procedure_type), ')', optional($.expression)),
@@ -752,7 +756,7 @@
          seq('auto_cast', $.expression),
        ),
      )),
-@@ -699,6 +1078,7 @@
+@@ -699,6 +1082,7 @@
  
      type: $ => prec.right(choice(
        $.identifier,
@@ -760,7 +764,7 @@
        $.pointer_type,
        $.variadic_type,
        $.array_type,
-@@ -718,24 +1098,59 @@
+@@ -718,24 +1102,59 @@
        $.empty_type,
        $.polymorphic_type,
        $.conditional_type,
@@ -823,7 +827,7 @@
  
      bit_set_type: $ => seq(
        'bit_set',
-@@ -760,7 +1175,7 @@
+@@ -760,7 +1179,7 @@
      tuple_type: $ => seq(
        '(',
        optional(seq(
@@ -832,7 +836,7 @@
          optional(','),
        )),
        ')',
-@@ -769,7 +1184,7 @@
+@@ -769,7 +1188,7 @@
      struct_type: $ => prec(1, seq(
        'struct',
        optional($.polymorphic_parameters),
@@ -841,7 +845,7 @@
        repeat1(seq(
          '{',
          optional($._struct_members),
-@@ -785,9 +1200,12 @@
+@@ -785,9 +1204,12 @@
      struct_member: $ => seq(
        commaSep1(seq(optional('using'), $.identifier)),
        ':',
@@ -855,7 +859,7 @@
  
      ),
  
-@@ -844,7 +1262,24 @@
+@@ -844,7 +1266,24 @@
      struct: $ => seq(
        optional(choice(
          seq('[', optional(choice('dynamic', '^', '?', $.expression)), ']', $.type),
@@ -881,7 +885,7 @@
        )),
        // $.type,
        '{',
-@@ -893,12 +1328,87 @@
+@@ -893,12 +1332,93 @@
        $.type,
        '{',
        optional(seq(
@@ -951,7 +955,13 @@
 +      field('function', $._matrix_operand),
 +      '(',
 +      optional(seq(
-+        commaSep1(field('argument', choice($._matrix_key, $.array_type, $.struct_type, $.pointer_type))),
++        commaSep1(field('argument', choice(
++          prec.dynamic(1, $._matrix_key),
++          $.expression,
++          $.array_type,
++          $.struct_type,
++          $.pointer_type,
++        ))),
 +        optional(','),
 +      )),
 +      ')',
@@ -970,7 +980,7 @@
      struct_field: $ => prec.right(seq(
        $.expression,
        optional(seq(
-@@ -975,7 +1485,10 @@
+@@ -975,7 +1495,10 @@
  
      uninitialized: _ => '---',
  
@@ -982,7 +992,7 @@
  
      identifier: _ => /[_\p{XID_Start}][_\p{XID_Continue}]*/u,
  
-@@ -1058,3 +1571,45 @@
+@@ -1058,3 +1581,45 @@
  function sep1(rule, sep) {
    return seq(rule, repeat(seq(sep, rule)));
  }

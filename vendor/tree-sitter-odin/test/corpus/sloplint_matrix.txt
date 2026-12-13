@@ -270,3 +270,66 @@ n := matrix[2,2]int{0 ..< int(2 when true else 1) = 7, 2 = 8}
       (number)
       (number)
       (number))))
+
+================================================================================
+Matrix key calls accept comparisons and logical arguments
+================================================================================
+
+m := matrix[2,2]int{size_of(1 == 1) = 7}
+n := matrix[2,2]int{0 ..< size_of(!false && 2 < 3) + 2 = 7, 3 = 8}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (call_expression
+        function: (identifier)
+        argument: (binary_expression left: (number) right: (number)))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (binary_expression
+          left: (call_expression
+            function: (identifier)
+            argument: (binary_expression
+              left: (unary_expression argument: (boolean))
+              right: (binary_expression left: (number) right: (number))))
+          right: (number)))
+      (number)
+      (number)
+      (number))))
+
+================================================================================
+A matrix key call may measure a compound literal
+================================================================================
+
+m := matrix[2,2]int{size_of([2]bool{true, false}) = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (call_expression
+        function: (identifier)
+        argument: (struct
+          (number)
+          (type (identifier))
+          (struct_field (boolean))
+          (struct_field (boolean))))
+      (number))))

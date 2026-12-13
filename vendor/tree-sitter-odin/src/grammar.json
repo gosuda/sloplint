@@ -4213,6 +4213,22 @@
               },
               {
                 "type": "SYMBOL",
+                "name": "struct_declaration"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "enum_declaration"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "union_declaration"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "bit_field_declaration"
+              },
+              {
+                "type": "SYMBOL",
                 "name": "const_declaration"
               },
               {
@@ -11028,8 +11044,16 @@
                           "type": "CHOICE",
                           "members": [
                             {
+                              "type": "PREC_DYNAMIC",
+                              "value": 1,
+                              "content": {
+                                "type": "SYMBOL",
+                                "name": "_matrix_key"
+                              }
+                            },
+                            {
                               "type": "SYMBOL",
-                              "name": "_matrix_key"
+                              "name": "expression"
                             },
                             {
                               "type": "SYMBOL",
@@ -11062,8 +11086,16 @@
                                 "type": "CHOICE",
                                 "members": [
                                   {
+                                    "type": "PREC_DYNAMIC",
+                                    "value": 1,
+                                    "content": {
+                                      "type": "SYMBOL",
+                                      "name": "_matrix_key"
+                                    }
+                                  },
+                                  {
                                     "type": "SYMBOL",
-                                    "name": "_matrix_key"
+                                    "name": "expression"
                                   },
                                   {
                                     "type": "SYMBOL",
