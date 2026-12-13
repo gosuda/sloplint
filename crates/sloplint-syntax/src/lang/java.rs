@@ -122,6 +122,10 @@ impl LangHooks for JavaHooks {
         funcs::function_head(cx, n)
     }
 
+    fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        funcs::untyped_throws(cx, n)
+    }
+
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
         items::is_else_if(n, parent)
     }

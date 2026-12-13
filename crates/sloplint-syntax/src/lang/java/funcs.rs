@@ -9,8 +9,9 @@ use super::{
     has_keyword, modifiers_of,
 };
 use crate::hooks::{
-    Container, Cx, FunctionHead, attributed_region, child_by_field, find_named_child,
-    first_of_kind, only_named_child_matching, pos_of, preceding_comments, slice, text,
+    Container, Cx, FunctionHead, any_named_child, attributed_region, child_by_field,
+    find_named_child, first_of_kind, only_named_child_matching, pos_of, preceding_comments, slice,
+    text,
 };
 
 fn primitive_of(ty: &str) -> PrimitiveKind {
@@ -210,6 +211,14 @@ fn has_string_array_param<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
         return spread_element(first).is_some_and(|ty| is_string_element(cx, ty));
     }
     formal_is_string_array(cx, first)
+}
+
+pub(crate) fn untyped_throws(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
+    first_of_kind(n, &["throws"]).is_some_and(|clause| {
+        any_named_child(clause, |ty| {
+            matches!(text(cx, ty), "Exception" | "Throwable")
+        })
+    })
 }
 
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
