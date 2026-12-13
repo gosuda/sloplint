@@ -1,0 +1,413 @@
+================================================================================
+Parentheses preserve shift precedence inside a matrix range bound
+================================================================================
+
+m := matrix[2,2]int{0 ..< (1 << 1 + 1) = 7, 3 = 8}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (parenthesized_expression
+          (binary_expression
+            (binary_expression (number) (number))
+            (number))))
+      (number)
+      (number)
+      (number))))
+
+================================================================================
+A matrix range owns nested grouped arithmetic and unary operands
+================================================================================
+
+m := matrix[2,2]int{+(('A' - 65)) ..< ((1 << 1 + 1)) = 7, 3 = 8}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (unary_expression
+          (parenthesized_expression
+            (parenthesized_expression
+              (binary_expression (character) (number)))))
+        (parenthesized_expression
+          (parenthesized_expression
+            (binary_expression
+              (binary_expression (number) (number))
+              (number)))))
+      (number)
+      (number)
+      (number))))
+
+================================================================================
+Rune arithmetic and unary expressions are matrix keys
+================================================================================
+
+m := matrix[2,2]int{'A' - 65 = 7, +1 = 7}
+n := matrix[2,2]int{-(1 - 2) = 1}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (binary_expression (character) (number))
+      (number)
+      (unary_expression (number))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (unary_expression
+        (parenthesized_expression
+          (binary_expression (number) (number))))
+      (number))))
+
+================================================================================
+Calls and enum members are matrix keys and range bounds
+================================================================================
+
+a :: enum { zero = 0, b = 1 }
+m := matrix[2,2]int{size_of(u8) = 7}
+n := matrix[2,2]int{a.b = 7}
+p := matrix[2,2]int{0 ..< size_of(u8) + 2 = 7, 3 = 8}
+q := matrix[2,2]int{a.zero ..< a.b = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (enum_declaration
+    (identifier)
+    (identifier)
+    (number)
+    (identifier)
+    (number))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (call_expression (identifier) (identifier))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (member_expression (identifier) (identifier))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (binary_expression
+          (call_expression (identifier) (identifier))
+          (number)))
+      (number)
+      (number)
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (member_expression (identifier) (identifier))
+        (member_expression (identifier) (identifier)))
+      (number))))
+
+================================================================================
+Compile-time alternatives are matrix keys and grouped range operands
+================================================================================
+
+m := matrix[2,2]int{1 when true else 2 = 7}
+n := matrix[2,2]int{size_of(u8) ..= (2 when true else 1) + 1 = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (ternary_expression consequence: (number) condition: (boolean) alternative: (number))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (call_expression function: (identifier) argument: (identifier))
+        (binary_expression
+          left: (parenthesized_expression
+            (ternary_expression consequence: (number) condition: (boolean) alternative: (number)))
+          right: (number)))
+      (number))))
+
+================================================================================
+Parentheses cannot turn a bare double dot into a matrix key
+:error
+================================================================================
+
+m := matrix[2,2]int{(0 .. 2) = 7}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A call cannot hide a bare double dot in a matrix key
+:error
+================================================================================
+
+m := matrix[2,2]int{0 .. size_of(u8) = 7}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Grouped casts and indexes stay legal in matrix bounds
+================================================================================
+
+m := matrix[2,2]int{0 ..< (cast(int)3) = 7}
+n := matrix[2,2]int{("abc"[0] - 97) = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (parenthesized_expression
+          (cast_expression
+            (type (identifier))
+            (number))))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (parenthesized_expression
+        (binary_expression
+          left: (index_expression
+            (string (string_content))
+            (number))
+          right: (number)))
+      (number))))
+
+================================================================================
+Call arguments keep matrix precedence and conditional fields
+================================================================================
+
+m := matrix[2,2]int{0 ..< int(1 << 1 + 1) = 7, 3 = 8}
+n := matrix[2,2]int{0 ..< int(2 when true else 1) = 7, 2 = 8}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (call_expression
+          function: (identifier)
+          argument: (binary_expression
+            left: (binary_expression left: (number) right: (number))
+            right: (number))))
+      (number)
+      (number)
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (call_expression
+          function: (identifier)
+          argument: (ternary_expression consequence: (number) condition: (boolean) alternative: (number))))
+      (number)
+      (number)
+      (number))))
+
+================================================================================
+Matrix key calls accept comparisons and logical arguments
+================================================================================
+
+m := matrix[2,2]int{size_of(1 == 1) = 7}
+n := matrix[2,2]int{0 ..< size_of(!false && 2 < 3) + 2 = 7, 3 = 8}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (call_expression
+        function: (identifier)
+        argument: (binary_expression left: (number) right: (number)))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (binary_expression
+          left: (call_expression
+            function: (identifier)
+            argument: (binary_expression
+              left: (unary_expression argument: (boolean))
+              right: (binary_expression left: (number) right: (number))))
+          right: (number)))
+      (number)
+      (number)
+      (number))))
+
+================================================================================
+A matrix key call may measure a compound literal
+================================================================================
+
+m := matrix[2,2]int{size_of([2]bool{true, false}) = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (call_expression
+        function: (identifier)
+        argument: (struct
+          (number)
+          (type (identifier))
+          (struct_field (boolean))
+          (struct_field (boolean))))
+      (number))))
+
+================================================================================
+Matrix keys and both range bounds retain the config tag and its arguments
+================================================================================
+
+m := matrix[2,2]int{#config(INDEX, 0) = 7}
+n := matrix[2,2]int{#config(INDEX, 0) ..< 2 = 7}
+p := matrix[2,2]int{0 ..= #config(INDEX, 0) = 7}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (call_expression
+        function: (tag)
+        argument: (identifier)
+        argument: (number))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (call_expression
+          function: (tag)
+          argument: (identifier)
+          argument: (number))
+        (number))
+      (number)))
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (call_expression
+          function: (tag)
+          argument: (identifier)
+          argument: (number)))
+      (number))))
+
+================================================================================
+A shifted config call binds before addition inside a matrix range
+================================================================================
+
+m := matrix[2,2]int{0 ..< 1 + #config(INDEX, 0) << 1 = 7, 2 = 8}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (matrix
+      (number)
+      (number)
+      (type (identifier))
+      (range_expression
+        (number)
+        (binary_expression
+          left: (number)
+          right: (binary_expression
+            left: (call_expression
+              function: (tag)
+              argument: (identifier)
+              argument: (number))
+            right: (number))))
+      (number)
+      (number)
+      (number))))
