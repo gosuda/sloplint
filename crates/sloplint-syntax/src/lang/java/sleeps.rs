@@ -64,20 +64,42 @@ pub(crate) fn blocking_sleep(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
     Some(pos_of(n))
 }
 
+fn dot_receiver<'tree>(cx: &Cx<'_, '_>, callee: Node<'tree>, member: &str) -> Option<Node<'tree>> {
+    if !matches!(callee.kind(), "navigation_expression" | "field_expression") {
+        return None;
+    }
+    let mut parts = (0..)
+        .map_while(|i| callee.child(i))
+        .filter(|part| !matches!(part.kind(), "line_comment" | "block_comment" | "comment"));
+    let receiver = parts.next()?;
+    let dot = parts.next()?;
+    let name = parts.next()?;
+    (dot.kind() == "."
+        && !dot.is_missing()
+        && name.kind() == "identifier"
+        && text(cx, name) == member
+        && parts.next().is_none())
+    .then_some(receiver)
+}
+
 // Kotlin and Scala import `java.lang` by default.
-pub(crate) fn thread_sleep(
+pub(crate) fn thread_sleep<'tree>(
     cx: &Cx<'_, '_>,
-    call: Node<'_>,
-    callee: &str,
-    args: &[Node<'_>],
+    call: Node<'tree>,
+    callee: Node<'tree>,
+    mut args: impl Iterator<Item = Node<'tree>>,
     import_kind: &str,
 ) -> Option<Pos> {
-    let receiver = match callee {
-        "java.lang.Thread.sleep" => "java",
-        "Thread.sleep" => "Thread",
-        _ => return None,
+    let thread = dot_receiver(cx, callee, "sleep")?;
+    let (root, receiver) = if thread.kind() == "identifier" {
+        (thread, "Thread")
+    } else {
+        let lang = dot_receiver(cx, thread, "Thread")?;
+        (dot_receiver(cx, lang, "lang")?, "java")
     };
-    if args.iter().all(|arg| matches!(text(cx, *arg), "0" | "0L"))
+    if root.kind() != "identifier"
+        || text(cx, root) != receiver
+        || args.all(|arg| matches!(text(cx, arg), "0" | "0L"))
         || scopes::shadowed(cx, call, receiver, import_kind)
     {
         return None;

@@ -1,6 +1,12 @@
 ClockSpec.scala:6 info agent/no-sleep-in-tests
 ClockSpec.scala:7 info agent/no-sleep-in-tests
 ClockSpec.scala:8 info agent/no-sleep-in-tests
+FormattedClockSpec.scala:3 info agent/no-sleep-in-tests
+FormattedClockSpec.scala:4 info agent/no-sleep-in-tests
+FormattedClockSpec.scala:6 info agent/no-sleep-in-tests
+FormattedClockSpec.scala:7 info agent/no-sleep-in-tests
+FormattedClockSpec.scala:8 info agent/no-sleep-in-tests
+FormattedClockSpec.scala:9 info agent/no-sleep-in-tests
 MixedImportSpec.scala:4 info agent/no-sleep-in-tests
 PackageScopeSpec.scala:11 info agent/no-sleep-in-tests
 RenamedImportSpec.scala:4 info agent/no-sleep-in-tests

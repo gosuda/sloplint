@@ -1,6 +1,12 @@
 ClockTest.kt:5 info agent/no-sleep-in-tests
 ClockTest.kt:6 info agent/no-sleep-in-tests
 ClockTest.kt:7 info agent/no-sleep-in-tests
+FormattedClockTest.kt:3 info agent/no-sleep-in-tests
+FormattedClockTest.kt:4 info agent/no-sleep-in-tests
+FormattedClockTest.kt:6 info agent/no-sleep-in-tests
+FormattedClockTest.kt:7 info agent/no-sleep-in-tests
+FormattedClockTest.kt:8 info agent/no-sleep-in-tests
+FormattedClockTest.kt:9 info agent/no-sleep-in-tests
 ScopedClockTest.kt:24 info agent/no-sleep-in-tests
 ScopedClockTest.kt:25 info agent/no-sleep-in-tests
 SuffixImportTest.kt:5 info agent/no-sleep-in-tests

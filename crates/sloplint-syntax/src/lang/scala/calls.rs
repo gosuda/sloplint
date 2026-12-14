@@ -176,18 +176,20 @@ fn arg_shape<'s>(cx: &Cx<'_, 's>, a: Node<'_>) -> ArgShape<'s> {
     ArgShape::Other
 }
 
-fn arg_nodes(n: Node<'_>) -> Vec<Node<'_>> {
-    let Some(list) = child_by_field(n, "arguments") else {
-        return Vec::new();
+fn iter_arg_nodes(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let (single, list) = match child_by_field(n, "arguments") {
+        Some(list) if list.kind() == "arguments" => (None, Some(list)),
+        single => (single, None),
     };
-    if list.kind() == "arguments" {
-        named_children(list)
-            .into_iter()
-            .filter(|c| c.kind() != "comment" && c.kind() != "block_comment")
-            .collect()
-    } else {
-        vec![list]
-    }
+    single.into_iter().chain(
+        (0..)
+            .map_while(move |i| list?.named_child(i))
+            .filter(|c| c.kind() != "comment" && c.kind() != "block_comment"),
+    )
+}
+
+fn arg_nodes(n: Node<'_>) -> Vec<Node<'_>> {
+    iter_arg_nodes(n).collect()
 }
 
 fn call_args<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Arg<'s>> {
@@ -306,8 +308,8 @@ fn first_arg_count(n: Node<'_>) -> usize {
 }
 
 pub(crate) fn blocking_sleep(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
-    let callee = text(cx, func_node(n)?);
-    crate::lang::java::sleeps::thread_sleep(cx, n, callee, &arg_nodes(n), "import_declaration")
+    let callee = func_node(n)?;
+    crate::lang::java::sleeps::thread_sleep(cx, n, callee, iter_arg_nodes(n), "import_declaration")
 }
 
 pub(crate) fn assertion_head(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
