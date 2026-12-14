@@ -93,7 +93,7 @@ fn binds_other_thread(import: &str) -> bool {
         let before = &import[..start];
         let after = import[start + name.len()..].trim_start();
         let standard = before.ends_with("java.lang.") || before.ends_with("java.lang.{");
-        let bound = after.is_empty() || after.starts_with([',', '}']);
+        let bound = after.is_empty() || after.starts_with([',', '}', ';']);
         bound && !standard && !before.ends_with(char::is_alphanumeric)
     })
 }
