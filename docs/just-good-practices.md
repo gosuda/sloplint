@@ -12,7 +12,7 @@ Each language adapter supplies only the facts its syntax can establish.
 
 | Rule | Supported languages |
 |---|---|
-| `slop/redundant-else` | C, C++, C#, Go, Java, JavaScript/JSX, Python, Rust, TypeScript/TSX |
+| `slop/redundant-else` | C, C++, C#, Go, Java, JavaScript/JSX, Kotlin, Python, Rust, TypeScript/TSX |
 | `agent/no-sleep-in-tests` | C#, Go, Java, Kotlin, Python, Rust, Scala |
 
 Both rules start **off at minimal, basic, and standard**, and **info with low
@@ -62,7 +62,7 @@ Java constructor guards use the same scope checks as method guards.
 
 The adapter requires a direct terminal statement at the end of the preceding
 branch: `return`, `break`, or `continue`, plus `throw` in C++, Java, C#,
-JavaScript/TypeScript and `raise` in Python. It does not guess that calls named `panic`, `fatal`, or
+JavaScript/TypeScript, Kotlin and `raise` in Python. It does not guess that calls named `panic`, `fatal`, or
 `exit` terminate. A return inside a nested closure or a conditional branch
 does not prove that the outer branch exits.
 
@@ -76,6 +76,7 @@ the suggested change. Additional restrictions follow each language's semantics:
 | JavaScript/TypeScript | Conditionals directly under unbraced control statements; branch-local declarations; statement boundaries that rely on automatic semicolon insertion |
 | C/C++ | Preprocessor regions, condition declarations and initializers, and `if constexpr` |
 | Java/C# | Pattern bindings, declaration expressions, and branches outside a containing block |
+| Kotlin | An `if` outside the direct statements of a function or loop body, where it can be a value; alternatives with direct declarations |
 | Rust | Value-producing or tail `if` expressions, pattern bindings, non-identifier conditions, outer attributes, and alternatives with direct declarations, macros, or implicit tail values |
 
 Rust coverage deliberately requires a discarded statement, a plain identifier
