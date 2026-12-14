@@ -74,11 +74,16 @@ pub(super) fn rebinds(cx: &Cx<'_, '_>, import: Node<'_>, name: &str) -> bool {
     }
 
     let mut scala_path = Path::ROOT;
+    let mut at_path_start = true;
     let mut cursor = import.walk();
     for child in import.children(&mut cursor) {
         let found = match child.kind() {
             "identifier" | "operator_identifier" => {
-                scala_path = scala_path.member(identifier(cx, child));
+                let segment = text(cx, child);
+                if !at_path_start || segment != "_root_" {
+                    scala_path = scala_path.member(segment.trim_matches('`'));
+                }
+                at_path_start = false;
                 continue;
             }
             "," => scala_path.rebinds(name, None),
@@ -93,6 +98,7 @@ pub(super) fn rebinds(cx: &Cx<'_, '_>, import: Node<'_>, name: &str) -> bool {
             return true;
         }
         scala_path = Path::ROOT;
+        at_path_start = true;
     }
     scala_path.rebinds(name, None)
 }
