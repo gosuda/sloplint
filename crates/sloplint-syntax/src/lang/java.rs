@@ -67,7 +67,7 @@ pub(crate) const REFLECTION: &[&str] = &[
 pub(crate) fn code_children(n: Node<'_>) -> Vec<Node<'_>> {
     named_children(n)
         .into_iter()
-        .filter(|child| child.kind() != "comment")
+        .filter(|child| !COMMENTS.contains(&child.kind()))
         .collect()
 }
 
