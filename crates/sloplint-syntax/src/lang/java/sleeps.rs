@@ -72,19 +72,27 @@ pub(crate) fn thread_sleep(
 ) -> Option<Pos> {
     let resolved = match callee {
         "java.lang.Thread.sleep" => true,
-        "Thread.sleep" => !imports_other_thread(cx, import_kind),
+        "Thread.sleep" => cx
+            .file_names(FileSetKind::SleepModules, || {
+                rebound_thread(cx, import_kind)
+            })
+            .is_empty(),
         _ => false,
     };
     let zero = args.iter().all(|arg| matches!(text(cx, *arg), "0" | "0L"));
     (resolved && !zero).then(|| pos_of(call))
 }
 
-fn imports_other_thread(cx: &Cx<'_, '_>, import_kind: &str) -> bool {
-    cx.root().is_some_and(|root| {
-        any_named_child(root, |import| {
-            import.kind() == import_kind && binds_other_thread(text(cx, import))
-        })
-    })
+fn rebound_thread<'s>(cx: &Cx<'_, 's>, import_kind: &str) -> Vec<&'s str> {
+    let rebinds = |node: Node<'_>| {
+        if node.kind() == import_kind {
+            binds_other_thread(text(cx, node))
+        } else {
+            child_by_field(node, "name").is_some_and(|name| text(cx, name) == "Thread")
+        }
+    };
+    let rebound = cx.root().is_some_and(|root| any_named_child(root, rebinds));
+    Vec::from_iter(rebound.then_some("Thread"))
 }
 
 // An import binds a name that ends a path, a selector, or an alias.
@@ -92,7 +100,8 @@ fn binds_other_thread(import: &str) -> bool {
     import.match_indices("Thread").any(|(start, name)| {
         let before = &import[..start];
         let after = import[start + name.len()..].trim_start();
-        let standard = before.ends_with("java.lang.") || before.ends_with("java.lang.{");
+        let path = before.rsplit_once('{').map_or(before, |(path, _)| path);
+        let standard = path.trim_end().ends_with("java.lang.");
         let bound = after.is_empty() || after.starts_with([',', '}', ';']);
         bound && !standard && !before.ends_with(char::is_alphanumeric)
     })

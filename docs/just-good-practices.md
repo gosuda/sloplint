@@ -99,7 +99,7 @@ test-support roles, including inline test regions.
 | Rust | `std::thread::sleep`, leading `::std` paths, and explicit source-file-level `use` aliases or grouped imports |
 | Java | `java.lang.Thread.sleep`, unambiguous `Thread.sleep`, and static imports from that exact type |
 | C# | `System.Threading.Thread.Sleep`, `global::` paths, file-scope namespace imports, direct type aliases, and static imports from that exact type |
-| Kotlin, Scala | `java.lang.Thread.sleep`, and `Thread.sleep` unless a top-level import names another `Thread` |
+| Kotlin, Scala | `java.lang.Thread.sleep`, and `Thread.sleep` unless a top-level import or declaration names another `Thread` |
 
 ```go
 go rebuildIndex()

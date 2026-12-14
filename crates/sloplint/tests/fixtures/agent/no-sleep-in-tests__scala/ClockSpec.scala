@@ -1,4 +1,4 @@
-import java.lang.{Thread}
+import java.lang.{ Runnable, Thread }
 import java.lang.Thread.State
 
 class ClockSpec {
