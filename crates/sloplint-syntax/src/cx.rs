@@ -19,9 +19,23 @@ pub(crate) struct MemberStates {
     before: RefCell<HashMap<usize, Option<bool>>>,
     macro_locals: RefCell<HashMap<usize, bool>>,
     decl_pieces: RefCell<HashMap<usize, DeclPieces>>,
+    sleep_shadows: RefCell<HashMap<(usize, &'static str), Option<usize>>>,
 }
 
 impl MemberStates {
+    pub(crate) fn sleep_shadow_start(
+        &self,
+        scope: Node<'_>,
+        name: &'static str,
+        compute: impl FnOnce() -> Option<usize>,
+    ) -> Option<usize> {
+        *self
+            .sleep_shadows
+            .borrow_mut()
+            .entry((scope.id(), name))
+            .or_insert_with(compute)
+    }
+
     pub(crate) fn macro_body_is_local(
         &self,
         body: Node<'_>,

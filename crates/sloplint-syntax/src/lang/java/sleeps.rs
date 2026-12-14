@@ -6,9 +6,11 @@ use sloplint_core::facts::Pos;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    Cx, FileSetKind, any_named_child, child_by_field, first_of_kind, has_child_kind,
-    named_children, pos_of, text,
+    Cx, FileSetKind, child_by_field, first_of_kind, has_child_kind, named_children, pos_of, text,
 };
+
+mod imports;
+mod scopes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ImportForm {
@@ -70,41 +72,17 @@ pub(crate) fn thread_sleep(
     args: &[Node<'_>],
     import_kind: &str,
 ) -> Option<Pos> {
-    let resolved = match callee {
-        "java.lang.Thread.sleep" => true,
-        "Thread.sleep" => cx
-            .file_names(FileSetKind::SleepModules, || {
-                rebound_thread(cx, import_kind)
-            })
-            .is_empty(),
-        _ => false,
+    let receiver = match callee {
+        "java.lang.Thread.sleep" => "java",
+        "Thread.sleep" => "Thread",
+        _ => return None,
     };
-    let zero = args.iter().all(|arg| matches!(text(cx, *arg), "0" | "0L"));
-    (resolved && !zero).then(|| pos_of(call))
-}
-
-fn rebound_thread<'s>(cx: &Cx<'_, 's>, import_kind: &str) -> Vec<&'s str> {
-    let rebinds = |node: Node<'_>| {
-        if node.kind() == import_kind {
-            binds_other_thread(text(cx, node))
-        } else {
-            child_by_field(node, "name").is_some_and(|name| text(cx, name) == "Thread")
-        }
-    };
-    let rebound = cx.root().is_some_and(|root| any_named_child(root, rebinds));
-    Vec::from_iter(rebound.then_some("Thread"))
-}
-
-// An import binds a name that ends a path, a selector, or an alias.
-fn binds_other_thread(import: &str) -> bool {
-    import.match_indices("Thread").any(|(start, name)| {
-        let before = &import[..start];
-        let after = import[start + name.len()..].trim_start();
-        let path = before.rsplit_once('{').map_or(before, |(path, _)| path);
-        let standard = path.trim_end().ends_with("java.lang.");
-        let bound = after.is_empty() || after.starts_with([',', '}', ';']);
-        bound && !standard && !before.ends_with(char::is_alphanumeric)
-    })
+    if args.iter().all(|arg| matches!(text(cx, *arg), "0" | "0L"))
+        || scopes::shadowed(cx, call, receiver, import_kind)
+    {
+        return None;
+    }
+    Some(pos_of(call))
 }
 
 fn imported_names<'s>(cx: &Cx<'_, 's>, wanted: ImportForm) -> Vec<&'s str> {
