@@ -357,10 +357,11 @@ pub(crate) fn struct_copy<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<
         }
         let object = child_by_field(*arg, "object").filter(|o| o.kind() == "identifier")?;
         let name = text(cx, object);
+        let member = child_by_field(*arg, "name").or_else(|| child_by_field(*arg, "field"))?;
         // An uppercase name is a type, so its members are constants.
         if name.starts_with(char::is_uppercase)
             || source.is_some_and(|known| known != name)
-            || !members.insert(text(cx, *arg))
+            || !members.insert(text(cx, member))
         {
             return None;
         }

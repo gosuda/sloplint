@@ -4,7 +4,7 @@ public class Converter {
     }
 
     public Insets read(Scanner in) {
-        return new Insets(in.nextInt(), in.nextInt(), in.nextInt(), in.nextInt());
+        return new Insets(in.nextInt(/* top */), in.nextInt(/* left */), in.nextInt(/* bottom */), in.nextInt(/* right */));
     }
 
     public Insets defaults() {
