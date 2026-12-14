@@ -10,9 +10,10 @@ use super::{
 };
 use crate::hooks::{
     Container, Cx, FunctionHead, any_named_child, attributed_region, child_by_field,
-    find_named_child, first_of_kind, last_named_child, only_named_child_matching, pos_of,
-    preceding_comments, slice, text,
+    find_named_child, first_of_kind, only_named_child_matching, pos_of, preceding_comments, slice,
+    text,
 };
+mod throws;
 
 fn primitive_of(ty: &str) -> PrimitiveKind {
     match ty.trim() {
@@ -214,15 +215,8 @@ fn has_string_array_param<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
 }
 
 pub(crate) fn untyped_throws(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
-    first_of_kind(n, &["throws"]).is_some_and(|clause| {
-        any_named_child(clause, |mut ty| {
-            if ty.kind() == "annotated_type" {
-                ty = last_named_child(ty).unwrap_or(ty);
-            }
-            let name = text(cx, ty).trim_start_matches("java.lang.");
-            matches!(name, "Exception" | "Throwable")
-        })
-    })
+    first_of_kind(n, &["throws"])
+        .is_some_and(|clause| any_named_child(clause, |ty| throws::is_broad(cx, n, ty)))
 }
 
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {

@@ -96,6 +96,12 @@ pub(crate) fn annotation_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<&'s str>
 }
 
 pub(crate) fn container_exports(cx: &Cx<'_, '_>) -> bool {
+    let mut ancestors = cx.ancestors().map(|node| node.kind());
+    if ancestors.next() == Some("class_body")
+        && ancestors.next() == Some("object_creation_expression")
+    {
+        return false;
+    }
     !matches!(
         cx.innermost_container(),
         Some(Container::Class {
