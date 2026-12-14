@@ -1,4 +1,4 @@
-use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, FieldCopy};
+use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, FieldCopy, Pos};
 use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
@@ -9,13 +9,15 @@ use crate::hooks::{
     string_arg_shape, text,
 };
 
+fn iter_value_args(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let list = first_of_kind(n, &["value_arguments"]);
+    (0..)
+        .map_while(move |i| list?.named_child(i))
+        .filter(|child| child.kind() == "value_argument")
+}
+
 pub(crate) fn value_args(n: Node<'_>) -> Vec<Node<'_>> {
-    first_of_kind(n, &["value_arguments"]).map_or_else(Vec::new, |list| {
-        named_children(list)
-            .into_iter()
-            .filter(|child| child.kind() == "value_argument")
-            .collect()
-    })
+    iter_value_args(n).collect()
 }
 
 fn is_named_arg(arg: Node<'_>) -> bool {
@@ -326,6 +328,12 @@ pub(crate) fn struct_copy<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<
         source: if source == Some("this") { None } else { source },
     })
 }
+
+pub(crate) fn blocking_sleep(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
+    let callee = callee_node(n)?;
+    crate::lang::java::sleeps::thread_sleep(cx, n, callee, iter_value_args(n), "import")
+}
+
 pub(crate) fn dynamic_site(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str> {
     if n.kind() != "call_expression" {
         return None;

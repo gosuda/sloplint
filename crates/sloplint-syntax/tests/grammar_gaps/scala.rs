@@ -531,3 +531,37 @@ fn nested_using_call_after_first_argument_stays_a_call() {
     let analysis = run_clean(source);
     assert_eq!(callees(&analysis), ["twice", "using"]);
 }
+
+#[test]
+fn rooted_java_thread_imports_keep_one_blocking_sleep_in_either_order() {
+    for import in [
+        "import _root_.java.lang.Thread",
+        "import _root_.java.lang.{Thread}",
+        "import _root_.java.lang.Thread, scala.util.Try",
+        "import scala.util.Try, _root_.java.lang.Thread",
+        "import _root_.java.lang.{Thread}, scala.util.Try",
+        "import scala.util.Try, _root_.java.lang.{Thread}",
+    ] {
+        let source = format!("{import}\nobject Clock {{ def pause(): Unit = Thread.sleep(10) }}\n");
+        let analysis = run_clean(&source);
+        assert_eq!(callees(&analysis), ["Thread.sleep"], "{import}");
+        assert_eq!(
+            analysis.facts.blocking_sleeps,
+            [analysis.facts.calls[0].pos],
+            "{import}"
+        );
+    }
+}
+
+#[test]
+fn rooted_application_thread_imports_still_shadow_java_lang_thread() {
+    for import in [
+        "import _root_.application.java.lang.Thread",
+        "import _root_.application.java.lang.{Thread}",
+    ] {
+        let source = format!("{import}\nobject Clock {{ def pause(): Unit = Thread.sleep(10) }}\n");
+        let analysis = run_clean(&source);
+        assert_eq!(callees(&analysis), ["Thread.sleep"], "{import}");
+        assert!(analysis.facts.blocking_sleeps.is_empty(), "{import}");
+    }
+}

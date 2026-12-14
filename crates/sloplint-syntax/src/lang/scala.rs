@@ -57,6 +57,10 @@ impl LangHooks for ScalaHooks {
         funcs::function_head(cx, n)
     }
 
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        calls::blocking_sleep(cx, n)
+    }
+
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
         if n.kind() != "if_expression" {
             return false;

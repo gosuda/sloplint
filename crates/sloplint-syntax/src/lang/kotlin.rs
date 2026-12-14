@@ -183,6 +183,10 @@ impl LangHooks for KotlinHooks {
         funcs::closure_head(cx, n)
     }
 
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        calls::blocking_sleep(cx, n)
+    }
+
     fn block_scoped_decls(&self) -> bool {
         true
     }
