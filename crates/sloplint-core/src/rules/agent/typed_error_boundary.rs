@@ -10,6 +10,7 @@ use crate::rules::{EmptyOptions, parse_options};
 const RUST_FIX: &str = "return a crate error enum (thiserror) that names each failure case";
 const ZIG_FIX: &str = "declare the failure cases as an explicit error set on the return type";
 const SWIFT_FIX: &str = "throw a typed error enum and declare it in the throws clause";
+const JAVA_FIX: &str = "declare the specific exception types in the throws clause";
 
 const RUST_MARKERS: &[&str] = &[
     "Box<dynError",
@@ -56,7 +57,10 @@ struct TypedErrorBoundary;
 
 impl FileRule for TypedErrorBoundary {
     fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
-        if !matches!(facts.lang, Lang::Rust | Lang::Zig | Lang::Swift) {
+        if !matches!(
+            facts.lang,
+            Lang::Rust | Lang::Zig | Lang::Swift | Lang::Java
+        ) {
             return;
         }
         for function in &facts.functions {
@@ -83,12 +87,14 @@ fn untyped_boundary(
     function: &Function<'_>,
 ) -> Option<(String, &'static str)> {
     let name = function.name;
-    if facts.lang == Lang::Swift {
-        if !function.untyped_throws {
-            return None;
-        }
+    let throws_fix = match facts.lang {
+        Lang::Swift => Some(SWIFT_FIX),
+        Lang::Java => Some(JAVA_FIX),
+        _ => None,
+    };
+    if let Some(fix) = throws_fix {
         let message = format!("public `{name}` throws an untyped error");
-        return Some((message, SWIFT_FIX));
+        return function.untyped_throws.then_some((message, fix));
     }
     let return_type = function.return_type?;
     let fix = untyped_fix(facts, return_type)?;

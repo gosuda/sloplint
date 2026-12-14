@@ -95,7 +95,19 @@ pub(crate) fn annotation_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<&'s str>
         .collect()
 }
 
+fn class_body_owner<'t>(cx: &Cx<'t, '_>) -> Option<&'t str> {
+    let mut ancestors = cx.ancestors();
+    if ancestors.next()?.kind() != "class_body" {
+        return None;
+    }
+    Some(ancestors.next()?.kind())
+}
+
 pub(crate) fn container_exports(cx: &Cx<'_, '_>) -> bool {
+    class_body_owner(cx) != Some("object_creation_expression") && named_container_exports(cx)
+}
+
+fn named_container_exports(cx: &Cx<'_, '_>) -> bool {
     !matches!(
         cx.innermost_container(),
         Some(Container::Class {
@@ -120,6 +132,10 @@ impl LangHooks for JavaHooks {
 
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
         funcs::function_head(cx, n)
+    }
+
+    fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        funcs::untyped_throws(cx, n)
     }
 
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
