@@ -5,13 +5,12 @@ use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
 use super::{
-    COMMENTS, TEST_ANNOTATIONS, annotation_names, code_children, container_exports, first_code,
-    has_keyword, modifiers_of,
+    COMMENTS, TEST_ANNOTATIONS, annotation_names, class_body_owner, code_children, first_code,
+    has_keyword, modifiers_of, named_container_exports,
 };
 use crate::hooks::{
-    Container, Cx, FunctionHead, any_named_child, attributed_region, child_by_field,
-    find_named_child, first_of_kind, only_named_child_matching, pos_of, preceding_comments, slice,
-    text,
+    Cx, FunctionHead, any_named_child, attributed_region, child_by_field, find_named_child,
+    first_of_kind, only_named_child_matching, pos_of, preceding_comments, slice, text,
 };
 mod throws;
 
@@ -155,6 +154,12 @@ fn sole_call_of(n: Node<'_>, body: Node<'_>) -> Option<usize> {
 }
 
 fn is_nested_method(cx: &Cx<'_, '_>) -> bool {
+    if matches!(
+        class_body_owner(cx),
+        Some("object_creation_expression" | "enum_constant")
+    ) {
+        return true;
+    }
     cx.ancestors().take(8).any(|parent| {
         matches!(
             parent.kind(),
@@ -223,19 +228,15 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
     let body = child_by_field(n, "body");
     let name = child_by_field(n, "name")?;
     let annotations = annotation_names(cx, n);
-    let in_trait = matches!(cx.innermost_container(), Some(Container::Trait { .. }));
-    let private = has_keyword(n, "private") || is_nested_method(cx);
-    let visibility = if private {
+    let in_trait = cx.parent().is_some_and(|p| p.kind() == "interface_body");
+    let visibility = if has_keyword(n, "private") || is_nested_method(cx) {
         Visibility::Private
-    } else if has_keyword(n, "public") || has_keyword(n, "protected") || in_trait {
+    } else if in_trait
+        || (has_keyword(n, "public") || has_keyword(n, "protected")) && named_container_exports(cx)
+    {
         Visibility::Exported
     } else {
         Visibility::Restricted
-    };
-    let visibility = if visibility == Visibility::Exported && !in_trait && !container_exports(cx) {
-        Visibility::Restricted
-    } else {
-        visibility
     };
     let tested = annotations.iter().any(|a| TEST_ANNOTATIONS.contains(a));
     let benched = !tested && annotations.contains(&"Benchmark");

@@ -95,13 +95,19 @@ pub(crate) fn annotation_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<&'s str>
         .collect()
 }
 
-pub(crate) fn container_exports(cx: &Cx<'_, '_>) -> bool {
-    let mut ancestors = cx.ancestors().map(|node| node.kind());
-    if ancestors.next() == Some("class_body")
-        && ancestors.next() == Some("object_creation_expression")
-    {
-        return false;
+fn class_body_owner<'t>(cx: &Cx<'t, '_>) -> Option<&'t str> {
+    let mut ancestors = cx.ancestors();
+    if ancestors.next()?.kind() != "class_body" {
+        return None;
     }
+    Some(ancestors.next()?.kind())
+}
+
+pub(crate) fn container_exports(cx: &Cx<'_, '_>) -> bool {
+    class_body_owner(cx) != Some("object_creation_expression") && named_container_exports(cx)
+}
+
+fn named_container_exports(cx: &Cx<'_, '_>) -> bool {
     !matches!(
         cx.innermost_container(),
         Some(Container::Class {

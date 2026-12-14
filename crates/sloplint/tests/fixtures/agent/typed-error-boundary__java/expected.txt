@@ -5,3 +5,5 @@ src/Loader.java:15 info agent/typed-error-boundary
 src/Loader.java:21 info agent/typed-error-boundary
 src/Loader.java:26 info agent/typed-error-boundary
 src/QueuedLoader.java:11 info agent/typed-error-boundary
+src/TaskMode.java:10 info agent/typed-error-boundary
+src/TaskSource.java:10 info agent/typed-error-boundary
