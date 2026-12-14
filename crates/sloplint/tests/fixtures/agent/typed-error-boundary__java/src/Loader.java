@@ -5,4 +5,7 @@ public class Loader {
 
     public void close() throws java.lang.Throwable {
     }
+
+    public void reset() throws @Checked Exception {
+    }
 }
