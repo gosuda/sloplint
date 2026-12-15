@@ -77,6 +77,7 @@ pub struct FileFacts<'s> {
     pub field_copies: Vec<FieldCopy<'s>>,
     pub dynamic_symbols: Vec<DynamicSymbol>,
     pub ambient: Vec<Ambient<'s>>,
+    pub body_comments: Vec<BodyComment<'s>>,
     pub barrel: Option<Barrel>,
     pub has_inline_tests: bool,
 }
@@ -291,6 +292,16 @@ pub struct Ambient<'s> {
     pub kind: AmbientKind,
     pub name: &'s str,
     pub in_function: Option<u32>,
+}
+
+/// A comment that starts its own line inside a function body, in source
+/// order. `function` indexes [`FileFacts::functions`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyComment<'s> {
+    pub pos: Pos,
+    pub end_line: u32,
+    pub text: &'s str,
+    pub function: u32,
 }
 
 /// Per re-export, candidate `/`-separated rel paths in priority order.

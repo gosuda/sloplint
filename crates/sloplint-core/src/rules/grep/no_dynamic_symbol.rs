@@ -90,6 +90,7 @@ mod tests {
                 what: "getattr",
             }],
             ambient: Vec::new(),
+            body_comments: Vec::new(),
             barrel: None,
             has_inline_tests: false,
         }

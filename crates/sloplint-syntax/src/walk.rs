@@ -102,6 +102,7 @@ pub(crate) fn empty_facts<'s>(input: &crate::FileInput<'s>, lang: Lang) -> FileF
         field_copies: Vec::new(),
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
+        body_comments: Vec::new(),
         barrel: None,
         has_inline_tests: false,
     }
@@ -195,10 +196,7 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             self.levels.resize_with(self.depth + 1, Vec::new);
         }
         self.levels[self.depth].push(node);
-        if self.collect_facts
-            && !self.fn_stack.is_empty()
-            && self.hooks.shadow_decl_kind(node.kind())
-        {
+        if !self.fn_stack.is_empty() && self.hooks.shadow_decl_kind(node.kind()) {
             let mut names = Vec::new();
             self.hooks.shadow_names(node, &self.make_cx(), &mut names);
             let parent = self

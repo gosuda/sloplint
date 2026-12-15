@@ -82,6 +82,7 @@ fn facts<'s>(source: &'s str, functions: Vec<Function<'s>>) -> FileFacts<'s> {
         field_copies: Vec::new(),
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
+        body_comments: Vec::new(),
         barrel: None,
         has_inline_tests: false,
     }

@@ -78,6 +78,10 @@ pub(crate) struct FnFrame<'s> {
     pub sole_call: Option<usize>,
     pub scored: Vec<bool>,
     pub block_scoped: bool,
+    /// None for a signature-only node such as a Kotlin primary constructor.
+    /// A lambda without a body field starts its body at the node itself.
+    pub body_start: Option<usize>,
+    pub node: usize,
 }
 impl<'s> FnFrame<'s> {
     /// Closes the scope ending at `depth` and returns the fact indexes of

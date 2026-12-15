@@ -171,6 +171,7 @@ fn nesting_drops_only_for_the_same_function_after_suppression() {
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        body_comments: vec![],
         barrel: None,
         has_inline_tests: false,
     };
@@ -281,6 +282,7 @@ fn oversized_facts(source: &str, role: CodeRole, regions: Vec<RoleRegion>) -> Fi
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        body_comments: vec![],
         barrel: None,
         has_inline_tests: false,
     }

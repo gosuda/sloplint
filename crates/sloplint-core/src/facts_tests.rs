@@ -78,6 +78,7 @@ fn projects_public_surface_and_barrel() {
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        body_comments: vec![],
         barrel: Some(Barrel {
             targets: vec![vec!["a.rs".to_string(), "a/mod.rs".to_string()]],
         }),
@@ -138,6 +139,7 @@ fn serialized_world_facts_carry_no_line_text() {
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        body_comments: vec![],
         barrel: None,
         has_inline_tests: false,
     };
@@ -210,6 +212,7 @@ fn world_facts_carry_the_package_key() {
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        body_comments: vec![],
         barrel: None,
         has_inline_tests: false,
     };
@@ -247,6 +250,7 @@ fn facts_with(
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        body_comments: vec![],
         barrel: None,
         has_inline_tests: false,
     }

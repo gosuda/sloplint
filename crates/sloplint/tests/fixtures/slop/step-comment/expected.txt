@@ -1,0 +1,5 @@
+Batch.kt:2 info slop/step-comment
+Sync.kt:2 info slop/step-comment
+build.py:2 info slop/step-comment
+deploy.ts:2 info slop/step-comment
+sync.ps1:3 info slop/step-comment
