@@ -15,6 +15,7 @@ mod flow;
 mod funcs;
 mod items;
 mod params;
+mod references;
 mod sleeps;
 
 pub(crate) static TABLE: crate::lang::Table = &[
@@ -112,6 +113,16 @@ impl LangHooks for OcamlHooks {
         cx: &Cx<'_, 's>,
     ) -> Option<FunctionHead<'s>> {
         funcs::closure_head(self, n, cx)
+    }
+
+    fn function_symbols<'s>(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, 's>,
+        functions: &[sloplint_core::facts::Function<'s>],
+        _references: Vec<sloplint_core::facts::FunctionReference<'s>>,
+    ) -> sloplint_core::facts::FunctionSymbols<'s> {
+        references::function_symbols(root, cx, functions)
     }
 
     fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {

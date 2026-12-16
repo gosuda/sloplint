@@ -29,6 +29,7 @@ mod classes;
 mod flow;
 mod funcs;
 mod items;
+mod references;
 mod scope;
 pub(crate) mod variables;
 
@@ -129,6 +130,16 @@ impl LangHooks for LeanHooks {
         cx: &Cx<'_, 's>,
     ) -> Option<FunctionHead<'s>> {
         funcs::closure_head(cx, n)
+    }
+
+    fn function_symbols<'s>(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, 's>,
+        functions: &[sloplint_core::facts::Function<'s>],
+        _references: Vec<sloplint_core::facts::FunctionReference<'s>>,
+    ) -> sloplint_core::facts::FunctionSymbols<'s> {
+        references::function_symbols(cx, root, functions)
     }
 
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {

@@ -38,6 +38,10 @@ pub(crate) fn pattern_names<'s>(cx: &Cx<'_, 's>, pat: Node<'_>, out: &mut Vec<(&
         if kind == "field_pattern" {
             if let Some(inner) = child_by_field(node, "pattern") {
                 stack.push(inner);
+            } else if let Some(field_name) = first_of_kind(node, &["field_path"])
+                .and_then(|path| first_of_kind(path, &["field_name"]))
+            {
+                push_pattern_name(cx, field_name, out);
             }
             continue;
         }

@@ -211,27 +211,24 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             self.levels.resize_with(self.depth + 1, Vec::new);
         }
         self.levels[self.depth].push(node);
-        if self.collect_facts
-            && !self.fn_stack.is_empty()
+        if matches!(self.lang, Lang::Python | Lang::Starlark)
+            && matches!(
+                node.kind(),
+                "list_comprehension"
+                    | "dictionary_comprehension"
+                    | "set_comprehension"
+                    | "generator_expression"
+                    | "lambda"
+            )
+        {
+            let mut scopes = std::mem::take(&mut self.facts.closure_scopes);
+            crate::lang::python::expression_scopes(node, &self.make_cx(), &mut scopes);
+            self.facts.closure_scopes = scopes;
+        }
+        if (!self.fn_stack.is_empty() || role == Role::Catch)
             && self.hooks.shadow_decl_kind(node.kind())
         {
-            let mut names = Vec::new();
-            self.hooks.shadow_names(node, &self.make_cx(), &mut names);
-            let owner = self.visited_parent();
-
-            let parent = self
-                .hooks
-                .decl_scope_parent(self.depth, node, &self.make_cx());
-            if let Some(frame) = self.fn_stack.last_mut() {
-                for &name in &names {
-                    frame.shadow.register(name, parent);
-                    frame.only.register(name, parent);
-                }
-                if !names.is_empty() {
-                    self.hooks
-                        .shadow_scopes(node, owner, names, &mut self.facts.closure_scopes);
-                }
-            }
+            self.enter_shadow_scope(node);
         }
         let role = if role == Role::Function {
             self.hooks.function_role(node, &self.make_cx())
@@ -254,6 +251,49 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             Role::Return | Role::Yield => self.enter_return(role, node),
             _ => self.enter_other(role, node),
         }
+    }
+
+    fn enter_shadow_scope(&mut self, node: Node<'t>) {
+        let mut names = Vec::new();
+        self.hooks.shadow_names(node, &self.make_cx(), &mut names);
+        if names.is_empty() {
+            return;
+        }
+        let parent = self
+            .hooks
+            .decl_scope_parent(self.depth, node, &self.make_cx());
+        let in_function = !self.fn_stack.is_empty();
+        if let Some(frame) = self.fn_stack.last_mut() {
+            for &name in &names {
+                frame.shadow.register(name, parent);
+                frame.only.register(name, parent);
+            }
+        }
+        if node.kind() == "catch_clause"
+            && matches!(self.lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx)
+        {
+            self.push_catch_scope(node, names);
+            return;
+        }
+        if in_function {
+            let owner = self.visited_parent();
+            self.hooks
+                .shadow_scopes(node, owner, names, &mut self.facts.closure_scopes);
+        }
+    }
+
+    fn push_catch_scope(&mut self, node: Node<'t>, names: Vec<&'s str>) {
+        let start = match crate::hooks::child_by_field(node, "parameter") {
+            Some(token) => pos_of(token),
+            None => pos_of(node),
+        };
+        let end = sloplint_core::facts::Pos {
+            line: narrow(node.end_position().row) + 1,
+            byte: narrow(node.end_byte()),
+        };
+        self.facts
+            .closure_scopes
+            .push(sloplint_core::facts::ClosureScope { start, end, names });
     }
 
     fn enter_other(&mut self, role: Role, node: Node<'_>) {
@@ -341,7 +381,11 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
     }
 
     fn enter_call_site(&mut self, node: Node<'_>) {
-        let callable = self.hooks.callable(node, &self.make_cx());
+        let callable = if self.lang == Lang::Racket {
+            None
+        } else {
+            self.hooks.callable(node, &self.make_cx())
+        };
         if let Some(callable) = callable {
             match callable {
                 crate::hooks::Callable::Named(reference) => {
@@ -370,9 +414,21 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         self.push_struct_lit(node);
     }
 
+    fn push_racket_decl_reference(&mut self, node: Node<'_>) {
+        if self.lang != Lang::Racket {
+            return;
+        }
+        let references = {
+            let cx = self.make_cx();
+            crate::lang::racket::decl_references(node, &cx)
+        };
+        self.function_references.extend(references);
+    }
+
     fn enter_binding(&mut self, role: Role, node: Node<'_>) {
         match role {
             Role::Decl => {
+                self.push_racket_decl_reference(node);
                 if self.fn_stack.is_empty() {
                     self.collect_ambient(node);
                 } else {

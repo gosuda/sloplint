@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 
 use sloplint_core::facts::{Barrel, Import, ImportKind, ImportScope, Pos};
+use sloplint_core::lang::NimIdent;
 use tree_sitter::Node;
 
 use super::{COMMENT_KINDS, FUNCTION_KINDS, module_level};
@@ -10,40 +10,10 @@ use crate::hooks::{Cx, child_by_field, first_of_kind, named_children, pos_of, te
 
 const IMPORT_KINDS: &[&str] = &["import_statement", "import_from_statement"];
 
-pub(crate) type Imports<'s> = HashMap<BindingKey<'s>, Vec<Spec<'s>>>;
-
-#[derive(Clone, Copy, Eq)]
-pub(crate) struct BindingKey<'s>(&'s str);
-
-impl BindingKey<'_> {
-    fn bytes(&self) -> impl Iterator<Item = u8> {
-        let mut bytes = self.0.trim_matches('`').bytes();
-        bytes.next().into_iter().chain(
-            bytes
-                .filter(|&byte| byte != b'_')
-                .map(|byte| byte.to_ascii_lowercase()),
-        )
-    }
-}
-
-impl PartialEq for BindingKey<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.bytes().eq(other.bytes())
-    }
-}
-
-impl Hash for BindingKey<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        const UTF8_TERMINATOR: u8 = 0xff;
-        for byte in self.bytes() {
-            state.write_u8(byte);
-        }
-        state.write_u8(UTF8_TERMINATOR);
-    }
-}
+pub(crate) type Imports<'s> = HashMap<NimIdent<'s>, Vec<Spec<'s>>>;
 
 pub(super) fn same_spelling(left: &str, right: &str) -> bool {
-    BindingKey(left) == BindingKey(right)
+    NimIdent(left) == NimIdent(right)
 }
 
 #[derive(Clone)]
@@ -70,8 +40,8 @@ impl<'s> Spec<'s> {
         }
     }
 
-    fn binding(&self) -> BindingKey<'s> {
-        BindingKey(self.alias.unwrap_or(self.name))
+    fn binding(&self) -> NimIdent<'s> {
+        NimIdent(self.alias.unwrap_or(self.name))
     }
 
     fn is_library(&self) -> bool {
@@ -285,7 +255,7 @@ fn imported_specs<'a, 's>(cx: &'a Cx<'_, 's>, root: Node<'_>) -> &'a Imports<'s>
                             .push(spec.clone());
                         for &symbol in &symbols {
                             imported
-                                .entry(BindingKey(symbol))
+                                .entry(NimIdent(symbol))
                                 .or_default()
                                 .push(spec.clone());
                         }
@@ -318,7 +288,7 @@ fn reexported<'s>(cx: &Cx<'_, 's>, export: Node<'_>, root: Node<'_>) -> Vec<Spec
         let Some(binding) = export_binding(item) else {
             continue;
         };
-        let name = BindingKey(text(cx, binding));
+        let name = NimIdent(text(cx, binding));
         let Some(matches) = imported.get(&name) else {
             continue;
         };

@@ -16,6 +16,7 @@
 
 mod annotations;
 mod calls;
+pub(crate) use calls::decl_references;
 mod context;
 mod flow;
 mod head;
@@ -23,9 +24,11 @@ mod imports;
 mod scope;
 mod types;
 
+use std::collections::HashMap;
+
 use sloplint_core::facts::{
-    AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Param, Pos, PrimitiveKind,
-    Visibility, WildcardArm,
+    AmbientKind, Assertion, Barrel, FieldCopy, Function, FunctionBinding, FunctionReference,
+    FunctionSymbols, Handler, Import, Param, Pos, PrimitiveKind, Visibility, WildcardArm,
 };
 use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
@@ -186,6 +189,32 @@ fn define_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
         return None;
     }
     lambda_init(cx, &kids).map(|_| text(cx, second))
+}
+
+fn defined_names<'s>(cx: &Cx<'_, 's>, form: Node<'_>) -> Vec<&'s str> {
+    match head_name(cx, form).and_then(lookup_head) {
+        Some(Head::Define) => match code_child(form, 1) {
+            Some(signature) if signature.kind() == "list" => signature_list(signature)
+                .and_then(head_child)
+                .filter(|name| name.kind() == "symbol")
+                .map(|name| text(cx, name))
+                .into_iter()
+                .collect(),
+            Some(name) if name.kind() == "symbol" => vec![text(cx, name)],
+            _ => Vec::new(),
+        },
+        Some(Head::Values) => code_child(form, 1)
+            .filter(|binders| binders.kind() == "list")
+            .map(|binders| {
+                code_children(binders)
+                    .into_iter()
+                    .filter(|binder| binder.kind() == "symbol")
+                    .map(|binder| text(cx, binder))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
 }
 
 fn is_bool_default(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
@@ -350,6 +379,56 @@ impl LangHooks for RacketHooks {
 
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
         calls::call_head(n, cx)
+    }
+
+    fn function_symbols<'s>(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, 's>,
+        functions: &[Function<'s>],
+        references: Vec<FunctionReference<'s>>,
+    ) -> FunctionSymbols<'s> {
+        if references.is_empty() {
+            return FunctionSymbols::Lexical;
+        }
+        let mut module: HashMap<&'s str, Pos> = HashMap::new();
+        for form in module_forms(cx, root) {
+            for name in defined_names(cx, form) {
+                module.entry(name).or_insert(pos_of(form));
+            }
+        }
+        let mut bindings: HashMap<u32, FunctionBinding> = HashMap::new();
+        for function in functions {
+            if function.in_test || function.name.is_empty() {
+                continue;
+            }
+            bindings.insert(
+                function.pos.byte,
+                FunctionBinding {
+                    declaration: function.pos,
+                    qualified: false,
+                },
+            );
+        }
+        let mut resolved = false;
+        for reference in &references {
+            let declaration = reference
+                .declaration
+                .or_else(|| module.get(reference.name).copied());
+            if let Some(declaration) = declaration {
+                resolved = true;
+                bindings
+                    .entry(reference.pos.byte)
+                    .or_insert(FunctionBinding {
+                        declaration,
+                        qualified: false,
+                    });
+            }
+        }
+        if !resolved {
+            return FunctionSymbols::Lexical;
+        }
+        FunctionSymbols::Scoped(bindings)
     }
 
     fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {

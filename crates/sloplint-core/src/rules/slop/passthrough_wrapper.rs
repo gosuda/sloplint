@@ -7,7 +7,7 @@ use crate::facts::{
     Pos,
 };
 use crate::finding::{Confidence, Finding, Level, Severity};
-use crate::lang::Lang;
+use crate::lang::{Lang, NimIdent};
 use crate::role::{RolePolicy, Shift};
 use crate::rules::EmptyOptions;
 use crate::rules::{Build, Family, FileRule, Preset, RuleInfo, Settings, parse_options};
@@ -79,16 +79,31 @@ impl FileRule for PassthroughWrapper {
     }
 }
 
-type FunctionNames<'a> = HashMap<&'a str, Option<Pos>>;
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum NameKey<'a> {
+    Raw(&'a str),
+    Nim(NimIdent<'a>),
+}
+
+fn name_key(lang: Lang, name: &str) -> NameKey<'_> {
+    if lang == Lang::Nim {
+        NameKey::Nim(NimIdent(name))
+    } else {
+        NameKey::Raw(name)
+    }
+}
+
+type FunctionNames<'a> = HashMap<NameKey<'a>, Option<Pos>>;
 /// Reads and twins that keep a wrapper. A name without a declaration covers
 /// every same-named function; a declaration covers only its group.
-type Referents<'a> = HashSet<(&'a str, Option<Pos>)>;
+type Referents<'a> = HashSet<(NameKey<'a>, Option<Pos>)>;
 
 enum ValueEvent<'a> {
     Enter(&'a Function<'a>),
-    Bind(&'a str, Pos),
-    Declare(&'a str, Pos),
-    Read(&'a str),
+    Bind(NameKey<'a>, Pos),
+    Scope(NameKey<'a>, Pos),
+    Declare(NameKey<'a>, Pos),
+    Read(NameKey<'a>),
 }
 fn byte_pos(facts: &FileFacts<'_>, byte: u32) -> Pos {
     let line = facts.line_starts.partition_point(|&start| start <= byte);
@@ -122,7 +137,7 @@ fn forward_index(facts: &FileFacts<'_>) -> HashSet<Pos> {
         .filter(|f| !f.in_test && !f.name.is_empty())
     {
         names
-            .entry(function.name)
+            .entry(name_key(facts.lang, function.name))
             .and_modify(|pos| *pos = None)
             .or_insert(Some(function.pos));
     }
@@ -130,7 +145,8 @@ fn forward_index(facts: &FileFacts<'_>) -> HashSet<Pos> {
     for call in &facts.calls {
         for arg in &call.args {
             if let ArgShape::Ident(name) | ArgShape::NamedIdent(name) = &arg.shape
-                && names.contains_key(name)
+                && let key = name_key(facts.lang, name)
+                && names.contains_key(&key)
             {
                 let pos = facts.source.substr_range(name).map_or(
                     Pos {
@@ -144,7 +160,7 @@ fn forward_index(facts: &FileFacts<'_>) -> HashSet<Pos> {
                         )
                     },
                 );
-                events.push((pos, ValueEvent::Read(name)));
+                events.push((pos, ValueEvent::Read(key)));
             }
         }
     }
@@ -158,24 +174,52 @@ fn forward_index(facts: &FileFacts<'_>) -> HashSet<Pos> {
     let mut referents = unshadowed(facts, &names, events);
     let mut groups = HashSet::new();
     for function in &facts.functions {
-        if function.in_test || !matches!(names.get(function.name), Some(None)) {
+        if function.in_test
+            || !matches!(names.get(&name_key(facts.lang, function.name)), Some(None))
+        {
             continue;
         }
         let group = binding(facts, function.pos.byte).map(|bound| bound.declaration);
         if group.is_none() || !groups.insert(group) {
-            referents.insert((function.name, group));
+            referents.insert((name_key(facts.lang, function.name), group));
         }
     }
-    facts
+    let mut kept: HashSet<Pos> = facts
         .functions
         .iter()
         .filter(|f| {
-            referents.contains(&(f.name, None))
-                || binding(facts, f.pos.byte)
-                    .is_some_and(|bound| referents.contains(&(f.name, Some(bound.declaration))))
+            referents.contains(&(name_key(facts.lang, f.name), None))
+                || binding(facts, f.pos.byte).is_some_and(|bound| {
+                    referents.contains(&(name_key(facts.lang, f.name), Some(bound.declaration)))
+                })
         })
         .map(|f| f.pos)
-        .collect()
+        .collect();
+    if matches!(facts.lang, Lang::CSharp | Lang::Lean | Lang::Racket)
+        && let FunctionSymbols::Scoped(bindings) = &facts.function_symbols
+    {
+        let declarations: HashSet<u32> = facts
+            .functions
+            .iter()
+            .map(|function| function.pos.byte)
+            .collect();
+        kept.extend(
+            bindings
+                .iter()
+                .filter(|(byte, bound)| {
+                    **byte != bound.declaration.byte && !declarations.contains(byte)
+                })
+                .map(|(_, bound)| bound.declaration),
+        );
+        for function in &facts.functions {
+            if binding(facts, function.pos.byte)
+                .is_some_and(|bound| kept.contains(&bound.declaration))
+            {
+                kept.insert(function.pos);
+            }
+        }
+    }
+    kept
 }
 
 fn bare_values<'s>(
@@ -190,9 +234,25 @@ fn bare_values<'s>(
                 .ambient
                 .iter()
                 .filter(|site| {
-                    site.kind == AmbientKind::GlobalWrite && names.contains_key(site.name)
+                    site.kind == AmbientKind::GlobalWrite
+                        && names.contains_key(&name_key(facts.lang, site.name))
                 })
                 .map(|site| site.pos.byte as usize),
+        );
+    }
+    if matches!(facts.lang, Lang::Python | Lang::Starlark) {
+        declarations.extend(
+            facts
+                .functions
+                .iter()
+                .flat_map(|function| &function.params)
+                .filter(|param| names.contains_key(&name_key(facts.lang, param.name)))
+                .filter_map(|param| {
+                    facts
+                        .source
+                        .substr_range(param.name)
+                        .map(|range| range.start)
+                }),
         );
     }
     if matches!(facts.lang, Lang::Rust | Lang::Go) {
@@ -200,11 +260,16 @@ fn bare_values<'s>(
             facts
                 .bindings
                 .iter()
-                .filter(|b| names.contains_key(b.name))
+                .filter(|b| names.contains_key(&name_key(facts.lang, b.name)))
                 .map(|b| b.pos.byte as usize),
         );
     }
+    let dict_keys = matches!(facts.lang, Lang::Python | Lang::Starlark);
     let mut accepts_value = false;
+    let mut after_equals = false;
+    let mut after_dot = false;
+    let mut lambda_params: Vec<usize> = Vec::new();
+    let mut open: Vec<char> = Vec::new();
     for (index, line) in facts.source.lines().enumerate() {
         let mut rest = line.trim_start();
         while !rest.is_empty() {
@@ -217,16 +282,38 @@ fn bare_values<'s>(
             if len == 0 {
                 let mut chars = rest.chars();
                 let Some(ch) = chars.next() else { break };
-                if ch == '&' && accepts_value {
-                    let tail = chars.as_str().trim_start();
-                    let offset =
-                        u32::try_from(line.len() - tail.len()).expect("line offset fits u32");
-                    if binding(facts, facts.line_starts[index] + offset).is_some() {
-                        rest = tail;
-                        continue;
+                if dict_keys {
+                    match ch {
+                        '(' | '[' | '{' => open.push(ch),
+                        ')' | ']' | '}' => {
+                            open.pop();
+                        }
+                        _ => {}
+                    }
+                    after_dot = ch == '.';
+                    if ch == ':'
+                        && lambda_params
+                            .last()
+                            .is_some_and(|&depth| depth == open.len())
+                    {
+                        lambda_params.pop();
                     }
                 }
+                if ch == '&'
+                    && accepts_value
+                    && binding(
+                        facts,
+                        facts.line_starts[index]
+                            + u32::try_from(line.len() - chars.as_str().trim_start().len())
+                                .expect("line offset fits u32"),
+                    )
+                    .is_some()
+                {
+                    rest = chars.as_str().trim_start();
+                    continue;
+                }
                 accepts_value = matches!(ch, '=' | ':' | '[' | ',' | '{' | '(' | '>');
+                after_equals = ch == '=';
                 if matches!(ch, '"' | '\'' | '`') {
                     while let Some(c) = chars.next() {
                         if c == ch {
@@ -243,9 +330,29 @@ fn bare_values<'s>(
             let offset = line.len() - rest.len();
             let word = &rest[..len];
             rest = rest[len..].trim_start();
-            if accepts_value
-                && names.contains_key(word)
-                && (rest.is_empty() || rest.starts_with([';', ',', ')', '}', ']']))
+            let follows_equals = after_equals;
+            after_equals = false;
+            let follows_dot = after_dot;
+            after_dot = false;
+            if dict_keys && word == "lambda" {
+                lambda_params.push(open.len());
+            }
+            let dict_key = dict_keys
+                && open.last() == Some(&'{')
+                && !follows_dot
+                && !lambda_params
+                    .last()
+                    .is_some_and(|&depth| depth == open.len())
+                && rest.starts_with(':');
+            let key = name_key(facts.lang, word);
+            if names.contains_key(&key)
+                && (dict_key
+                    || (accepts_value
+                        && (rest.is_empty()
+                            || rest.starts_with([';', ',', ')', '}', ']'])
+                            || (matches!(facts.lang, Lang::Python | Lang::Starlark)
+                                && follows_equals
+                                && rest.starts_with(':')))))
                 && (declarations.is_empty()
                     || !declarations.contains(&(facts.line_starts[index] as usize + offset)))
             {
@@ -255,7 +362,7 @@ fn bare_values<'s>(
                         byte: facts.line_starts[index]
                             + u32::try_from(offset).expect("line offset fits u32"),
                     },
-                    ValueEvent::Read(word),
+                    ValueEvent::Read(key),
                 ));
             }
             accepts_value = matches!(word, "return" | "yield");
@@ -274,8 +381,22 @@ fn unshadowed<'s>(
     }
     for f in &facts.functions {
         events.push((f.pos, ValueEvent::Enter(f)));
+        if facts.lang == Lang::Starlark {
+            let start = byte_pos(facts, f.body_start_byte);
+            let end = Pos {
+                line: f.end_line,
+                byte: f.end_byte,
+            };
+            for param in &f.params {
+                let key = name_key(facts.lang, param.name);
+                if names.contains_key(&key) {
+                    events.push((start, ValueEvent::Bind(key, end)));
+                }
+            }
+        }
         for &name in &f.shadow_params {
-            let Some(declaration) = names.get(name) else {
+            let key = name_key(facts.lang, name);
+            let Some(declaration) = names.get(&key) else {
                 continue;
             };
             let binding = facts.source.substr_range(name).map(|range| range.start);
@@ -293,11 +414,12 @@ fn unshadowed<'s>(
                 line: f.end_line,
                 byte: f.end_byte,
             };
-            events.push((start, ValueEvent::Bind(name, end)));
+            events.push((start, ValueEvent::Bind(key, end)));
         }
     }
     for binding in &facts.bindings {
-        let Some(declaration) = names.get(binding.name) else {
+        let key = name_key(facts.lang, binding.name);
+        let Some(declaration) = names.get(&key) else {
             continue;
         };
         let declares = *declaration == Some(binding.pos);
@@ -313,16 +435,17 @@ fn unshadowed<'s>(
             ),
         };
         let event = if declares {
-            ValueEvent::Declare(binding.name, end)
+            ValueEvent::Declare(key, end)
         } else {
-            ValueEvent::Bind(binding.name, end)
+            ValueEvent::Bind(key, end)
         };
         events.push((start, event));
     }
     for scope in &facts.closure_scopes {
         for &name in &scope.names {
-            if names.contains_key(name) {
-                events.push((scope.start, ValueEvent::Bind(name, scope.end)));
+            let key = name_key(facts.lang, name);
+            if names.contains_key(&key) {
+                events.push((scope.start, ValueEvent::Scope(key, scope.end)));
             }
         }
     }
@@ -337,6 +460,7 @@ fn unshadowed<'s>(
                 false,
             ),
             ValueEvent::Bind(_, end) => (1, *end, false),
+            ValueEvent::Scope(_, end) => (1, *end, false),
             ValueEvent::Declare(_, end) => (1, *end, true),
             ValueEvent::Read(_) => (2, pos, false),
         };
@@ -367,18 +491,21 @@ fn unshadowed<'s>(
                     byte: f.end_byte,
                 };
                 open.push((end, root));
-                for param in &f.params {
-                    if names.contains_key(param.name) {
-                        scopes
-                            .entry((root, param.name))
-                            .or_default()
-                            .push((end, false));
+                if !matches!(facts.lang, Lang::Python | Lang::Starlark) {
+                    for param in &f.params {
+                        let key = name_key(facts.lang, param.name);
+                        if names.contains_key(&key) {
+                            scopes.entry((root, key)).or_default().push((end, false));
+                        }
                     }
                 }
             }
             ValueEvent::Bind(name, end) => {
                 let end = enclosed(end);
                 scopes.entry((parent, name)).or_default().push((end, false));
+            }
+            ValueEvent::Scope(name, end) => {
+                scopes.entry((parent, name)).or_default().push((end, false))
             }
             ValueEvent::Declare(name, end) => {
                 let end = enclosed(end);
@@ -394,7 +521,7 @@ fn unshadowed<'s>(
                     stack.last().map(|&(_, declares)| declares)
                 });
                 if bound.is_some_and(|bound| bound.qualified)
-                    || innermost.unwrap_or_else(|| homes.get(name) != Some(&parent))
+                    || innermost.unwrap_or_else(|| homes.get(&name) != Some(&parent))
                 {
                     free.insert((name, bound.map(|bound| bound.declaration)));
                 }
@@ -416,7 +543,12 @@ fn python_values<'s>(
     let mut declarations = HashMap::<_, Vec<_>>::new();
     let mut open: Vec<&Function<'_>> = Vec::new();
     for (pos, event) in &events {
-        while open.last().is_some_and(|f| f.end_line < pos.line) {
+        while open.last().is_some_and(|f| {
+            Pos {
+                line: f.end_line,
+                byte: f.end_byte,
+            } <= *pos
+        }) {
             open.pop();
         }
         if let ValueEvent::Enter(f) = event {
@@ -432,17 +564,18 @@ fn python_values<'s>(
     }
     for site in &facts.ambient {
         if site.kind == AmbientKind::GlobalWrite
-            && names.contains_key(site.name)
+            && names.contains_key(&name_key(facts.lang, site.name))
             && let Some(index) = site.in_function
             && let Some(owner) = facts.functions.get(index as usize)
         {
             declarations
                 .entry(owner.pos)
                 .or_default()
-                .push((site.name, Binding::Global));
+                .push((name_key(facts.lang, site.name), Binding::Global));
         }
     }
-    let mut active = HashMap::<_, Vec<_>>::new();
+    let mut active = HashMap::<NameKey<'s>, Vec<(Pos, Pos, Binding)>>::new();
+    let mut scoped: HashMap<NameKey<'s>, Vec<Pos>> = HashMap::new();
     let mut free = HashSet::new();
     for (pos, event) in events {
         match event {
@@ -450,22 +583,38 @@ fn python_values<'s>(
                 let params = f
                     .params
                     .iter()
-                    .filter(|p| names.contains_key(p.name))
-                    .map(|p| (p.name, Binding::Local));
+                    .filter(|p| names.contains_key(&name_key(facts.lang, p.name)))
+                    .map(|p| (name_key(facts.lang, p.name), Binding::Local));
                 let bindings = declarations.remove(&f.pos).into_iter().flatten();
+                let start = byte_pos(facts, f.body_start_byte);
+                let end = Pos {
+                    line: f.end_line,
+                    byte: f.end_byte,
+                };
                 for (name, binding) in params.chain(bindings) {
-                    active.entry(name).or_default().push((f.end_line, binding));
+                    active.entry(name).or_default().push((start, end, binding));
                 }
             }
             ValueEvent::Read(name) => {
-                let stack = active.entry(name).or_default();
-                while stack.last().is_some_and(|(end, _)| *end < pos.line) {
-                    stack.pop();
+                let scoped_stack = scoped.entry(name).or_default();
+                while scoped_stack.last().is_some_and(|&end| end <= pos) {
+                    scoped_stack.pop();
                 }
-                if !matches!(stack.last(), Some((_, Binding::Local))) {
-                    free.insert((name, None));
+                if scoped_stack.is_empty() {
+                    let stack = active.entry(name).or_default();
+                    while stack.last().is_some_and(|entry| entry.1 <= pos) {
+                        stack.pop();
+                    }
+                    let covering = stack
+                        .iter()
+                        .rev()
+                        .find(|entry| entry.0 <= pos && entry.1 > pos);
+                    if !matches!(covering, Some((_, _, Binding::Local))) {
+                        free.insert((name, None));
+                    }
                 }
             }
+            ValueEvent::Scope(name, end) => scoped.entry(name).or_default().push(end),
             ValueEvent::Bind(..) | ValueEvent::Declare(..) => {}
         }
     }
@@ -485,7 +634,8 @@ fn forwarded_callee<'s>(
     if !call.is_simple_path {
         return None;
     }
-    if call.args.len() != function.params.len() || !forwards_every_param(call, function) {
+    if call.args.len() != function.params.len() || !forwards_every_param(call, function, facts.lang)
+    {
         return None;
     }
     let root = call.callee_root?;
@@ -523,17 +673,30 @@ fn blocked_root(function: &Function<'_>, root: &str, lang: Lang, call: &Call<'_>
                 .iter()
                 .any(|receiver| root.eq_ignore_ascii_case(receiver));
     }
+    let root_key = name_key(lang, root);
     RECEIVER_ROOTS.contains(&root)
-        || function.receiver == Some(root)
-        || function.shadow_params.contains(&root)
-        || function.params.iter().any(|param| param.name == root)
+        || (lang == Lang::Nim
+            && RECEIVER_ROOTS
+                .iter()
+                .any(|receiver| name_key(lang, receiver) == root_key))
+        || function
+            .receiver
+            .is_some_and(|receiver| name_key(lang, receiver) == root_key)
+        || function
+            .shadow_params
+            .iter()
+            .any(|shadow| name_key(lang, shadow) == root_key)
+        || function
+            .params
+            .iter()
+            .any(|param| name_key(lang, param.name) == root_key)
 }
 
-fn forwards_every_param(call: &Call<'_>, function: &Function<'_>) -> bool {
+fn forwards_every_param(call: &Call<'_>, function: &Function<'_>, lang: Lang) -> bool {
     call.args
         .iter()
         .zip(function.params.iter())
-        .all(|(arg, param)| matches!(&arg.shape, ArgShape::Ident(name) if *name == param.name))
+        .all(|(arg, param)| matches!(&arg.shape, ArgShape::Ident(name) if name_key(lang, name) == name_key(lang, param.name)))
 }
 
 #[cfg(test)]

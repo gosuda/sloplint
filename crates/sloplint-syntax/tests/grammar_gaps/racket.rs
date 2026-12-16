@@ -405,14 +405,48 @@ fn a_syntax_literal_wrapping_the_pairing_unsyntax_stays_code() {
 
 #[test]
 fn hash_literal_contents_stay_datum() {
-    // Racket never evaluates escapes inside `#hash` literals — a key
-    // that reads like `unquote` is just data.
+    // This `unquote`-shaped key in the dotted entry
+    // `(((unquote ...) . 1))` of the quasiquoted `#hash` stays datum.
     let analysis = run_clean(
-        "#lang racket\n(quasiquote (list #hash((unquote (begin (define (h x) x) h)) . 1)))\n",
+        "#lang racket\n(quasiquote (list #hash(((unquote (let () (define (h x) x) h)) . 1))))\n",
     );
     assert!(
         !function_names(&analysis).contains(&"h"),
-        "escapes inside hash literals are datum"
+        "the dotted-entry key of the quasiquoted `#hash` stays datum"
+    );
+}
+
+#[test]
+fn quasiquoted_hash_key_stays_datum_but_value_is_code() {
+    let key_analysis = run_clean("#lang racket\n`#hash((,(let () (define (key x) x) key) . 1))\n");
+    assert!(
+        !function_names(&key_analysis).contains(&"key"),
+        "a quasiquoted `#hash` key stays datum: {:?}",
+        function_names(&key_analysis)
+    );
+    let value_analysis =
+        run_clean("#lang racket\n`#hash((k . ,(let () (define (used x) x) used)))\n");
+    assert!(
+        function_names(&value_analysis).contains(&"used"),
+        "a quasiquoted `#hash` value escape is code: {:?}",
+        function_names(&value_analysis)
+    );
+    let call_analysis = run_clean("#lang racket\n`#hash((k . ,(add1 1)))\n");
+    assert!(
+        callees(&call_analysis).contains(&"add1"),
+        "a quasiquoted `#hash` value escape is a call: {:?}",
+        callees(&call_analysis)
+    );
+}
+
+#[test]
+fn ordinary_hash_literal_contents_stay_datum() {
+    let analysis =
+        run_clean("#lang racket\n#hash((k . ,(let () (define (ordinary x) x) ordinary)))\n");
+    assert!(
+        !function_names(&analysis).contains(&"ordinary"),
+        "an ordinary literal hash contributes no functions from its contents: {:?}",
+        function_names(&analysis)
     );
 }
 

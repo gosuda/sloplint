@@ -170,7 +170,7 @@ fn loaded_names<'s>(cx: &Cx<'_, 's>, call: Node<'_>, mut note: impl FnMut(&'s st
     }
 }
 
-fn target_names<'s>(cx: &Cx<'_, 's>, target: Node<'_>, mut note: impl FnMut(&'s str)) {
+pub(super) fn target_names<'s>(cx: &Cx<'_, 's>, target: Node<'_>, mut note: impl FnMut(&'s str)) {
     let mut cursor = target.walk();
     loop {
         let node = cursor.node();

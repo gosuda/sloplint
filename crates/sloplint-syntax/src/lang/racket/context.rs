@@ -31,8 +31,9 @@ enum Escape {
 /// escape pairs with a quasi the node's fate becomes the quasi's own
 /// context; when an outer escape pairs first the innermost one is trapped
 /// inside the escape's body and can never pair, so literals enclosing it
-/// decide. A `hash` literal never evaluates its contents, whatever
-/// encloses it.
+/// decide. A `hash` key is datum; the value after a dotted-pair
+/// separator is template content, transparent like a vector; a hash
+/// with no matching quasi pairing stays datum.
 pub(super) fn in_non_code(cx: &Cx<'_, '_>) -> bool {
     // Pending escapes, innermost at index 0. A quasi form pairs with the
     // topmost pending escape of its own family; a literal form is
@@ -48,7 +49,14 @@ pub(super) fn in_non_code(cx: &Cx<'_, '_>) -> bool {
     let mut literal_min_enclosed = usize::MAX;
     for ancestor in cx.ancestors() {
         let head = match ancestor.kind() {
-            "sexp_comment" | "hash" => return true,
+            "sexp_comment" => return true,
+            "hash" => {
+                if escapes.is_empty() || !hash_value_position(cx, ancestor) {
+                    return true;
+                }
+                literal_min_enclosed = literal_min_enclosed.min(escapes.len());
+                continue;
+            }
             // A vector literal is data like a quotation: its contents are
             // datum unless an unquote escape pairs them with an enclosing
             // quasiquote, in which case the vector stays transparent.
@@ -123,6 +131,46 @@ pub(super) fn in_non_code(cx: &Cx<'_, '_>) -> bool {
     // the node is datum only when a literal wraps the escape — otherwise
     // `unquote`/`unsyntax` are ordinary callees whose argument is code.
     !escapes.is_empty() && literal_min_enclosed != usize::MAX
+}
+
+pub(super) fn hash_entry_value(entry: Node<'_>) -> Option<Node<'_>> {
+    if entry.kind() != "list" {
+        return None;
+    }
+    let parts = code_children(entry);
+    let [_, dot, value] = parts.as_slice() else {
+        return None;
+    };
+    if dot.kind() != "dot" {
+        return None;
+    }
+    Some(*value)
+}
+
+/// Whether the innermost node sits in a `hash` entry's value part:
+/// the value of a `(key . value)` entry.
+fn hash_value_position(cx: &Cx<'_, '_>, hash: Node<'_>) -> bool {
+    let Some(target) = cx.levels.last().and_then(|level| level.last()).copied() else {
+        return false;
+    };
+    let Some(entries) = code_child(hash, 0).filter(|node| node.kind() == "list") else {
+        return false;
+    };
+    let contains_target = |node: Node<'_>| {
+        node.start_byte() <= target.start_byte() && target.end_byte() <= node.end_byte()
+    };
+    let mut cursor = entries.walk();
+    let Some(entry) = entries
+        .named_children(&mut cursor)
+        .filter(|child| !is_comment(child.kind()))
+        .find(|entry| entry.kind() == "list" && contains_target(*entry))
+    else {
+        return false;
+    };
+    let Some(value) = hash_entry_value(entry) else {
+        return false;
+    };
+    contains_target(value)
 }
 
 /// How an enclosing form treats the operand holding a node.
