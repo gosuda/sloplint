@@ -14,3 +14,13 @@ export function single(): number {
   // Step 1: a lone step is not a sequence
   return 1;
 }
+
+export function allowed(): number {
+  // sloplint-allow(slop/step-comment): kept to match the runbook
+  // Step 1: load
+  const a = 1;
+  // Step 2: check
+  const b = a + 1;
+  // Step 3: save
+  return b;
+}

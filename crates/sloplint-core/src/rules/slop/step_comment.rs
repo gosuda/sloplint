@@ -7,6 +7,7 @@ use crate::role::{RolePolicy, Shift};
 use crate::rules::{
     Build, EmptyOptions, Family, FileRule, Preset, RuleInfo, Settings, parse_options,
 };
+use crate::suppress;
 
 pub(crate) const INFO: RuleInfo = RuleInfo {
     id: "slop/step-comment",
@@ -47,6 +48,10 @@ impl FileRule for StepComment {
         let mut steps: BTreeMap<u32, (Pos, u32)> = BTreeMap::new();
         let mut previous: Option<&BodyComment<'_>> = None;
         for comment in &facts.body_comments {
+            // A directive above the first step must not turn it into a list item.
+            if comment.text.contains(suppress::MARKER) {
+                continue;
+            }
             // A label right under another comment is an item of a written list.
             let continues = previous.is_some_and(|p| {
                 p.function == comment.function && p.end_line + 1 == comment.pos.line

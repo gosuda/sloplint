@@ -57,7 +57,7 @@ impl RulePattern {
     }
 }
 
-const MARKER: &str = "sloplint-allow";
+pub(crate) const MARKER: &str = "sloplint-allow";
 const FILE_MARKER: &str = "sloplint-allow-file";
 const SUPPRESSIBLE_FAMILIES: [&str; 5] = ["complexity", "grep", "slop", "agent", "custom"];
 
