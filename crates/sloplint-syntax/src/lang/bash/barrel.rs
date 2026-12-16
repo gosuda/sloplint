@@ -10,26 +10,34 @@ use super::is_bash_ident;
 /// directory re-exports the sourced files. The anchor is proven only for
 /// `$(dirname -- "${BASH_SOURCE[0]}")`, inline or assigned once before use;
 /// `./` spellings are cwd-relative at runtime and never resolve here. The
-/// anchor variable name must contain `dir`, and source arguments must be
+/// first sourced file can change the directory or anchor, so only the first target is certain. The
+/// variable name must contain `dir`, and source arguments must be
 /// double-quoted so the literal suffix cannot split, glob, or expand.
 pub(super) fn barrel(cx: &Cx<'_, '_>, root: Node<'_>) -> Option<Barrel> {
     let dir = cx.path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let mut targets = Vec::new();
-    let mut anchor_var: Option<&str> = None;
+    let mut target = None;
+    let mut anchor = None;
     for statement in named_children(root) {
         match statement.kind() {
             "comment" | "hash_bang_line" => {}
-            "variable_assignment" if anchor_var.is_none() => {
-                anchor_var = Some(anchor_assignment(cx, statement)?);
+            "variable_assignment" if anchor.is_none() => {
+                anchor = Some(anchor_assignment(cx, statement)?);
             }
             "command" => {
-                let path = source_target(cx, statement, dir, anchor_var)?;
-                targets.push(vec![path]);
+                let (variable, suffix) = source_target(cx, statement)?;
+                if variable.is_some() && variable != anchor {
+                    return None;
+                }
+                if target.is_none() {
+                    target = Some(resolve_suffix(dir, suffix)?);
+                }
             }
             _ => return None,
         }
     }
-    (!targets.is_empty()).then_some(Barrel { targets })
+    target.map(|path| Barrel {
+        targets: vec![vec![path]],
+    })
 }
 
 fn anchor_assignment<'s>(cx: &Cx<'_, 's>, node: Node<'_>) -> Option<&'s str> {
@@ -175,12 +183,7 @@ fn resolve_suffix(dir: &str, suffix: &str) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn source_target(
-    cx: &Cx<'_, '_>,
-    command: Node<'_>,
-    dir: &str,
-    anchor_var: Option<&str>,
-) -> Option<String> {
+fn source_target<'s>(cx: &Cx<'_, 's>, command: Node<'_>) -> Option<(Option<&'s str>, &'s str)> {
     if child_by_field(command, "redirect").is_some()
         || named_children(command)
             .iter()
@@ -206,13 +209,10 @@ fn source_target(
         return None;
     };
     let suffix = literal_suffix(cx, *suffix_node)?;
-    let anchored = if head.kind() == "command_substitution" {
-        is_anchored_dir(cx, *head)
+    let variable = if head.kind() == "command_substitution" {
+        is_anchored_dir(cx, *head).then_some(None)?
     } else {
-        anchor_var.is_some_and(|var| expansion_var(cx, *head) == Some(var))
+        Some(expansion_var(cx, *head)?)
     };
-    if !anchored {
-        return None;
-    }
-    resolve_suffix(dir, suffix)
+    Some((variable, suffix))
 }
