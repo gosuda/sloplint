@@ -1,23 +1,28 @@
 use std::borrow::Cow;
 
 use sloplint_core::facts::{
-    AmbientKind, Arg, ArgShape, AssertShape, Assertion, CallKind, Handler, Import, ImportKind,
+    AmbientKind, AssertShape, Assertion, Barrel, CallKind, FieldCopy, Handler, Import, ImportKind,
     ImportScope, Pos, Stmt, Visibility,
 };
 use tree_sitter::Node;
 
 use crate::hooks::{
-    CallHead, Cx, FunctionHead, LangHooks, binary_concat, child_by_field, find_named_child,
+    CallHead, Cx, FunctionHead, LangHooks, child_by_field, find_named_child,
     first_named_child_matching, last_segment, named_children, narrow, only_named_child_matching,
-    pos_of, preceding_comments, string_arg_shape, text, trimmed,
+    pos_of, preceding_comments, strip_quotes, text, trimmed,
 };
 use crate::spec::Role;
 
 mod ambient;
+mod args;
+mod barrel;
+mod box_use;
 mod callee;
+mod flow;
 mod params;
 
 use ambient::{global_assign_target, push_global_binding};
+use args::call_args;
 use callee::callee_parts;
 use params::{param_name, params};
 
@@ -114,6 +119,18 @@ impl LangHooks for RHooks {
         child_by_field(n, "function").is_some_and(|f| trimmed(cx, f) == "switch")
     }
 
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::blocking_sleep(n, cx)
+    }
+
+    fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
+        struct_copy(cx, n)
+    }
+
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         let target = match operator_text(cx, n) {
             "<-" | "=" | ":=" => child_by_field(n, "lhs"),
@@ -147,10 +164,14 @@ impl LangHooks for RHooks {
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
+        if box_use::imports(cx, n, out) {
+            return;
+        }
         let Some(function) = child_by_field(n, "function") else {
             return;
         };
-        let kind = match last_segment(trimmed(cx, function), &["::"]) {
+        let callee = trimmed(cx, function);
+        let kind = match last_segment(callee, &["::"]) {
             "library" | "require" => ImportKind::Wildcard,
             "requireNamespace" | "source" => ImportKind::SideEffect,
             _ => return,
@@ -180,6 +201,10 @@ impl LangHooks for RHooks {
             is_reexport: false,
             external_root,
         });
+    }
+
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        barrel::barrel(cx, root)
     }
 
     fn handler<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<Handler<'s>> {
@@ -312,20 +337,29 @@ fn operator_text<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
 }
 
 fn bound_function<'s, 'a>(cx: &Cx<'a, 's>, func: Node<'a>) -> Option<(&'s str, Node<'a>)> {
-    let binary = cx.parent().filter(|p| p.kind() == "binary_operator")?;
+    let mut value = func;
+    let mut ancestors = cx.ancestors();
+    let binary = loop {
+        let parent = ancestors.next()?;
+        match parent.kind() {
+            "parenthesized_expression" => value = parent,
+            "binary_operator" => break parent,
+            _ => return None,
+        }
+    };
     let op = operator_text(cx, binary);
     let lhs = child_by_field(binary, "lhs")?;
     let rhs = child_by_field(binary, "rhs")?;
     let (target, function_on_right) =
-        if rhs.id() == func.id() && matches!(op, "<-" | "=" | ":=" | "<<-") {
+        if rhs.id() == value.id() && matches!(op, "<-" | "=" | ":=" | "<<-") {
             (lhs, true)
-        } else if lhs.id() == func.id() && matches!(op, "->" | "->>") {
+        } else if lhs.id() == value.id() && matches!(op, "->" | "->>") {
             (rhs, false)
         } else {
             return None;
         };
     let name = match target.kind() {
-        "identifier" => trimmed(cx, target),
+        "identifier" => strip_quotes(trimmed(cx, target)),
         "string" if function_on_right => child_by_field(target, "content")
             .map(|content| trimmed(cx, content))
             .filter(|s| !s.is_empty())?,
@@ -391,59 +425,46 @@ fn sole_call(body: Option<Node<'_>>) -> Option<usize> {
     (only.kind() == "call").then_some(only.id())
 }
 
-fn call_args<'s>(cx: &Cx<'_, 's>, call: Node<'_>) -> Vec<Arg<'s>> {
-    argument_nodes(call)
-        .into_iter()
-        .map(|argument| match child_by_field(argument, "value") {
-            Some(value) => arg(shape_of(cx, value), value),
-            None => arg(ArgShape::Other, argument),
-        })
-        .collect()
-}
-
-fn arg<'s>(shape: ArgShape<'s>, n: Node<'_>) -> Arg<'s> {
-    Arg {
-        shape,
-        start_line: pos_of(n).line,
-        end_line: narrow(n.end_position().row) + 1,
+fn struct_copy<'s>(cx: &Cx<'_, 's>, call: Node<'_>) -> Option<FieldCopy<'s>> {
+    if call.kind() != "call" {
+        return None;
     }
-}
-
-fn str_static(cx: &Cx<'_, '_>, n: Node<'_>) -> u32 {
-    let ArgShape::Str { longest_static } = string_arg_shape(cx, n, &["string_content"]) else {
-        return 0;
-    };
-    longest_static
-}
-
-fn concat_static(cx: &Cx<'_, '_>, n: Node<'_>) -> u32 {
-    let mut longest = 0;
-    let mut current = n;
-    while let (Some(left), Some(right)) = (current.child(0), current.child(2)) {
-        if right.kind() == "string" {
-            longest = longest.max(str_static(cx, right));
-        }
-        if left.kind() == "string" {
-            return longest.max(str_static(cx, left));
-        }
-        if left.kind() != current.kind() {
-            break;
-        }
-        current = left;
+    let function = child_by_field(call, "function")?;
+    if last_segment(trimmed(cx, function), &["::"]) != "list" {
+        return None;
     }
-    longest
-}
-
-fn shape_of<'s>(cx: &Cx<'_, 's>, value: Node<'_>) -> ArgShape<'s> {
-    match value.kind() {
-        "string" => string_arg_shape(cx, value, &["string_content"]),
-        "binary_operator" if binary_concat(cx, value, "+", &["string"]) => ArgShape::Concat {
-            longest_static: concat_static(cx, value),
-        },
-        "function_definition" | "braced_expression" => ArgShape::CodeBody,
-        "identifier" => ArgShape::Ident(trimmed(cx, value)),
-        _ => ArgShape::Other,
+    let arguments = argument_nodes(call);
+    if arguments.is_empty() {
+        return None;
     }
+    let mut source: Option<&'s str> = None;
+    for argument in &arguments {
+        let name = child_by_field(*argument, "name")?;
+        let name_text = trimmed(cx, name);
+        let value = child_by_field(*argument, "value")?;
+        if value.kind() != "extract_operator" {
+            return None;
+        }
+        let lhs = child_by_field(value, "lhs")?;
+        if lhs.kind() != "identifier" {
+            return None;
+        }
+        let rhs = child_by_field(value, "rhs")?;
+        if trimmed(cx, rhs) != name_text {
+            return None;
+        }
+        let lhs_text = trimmed(cx, lhs);
+        match source {
+            None => source = Some(lhs_text),
+            Some(existing) if existing == lhs_text => {}
+            Some(_) => return None,
+        }
+    }
+    Some(FieldCopy {
+        pos: pos_of(call),
+        fields: narrow(arguments.len()),
+        source,
+    })
 }
 
 fn write_root<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, Pos)> {

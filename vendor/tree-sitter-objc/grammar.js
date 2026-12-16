@@ -29,6 +29,63 @@ module.exports = grammar(C, {
       && !(e.length == 2
         && e.map((x) => x.name).sort().join(',') == '_top_level_expression_statement,type_specifier'),
   ).concat([
+    [$.init_declarator, $.binary_expression],
+    [$._linkage_guard, $.preproc_if_in_interface_declaration],
+    [$.binary_expression, $._message_argument],
+    [$._message_segment, $._message_argument],
+    [$.expression, $.message_call_head, $._closed_call_head],
+    [$.preproc_if_in_parameter_list, $._linkage_guard, $.guarded_parameter_tail],
+    [$.preproc_ifdef_in_parameter_list, $._linkage_guard, $.guarded_parameter_tail],
+    [$._declaration_modifiers, $.attributed_declarator],
+    [$.preproc_if_in_statement, $._linkage_guard, $._guarded_if_test],
+    [$.preproc_ifdef_in_statement, $._linkage_guard, $._guarded_if_test],
+    [$.preproc_if, $._selected_function, $.guarded_return_type, $._linkage_guard],
+    [$.preproc_if, $._selected_function, $._linkage_guard],
+    [$._selected_function, $.guarded_return_type, $._linkage_guard, $._preproc_macro_name],
+    [$._selected_function, $._linkage_guard, $._preproc_macro_name],
+    [$._selected_function, $.guarded_return_type, $._preproc_macro_name],
+    [$._selected_function, $._preproc_macro_name],
+    [$.preproc_elif_in_statement, $.preproc_elif_in_instance_variables],
+    [$.type_specifier, $.labeled_statement, $.dangling_label],
+    [$.preproc_if_in_statement, $.type_definition, $.type_qualifier],
+    [$.preproc_if_in_statement, $.type_qualifier],
+    [$.preproc_if_in_statement, $.type_definition],
+    [$.preproc_if_in_statement, $.type_qualifier, $.extension_expression],
+    [$.preproc_if_in_statement, $.extension_expression],
+    [$.preproc_else_in_statement, $.preproc_else_in_instance_variables],
+    [$.preproc_if_in_statement, $.preproc_if_in_instance_variables],
+    [$.preproc_if_in_statement, $._linkage_guard, $.preproc_if_in_instance_variables],
+    [$.instance_variables],
+    [$.preproc_ifdef_in_statement, $._linkage_guard, $._preproc_macro_name],
+    [$.preproc_ifdef_in_statement, $._preproc_macro_name],
+    [$.type_specifier, $.instance_variable],
+    [$._declaration_specifiers, $.specifier_qualifier],
+    [$._declaration_modifiers, $.specifier_qualifier],
+    [$._declaration_modifiers, $._storage_macro_declaration, $.specifier_qualifier],
+    [$._declaration_modifiers, $.attributed_statement, $.instance_variables],
+    [$.attributed_statement, $.instance_variables],
+    [$._declaration_modifiers, $.instance_variables],
+    [$.type_specifier, $.sized_type_specifier, $.statement],
+    [$.type_specifier, $.labeled_statement],
+    [$.compound_statement, $.instance_variables],
+    [$._linkage_guard, $.preproc_if_in_dictionary_literal],
+    [$.message_call_head, $._complete_message],
+    [$.preproc_if_in_parameter_list, $._linkage_guard],
+    [$.preproc_else_in_initializer_list, $.binary_expression],
+    [$.preproc_ifdef_in_parameter_list, $._linkage_guard],
+    [$.preproc_ifdef_in_initializer_list, $.binary_expression],
+    [$.preproc_if_in_initializer_list, $._linkage_guard],
+    [$._declaration_specifiers, $.type_descriptor, $.array_type_specifier],
+    [$.preproc_ifdef_in_initializer_list, $._linkage_guard],
+    [$.preproc_else_in_argument_list, $.binary_expression],
+    [$.embed_parameter_list, $.binary_expression],
+    [$.preproc_if_in_argument_list, $._linkage_guard],
+    [$.binary_expression, $._message_segment],
+    [$._declaration_specifiers, $._method_header],
+    [$._linkage_guard, $.preproc_if_in_implementation_definition],
+    [$.preproc_ifdef_in_argument_list, $.binary_expression],
+    [$.preproc_ifdef_in_argument_list, $._linkage_guard],
+    [$._declaration_specifiers, $.array_type_specifier],
     // `IDENT [` — subscript/message vs a specifier-starting macro before
     // `[` (parameterized decl shapes).
     [$.macro_qualifier, $.type_specifier, $.expression],
@@ -51,6 +108,8 @@ module.exports = grammar(C, {
     [$.extension_expression, $.range_expression],
     [$.abstract_array_declarator, $.array_type_specifier],
     [$._type_definition_type],
+    [$.type_definition, $._declaration_modifiers],
+    [$.function_definition, $._declaration_modifiers],
     // `#if…` / `#ifdef NAME` at the head of a `guarded_linkage` vs the
     // standalone preproc rules (and, for ifdef, `_preproc_macro_name` vs
     // the guard's `field('name', $.identifier)`).
@@ -68,6 +127,7 @@ module.exports = grammar(C, {
     [$.type_specifier, $.macro_type_specifier, $.macro_argument_list],
     [$.macro_argument_list, $.generic_specifier],
     [$.expression, $.concatenated_string],
+    [$.concatenated_string, $.message_expression],
     [$._macro_declaration_top],
     // `__weak`/`__extension__`-shaped macros in modifier position are
     // simultaneously macro_attribute literals and type_qualifiers once
@@ -122,6 +182,7 @@ module.exports = grammar(C, {
     // After a `label:` a `NAME(args)` is a statement macro vs call /
     // type-specifier reads.
     [$._macro_declaration_stmt, $.type_specifier, $.expression, $.macro_type_specifier],
+    [$._macro_declaration_stmt, $.type_specifier, $.macro_type_specifier],
     // `#ifdef` arm inside an argument list followed by a `^{ }` block
     // literal vs the same tokens as a preproc-in-args continuation.
     [$.preproc_ifdef_in_argument_list, $.block_literal],
@@ -195,7 +256,7 @@ module.exports = grammar(C, {
     // (`DEBUG_OPTION_DECLARE_*` runs, member macro generators) otherwise
     // merge into one fake concatenated_string at prec.dynamic(2),
     // outranking the macro_declaration read and emitting phantom calls.
-    concatenated_string: $ => prec.dynamic(2, prec.right(seq(
+    concatenated_string: $ => prec.dynamic(2, seq(
       choice(
         seq($.identifier, $.string_literal),
         seq($.string_literal, $.string_literal),
@@ -208,7 +269,7 @@ module.exports = grammar(C, {
         seq($.call_expression, $.call_expression, $.string_literal),
       ),
       repeat(choice($.string_literal, $.identifier, $.call_expression)),
-    ))),
+    )),
 
     _top_level_item: ($, original) => choice(
       original,
@@ -224,18 +285,6 @@ module.exports = grammar(C, {
       $.preproc_linemarker,
       $.preproc_null,
       $.guarded_linkage,
-      // `NAME(args)` / `NAME;` as a whole top-level item — option-declaring
-      // macros (`DEBUG_OPTION_DECLARE_GROUP (PWFoundationDebugGroup)`).
-      // Same shape as the C grammar's `_macro_declaration_top`.
-      alias(prec.dynamic(-2, prec.right($._macro_declaration_top)), $.macro_declaration),
-    ),
-
-    _macro_declaration_top: $ => seq(
-      $.identifier,
-      choice(
-        seq($.macro_argument_list, optional(';')),
-        ';',
-      ),
     ),
 
     // Macro arguments that are not expressions (types, member names, DSL
@@ -359,12 +408,24 @@ module.exports = grammar(C, {
 
     function_definition: $ => seq(
       optional($.ms_call_modifier),
+      optional($.guarded_storage),
       $._declaration_specifiers,
-      field('declarator', $._declarator),
+      field('declarator', $._definition_declarator),
+      repeat($.availability_attribute_specifier),
       field('body', $.compound_statement),
     ),
 
+    guarded_function_header: $ => seq(
+      optional($.ms_call_modifier),
+      $._declaration_specifiers,
+      field('declarator', $._definition_declarator),
+      repeat($.availability_attribute_specifier),
+    ),
+
+    guarded_storage: $ => guardedHeads($, $.storage_class_specifier, optional),
+
     declaration: $ => seq(
+      optional($.guarded_storage),
       $._declaration_specifiers,
       commaSep1(prec.right(field('declarator', choice(
         seq($._declarator, optional($.gnu_asm_expression)),
@@ -379,6 +440,7 @@ module.exports = grammar(C, {
 
     type_definition: $ => choice(
       seq(
+        repeat($.availability_attribute_specifier),
         optional('__extension__'),
         optional($.ms_declspec_modifier),
         'typedef',
@@ -396,6 +458,7 @@ module.exports = grammar(C, {
       // fields, and adapters keep working. (The rule must be named: aliasing
       // an inline `seq` renames each child instead of wrapping them.)
       seq(
+        repeat($.availability_attribute_specifier),
         'typedef',
         alias($._ns_enum_specifier, $.enum_specifier),
         ';',
@@ -428,7 +491,10 @@ module.exports = grammar(C, {
     ),
 
     _type_definition_declarators: $ => seq(
-      commaSep1(field('declarator', $._type_declarator)),
+      commaSep1(seq(
+        repeat(choice($.ms_call_modifier, $.macro_attribute)),
+        field('declarator', $._type_declarator),
+      )),
       optional($._declaration_modifiers),
       // One trailing Apple string-enum annotation: `typedef NSString * Name
       // NS_STRING_ENUM;` (also `NS_EXTENSIBLE_STRING_ENUM`, `NS_TYPED_ENUM`,
@@ -447,11 +513,11 @@ module.exports = grammar(C, {
       $.attribute_declaration,
     ),
 
-    _declaration_specifiers: $ => prec.right(seq(
+    _declaration_specifiers: $ => seq(
       repeat($._declaration_modifiers),
       field('type', $.type_specifier),
       repeat($._declaration_modifiers),
-    )),
+    ),
 
     parameter_declaration: $ => seq(
       $._declaration_specifiers,
@@ -459,6 +525,43 @@ module.exports = grammar(C, {
         seq($._declarator, optional($._declaration_modifiers)),
         $._abstract_declarator,
       ))),
+    ),
+
+    if_statement: ($, original) => choice(
+      original,
+      prec.right(seq(
+        guardedHeads($, seq('if', field('condition', $.parenthesized_expression)), optional),
+        field('consequence', $._statement_or_preproc),
+        optional(field('alternative', $.else_clause)),
+      )),
+    ),
+
+    guarded_message_call: $ => choice(
+      prec(C.PREC.CALL, seq(
+        guardedHeads($, $.message_call_head),
+        field('arguments', alias($._message_call_tail, $.argument_list)),
+      )),
+      prec(C.PREC.CALL, seq(
+        guardedHeads($, alias($._closed_call_head, $.message_call_head)),
+        field('arguments', alias($._closed_message_call, $.argument_list)),
+      )),
+    ),
+
+    message_call_head: $ => seq(field('function', $.identifier), '(', $.message_prefix),
+    _closed_call_head: $ => seq(field('function', $.identifier), '(', $._complete_message),
+
+    message_tail: $ => seq(repeat($._message_argument), ']'),
+
+    _closed_message_call: $ => seq(
+      alias(']', $.message_tail),
+      repeat(seq(',', $.expression)),
+      ')',
+    ),
+
+    _message_call_tail: $ => seq(
+      $.message_tail,
+      repeat(seq(',', $.expression)),
+      ')',
     ),
 
     _non_case_statement: ($, original) => choice(
@@ -492,6 +595,7 @@ module.exports = grammar(C, {
     _expression_not_binary: ($, original) => choice(
       original,
       $.message_expression,
+      $.guarded_message_call,
       $.selector_expression,
       $.available_expression,
       $.range_expression,
@@ -594,6 +698,7 @@ module.exports = grammar(C, {
     ),
 
     _type_declarator: $ => choice(
+      prec.dynamic(1, alias(choice('WINAPI', 'CALLBACK'), $.type_identifier)),
       alias($.pointer_type_declarator, $.pointer_declarator),
       alias($.function_type_declarator, $.function_declarator),
       alias($.array_type_declarator, $.array_declarator),
@@ -623,6 +728,7 @@ module.exports = grammar(C, {
     type_qualifier: (_, original) => prec.right(choice(
       original,
       'nullable',
+      'NS_NOESCAPE',
       '_Complex',
       '_Nonnull',
       '_Nullable',
@@ -685,12 +791,17 @@ module.exports = grammar(C, {
     ),
 
     ...preprocIf('', preprocItem),
-    ...preprocIf('_in_implementation_definition', $ => $.implementation_definition),
-    ...preprocIf('_in_interface_declaration', $ => $.interface_declaration),
+    ...preprocIf('_in_implementation_definition', $ => choice($.instance_variables, $.implementation_definition)),
+    ...preprocIf('_in_interface_declaration', $ => choice($.instance_variables, $.interface_declaration)),
+    ...preprocIf('_in_interface_guard', $ => choice($.instance_variables, preprocItem($), alias($._guarded_property, $.property_declaration))),
+    ...preprocIf('_in_implementation_guard', $ => choice($.instance_variables, preprocItem($), $.method_definition)),
     ...preprocIf('_in_enumerator', $ => seq($.enumerator, ',')),
     // `#if` between the selector parts of a method signature
     // (`- (void)a:(T)x\n#if F\n b:(T)y\n#endif c:(T)z;`).
     ...preprocIf('_in_method_signature', $ => repeat1(choice(seq(optional($.method_selector), $.method_parameter), seq(',', '...')))),
+    ...preprocIf('_in_message', $ => $._message_argument),
+    ...preprocIf('_in_instance_variables', $ => seq(optional(choice($.attribute_specifier, $.attribute_declaration)), $.instance_variable)),
+    ...preprocIf('_in_dictionary_literal', $ => seq($.dictionary_pair, ',')),
 
     // A `#` line that carries no directive name: the null directive (`#`
     // alone or `#` + trailing space) and the pre-ANSI `# comment` banner
@@ -832,6 +943,7 @@ module.exports = grammar(C, {
           '__deprecated_enum_msg',
           'NS_SWIFT_NAME',
           'NS_SWIFT_UNAVAILABLE',
+          'NS_EXTENSION_UNAVAILABLE',
           'NS_EXTENSION_UNAVAILABLE_IOS',
           'NS_CLASS_AVAILABLE_IOS',
           'NS_CLASS_DEPRECATED_IOS',
@@ -843,6 +955,7 @@ module.exports = grammar(C, {
           $.string_literal,
           $.concatenated_string,
           $.version,
+          $.number_literal,
           $.method_identifier,
           $.identifier,
           seq($.identifier, '(', optional($.method_identifier), ')'),
@@ -1014,8 +1127,8 @@ module.exports = grammar(C, {
       // forward struct decls (`enum { kMax = 100, };`, `struct q_s;`)
       // that have no declarator for struct_declaration to claim.
       seq(choice($.enum_specifier, $.union_specifier, $.struct_specifier), ';'),
-      $.preproc_ifdef,
-      $.preproc_if,
+      alias($.preproc_ifdef_in_instance_variables, $.preproc_ifdef),
+      alias($.preproc_if_in_instance_variables, $.preproc_if),
     ),
 
     visibility_specification: _ => choice(
@@ -1050,7 +1163,7 @@ module.exports = grammar(C, {
       alias($.preproc_if_in_interface_declaration, $.preproc_if),
       $._standalone_annotation,
       $.preproc_def,
-      $.preproc_ifdef,
+      alias($.preproc_ifdef_in_interface_guard, $.preproc_ifdef),
       $.preproc_undef,
       $.preproc_call,
       $.preproc_null,
@@ -1076,7 +1189,7 @@ module.exports = grammar(C, {
       $.macro_type_specifier,
       $.type_definition,
       alias($.preproc_if_in_implementation_definition, $.preproc_if),
-      $.preproc_ifdef,
+      alias($.preproc_ifdef_in_implementation_guard, $.preproc_ifdef),
       $.preproc_undef,
       $.preproc_def,
       $.preproc_call,
@@ -1095,8 +1208,22 @@ module.exports = grammar(C, {
       seq('@dynamic', optional('(class)'), commaSep1($.identifier), ';'),
     ),
 
-    method_definition: $ => seq(
-      choice('+', '-'), // class = '+', instance = '-'
+    // In an implementation guard, reduce the existing sign before C's
+    // unary expression (precedence 14) can shift the return type.
+    _method_definition_sign: _ => prec(15, choice('+', '-')),
+
+    method_definition: $ => choice(
+      seq($._method_header, prec.right(seq($.compound_statement, optional(';')))),
+      seq(guardedHeads($, $.method_signature), $.compound_statement),
+      seq(guardedHeads($, seq($.method_signature, '{')), alias($._method_body_tail, $.compound_statement)),
+    ),
+
+    method_signature: $ => $._method_header,
+
+    _method_body_tail: $ => seq(repeat($._block_item), '}'),
+
+    _method_header: $ => seq(
+      $._method_definition_sign,
       optional($.method_type),
       optional($.attribute_specifier),
       choice(
@@ -1119,8 +1246,6 @@ module.exports = grammar(C, {
       // identifier-shaped and land in macro_qualifier, not macro_attribute's
       // literal list.
       repeat(choice($._declaration_modifiers, $.macro_qualifier)),
-      optional(';'),
-      $.compound_statement,
       optional(';'),
     ),
 
@@ -1153,13 +1278,15 @@ module.exports = grammar(C, {
       $.identifier,
     ),
 
-    property_declaration: $ => (seq(
-      optional($._declaration_modifiers),
-      '@property',
+    property_declaration: $ => seq(optional($._declaration_modifiers), '@property', $._property_body),
+
+    _guarded_property: $ => seq('@', token.immediate('property'), $._property_body),
+
+    _property_body: $ => seq(
       optional($.property_attributes_declaration),
       optional(choice($.attribute_specifier, $.attribute_declaration)),
       $.struct_declaration,
-    )),
+    ),
 
     property_attributes_declaration: $ => seq(
       '(',
@@ -1367,18 +1494,45 @@ module.exports = grammar(C, {
       $.compound_statement,
     ),
 
-    message_expression: $ => prec(C.PREC.CALL, seq(
+    message_expression: $ => prec(C.PREC.CALL, choice(
+      seq(
+        '[',
+        field('receiver', choice($.expression, $.generic_specifier)),
+        $._message_segment,
+        repeat(choice(
+          $._message_segment,
+          field('argument', alias($.preproc_if_in_message, $.preproc_if)),
+          field('argument', alias($.preproc_ifdef_in_message, $.preproc_ifdef)),
+        )),
+        ']',
+      ),
+      seq(guardedHeads($, $.message_prefix), repeat($._message_argument), ']'),
+      seq(guardedHeads($, $._complete_message), ']'),
+    )),
+
+    _message_segment: $ => seq(
+      field('method', $.identifier),
+      repeat(seq(':', commaSep1(field('argument', $.expression)))),
+    ),
+
+    _message_argument: $ => seq(
+      field('method', $.identifier),
+      ':',
+      commaSep1(field('argument', $.expression)),
+    ),
+
+    _complete_message: $ => choice($.message_prefix, alias($._unary_message, $.message_prefix)),
+    _unary_message: $ => seq(
       '[',
       field('receiver', choice($.expression, $.generic_specifier)),
-      repeat1(seq(
-        field('method', $.identifier),
-        repeat(seq(
-          ':',
-          commaSep1($.expression),
-        )),
-      )),
-      ']',
-    )),
+      field('method', $.identifier),
+    ),
+
+    message_prefix: $ => seq(
+      '[',
+      field('receiver', choice($.expression, $.generic_specifier)),
+      repeat1($._message_argument),
+    ),
 
     parenthesized_expression: $ => seq(
       '(',
@@ -1521,6 +1675,7 @@ module.exports = grammar(C, {
 
     _field_declaration_list_item: $ => choice(
       $.field_declaration,
+      seq(alias(prec.dynamic(C.PREC.PAREN_DECLARATOR - 1, $._macro_declaration_stmt), $.macro_declaration), ';'),
       $.preproc_def,
       $.preproc_function_def,
       $.preproc_call,
@@ -1592,12 +1747,16 @@ module.exports = grammar(C, {
     dictionary_literal: $ => seq(
       '@',
       '{',
-      optional(seq(
-        commaSep1($.dictionary_pair),
-        optional(','),
+      repeat(choice(
+        seq($.dictionary_pair, ','),
+        alias($.preproc_if_in_dictionary_literal, $.preproc_if),
+        alias($.preproc_ifdef_in_dictionary_literal, $.preproc_ifdef),
       )),
+      optional(choice($.dictionary_pair, alias($._guarded_last_pairs, $.preproc_if))),
       '}',
     ),
+
+    _guarded_last_pairs: $ => guardedHeads($, seq(commaSep1($.dictionary_pair), optional(',')), optional),
 
     dictionary_pair: $ => seq($.expression, ':', $.expression),
 
@@ -1636,6 +1795,22 @@ module.exports = grammar(C, {
     ),
   },
 });
+
+function guardedHeads($, head, alternatives = rule => rule) {
+  return seq(
+    $._linkage_guard,
+    head,
+    alternatives(choice(
+      seq(preprocessor('else'), '\n', head),
+      seq(
+        repeat1(seq(preprocessor('elif'), field('condition', $._preproc_expression), '\n', head)),
+        optional(seq(preprocessor('else'), '\n', head)),
+      ),
+    )),
+    preprocessor('endif'),
+    '\n',
+  );
+}
 
 /**
  * Items of the generic preprocessor blocks.

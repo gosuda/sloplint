@@ -47,6 +47,7 @@ module.exports = grammar({
 
   conflicts: $ => [
     [$.primary_expression, $.pattern],
+    [$.primary_expression, $._unpacking_pattern],
     [$.primary_expression, $.list_splat_pattern],
     [$.tuple, $.tuple_pattern],
     [$.list, $.list_pattern],
@@ -674,10 +675,13 @@ module.exports = grammar({
       optional(','),
     ),
 
-    _patterns: $ => seq(
-      commaSep1($.pattern),
-      optional(','),
+    _unpacking_pattern: $ => choice(
+      $.pattern,
+      $.list_splat_pattern,
+      alias($._parenthesized_splat_pattern, $.list_splat_pattern),
     ),
+
+    _parenthesized_splat_pattern: $ => prec.dynamic(-1, seq('*', $.tuple_pattern)),
 
     parameter: $ => choice(
       $.identifier,
@@ -696,20 +700,19 @@ module.exports = grammar({
       $.keyword_identifier,
       $.subscript,
       $.attribute,
-      $.list_splat_pattern,
       $.tuple_pattern,
       $.list_pattern,
     ),
 
     tuple_pattern: $ => seq(
       '(',
-      optional($._patterns),
+      optional(choice($.pattern, $._comma_patterns)),
       ')',
     ),
 
     list_pattern: $ => seq(
       '[',
-      optional($._patterns),
+      optional(choice($._unpacking_pattern, $._comma_patterns)),
       ']',
     ),
 
@@ -903,18 +906,12 @@ module.exports = grammar({
       $.pattern_list,
     ),
 
-    pattern_list: $ => seq(
-      $.pattern,
-      choice(
-        ',',
-        seq(
-          repeat1(seq(
-            ',',
-            $.pattern,
-          )),
-          optional(','),
-        ),
-      ),
+    pattern_list: $ => $._comma_patterns,
+
+    _comma_patterns: $ => seq(
+      $._unpacking_pattern,
+      ',',
+      optional(seq(commaSep1($._unpacking_pattern), optional(','))),
     ),
 
     _right_hand_side: $ => choice(

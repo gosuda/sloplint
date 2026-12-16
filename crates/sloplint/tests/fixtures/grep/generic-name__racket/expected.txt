@@ -1,2 +1,6 @@
 a.rkt:3 minor grep/generic-name
 a.rkt:5 minor grep/generic-name
+edges.rkt:6 minor grep/generic-name
+edges.rkt:7 minor grep/generic-name
+edges.rkt:9 minor grep/generic-name
+spliced.rkt:3 minor grep/generic-name

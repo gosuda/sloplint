@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use sloplint_core::facts::{Import, ImportKind, ImportScope, Pos};
 use tree_sitter::Node;
 
+use super::items::unwrap_expression;
 use crate::hooks::{
     Cx, child_by_field, code_children, find_named_child, has_child_kind, pos_of, strip_quotes, text,
 };
@@ -320,31 +321,54 @@ fn is_module_exports(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
         && child_by_field(n, "property").is_some_and(|property| text(cx, property) == "exports")
 }
 
+fn exported_value(mut value: Node<'_>) -> Option<Node<'_>> {
+    loop {
+        value = unwrap_expression(value)?;
+        if value.kind() != "assignment_expression" {
+            return Some(value);
+        }
+        value = child_by_field(value, "right")?;
+    }
+}
+
+fn push_unrenamed_binding<'s>(
+    cx: &Cx<'_, 's>,
+    key: Node<'_>,
+    value: Node<'_>,
+    out: &mut Vec<&'s str>,
+) {
+    let Some(value) = exported_value(value) else {
+        return;
+    };
+    if key.kind() == "property_identifier"
+        && value.kind() == "identifier"
+        && text(cx, key) == text(cx, value)
+    {
+        out.push(text(cx, value));
+    }
+}
+
 fn push_module_keys<'s>(cx: &Cx<'_, 's>, right: Node<'_>, out: &mut Vec<&'s str>) {
-    match right.kind() {
+    let Some(value) = exported_value(right) else {
+        return;
+    };
+    match value.kind() {
         "object" => {
-            for child in code_children(right) {
+            for child in code_children(value) {
                 match child.kind() {
                     "shorthand_property_identifier" => out.push(text(cx, child)),
                     "pair" => {
-                        let key = child_by_field(child, "key")
-                            .filter(|key| key.kind() == "property_identifier");
-                        if let Some(key) = key {
-                            out.push(text(cx, key));
-                        }
-                    }
-                    "method_definition" => {
-                        let name = child_by_field(child, "name")
-                            .filter(|name| name.kind() == "property_identifier");
-                        if let Some(name) = name {
-                            out.push(text(cx, name));
+                        if let (Some(key), Some(member)) =
+                            (child_by_field(child, "key"), child_by_field(child, "value"))
+                        {
+                            push_unrenamed_binding(cx, key, member, out);
                         }
                     }
                     _ => {}
                 }
             }
         }
-        "identifier" => out.push(text(cx, right)),
+        "identifier" => out.push(text(cx, value)),
         _ => {}
     }
 }
@@ -371,10 +395,9 @@ fn commonjs_export_names<'s>(cx: &Cx<'_, 's>, statement: Node<'_>, out: &mut Vec
             object.kind() == "identifier" && text(cx, object) == "exports"
                 || is_module_exports(cx, object)
         });
-        let property = child_by_field(left, "property")
-            .filter(|property| property.kind() == "property_identifier");
-        if let Some(property) = property.filter(|_| target) {
-            out.push(text(cx, property));
+        let property = child_by_field(left, "property").filter(|_| target);
+        if let Some(property) = property {
+            push_unrenamed_binding(cx, property, right, out);
         }
     }
 }

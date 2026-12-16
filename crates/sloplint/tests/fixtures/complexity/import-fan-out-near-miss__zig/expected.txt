@@ -1,1 +1,1 @@
-# Near-miss: 9 distinct modules < strict minor_at 10.
+# Fourteen module roots; repeated, builtin, file, re-export and local imports do not add roots.

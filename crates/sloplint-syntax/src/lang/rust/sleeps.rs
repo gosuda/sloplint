@@ -2,6 +2,7 @@ use sloplint_core::facts::{Import, ImportScope, Pos};
 use sloplint_core::lang::Lang;
 use tree_sitter::Node;
 
+use super::identifier;
 use super::imports::{UseFacts, push_use};
 use super::params::push_ident_tree;
 use crate::hooks::{Cx, FileSetKind, child_by_field, has_child_kind, pos_of, text};
@@ -78,10 +79,6 @@ fn contains_glob(import: Node<'_>) -> bool {
 
 fn root_scope(cx: &Cx<'_, '_>) -> bool {
     !cx.ancestors().any(|ancestor| ancestor.kind() == "mod_item")
-}
-
-fn identifier(value: &str) -> &str {
-    value.strip_prefix("r#").unwrap_or(value)
 }
 
 fn uncommented_children(n: Node<'_>) -> impl Iterator<Item = Node<'_>> {

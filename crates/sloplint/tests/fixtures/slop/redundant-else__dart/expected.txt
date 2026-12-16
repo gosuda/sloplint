@@ -1,0 +1,5 @@
+a.dart:4 info slop/redundant-else
+a.dart:12 info slop/redundant-else
+a.dart:23 info slop/redundant-else
+a.dart:34 info slop/redundant-else
+a.dart:41 info slop/redundant-else

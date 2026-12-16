@@ -1,1 +1,3 @@
 # Distinctive name: not on the generic-name denylist.
+# ledger.dfy: handle and Account.manage sit outside every Ledger export set, so importers never see them.
+# refines.dfy: refining and replacing modules inherit their base's export sets, found through refines chains, enclosing scopes, and qualified names, so names those sets omit stay hidden.

@@ -1,0 +1,5 @@
+# Private homonyms never count: only exported functions feed
+# grep/homonym-definitions, so the two private `reconcile-ledger`
+# copies in a.rkt and b.rkt stay silent. `reconcile-once` and
+# `reconcile-twice` are exported but appear in one file each, below
+# the five-file minimum.

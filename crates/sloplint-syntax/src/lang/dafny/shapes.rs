@@ -240,6 +240,16 @@ fn first_operand(node: Node<'_>) -> Option<Node<'_>> {
         .find(|c| !COMMENT_KINDS.contains(&c.kind()))
 }
 
+pub(super) fn direct_expr(mut node: Node<'_>) -> Option<Node<'_>> {
+    while CHAIN_KINDS.contains(&node.kind()) {
+        if !transparent_wrap(node) {
+            return None;
+        }
+        node = first_operand(node)?;
+    }
+    Some(node)
+}
+
 pub(crate) fn scrutinee_kind(cx: &Cx<'_, '_>, scrutinee: Node<'_>) -> ScrutineeKind {
     let mut current = scrutinee;
     loop {
@@ -333,8 +343,7 @@ pub(crate) fn strip_string_quotes(literal: &str) -> &str {
 }
 
 fn string_inner_len(node_text: &str) -> u32 {
-    let inner = node_text.strip_prefix('@').unwrap_or(node_text);
-    narrow(inner.len().saturating_sub(2))
+    narrow(strip_string_quotes(node_text).chars().count())
 }
 
 fn static_run_len(cx: &Cx<'_, '_>, node: Node<'_>) -> u32 {
@@ -463,4 +472,65 @@ pub(crate) fn sole_call_in(node: Node<'_>) -> Option<usize> {
             _ => return None,
         }
     }
+}
+
+/// The `else` token position when an `if_statement` in a block returns,
+/// breaks, or continues on every path through its then-branch, so the
+/// trailing `else` block is redundant. The else-branch must be a plain
+/// `block_statement` holding at least one non-comment statement and no
+/// direct variable declaration; `else if` chains and
+/// `if_case_clause`/`if_alternative_block` forms never qualify.
+pub(crate) fn redundant_else(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+    let _ = cx;
+    if n.kind() != "if_statement" {
+        return None;
+    }
+    if n.parent()?.kind() != "block_statement" {
+        return None;
+    }
+    let mut cursor = n.walk();
+    let children: Vec<Node<'_>> = n.children(&mut cursor).collect();
+    let else_idx = children.iter().position(|child| child.kind() == "else")?;
+    let else_node = children[else_idx];
+    // The then-branch is the first `block_statement` child before `else`;
+    // `if_case_clause`/`if_alternative_block` then-forms have none there.
+    let then_block = children[..else_idx]
+        .iter()
+        .find(|child| child.kind() == "block_statement")
+        .copied()?;
+    // The alternative is the first non-comment named child after `else`;
+    // `else if` (`if_statement`) and `if_alternative_block` forms do not
+    // qualify.
+    let alt_block = children[else_idx + 1..]
+        .iter()
+        .find(|child| child.is_named() && !COMMENT_KINDS.contains(&child.kind()))
+        .copied()?;
+    if alt_block.kind() != "block_statement" {
+        return None;
+    }
+    let then_stmts: Vec<Node<'_>> = named_children(then_block)
+        .into_iter()
+        .filter(|child| !COMMENT_KINDS.contains(&child.kind()))
+        .collect();
+    let last_kind = then_stmts.last()?.kind();
+    if !matches!(
+        last_kind,
+        "return_statement" | "break_statement" | "continue_statement"
+    ) {
+        return None;
+    }
+    let else_stmts: Vec<Node<'_>> = named_children(alt_block)
+        .into_iter()
+        .filter(|child| !COMMENT_KINDS.contains(&child.kind()))
+        .collect();
+    if else_stmts.is_empty() {
+        return None;
+    }
+    if else_stmts
+        .iter()
+        .any(|child| matches!(child.kind(), "var_decl_statement" | "local_var_decl"))
+    {
+        return None;
+    }
+    Some(pos_of(else_node))
 }

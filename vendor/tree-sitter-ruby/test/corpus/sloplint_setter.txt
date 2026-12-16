@@ -95,10 +95,28 @@ def self.name = other.name
       method: (identifier))))
 
 ==================
-endless singleton method with a spaced minus body
+endless singleton method with a negative command argument
 ==================
 
 def self.f = f -1
+
+---
+
+(program
+  (singleton_method
+    object: (self)
+    name: (identifier)
+    body: (call
+      method: (identifier)
+      arguments: (argument_list
+        (unary
+          operand: (integer))))))
+
+==================
+endless singleton method with subtraction
+==================
+
+def self.f = f - 1
 
 ---
 

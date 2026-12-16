@@ -10,6 +10,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             && !self.fn_stack.is_empty()
             && self.hooks.binds_flow_targets(node.kind())
         {
+            self.collect_ambient(node);
             self.apply_bind(node);
         }
     }
@@ -45,6 +46,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                 name,
                 pos,
                 end_line: u32::MAX,
+                visibility_bytes: None,
                 last_write_line: pos.line,
                 first_write_line: pos.line,
                 write_lines: 0,
@@ -55,6 +57,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                     binding: index,
                     frames_at_decl: at_frames,
                     scope: parent,
+                    read_only: false,
                 });
                 *frame.decl_scope_count.entry(parent).or_insert(0) += 1;
                 frame.shadow.register(name, parent);
@@ -140,6 +143,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             name,
             pos,
             end_line: u32::MAX,
+            visibility_bytes: None,
             last_write_line: pos.line,
             first_write_line: pos.line,
             write_lines: 0,
@@ -151,6 +155,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             binding: index,
             frames_at_decl: at_frames,
             scope: parent,
+            read_only: false,
         });
         *frame.decl_scope_count.entry(parent).or_insert(0) += 1;
         if scoped {
@@ -172,6 +177,9 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                 return;
             }
             if let Some(decl) = frame.decls.get(name).and_then(|stack| stack.last()) {
+                if decl.read_only {
+                    return;
+                }
                 target = Some((
                     decl.binding,
                     frame.frames.saturating_sub(decl.frames_at_decl),

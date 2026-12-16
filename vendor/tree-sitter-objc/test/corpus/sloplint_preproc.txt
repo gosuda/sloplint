@@ -89,8 +89,7 @@ NS_ENUM fallback macro definitions
       (preproc_arg))))
 
 ==================
-An ifdef around an interface property still needs preprocessing
-:error
+An ifdef retains a property alongside unguarded interface members
 ==================
 
 @interface User : NSObject
@@ -104,9 +103,30 @@ An ifdef around an interface property still needs preprocessing
 
 ---
 
+(translation_unit
+  (class_interface
+    (identifier)
+    superclass: (identifier)
+    (property_declaration
+      (property_attributes_declaration
+        (property_attribute (identifier))
+        (property_attribute (identifier))
+        (property_attribute (identifier)))
+      (struct_declaration
+        (type_identifier)
+        (struct_declarator (identifier))))
+    (preproc_ifdef
+      name: (identifier)
+      (property_declaration
+        (property_attributes_declaration
+          (property_attribute (identifier))
+          (property_attribute (identifier)))
+        (struct_declaration
+          (type_identifier)
+          (struct_declarator (pointer_declarator declarator: (identifier))))))))
+
 ==================
-An ifdef around a method definition still needs preprocessing
-:error
+An ifdef retains an instance method definition
 ==================
 
 @implementation Foo
@@ -119,6 +139,17 @@ An ifdef around a method definition still needs preprocessing
 @end
 
 ---
+
+(translation_unit
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (method_definition
+          (method_type (type_name (primitive_type)))
+          (identifier)
+          (compound_statement))))))
 
 ================================================================================
 Null directive and `#`-comment lines (bare `#`, `# /* ... */`)

@@ -1,0 +1,13 @@
+# Positive: wall-clock sleeps in test files, including an absolute coreutil path.
+shadow_test.sh:5 info agent/no-sleep-in-tests
+wait_test.sh:2 info agent/no-sleep-in-tests
+wait_test.sh:7 info agent/no-sleep-in-tests
+wait_test.sh:12 info agent/no-sleep-in-tests
+wait_test.sh:17 info agent/no-sleep-in-tests
+wait_test.sh:18 info agent/no-sleep-in-tests
+wait_test.sh:19 info agent/no-sleep-in-tests
+wait_test.sh:20 info agent/no-sleep-in-tests
+wait_test.sh:21 info agent/no-sleep-in-tests
+wait_test.sh:22 info agent/no-sleep-in-tests
+wait_test.sh:31 info agent/no-sleep-in-tests
+wait_test.sh:32 info agent/no-sleep-in-tests

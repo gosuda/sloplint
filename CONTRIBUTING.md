@@ -96,6 +96,13 @@ Every rule has a fixture directory at `crates/sloplint/tests/fixtures/<family>/<
 - An optional `sloplint.toml` when a fixture needs to override a single threshold or option on top of the `strict` preset.
 - `expected.txt` listing every expected finding, one per line, sorted by `<rel-path>:<line> <severity> <rule-id>` (`#` starts a comment; an empty file expects zero findings).
 
+Repeat a line when two findings share the same path, line, severity and rule.
+For an intentional skip, add `# skip <reason> <relative-path>` and include a
+live source that exercises the rule. Use `__<language>` to identify which
+language a mixed fixture tests. A positive must report its own rule in that
+language. An unsuffixed mixed-language near-miss checks silence but does not
+count as a language-specific control.
+
 Expectations live in `expected.txt` rather than inline comments so test markers never alter line counts, comments, or syntax trees in the analyzed source.
 
 Fixture paths decide file roles through the `test_globs`, `bench_globs`, `example_globs`, `support_globs`, `entry_globs`, and `data_globs` project lists (full defaults in README.md). `support_globs` covers test helpers such as `conftest.py`, `tests/common/`, `tests/support/`, and `__mocks__/`. Role shifts apply by path alone; content never changes the file role.

@@ -27,16 +27,16 @@ Upstream review: 2026-12-13.
 - Upstream merged [PR #682](https://github.com/alex-pinkus/tree-sitter-swift/pull/682)
   on 2026-12-12 (UTC) as merge commit
   `d9a9e1bb5a5a51818345dfde709cdf5cb03bae5c` (head `3528dcb2`). This
-  patch carries none of it: `consume`, `copy`, `await` and `unsafe`
-  operands keep the 0.7.4 rules until the pin reaches that commit.
+  patch does not backport it. The local switch and optional-binding rules
+  below leave binary operand grouping at 0.7.4.
 
 ## Why
 
 sloplint skips a whole file on a parse error. The local changes cover
-Swift syntax used in swift-nio and swift-collections. Some shortcuts
-also changed valid trees or accepted invalid source. The guards below
-use Swift 6.4.3 syntax verdicts and the pinned grammar as the baseline
-for existing trees.
+Swift syntax used in swift-nio, swift-collections and the Swift standard
+library. Some shortcuts also changed valid trees or accepted invalid
+source. The guards below use Swift 6.4.3 syntax verdicts and the pinned
+grammar as the baseline for existing trees.
 
 ## Regenerating src/
 
@@ -53,6 +53,18 @@ for existing trees.
 
 ## Changes to grammar.js
 
+- A function body can declare a local protocol. Its method requirements
+  belong to the protocol signature, not to the enclosing function body.
+- SW-KEYPATH: In `\.[index]` the external scanner emits the same dot as in
+  `\.name`. The old parser reduced the key path before the dot and inserted
+  a missing member name. Keep both parses until `[` or a member name decides
+  between them. A subscript accepts labeled or unlabeled values, not function
+  references like `[id:]`. `\.[id: key]!` keeps the subscript and unwrap in
+  `key_path_expression`. SwiftLint and swift-composable-architecture use these
+  forms. Ordinary member key paths retain their navigation nodes.
+  Match postfix `!` immediately in both the subscript and expression rules.
+  Otherwise `\.[index] !` can fall back to unwrapping the whole expression,
+  although Swift rejects the space. Prefix `!` still uses the scanner.
 - SW-VOID: `tuple_expression` gains an explicit empty `seq("(", ")")` choice, so
   `()` parses as a value (`let x = ()`, `return ()`, `g(())`, `case .a: ()`).
   An `optional()` wrapper instead of the explicit choice was tried and reverted:
@@ -67,9 +79,11 @@ for existing trees.
 - SW-OWN: `_parameter_ownership_modifier` gains `__consuming`, `__owned`,
   `__shared` (legacy spellings, still used across both corpora). They also widen
   `_contextual_simple_identifier`, so they stay usable as identifiers.
-- SW-RUNTIME: `_compilation_condition` gains `_runtime(<ident>)` and
-  `objectFormat(<ident>)` branches, mirroring the existing `os(...)`/`arch(...)`
-  style, covering `#elseif (compiler(<6.1) && !os(WASI)) || (compiler(>=6.1) &&
+- SW-RUNTIME: `_compilation_condition` gains `_runtime(<ident>)`,
+  `objectFormat(<ident>)`, `hasFeature(<ident>)`, `_pointerBitWidth(<ident>)`
+  and `_hasAtomicBitWidth(<ident>)`. Widths are identifiers, as in
+  `#if _hasAtomicBitWidth(_64)`, not integers. Compound conditions include
+  `#elseif (compiler(<6.1) && !os(WASI)) || (compiler(>=6.1) &&
   _runtime(_multithreaded))`.
 - Dropped the related `await` and `unsafe` binary shortcuts. They moved
   trailing closures outside ten conditions. Both the tag and the shortcut
@@ -83,6 +97,14 @@ for existing trees.
   absent from 0.7.4. Revert to the tag: its first closure attaches to
   the sum, not to `b` as in Swift. This is a known grouping limitation,
   not a complete fix for Swift precedence.
+- In `switch consume x {` and `switch copy self {`, the brace starts the
+  switch body, not a trailing closure. This rule covers a bare identifier
+  or `self`. A leading `#if` can precede the first case.
+- In `if let x = unsafe pointer {`, the initializer is an `unsafe_expression`
+  and the brace starts the if-body. Flat `unsafe` equality or comparison
+  conditions are accepted only as the final if/while condition, with mixed,
+  `await`, `switch`, and trailing-closure limits noted under Constructs known
+  still failing.
 - SW-ASSOCWHERE: `_modifierless_typealias_declaration` gains
   `optional($.type_constraints)` (`typealias R<B> = Range<B> where ...`);
   `associatedtype` bounds become `sep1(..., ",")`
@@ -123,6 +145,16 @@ for existing trees.
   scope too, via a named `_nonisolated_modifier` rule aliased to
   `member_modifier` (an inline `alias(seq(...))` distributes over its tokens and
   yields four sibling nodes; aliasing the named rule keeps one node).
+- A parenthesized closure can bind `self` with or without a type.
+  A bare parameter list takes identifiers only. A typed parameter may
+  have `_` as its external label, but not an argument label.
+  The scanner recognizes the label only before another identifier. An
+  underscore in a selector, inferred type or assignment stays separate.
+  A trailing closure label can start with a projected name such as `$x`.
+  A positional argument such as `$1` is not a label.
+- Attributes can precede a freestanding macro at file, type or local
+  scope. The attribute run stays outside the expression grammar so it
+  cannot turn an initializer into a macro declaration.
 - Accessors: `borrow_specifier`, `mutate_specifier`, `unsafe_address_specifier`
   and `unsafe_mutable_address_specifier` fold into the existing
   `computed_getter`/`computed_setter` rules (no new conflict entries needed) and
@@ -132,12 +164,41 @@ for existing trees.
   no clean-file change from it.
 - Withdrew the case-pattern range alternative from upstream PR #679.
   It stole ordinary range and navigation nodes from expressions such as
-  `MemoryLayout<Int>.size...10`. The switch now uses the 0.7.4 expression
-  grammar. Its `size...(10 ~= n)` grouping remains a limitation: the
+  `MemoryLayout<Int>.size...10`. Switch range patterns use the 0.7.4
+  expression grammar. Its `size...(10 ~= n)` grouping remains a limitation: the
   later `1522fed8` grammar groups the range before `~=`.
-- Withdrew the function-type result change from PR #677. Reusing the
-  parameter modifier list admitted duplicate `sending` specifiers. The
-  declaration and parameter rules remain unchanged.
+- SW-IMPLICITRANGE: in a pattern, a leading `.name` always shifts into
+  `_case_pattern` (the `_dot` prefix-operator reduction loses statically), so
+  `case .min..<0:` (swift-nio `GlobalSingletons.swift`) was an error.
+  The grammar keeps implicit members and parenthesized lower bounds in the switch pattern. It accepts closed ranges, half-open ranges with both bounds, and ranges with only a lower bound such as `case .min...:`. The range node retains the lower expression and its calls. `case .min + 1..<0:` remains unsupported.
+- Function types accept one `sending` after the arrow, as in
+  `() async throws -> sending Int`. Unlike the parameter modifier list,
+  this position does not accept a second `sending`.
+- Function imports marked `@_extern(c, "name")`, `@_silgen_name("name")` or
+  `@_silgen_name(raw: "name")` may omit the body. Other attributes can
+  appear on either side but do not themselves allow a missing body.
+  `@_silgen_name` also works on definitions, globals, computed properties
+  and initializers.
+- `@abi` has a signature, not a second declaration. It accepts
+  initializer, function and typed property signatures without bodies,
+  and only the following definition contributes executable facts.
+- `[()]` is an array of unit values in an expression (`let x = [()]`)
+  and a type in an annotation (`let x: [()]`).
+- `repeat (each T).Element` can occur as a type argument, with an
+  optional suffix.
+- `catch` alternatives share one handler, with optional
+  per-alternative `where` clauses.
+- A `nonisolated` modifier applies to one conformance, and extension
+  conformances count without redeclaring the type.
+- `test/corpus/sloplint_where.txt` checks that associated types outside
+  protocols are rejected without specifying the recovery tree.
+- `@_specialize` accepts a `where` clause with an optional availability
+  list, as in `@_specialize(availability: SwiftStdlib 5.9, *; where T == Int)`.
+  `@_effects` accepts paths in `notEscaping` and `escaping` arguments, such
+  as `@_effects(notEscaping x.value**)`.
+- A qualified function import can select an operator, as in `import func Swift . *`. The operator is a named selection. The grammar rejects `import Swift.*` and `import func *`.
+- A function-type parameter may use a bare `_:` label, as in `(_: String, _: Int) -> Void`. Multiple attributes can precede one parameter. `final` and `weak` can be expressions without displacing their ordinary modifiers.
+- A parenthesized function type can be a navigation target, as in `(@convention(c) (Int32) -> Int32).self`. An expression such as `(~x).leadingZeroBitCount` keeps its prefix operator.
 
 ## Changes to src/scanner.c
 
@@ -145,6 +206,10 @@ for existing trees.
   symbol and never marked the token end, emitting whatever was on the stack, so
   `{ 4 ; 5 }` and `let x = 4 ; let y = 5` failed while `{4; 5}` passed. The branch
   now sets `*symbol_result = EXPLICIT_SEMI` and marks the end.
+- In a function import, a separated dot can introduce an operator. Keep comments between the dot and operator outside the operator token.
+- Labeled trailing closures across a newline stay one call: the scanner
+  suppresses the implicit semicolon before `label:` when a `{` follows, so
+  `g { ... }\nlabel: { ... }` does not end at the newline.
 
 ## Verified fixed (each fails on the published crate, passes here)
 
@@ -160,40 +225,36 @@ for existing trees.
 
 Valid Swift, documented for follow-up (each confirmed with `swiftc -parse`):
 
-- Bare-identifier/prefix/navigation `unsafe`/`consume` operands directly before
-  `{`: `if unsafe x {`, `if unsafe !x {`, `if unsafe o.f {`, `if let y = unsafe
-  z.w {`, `switch consume v {`. The trailing closure wins statically and no
-  declared conflict engages the fork. `unsafe x = y` assignment operands regress
+- In `if unsafe x {`, `if unsafe !x {` and `if unsafe o.f {`, the grammar
+  takes the brace as a trailing closure rather than the if-body.
+  `unsafe x = y` assignment operands regress
   under CLI 0.27.1 regeneration itself (the published `parser.c` accepts them);
   the operand-level `assignment` alternative was tried and did not restore them.
-- Labeled closures across a newline: `g { ... }\nlabel: { ... }` ends the call at
-  the implicit semicolon. A `call_suffix` continuation was tried and regressed
-  hundreds of files (it competed for every statement-end semicolon); reverted.
-- `(@convention(c) (A) -> B).self`: extending `_parenthesized_type` with function
-  types flips `~` resolution in expression parens (`(~x)` starts parsing as a
-  type), regressing two clean files; reverted.
 - `class func` keeps parsing but resolves `class` to the anonymous slot instead
   of `property_modifier` on two files (`ServerSocket.swift`,
   `TestBigString.swift`), so the adapter's `global_scope` reads false there.
   Static and dynamic precedence both failed to flip it; the files parse cleanly
   and no error count changes.
-- Binary conditions such as `if unsafe a == b {}`, `while await a + b {}`
-  and `switch consume a == b { default: break }` can report errors again.
+- Flat `unsafe` equality/comparison conditions parse only as the final
+  if/while condition, e.g. `if unsafe a == b {}` and `while unsafe a == b {}`;
+  mixed binary operands, `await` binary conditions e.g. `while await a + b {}`,
+  `switch` conditions e.g. `switch consume a == b { default: break }`, and
+  trailing-closure groupings e.g. `if await a + b { 1 } { 2 }` still report
+  errors or misgroup; not coverage of unsafe conditions in general.
 - Generic calls without a binary operator also lose coverage, including
   `if await Box<Int>(x) {}`, `switch consume Box<Int>(x) { default: break }`,
   and `while let b = await Queue<Job>(on: q) {}`. The earlier grammar
   often read type arguments as comparisons but still analyzed the file.
-- Case patterns with parenthesized or implicit-member lower bounds, such
-  as `case (1 + 2)...10:` and `case .min..<0:`.
-- A `sending` result on a function type, as in `() async throws -> sending Int`.
+- Case patterns with parenthesized lower bounds, such as `case (1 + 2)...10:`,
+  and implicit-member lower bounds other than a bare `.name` (see SW-IMPLICITRANGE).
 - A newline before a constraint or bound separator, and value-generic
   typealiases such as `typealias A<let N: Int> = [N of Int] where N == 4`.
+
+Swift 6 accepts bare slash regex literals, including `/^]: (\d+)$/`, `/#[0-9a-f]{8}/` and escaped slashes. Swift 5 mode rejects these forms. A slash in a string stays text even when it looks like a comment.
 
 Deliberately still errors (swiftc rejects them too):
 
 - Trailing comma in `where` clauses; `;`-terminated labeled closures.
-- BPFTraceParser/DTraceParser/HeaptrackParser regex literals (`/^]: …/`): swiftc
-  hard-errors as well; out of scope per brief.
 
 Known leniency (parser accepts, swiftc `-parse` rejects; pre-existing except
 where noted):
@@ -218,9 +279,9 @@ loses the `property_modifier` node on two files (see above). The `unsafe:`
 source; the published `parser.c` was built from a dirty tree without it). The
 adapter never reads that field (`unwrap_statement` returns unsafe nodes as-is).
 
-## Corpus results with tree-sitter-cli 0.27.1 `tree-sitter test`
+## Corpus results at the upstream review (tree-sitter-cli 0.27.1 `tree-sitter test`)
 
-- All 296 upstream cases and 284 local guards pass. The tag retains all
+- All 296 upstream cases and 297 local guards pass. The tag retains all
   295 clean trees. Of 318 pin-clean inputs from the `1522fed8` corpus,
   317 keep identical trees. The exception is `MemoryLayout<T>.size`,
   now parsed as a member reference as Swift requires.

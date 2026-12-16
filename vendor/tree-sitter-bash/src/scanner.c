@@ -32,35 +32,36 @@ enum TokenType {
     CLOSING_BRACKET,
     HEREDOC_ARROW,
     HEREDOC_ARROW_DASH,
+    HERESTRING_ARROW,
     NEWLINE,
     OPENING_PAREN,
+    ARITHMETIC_OPEN,
+    EXPANSION_OPEN,
     ESAC,
+    FILE_DESTINATION,
+    ENTER_BACKTICKS,
+    LEAVE_BACKTICKS,
     ERROR_RECOVERY,
 };
 
-typedef Array(char) String;
+typedef Array(uint8_t) Delimiter;
+
+enum HeredocPhase { HEREDOC_OPENING, HEREDOC_PENDING, HEREDOC_EXPANDING, HEREDOC_AT_END, HEREDOC_REPLAY_LINE };
 
 typedef struct {
     bool is_raw;
-    bool started;
+    enum HeredocPhase phase;
     bool allows_indent;
-    String delimiter;
-    String current_leading_word;
+    Delimiter delimiter;
 } Heredoc;
 
-#define heredoc_new()                                                                                                  \
-    {                                                                                                                  \
-        .is_raw = false,                                                                                               \
-        .started = false,                                                                                              \
-        .allows_indent = false,                                                                                        \
-        .delimiter = array_new(),                                                                                      \
-        .current_leading_word = array_new(),                                                                           \
-    };
+#define heredoc_new() { .phase = HEREDOC_OPENING, .delimiter = array_new() }
 
 typedef struct {
     uint8_t last_glob_paren_depth;
     bool ext_was_in_double_quote;
     bool ext_saw_outside_quote;
+    bool in_backticks;
     Array(Heredoc) heredocs;
 } Scanner;
 
@@ -70,32 +71,27 @@ static inline void skip(TSLexer *lexer) { lexer->advance(lexer, true); }
 
 static inline bool in_error_recovery(const bool *valid_symbols) { return valid_symbols[ERROR_RECOVERY]; }
 
-static inline void reset_string(String *string) {
-    if (string->size > 0) {
-        memset(string->contents, 0, string->size);
-        array_clear(string);
+static void trim_heredocs(Scanner *scanner, uint32_t count) {
+    while (scanner->heredocs.size > count) {
+        Heredoc heredoc = array_pop(&scanner->heredocs);
+        array_delete(&heredoc.delimiter);
     }
 }
 
-static inline void reset_heredoc(Heredoc *heredoc) {
-    heredoc->is_raw = false;
-    heredoc->started = false;
-    heredoc->allows_indent = false;
-    reset_string(&heredoc->delimiter);
-}
-
-static inline void reset(Scanner *scanner) {
-    for (uint32_t i = 0; i < scanner->heredocs.size; i++) {
-        reset_heredoc(array_get(&scanner->heredocs, i));
-    }
+static void reset(Scanner *scanner) {
+    trim_heredocs(scanner, 0);
+    scanner->last_glob_paren_depth = 0;
+    scanner->ext_was_in_double_quote = false;
+    scanner->ext_saw_outside_quote = false;
+    scanner->in_backticks = 0;
 }
 
 static unsigned serialize(Scanner *scanner, char *buffer) {
     uint32_t size = 0;
 
     buffer[size++] = (char)scanner->last_glob_paren_depth;
-    buffer[size++] = (char)scanner->ext_was_in_double_quote;
-    buffer[size++] = (char)scanner->ext_saw_outside_quote;
+    buffer[size++] = (char)(scanner->ext_was_in_double_quote | (scanner->ext_saw_outside_quote << 1));
+    buffer[size++] = (char)scanner->in_backticks;
     buffer[size++] = (char)scanner->heredocs.size;
 
     for (uint32_t i = 0; i < scanner->heredocs.size; i++) {
@@ -105,7 +101,7 @@ static unsigned serialize(Scanner *scanner, char *buffer) {
         }
 
         buffer[size++] = (char)heredoc->is_raw;
-        buffer[size++] = (char)heredoc->started;
+        buffer[size++] = (char)heredoc->phase;
         buffer[size++] = (char)heredoc->allows_indent;
 
         memcpy(&buffer[size], &heredoc->delimiter.size, sizeof(uint32_t));
@@ -128,8 +124,8 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
             return;
         }
         uint8_t last_glob_paren_depth = buffer[size++];
-        bool ext_was_in_double_quote = buffer[size++];
-        bool ext_saw_outside_quote = buffer[size++];
+        const uint8_t quotes = (uint8_t)buffer[size++];
+        bool in_backticks = buffer[size++];
         uint32_t heredoc_count = (unsigned char)buffer[size++];
         for (uint32_t i = 0; i < heredoc_count; i++) {
             Heredoc *heredoc = NULL;
@@ -146,7 +142,7 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
                 return;
             }
             heredoc->is_raw = buffer[size++];
-            heredoc->started = buffer[size++];
+            heredoc->phase = (enum HeredocPhase)buffer[size++];
             heredoc->allows_indent = buffer[size++];
 
             if (length - size < sizeof(uint32_t)) {
@@ -172,211 +168,535 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
             reset(scanner);
             return;
         }
+        trim_heredocs(scanner, heredoc_count);
         scanner->last_glob_paren_depth = last_glob_paren_depth;
-        scanner->ext_was_in_double_quote = ext_was_in_double_quote;
-        scanner->ext_saw_outside_quote = ext_saw_outside_quote;
+        scanner->ext_was_in_double_quote = quotes & 1;
+        scanner->ext_saw_outside_quote = quotes & 2;
+        scanner->in_backticks = in_backticks;
     }
 }
 
-/**
- * Consume a "word" in POSIX parlance, and returns it unquoted.
- *
- * This is an approximate implementation that doesn't deal with any
- * POSIX-mandated substitution, and assumes the default value for
- * IFS.
- */
-static bool advance_word(TSLexer *lexer, String *unquoted_word) {
-    bool empty = true;
+static inline uint8_t next_uleb128_byte(uint32_t *codepoint) {
+    const uint8_t byte = (uint8_t)(*codepoint & 0x7f);
+    *codepoint >>= 7;
+    return *codepoint ? (uint8_t)(byte | 0x80) : byte;
+}
 
-    int32_t quote = 0;
-    if (lexer->lookahead == '\'' || lexer->lookahead == '"') {
-        quote = lexer->lookahead;
-        advance(lexer);
+static bool append_delimiter_char(Delimiter *delimiter, int32_t c) {
+    uint32_t codepoint = (uint32_t)c;
+    do {
+        if (delimiter->size >= TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+            return false;
+        }
+        array_push(delimiter, next_uleb128_byte(&codepoint));
+    } while (codepoint);
+    return true;
+}
+
+static bool scan_delimiter_escape(TSLexer *lexer, Heredoc *heredoc, int32_t quote) {
+    advance(lexer);
+    const int32_t escaped = lexer->lookahead;
+    if (!escaped) {
+        return false;
     }
+    advance(lexer);
+    if (escaped == '\r' && lexer->lookahead == '\n') {
+        advance(lexer);
+        return true;
+    }
+    if (escaped == '\n') {
+        return true;
+    }
+    heredoc->is_raw = true;
+    if (quote == '"' && escaped != '"' && escaped != '\\' && escaped != '$' && escaped != '`') {
+        if (!append_delimiter_char(&heredoc->delimiter, '\\')) {
+            return false;
+        }
+    }
+    return append_delimiter_char(&heredoc->delimiter, escaped);
+}
 
-    while (lexer->lookahead &&
-           !(quote ? lexer->lookahead == quote || lexer->lookahead == '\r' || lexer->lookahead == '\n'
-                   : iswspace(lexer->lookahead))) {
-        if (lexer->lookahead == '\\') {
-            advance(lexer);
-            if (!lexer->lookahead) {
+static bool heredoc_word_boundary(int32_t c) { return iswspace(c) || (c > 0 && c < 128 && strchr("><)(;&|", c)); }
+
+static bool scan_heredoc_word(TSLexer *lexer, Heredoc *heredoc) {
+    int32_t quote = 0;
+    while (lexer->lookahead) {
+        const int32_t c = lexer->lookahead;
+        if (!heredoc->is_raw && !heredoc->delimiter.size && (c == ' ' || c == '\t')) {
+            skip(lexer);
+            continue;
+        }
+        if (!quote && heredoc_word_boundary(c)) {
+            break;
+        }
+        if (c == '\\' && quote != '\'') {
+            if (!scan_delimiter_escape(lexer, heredoc, quote)) {
                 return false;
             }
+            continue;
         }
-        empty = false;
-        array_push(unquoted_word, lexer->lookahead);
+        if (c == quote || (!quote && (c == '\'' || c == '"'))) {
+            quote = quote ? 0 : c;
+            heredoc->is_raw = true;
+        } else if (!append_delimiter_char(&heredoc->delimiter, c)) {
+            return false;
+        }
         advance(lexer);
     }
-    array_push(unquoted_word, '\0');
-
-    if (quote && lexer->lookahead == quote) {
-        advance(lexer);
-    }
-
-    return !empty;
+    return !quote && (heredoc->is_raw || heredoc->delimiter.size > 0);
 }
 
 static inline bool scan_bare_dollar(TSLexer *lexer) {
-    while (iswspace(lexer->lookahead) && lexer->lookahead != '\n' && !lexer->eof(lexer)) {
-        skip(lexer);
+    advance(lexer);
+    lexer->result_symbol = BARE_DOLLAR;
+    lexer->mark_end(lexer);
+    const int32_t c = lexer->lookahead;
+    return iswspace(c) || lexer->eof(lexer) ||
+           (c > 0 && c < 128 && ispunct(c) && !strchr("{([*@?!#-$_'`\\", c));
+}
+
+static bool scan_heredoc_start(Scanner *scanner, TSLexer *lexer) {
+    Heredoc *heredoc = array_back(&scanner->heredocs);
+    if (!scan_heredoc_word(lexer, heredoc)) {
+        array_clear(&heredoc->delimiter);
+        heredoc->is_raw = false;
+        return false;
     }
 
-    if (lexer->lookahead == '$') {
+    heredoc->phase = HEREDOC_PENDING;
+    uint32_t first_pending = scanner->heredocs.size - 1;
+    while (first_pending > 0 && array_get(&scanner->heredocs, first_pending - 1)->phase == HEREDOC_PENDING) {
+        first_pending--;
+    }
+    if (first_pending != scanner->heredocs.size - 1) {
+        Heredoc pending = array_pop(&scanner->heredocs);
+        array_insert(&scanner->heredocs, first_pending, pending);
+    }
+    lexer->result_symbol = HEREDOC_START;
+    return true;
+}
+
+static bool heredoc_expansion_follows(int32_t c) {
+    return iswalnum(c) || (c > 0 && c < 128 && strchr("{(*@?!#-$_", c));
+}
+
+enum HeredocMatch { HEREDOC_TEXT, HEREDOC_PREFIX_EXPANSION, HEREDOC_EXACT_END };
+
+static enum HeredocMatch scan_heredoc_end_identifier(const Heredoc *heredoc, TSLexer *lexer, bool backtick_end) {
+    const Delimiter *delimiter = &heredoc->delimiter;
+    enum HeredocMatch mismatch = HEREDOC_TEXT;
+    for (uint32_t i = 0; i < delimiter->size;) {
+        uint32_t codepoint = (uint32_t)lexer->lookahead;
+        do {
+            if (i >= delimiter->size || *array_get(delimiter, i) != next_uleb128_byte(&codepoint)) {
+                return mismatch;
+            }
+            i++;
+        } while (codepoint);
+        const bool dollar = lexer->lookahead == '$';
         advance(lexer);
-        lexer->result_symbol = BARE_DOLLAR;
-        lexer->mark_end(lexer);
-        return iswspace(lexer->lookahead) || lexer->eof(lexer) || lexer->lookahead == '\"';
+        if (dollar && !heredoc->is_raw && heredoc_expansion_follows(lexer->lookahead)) {
+            mismatch = HEREDOC_PREFIX_EXPANSION;
+        }
     }
+    if (lexer->lookahead == '\n' || lexer->lookahead == '\r' || (delimiter->size > 0 && lexer->eof(lexer)) ||
+        (backtick_end && lexer->lookahead == '`')) {
+        return HEREDOC_EXACT_END;
+    }
+    return mismatch;
+}
 
+static bool scan_heredoc_line_start(Heredoc *heredoc, TSLexer *lexer, bool *has_content, bool backtick_end) {
+    if (heredoc->allows_indent) {
+        while (lexer->lookahead == '\t') {
+            lexer->advance(lexer, !*has_content);
+        }
+    }
+    lexer->mark_end(lexer);
+    const enum HeredocMatch match = scan_heredoc_end_identifier(heredoc, lexer, backtick_end);
+    if (match != HEREDOC_TEXT) {
+        heredoc->phase = match == HEREDOC_EXACT_END ? HEREDOC_AT_END : HEREDOC_REPLAY_LINE;
+        return true;
+    }
+    *has_content = *has_content || lexer->get_column(lexer) != 0;
     return false;
 }
 
-static bool scan_heredoc_start(Heredoc *heredoc, TSLexer *lexer) {
-    while (iswspace(lexer->lookahead)) {
-        skip(lexer);
-    }
-
-    lexer->result_symbol = HEREDOC_START;
-    heredoc->is_raw = lexer->lookahead == '\'' || lexer->lookahead == '"' || lexer->lookahead == '\\';
-
-    bool found_delimiter = advance_word(lexer, &heredoc->delimiter);
-    if (!found_delimiter) {
-        reset_string(&heredoc->delimiter);
-        return false;
-    }
-    return found_delimiter;
-}
-
-static bool scan_heredoc_end_identifier(Heredoc *heredoc, TSLexer *lexer) {
-    reset_string(&heredoc->current_leading_word);
-    // Scan the first 'n' characters on this line, to see if they match the
-    // heredoc delimiter
-    int32_t size = 0;
-    if (heredoc->delimiter.size > 0) {
-        while (lexer->lookahead != '\0' && lexer->lookahead != '\n' &&
-               (int32_t)*array_get(&heredoc->delimiter, size) == lexer->lookahead &&
-               heredoc->current_leading_word.size < heredoc->delimiter.size) {
-            array_push(&heredoc->current_leading_word, lexer->lookahead);
-            advance(lexer);
-            size++;
-        }
-    }
-    array_push(&heredoc->current_leading_word, '\0');
-    return heredoc->delimiter.size == 0
-               ? false
-               : strcmp(heredoc->current_leading_word.contents, heredoc->delimiter.contents) == 0;
-}
-
-static bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer, enum TokenType middle_type,
-                                 enum TokenType end_type) {
-    bool did_advance = false;
-    Heredoc *heredoc = array_back(&scanner->heredocs);
+static bool scan_heredoc_content(Heredoc *heredoc, TSLexer *lexer, bool backtick_end) {
+    const bool expanding = heredoc->phase != HEREDOC_PENDING;
+    bool has_content = false;
+    bool line_start = heredoc->phase != HEREDOC_REPLAY_LINE && lexer->get_column(lexer) == 0;
 
     for (;;) {
-        switch (lexer->lookahead) {
-            case '\0': {
-                if (lexer->eof(lexer) && did_advance) {
-                    reset_heredoc(heredoc);
-                    lexer->result_symbol = end_type;
-                    return true;
-                }
+        if (line_start && scan_heredoc_line_start(heredoc, lexer, &has_content, backtick_end)) {
+            break;
+        }
+        if (!lexer->lookahead) {
+            if (!lexer->eof(lexer) || !has_content) {
                 return false;
             }
+            lexer->mark_end(lexer);
+            heredoc->phase = HEREDOC_AT_END;
+            break;
+        }
 
-            case '\\': {
-                did_advance = true;
-                advance(lexer);
-                advance(lexer);
+        line_start = lexer->lookahead == '\n';
+        if (!heredoc->is_raw && lexer->lookahead == '$') {
+            lexer->mark_end(lexer);
+            advance(lexer);
+            if (heredoc_expansion_follows(lexer->lookahead)) {
+                if (expanding && !has_content) {
+                    return false;
+                }
+                heredoc->phase = HEREDOC_EXPANDING;
                 break;
             }
+        } else if (!heredoc->is_raw && lexer->lookahead == '\\') {
+            advance(lexer);
+            if (!lexer->eof(lexer)) {
+                advance(lexer);
+            }
+        } else {
+            lexer->advance(lexer, line_start && !has_content);
+        }
+        has_content = true;
+    }
+    if (expanding) {
+        lexer->result_symbol = HEREDOC_CONTENT;
+    } else {
+        lexer->result_symbol = heredoc->phase == HEREDOC_AT_END ? SIMPLE_HEREDOC_BODY : HEREDOC_BODY_BEGINNING;
+    }
+    return true;
+}
 
-            case '$': {
-                if (heredoc->is_raw) {
-                    did_advance = true;
-                    advance(lexer);
-                    break;
-                }
-                if (did_advance) {
-                    lexer->mark_end(lexer);
-                    lexer->result_symbol = middle_type;
-                    heredoc->started = true;
-                    advance(lexer);
-                    if (iswalpha(lexer->lookahead) || lexer->lookahead == '{' || lexer->lookahead == '(') {
-                        return true;
-                    }
-                    break;
-                }
-                if (middle_type == HEREDOC_BODY_BEGINNING && lexer->get_column(lexer) == 0) {
-                    lexer->result_symbol = middle_type;
-                    heredoc->started = true;
-                    return true;
-                }
+static bool redirect_word_follows(TSLexer *lexer) {
+    lexer->mark_end(lexer);
+    for (;;) {
+        while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+            advance(lexer);
+        }
+        if (lexer->lookahead != '\\') {
+            const int32_t c = lexer->lookahead;
+            if (!c || c == '#' || c == '\n' || c == '\r') {
                 return false;
             }
+            return lexer->result_symbol == HERESTRING_ARROW || lexer->result_symbol == FILE_DESTINATION ||
+                   !heredoc_word_boundary(c);
+        }
+        advance(lexer);
+        if (lexer->lookahead == '\r') {
+            advance(lexer);
+        }
+        if (lexer->lookahead != '\n') {
+            return !lexer->eof(lexer);
+        }
+        advance(lexer);
+    }
+}
 
-            case '\n': {
-                if (!did_advance) {
-                    skip(lexer);
-                } else {
-                    advance(lexer);
-                }
-                did_advance = true;
-                if (heredoc->allows_indent) {
-                    while (iswspace(lexer->lookahead)) {
-                        advance(lexer);
-                    }
-                }
-                lexer->result_symbol = heredoc->started ? middle_type : end_type;
-                lexer->mark_end(lexer);
-                if (scan_heredoc_end_identifier(heredoc, lexer)) {
-                    if (lexer->result_symbol == HEREDOC_END) {
-                        array_pop(&scanner->heredocs);
-                    }
-                    return true;
-                }
-                break;
-            }
+static bool scan_redirect_arrow(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
+    advance(lexer);
+    if (lexer->lookahead != '<') {
+        return false;
+    }
+    advance(lexer);
+    if (lexer->lookahead == '<') {
+        advance(lexer);
+        lexer->result_symbol = HERESTRING_ARROW;
+        return valid_symbols[HERESTRING_ARROW] && redirect_word_follows(lexer);
+    }
+    if (!valid_symbols[HEREDOC_ARROW] || lexer->lookahead == '=') {
+        return false;
+    }
+    Heredoc heredoc = heredoc_new();
+    heredoc.allows_indent = lexer->lookahead == '-';
+    if (heredoc.allows_indent) {
+        advance(lexer);
+    }
+    lexer->result_symbol = heredoc.allows_indent ? HEREDOC_ARROW_DASH : HEREDOC_ARROW;
+    if (!redirect_word_follows(lexer)) {
+        return false;
+    }
+    array_push(&scanner->heredocs, heredoc);
+    return true;
+}
 
-            default: {
-                if (lexer->get_column(lexer) == 0) {
-                    // an alternative is to check the starting column of the
-                    // heredoc body and track that statefully
-                    while (iswspace(lexer->lookahead)) {
-                        if (did_advance) {
-                            advance(lexer);
-                        } else {
-                            skip(lexer);
-                        }
-                    }
-                    if (end_type != SIMPLE_HEREDOC_BODY) {
-                        lexer->result_symbol = middle_type;
-                        if (scan_heredoc_end_identifier(heredoc, lexer)) {
-                            return true;
-                        }
-                    }
-                    if (end_type == SIMPLE_HEREDOC_BODY) {
-                        lexer->result_symbol = end_type;
-                        lexer->mark_end(lexer);
-                        if (scan_heredoc_end_identifier(heredoc, lexer)) {
-                            return true;
-                        }
-                    }
-                }
-                did_advance = true;
-                advance(lexer);
-                break;
-            }
+static bool scan_pattern_escape(TSLexer *lexer) {
+    advance(lexer);
+    if (lexer->eof(lexer)) {
+        return false;
+    }
+    advance(lexer);
+    return true;
+}
+
+typedef struct {
+    uint32_t paren;
+    uint32_t bracket;
+    uint32_t brace;
+} PatternDepth;
+
+static bool pattern_continues(PatternDepth *depth, int32_t c) {
+    uint32_t *closing;
+    switch (c) {
+        case '(':
+            depth->paren++;
+            return true;
+        case '[':
+            depth->bracket++;
+            return true;
+        case '{':
+            depth->brace++;
+            return true;
+        case ')':
+            closing = &depth->paren;
+            break;
+        case ']':
+            closing = &depth->bracket;
+            break;
+        case '}':
+            closing = &depth->brace;
+            break;
+        default:
+            return true;
+    }
+    if (*closing == 0) {
+        return false;
+    }
+    (*closing)--;
+    return true;
+}
+
+static bool scan_regex_atom(TSLexer *lexer, enum TokenType kind) {
+    const int32_t c = lexer->lookahead;
+    if (c == '\\') {
+        return scan_pattern_escape(lexer);
+    }
+    advance(lexer);
+    if (c != '\'' && (c != '"' || kind == REGEX)) {
+        return true;
+    }
+    while (lexer->lookahead != c) {
+        if (c == '"' && lexer->lookahead == '\\') {
+            advance(lexer);
+        }
+        if (lexer->eof(lexer)) {
+            return false;
+        }
+        advance(lexer);
+    }
+    advance(lexer);
+    return true;
+}
+
+static bool arithmetic_close(TSLexer *lexer) {
+    advance(lexer);
+    while (lexer->lookahead == '\\') {
+        advance(lexer);
+        if (lexer->lookahead == '\r') {
+            advance(lexer);
+        }
+        if (lexer->lookahead != '\n') {
+            return false;
+        }
+        advance(lexer);
+    }
+    return lexer->lookahead == ')';
+}
+
+static bool scan_shell_atom(TSLexer *lexer) {
+    if (lexer->lookahead != '$') {
+        return scan_regex_atom(lexer, REGEX_NO_SPACE);
+    }
+    advance(lexer);
+    if (lexer->lookahead != '\'') {
+        return true;
+    }
+    advance(lexer);
+    while (!lexer->eof(lexer)) {
+        int32_t c = lexer->lookahead;
+        advance(lexer);
+        if (c == '\'') {
+            return true;
+        }
+        if (c == '\\' && !lexer->eof(lexer)) {
+            advance(lexer);
         }
     }
+    return false;
+}
+
+static int case_word(TSLexer *lexer) {
+    const char *word = lexer->lookahead == 'c' ? "case" : "esac";
+    for (const char *p = word; *p; p++) {
+        if (lexer->lookahead != *p) {
+            return 0;
+        }
+        advance(lexer);
+    }
+    if (!heredoc_word_boundary(lexer->lookahead)) {
+        return 0;
+    }
+    return *word == 'c' ? 1 : -1;
+}
+
+enum GroupPosition { COMMAND_START, WORD_START, IN_WORD, IN_COMMENT };
+
+typedef struct {
+    uint32_t cases;
+    enum GroupPosition position;
+} GroupContext;
+
+static bool scan_group_word(GroupContext *group, TSLexer *lexer) {
+    const int32_t c = lexer->lookahead;
+    if (c == '\n') {
+        group->position = COMMAND_START;
+    } else if (group->position == IN_COMMENT) {
+        return false;
+    } else if (c == ';' || c == '&' || c == '|') {
+        group->position = COMMAND_START;
+    } else if (iswspace(c)) {
+        if (group->position == IN_WORD) {
+            group->position = WORD_START;
+        }
+    } else if (c == '#' && group->position != IN_WORD) {
+        group->position = IN_COMMENT;
+    } else {
+        const enum GroupPosition position = group->position;
+        group->position = IN_WORD;
+        if (position == COMMAND_START && (c == 'c' || c == 'e')) {
+            const int change = case_word(lexer);
+            if (change > 0 || group->cases) {
+                group->cases += change;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool scan_arithmetic_open(TSLexer *lexer, enum TokenType kind) {
+    advance(lexer);
+    lexer->mark_end(lexer);
+    lexer->result_symbol = kind;
+    uint32_t depth = 1;
+    GroupContext group = {.position = COMMAND_START};
+    while (!lexer->eof(lexer)) {
+        if (depth == 1 && kind == EXPANSION_OPEN && scan_group_word(&group, lexer)) {
+            continue;
+        }
+        if (lexer->lookahead == '(') {
+            depth++;
+        } else if (lexer->lookahead == ')' && --depth == 0) {
+            return group.position == IN_COMMENT || group.cases || arithmetic_close(lexer);
+        }
+        if (!scan_shell_atom(lexer)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+static bool scan_regex(TSLexer *lexer, enum TokenType kind) {
+    PatternDepth depth = {0};
+    bool consumed = false;
+    bool has_pattern = false;
+    lexer->result_symbol = kind;
+    lexer->mark_end(lexer);
+    while (lexer->lookahead) {
+        const int32_t c = lexer->lookahead;
+        if (kind == REGEX_NO_SLASH && c == '/') {
+            lexer->mark_end(lexer);
+            return consumed;
+        }
+        if (kind == REGEX_NO_SPACE && !depth.paren && iswspace(c)) {
+            lexer->mark_end(lexer);
+            return has_pattern;
+        }
+        if (!pattern_continues(&depth, c)) {
+            return consumed;
+        }
+        if (!scan_regex_atom(lexer, kind)) {
+            return false;
+        }
+        if (c == '$' && lexer->lookahead == '(' && (kind == REGEX_NO_SPACE || (kind == REGEX_NO_SLASH && !consumed))) {
+            return false;
+        }
+        if (kind == REGEX_NO_SPACE) {
+            if (c == '$' && iswspace(lexer->lookahead)) {
+                lexer->mark_end(lexer);
+                return true;
+            }
+            has_pattern |= !iswalnum(c) && c != '$' && c != '-' && c != '_' && c != '\'';
+        }
+        consumed = true;
+        if (!iswspace(c) || (kind == REGEX && depth.paren)) {
+            lexer->mark_end(lexer);
+        }
+    }
+    return false;
+}
+
+static bool scan_glob_tail(Scanner *scanner, TSLexer *lexer, bool has_glob) {
+    PatternDepth depth = {.paren = scanner->last_glob_paren_depth};
+    lexer->result_symbol = EXTGLOB_PATTERN;
+    while (lexer->lookahead) {
+        lexer->mark_end(lexer);
+        const int32_t c = lexer->lookahead;
+        if (iswspace(c) || !pattern_continues(&depth, c) ||
+            (c == '|' && !depth.paren && !depth.bracket && !depth.brace)) {
+            scanner->last_glob_paren_depth = 0;
+            return has_glob;
+        }
+        if (c == '"' || c == '\'') {
+            scanner->last_glob_paren_depth = depth.paren;
+            return has_glob;
+        }
+        if (c == '\\') {
+            if (!scan_pattern_escape(lexer)) {
+                return false;
+            }
+        } else {
+            advance(lexer);
+        }
+        has_glob |= !iswalpha(c) && c != '.';
+        if (c == '$' && (lexer->lookahead == '(' || lexer->lookahead == '{' || lexer->lookahead == '\'')) {
+            scanner->last_glob_paren_depth = depth.paren;
+            return has_glob;
+        }
+    }
+    return false;
 }
 
 static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
+    if (valid_symbols[FILE_DESTINATION] && !in_error_recovery(valid_symbols)) {
+        lexer->result_symbol = FILE_DESTINATION;
+        return redirect_word_follows(lexer);
+    }
+    if (valid_symbols[LEAVE_BACKTICKS] && scanner->in_backticks && !in_error_recovery(valid_symbols)) {
+        scanner->in_backticks = false;
+        lexer->result_symbol = LEAVE_BACKTICKS;
+        return true;
+    }
+    if (valid_symbols[ENTER_BACKTICKS] && !scanner->in_backticks && !in_error_recovery(valid_symbols)) {
+        scanner->in_backticks = true;
+        lexer->result_symbol = ENTER_BACKTICKS;
+        return true;
+    }
+    if (lexer->lookahead == '(' && !in_error_recovery(valid_symbols)) {
+        if (valid_symbols[EXPANSION_OPEN]) {
+            return scan_arithmetic_open(lexer, EXPANSION_OPEN);
+        }
+        if (valid_symbols[ARITHMETIC_OPEN]) {
+            return scan_arithmetic_open(lexer, ARITHMETIC_OPEN);
+        }
+    }
     if (valid_symbols[CONCAT] && !in_error_recovery(valid_symbols)) {
-        // Inside `${...}` a `)` after an expansion is part of the word, as in
-        // "${2:+(from $2)}". CLOSING_BRACE is valid only while the expansion can
-        // end, the same signal the whitespace rule below uses. The closing paren
-        // is then read as an expansion word.
-        if (lexer->lookahead == ')' && valid_symbols[CLOSING_BRACE] && !valid_symbols[EXPANSION_WORD]) {
+        const bool expansion_tail = valid_symbols[CLOSING_BRACE] && !valid_symbols[EXPANSION_WORD];
+        const bool word_tail = expansion_tail && !valid_symbols[EXTERNAL_EXPANSION_SYM_HASH];
+        if ((expansion_tail && lexer->lookahead == ')') ||
+            (word_tail && (lexer->lookahead == '<' || lexer->lookahead == '>' || lexer->lookahead == '\\' ||
+                           lexer->lookahead == ';'))) {
             lexer->result_symbol = CONCAT;
             return true;
         }
@@ -386,39 +706,31 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
               (lexer->lookahead == '}' && valid_symbols[CLOSING_BRACE]) ||
               (lexer->lookahead == ']' && valid_symbols[CLOSING_BRACKET]))) {
             lexer->result_symbol = CONCAT;
-            // So for a`b`, we want to return a concat. We check if the
-            // 2nd backtick has whitespace after it, and if it does we
-            // return concat.
-            if (lexer->lookahead == '`') {
+            if (lexer->lookahead == ']' && valid_symbols[TEST_OPERATOR] && lexer->get_column(lexer) == 0) {
                 lexer->mark_end(lexer);
                 advance(lexer);
-                while (lexer->lookahead != '`' && !lexer->eof(lexer)) {
-                    advance(lexer);
+                if (lexer->lookahead != ']') {
+                    return true;
                 }
-                if (lexer->eof(lexer)) {
-                    return false;
-                }
-                if (lexer->lookahead == '`') {
-                    advance(lexer);
-                }
-                return iswspace(lexer->lookahead) || lexer->eof(lexer);
+                advance(lexer);
+                return !lexer->eof(lexer) && !heredoc_word_boundary(lexer->lookahead);
             }
-            // strings w/ expansions that contains escaped quotes or
-            // backslashes need this to return a concat
+            if (lexer->lookahead == '`') {
+                return !scanner->in_backticks;
+            }
+            // A final unpaired backslash is literal and stays in the current word.
             if (lexer->lookahead == '\\') {
                 lexer->mark_end(lexer);
                 advance(lexer);
-                if (lexer->lookahead == '"' || lexer->lookahead == '\'' || lexer->lookahead == '\\') {
+                if (lexer->lookahead == '"' || lexer->lookahead == '\'' || lexer->lookahead == '\\' ||
+                    lexer->eof(lexer)) {
                     return true;
-                }
-                if (lexer->eof(lexer)) {
-                    return false;
                 }
             } else {
                 return true;
             }
         }
-        if (iswspace(lexer->lookahead) && valid_symbols[CLOSING_BRACE] && !valid_symbols[EXPANSION_WORD]) {
+        if (iswspace(lexer->lookahead) && expansion_tail) {
             lexer->result_symbol = CONCAT;
             return true;
         }
@@ -447,6 +759,11 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                                                              : EXTERNAL_EXPANSION_SYM_EQUAL;
             advance(lexer);
             lexer->mark_end(lexer);
+            if (lexer->result_symbol != EXTERNAL_EXPANSION_SYM_EQUAL &&
+                (lexer->lookahead == ':' || lexer->lookahead == '=' || lexer->lookahead == '-' ||
+                 lexer->lookahead == '+' || lexer->lookahead == '?')) {
+                return true;
+            }
             while (lexer->lookahead == '#' || lexer->lookahead == '=' || lexer->lookahead == '!') {
                 advance(lexer);
             }
@@ -467,31 +784,31 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         }
     }
 
-    if ((valid_symbols[HEREDOC_BODY_BEGINNING] || valid_symbols[SIMPLE_HEREDOC_BODY]) && scanner->heredocs.size > 0 &&
-        !array_back(&scanner->heredocs)->started && !in_error_recovery(valid_symbols)) {
-        return scan_heredoc_content(scanner, lexer, HEREDOC_BODY_BEGINNING, SIMPLE_HEREDOC_BODY);
-    }
-
-    if (valid_symbols[HEREDOC_END] && scanner->heredocs.size > 0) {
+    if (scanner->heredocs.size > 0 && !in_error_recovery(valid_symbols)) {
         Heredoc *heredoc = array_back(&scanner->heredocs);
-        if (scan_heredoc_end_identifier(heredoc, lexer)) {
-            array_delete(&heredoc->current_leading_word);
-            array_delete(&heredoc->delimiter);
-            array_pop(&scanner->heredocs);
+        const bool backtick_end = scanner->in_backticks && (scanner->heredocs.size == 1 ||
+            array_get(&scanner->heredocs, scanner->heredocs.size - 2)->phase != HEREDOC_PENDING);
+        if (heredoc->phase == HEREDOC_OPENING && valid_symbols[HEREDOC_START]) {
+            return scan_heredoc_start(scanner, lexer);
+        }
+        if ((heredoc->phase == HEREDOC_PENDING &&
+             (valid_symbols[HEREDOC_BODY_BEGINNING] || valid_symbols[SIMPLE_HEREDOC_BODY])) ||
+            ((heredoc->phase == HEREDOC_EXPANDING || heredoc->phase == HEREDOC_REPLAY_LINE) &&
+             valid_symbols[HEREDOC_CONTENT])) {
+            return scan_heredoc_content(heredoc, lexer, backtick_end);
+        }
+        if (heredoc->phase == HEREDOC_AT_END && valid_symbols[HEREDOC_END]) {
+            if (scan_heredoc_end_identifier(heredoc, lexer, backtick_end) != HEREDOC_EXACT_END) {
+                return false;
+            }
+            trim_heredocs(scanner, scanner->heredocs.size - 1);
             lexer->result_symbol = HEREDOC_END;
             return true;
         }
     }
 
-    if (valid_symbols[HEREDOC_CONTENT] && scanner->heredocs.size > 0 && array_back(&scanner->heredocs)->started &&
-        !in_error_recovery(valid_symbols)) {
-        return scan_heredoc_content(scanner, lexer, HEREDOC_CONTENT, HEREDOC_END);
-    }
-
-    if (valid_symbols[HEREDOC_START] && !in_error_recovery(valid_symbols) && scanner->heredocs.size > 0) {
-        return scan_heredoc_start(array_back(&scanner->heredocs), lexer);
-    }
-
+    const bool glob_suffix =
+        valid_symbols[EXTGLOB_PATTERN] && !valid_symbols[BRACE_START] && !iswspace(lexer->lookahead);
     if (valid_symbols[TEST_OPERATOR] && !valid_symbols[EXPANSION_WORD]) {
         while (iswspace(lexer->lookahead) && lexer->lookahead != '\n') {
             skip(lexer);
@@ -534,6 +851,12 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             }
         }
 
+        if (valid_symbols[BARE_DOLLAR] && !in_error_recovery(valid_symbols) && lexer->lookahead == '$') {
+            if (valid_symbols[REGEX_NO_SPACE]) {
+                return scan_regex(lexer, REGEX_NO_SPACE);
+            }
+            return scan_bare_dollar(lexer);
+        }
         if (lexer->lookahead == '-') {
             advance(lexer);
 
@@ -562,13 +885,10 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                 return true;
             }
         }
-
-        if (valid_symbols[BARE_DOLLAR] && !in_error_recovery(valid_symbols) && scan_bare_dollar(lexer)) {
-            return true;
-        }
     }
 
-    if ((valid_symbols[VARIABLE_NAME] || valid_symbols[FILE_DESCRIPTOR] || valid_symbols[HEREDOC_ARROW]) &&
+    if ((valid_symbols[VARIABLE_NAME] || valid_symbols[FILE_DESCRIPTOR] || valid_symbols[HEREDOC_ARROW] ||
+         valid_symbols[HERESTRING_ARROW]) &&
         !valid_symbols[REGEX_NO_SLASH] && !in_error_recovery(valid_symbols)) {
         for (;;) {
             if ((lexer->lookahead == ' ' || lexer->lookahead == '\t' || lexer->lookahead == '\r' ||
@@ -576,6 +896,9 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                 !valid_symbols[EXPANSION_WORD]) {
                 skip(lexer);
             } else if (lexer->lookahead == '\\') {
+                if (valid_symbols[EXPANSION_WORD]) {
+                    goto expansion_word;
+                }
                 skip(lexer);
 
                 if (lexer->eof(lexer)) {
@@ -590,9 +913,6 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                 if (lexer->lookahead == '\n') {
                     skip(lexer);
                 } else {
-                    if (lexer->lookahead == '\\' && valid_symbols[EXPANSION_WORD]) {
-                        goto expansion_word;
-                    }
                     return false;
                 }
             } else {
@@ -603,7 +923,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         // no '*', '@', '?', '-', '$', '0', '_'
         if (!valid_symbols[EXPANSION_WORD] &&
             (lexer->lookahead == '*' || lexer->lookahead == '@' || lexer->lookahead == '?' || lexer->lookahead == '-' ||
-             lexer->lookahead == '0' || lexer->lookahead == '_')) {
+             (lexer->lookahead == '0' && !valid_symbols[FILE_DESCRIPTOR]) || lexer->lookahead == '_')) {
             lexer->mark_end(lexer);
             advance(lexer);
             if (lexer->lookahead == '=' || lexer->lookahead == '[' || lexer->lookahead == ':' ||
@@ -618,26 +938,8 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             }
         }
 
-        if (valid_symbols[HEREDOC_ARROW] && lexer->lookahead == '<') {
-            advance(lexer);
-            if (lexer->lookahead == '<') {
-                advance(lexer);
-                if (lexer->lookahead == '-') {
-                    advance(lexer);
-                    Heredoc heredoc = heredoc_new();
-                    heredoc.allows_indent = true;
-                    array_push(&scanner->heredocs, heredoc);
-                    lexer->result_symbol = HEREDOC_ARROW_DASH;
-                } else if (lexer->lookahead == '<' || lexer->lookahead == '=') {
-                    return false;
-                } else {
-                    Heredoc heredoc = heredoc_new();
-                    array_push(&scanner->heredocs, heredoc);
-                    lexer->result_symbol = HEREDOC_ARROW;
-                }
-                return true;
-            }
-            return false;
+        if ((valid_symbols[HEREDOC_ARROW] || valid_symbols[HERESTRING_ARROW]) && lexer->lookahead == '<') {
+            return scan_redirect_arrow(scanner, lexer, valid_symbols);
         }
 
         bool is_number = true;
@@ -689,9 +991,8 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                 return false;
             }
             if (lexer->lookahead == '=' || lexer->lookahead == '[' ||
-                (lexer->lookahead == ':' && !valid_symbols[CLOSING_BRACE] &&
-                 !valid_symbols[OPENING_PAREN]) || // TODO(amaanq): more cases for regular word chars but not variable
-                                                   // names for function words, only handling : for now? #235
+                (lexer->lookahead == ':' && !valid_symbols[CLOSING_BRACE] && !valid_symbols[OPENING_PAREN] &&
+                 !valid_symbols[TEST_OPERATOR]) ||
                 lexer->lookahead == '%' ||
                 (lexer->lookahead == '#' && !is_number) || lexer->lookahead == '@' ||
                 (lexer->lookahead == '-' && valid_symbols[CLOSING_BRACE])) {
@@ -711,185 +1012,26 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         return false;
     }
 
-    if (valid_symbols[BARE_DOLLAR] && !in_error_recovery(valid_symbols) && scan_bare_dollar(lexer)) {
-        return true;
-    }
-
 regex:
     if ((valid_symbols[REGEX] || valid_symbols[REGEX_NO_SLASH] || valid_symbols[REGEX_NO_SPACE]) &&
         !in_error_recovery(valid_symbols)) {
-        if (valid_symbols[REGEX] || valid_symbols[REGEX_NO_SPACE]) {
+        const enum TokenType kind = valid_symbols[REGEX_NO_SLASH]   ? REGEX_NO_SLASH
+                                    : valid_symbols[REGEX_NO_SPACE] ? REGEX_NO_SPACE
+                                                                    : REGEX;
+        if (kind != REGEX_NO_SLASH) {
             while (iswspace(lexer->lookahead)) {
                 skip(lexer);
             }
         }
-
-        if ((lexer->lookahead != '"' && lexer->lookahead != '\'') ||
-            ((lexer->lookahead == '$' || lexer->lookahead == '\'') && valid_symbols[REGEX_NO_SLASH]) ||
-            (lexer->lookahead == '\'' && valid_symbols[REGEX_NO_SPACE])) {
-            typedef struct {
-                bool done;
-                bool advanced_once;
-                bool found_non_alnumdollarunderdash;
-                bool last_was_escape;
-                bool in_single_quote;
-                uint32_t paren_depth;
-                uint32_t bracket_depth;
-                uint32_t brace_depth;
-            } State;
-
-            if (lexer->lookahead == '$' && valid_symbols[REGEX_NO_SLASH]) {
-                lexer->mark_end(lexer);
-                advance(lexer);
-                if (lexer->lookahead == '(') {
-                    return false;
-                }
-            }
-
-            lexer->mark_end(lexer);
-
-            State state = {false, false, false, false, false, 0, 0, 0};
-            while (!state.done) {
-                if (state.in_single_quote) {
-                    if (lexer->lookahead == '\'') {
-                        state.in_single_quote = false;
-                        advance(lexer);
-                        lexer->mark_end(lexer);
-                    }
-                }
-                switch (lexer->lookahead) {
-                    case '\\':
-                        state.last_was_escape = true;
-                        break;
-                    case '\0':
-                        return false;
-                    case '(':
-                        state.paren_depth++;
-                        state.last_was_escape = false;
-                        break;
-                    case '[':
-                        state.bracket_depth++;
-                        state.last_was_escape = false;
-                        break;
-                    case '{':
-                        if (!state.last_was_escape) {
-                            state.brace_depth++;
-                        }
-                        state.last_was_escape = false;
-                        break;
-                    case ')':
-                        if (state.paren_depth == 0) {
-                            state.done = true;
-                        }
-                        state.paren_depth--;
-                        state.last_was_escape = false;
-                        break;
-                    case ']':
-                        if (state.bracket_depth == 0) {
-                            state.done = true;
-                        }
-                        state.bracket_depth--;
-                        state.last_was_escape = false;
-                        break;
-                    case '}':
-                        if (state.brace_depth == 0) {
-                            state.done = true;
-                        }
-                        state.brace_depth--;
-                        state.last_was_escape = false;
-                        break;
-                    case '\'':
-                        // Enter or exit a single-quoted string.
-                        state.in_single_quote = !state.in_single_quote;
-                        advance(lexer);
-                        state.advanced_once = true;
-                        state.last_was_escape = false;
-                        continue;
-                    default:
-                        state.last_was_escape = false;
-                        break;
-                }
-
-                if (!state.done) {
-                    if (valid_symbols[REGEX]) {
-                        bool was_space = !state.in_single_quote && iswspace(lexer->lookahead);
-                        advance(lexer);
-                        state.advanced_once = true;
-                        if (!was_space || state.paren_depth > 0) {
-                            lexer->mark_end(lexer);
-                        }
-                    } else if (valid_symbols[REGEX_NO_SLASH]) {
-                        if (lexer->lookahead == '/') {
-                            lexer->mark_end(lexer);
-                            lexer->result_symbol = REGEX_NO_SLASH;
-                            return state.advanced_once;
-                        }
-                        if (lexer->lookahead == '\\') {
-                            advance(lexer);
-                            state.advanced_once = true;
-                            if (!lexer->eof(lexer) && lexer->lookahead != '[' && lexer->lookahead != '/') {
-                                advance(lexer);
-                                lexer->mark_end(lexer);
-                            }
-                        } else {
-                            bool was_space = !state.in_single_quote && iswspace(lexer->lookahead);
-                            advance(lexer);
-                            state.advanced_once = true;
-                            if (!was_space) {
-                                lexer->mark_end(lexer);
-                            }
-                        }
-                    } else if (valid_symbols[REGEX_NO_SPACE]) {
-                        if (lexer->lookahead == '\\') {
-                            state.found_non_alnumdollarunderdash = true;
-                            advance(lexer);
-                            if (!lexer->eof(lexer)) {
-                                advance(lexer);
-                            }
-                        } else if (lexer->lookahead == '$') {
-                            lexer->mark_end(lexer);
-                            advance(lexer);
-                            // do not parse a command
-                            // substitution
-                            if (lexer->lookahead == '(') {
-                                return false;
-                            }
-                            // end $ always means regex, e.g.
-                            // 99999999$
-                            if (iswspace(lexer->lookahead)) {
-                                lexer->result_symbol = REGEX_NO_SPACE;
-                                lexer->mark_end(lexer);
-                                return true;
-                            }
-                        } else {
-                            bool was_space = !state.in_single_quote && iswspace(lexer->lookahead);
-                            if (was_space && state.paren_depth == 0) {
-                                lexer->mark_end(lexer);
-                                lexer->result_symbol = REGEX_NO_SPACE;
-                                return state.found_non_alnumdollarunderdash;
-                            }
-                            if (!iswalnum(lexer->lookahead) && lexer->lookahead != '$' && lexer->lookahead != '-' &&
-                                lexer->lookahead != '_') {
-                                state.found_non_alnumdollarunderdash = true;
-                            }
-                            advance(lexer);
-                        }
-                    }
-                }
-            }
-
-            lexer->result_symbol = valid_symbols[REGEX_NO_SLASH]   ? REGEX_NO_SLASH
-                                   : valid_symbols[REGEX_NO_SPACE] ? REGEX_NO_SPACE
-                                                                   : REGEX;
-            if (valid_symbols[REGEX] && !state.advanced_once) {
-                return false;
-            }
-            return true;
+        if (lexer->lookahead != '"' && (lexer->lookahead != '\'' || kind != REGEX) &&
+            (lexer->lookahead != '`' || kind != REGEX_NO_SPACE)) {
+            return scan_regex(lexer, kind);
         }
     }
 
 extglob_pattern:
-    if (valid_symbols[EXTGLOB_PATTERN] && !in_error_recovery(valid_symbols)) {
+    if (valid_symbols[EXTGLOB_PATTERN] && (valid_symbols[BRACE_START] || glob_suffix) &&
+        !in_error_recovery(valid_symbols)) {
         // first skip ws, then check for ? * + @ !
         while (iswspace(lexer->lookahead)) {
             skip(lexer);
@@ -897,8 +1039,10 @@ extglob_pattern:
 
         if (lexer->lookahead == '?' || lexer->lookahead == '*' || lexer->lookahead == '+' || lexer->lookahead == '@' ||
             lexer->lookahead == '!' || lexer->lookahead == '-' || lexer->lookahead == ')' || lexer->lookahead == '\\' ||
-            lexer->lookahead == '.' || lexer->lookahead == '[' || (iswalpha(lexer->lookahead))) {
-            if (lexer->lookahead == '\\') {
+            lexer->lookahead == '.' || lexer->lookahead == '[' || iswalpha(lexer->lookahead) ||
+            (glob_suffix && (lexer->lookahead == ']' || lexer->lookahead == '_' || lexer->lookahead == '=' ||
+                             iswdigit(lexer->lookahead)))) {
+            if (lexer->lookahead == '\\' && !glob_suffix) {
                 advance(lexer);
                 if ((iswspace(lexer->lookahead) || lexer->lookahead == '"') && lexer->lookahead != '\r' &&
                     lexer->lookahead != '\n') {
@@ -918,8 +1062,8 @@ extglob_pattern:
             }
 
             lexer->mark_end(lexer);
-            bool was_non_alpha = !iswalpha(lexer->lookahead);
-            if (lexer->lookahead != '[') {
+            const bool has_glob = glob_suffix || !iswalpha(lexer->lookahead);
+            if (lexer->lookahead != '[' && lexer->lookahead != '\\') {
                 // no esac
                 if (lexer->lookahead == 'e') {
                     lexer->mark_end(lexer);
@@ -961,7 +1105,7 @@ extglob_pattern:
                 advance(lexer);
                 if (iswspace(lexer->lookahead)) {
                     lexer->result_symbol = EXTGLOB_PATTERN;
-                    return was_non_alpha;
+                    return has_glob;
                 }
             }
 
@@ -975,7 +1119,7 @@ extglob_pattern:
             if (lexer->lookahead == '$') {
                 lexer->mark_end(lexer);
                 advance(lexer);
-                if (lexer->lookahead == '{' || lexer->lookahead == '(') {
+                if (lexer->lookahead == '{' || lexer->lookahead == '(' || lexer->lookahead == '\'') {
                     lexer->result_symbol = EXTGLOB_PATTERN;
                     return true;
                 }
@@ -990,117 +1134,12 @@ extglob_pattern:
 
             if (!iswalnum(lexer->lookahead) && lexer->lookahead != '(' && lexer->lookahead != '"' &&
                 lexer->lookahead != '[' && lexer->lookahead != '?' && lexer->lookahead != '/' &&
-                lexer->lookahead != '\\' && lexer->lookahead != '_' && lexer->lookahead != '*') {
+                lexer->lookahead != '\\' && lexer->lookahead != '_' && lexer->lookahead != '*' &&
+                !(glob_suffix && (lexer->lookahead == '\'' || lexer->lookahead == '='))) {
                 return false;
             }
 
-            typedef struct {
-                bool done;
-                bool saw_non_alphadot;
-                uint32_t paren_depth;
-                uint32_t bracket_depth;
-                uint32_t brace_depth;
-            } State;
-
-            State state = {false, was_non_alpha, scanner->last_glob_paren_depth, 0, 0};
-            while (!state.done) {
-                switch (lexer->lookahead) {
-                    case '\0':
-                        return false;
-                    case '(':
-                        state.paren_depth++;
-                        break;
-                    case '[':
-                        state.bracket_depth++;
-                        break;
-                    case '{':
-                        state.brace_depth++;
-                        break;
-                    case ')':
-                        if (state.paren_depth == 0) {
-                            state.done = true;
-                        }
-                        state.paren_depth--;
-                        break;
-                    case ']':
-                        if (state.bracket_depth == 0) {
-                            state.done = true;
-                        }
-                        state.bracket_depth--;
-                        break;
-                    case '}':
-                        if (state.brace_depth == 0) {
-                            state.done = true;
-                        }
-                        state.brace_depth--;
-                        break;
-                }
-
-                if (lexer->lookahead == '|') {
-                    lexer->mark_end(lexer);
-                    advance(lexer);
-                    if (state.paren_depth == 0 && state.bracket_depth == 0 && state.brace_depth == 0) {
-                        lexer->result_symbol = EXTGLOB_PATTERN;
-                        return true;
-                    }
-                }
-
-                if (!state.done) {
-                    bool was_space = iswspace(lexer->lookahead);
-                    if (lexer->lookahead == '$') {
-                        lexer->mark_end(lexer);
-                        if (!iswalpha(lexer->lookahead) && lexer->lookahead != '.' && lexer->lookahead != '\\') {
-                            state.saw_non_alphadot = true;
-                        }
-                        advance(lexer);
-                        if (lexer->lookahead == '(' || lexer->lookahead == '{') {
-                            lexer->result_symbol = EXTGLOB_PATTERN;
-                            scanner->last_glob_paren_depth = state.paren_depth;
-                            return state.saw_non_alphadot;
-                        }
-                    }
-                    if (was_space) {
-                        lexer->mark_end(lexer);
-                        lexer->result_symbol = EXTGLOB_PATTERN;
-                        scanner->last_glob_paren_depth = 0;
-                        return state.saw_non_alphadot;
-                    }
-                    if (lexer->lookahead == '"' || lexer->lookahead == '\'') {
-                        // A quote starts a quoted chunk. Its content may hold
-                        // whitespace, so end the pattern before the quote.
-                        lexer->mark_end(lexer);
-                        lexer->result_symbol = EXTGLOB_PATTERN;
-                        scanner->last_glob_paren_depth = 0;
-                        return state.saw_non_alphadot;
-                    }
-                    if (lexer->lookahead == '\\') {
-                        if (!iswalpha(lexer->lookahead) && lexer->lookahead != '.' && lexer->lookahead != '\\') {
-                            state.saw_non_alphadot = true;
-                        }
-                        advance(lexer);
-                        if (iswspace(lexer->lookahead) || lexer->lookahead == '"') {
-                            advance(lexer);
-                        } else if (lexer->lookahead == '\'') {
-                            // An escaped quote is an ordinary pattern character, not a
-                            // quoted chunk, so consume it here as before.
-                            advance(lexer);
-                            lexer->mark_end(lexer);
-                        }
-                    } else {
-                        if (!iswalpha(lexer->lookahead) && lexer->lookahead != '.' && lexer->lookahead != '\\') {
-                            state.saw_non_alphadot = true;
-                        }
-                        advance(lexer);
-                    }
-                    if (!was_space) {
-                        lexer->mark_end(lexer);
-                    }
-                }
-            }
-
-            lexer->result_symbol = EXTGLOB_PATTERN;
-            scanner->last_glob_paren_depth = 0;
-            return state.saw_non_alphadot;
+            return scan_glob_tail(scanner, lexer, has_glob);
         }
         scanner->last_glob_paren_depth = 0;
 
@@ -1109,9 +1148,32 @@ extglob_pattern:
 
 expansion_word:
     if (valid_symbols[EXPANSION_WORD]) {
+        if (!valid_symbols[CLOSING_BRACE] && (lexer->lookahead == '<' || lexer->lookahead == '>')) {
+            advance(lexer);
+            if (lexer->lookahead == '(') {
+                return false;
+            }
+            while (!lexer->eof(lexer) && lexer->lookahead != '}' && lexer->lookahead != '$' &&
+                   lexer->lookahead != '"' && lexer->lookahead != '\'' && lexer->lookahead != '`' &&
+                   lexer->lookahead != '\\' && lexer->lookahead != '<' && lexer->lookahead != '>') {
+                advance(lexer);
+            }
+            if (lexer->eof(lexer)) {
+                return false;
+            }
+            lexer->result_symbol = EXPANSION_WORD;
+            return true;
+        }
         bool advanced_once = false;
         bool advance_once_space = false;
         for (;;) {
+            if (lexer->lookahead == '\\') {
+                if (!scan_pattern_escape(lexer)) {
+                    return false;
+                }
+                advanced_once = true;
+                continue;
+            }
             if (lexer->lookahead == '\"') {
                 return false;
             }
@@ -1246,11 +1308,7 @@ void tree_sitter_bash_external_scanner_deserialize(void *payload, const char *st
 
 void tree_sitter_bash_external_scanner_destroy(void *payload) {
     Scanner *scanner = (Scanner *)payload;
-    for (size_t i = 0; i < scanner->heredocs.size; i++) {
-        Heredoc *heredoc = array_get(&scanner->heredocs, i);
-        array_delete(&heredoc->current_leading_word);
-        array_delete(&heredoc->delimiter);
-    }
+    trim_heredocs(scanner, 0);
     array_delete(&scanner->heredocs);
     free(scanner);
 }

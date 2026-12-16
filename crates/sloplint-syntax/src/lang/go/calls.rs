@@ -391,15 +391,18 @@ pub(crate) fn go_dynamic(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str> {
     if n.kind() != "call_expression" {
         return None;
     }
-    let callee = child_by_field(n, "function").map_or("", |f| text(cx, f));
+    let function = child_by_field(n, "function")?;
+    let callee = text(cx, function);
     let last = go_last_segment(callee);
     if last != "MethodByName" && last != "FieldByName" {
         return None;
     }
     let first = child_by_field(n, "arguments").and_then(|a| code_children(a).into_iter().next());
-    if first.is_some_and(|f| {
-        f.kind() == "interpreted_string_literal" || f.kind() == "raw_string_literal"
-    }) {
+    if super::dispatch::local_method(cx, function, last)
+        || first.map(go_unparen).is_some_and(|f| {
+            f.kind() == "interpreted_string_literal" || f.kind() == "raw_string_literal"
+        })
+    {
         return None;
     }
     Some("reflection by name")

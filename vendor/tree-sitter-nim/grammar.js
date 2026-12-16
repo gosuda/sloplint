@@ -242,6 +242,9 @@ module.exports = grammar({
     $._prefix_operator,
     $._want_export_marker,
     $._case_of,
+    $._paren_layout_start,
+    $._paren_layout_end,
+    $._value_start,
   ],
 
   extras: $ => [
@@ -578,17 +581,30 @@ module.exports = grammar({
     var_section: $ =>
       // Prefer the interpretation of var section over var_type
       prec.dynamic(1, seq(keyword("var"), $._variable_declaration_section)),
-    _variable_declaration_section: $ => section($, $.variable_declaration),
+    _variable_declaration_section: $ =>
+      section($, $.variable_declaration, optional(seq($.variable_declaration, ";"))),
     variable_declaration: $ =>
       choice(
         seq(
           $.symbol_declaration_list,
           seq(":", field("type", $.type_expression)),
-          optional(seq("=", field("value", $._expression_with_post_block)))
+          optional(
+            seq(
+              "=",
+              $._value_start,
+              field("value", $._expression_with_post_block)
+            )
+          )
         ),
         seq(
           $.symbol_declaration_list,
-          optional(seq("=", field("value", $._expression_with_post_block)))
+          optional(
+            seq(
+              "=",
+              $._value_start,
+              field("value", $._expression_with_post_block)
+            )
+          )
         )
       ),
 
@@ -719,10 +735,26 @@ module.exports = grammar({
     _variant_declaration_body: $ =>
       prec.right(
         seq(
-          $.variant_discriminator_declaration,
-          optional(":"),
-          repeat(
-            field("alternative", alias($._of_declaration_branch, $.of_branch))
+          choice(
+            seq(
+              $.variant_discriminator_declaration,
+              optional(":"),
+              repeat(
+                field(
+                  "alternative",
+                  alias($._of_declaration_branch, $.of_branch)
+                )
+              )
+            ),
+            seq(
+              optional(":"),
+              repeat1(
+                field(
+                  "alternative",
+                  alias($._of_declaration_branch, $.of_branch)
+                )
+              )
+            )
           ),
           optional($._inhibit_keyword_termination),
           optional(
@@ -1261,6 +1293,7 @@ module.exports = grammar({
           optional(";"),
           $._paren_close
         ),
+        seq("(", $._paren_layout_start, $._semi_statement_list, $._paren_layout_end, ")"),
         seq("(", ";", sep1($._statement, ";"), optional(";"), $._paren_close)
       ),
     dot_expression: $ =>
@@ -1332,7 +1365,7 @@ module.exports = grammar({
     pragma_list: $ =>
       seq(
         "{.",
-        optional($._colon_equal_expression_list),
+        repeat($._colon_equal_expression_list),
         choice($._dot_curly_close, $._curly_close)
       ),
     expression_list: $ => prec.right(sep1(choice($._expression), ",")),
@@ -1362,6 +1395,7 @@ module.exports = grammar({
       seq(
         field("left", $._left_hand_side),
         "=",
+        $._value_start,
         field("right", $._expression_with_post_block)
       ),
     _left_hand_side: $ => $._simple_expression,
@@ -1592,9 +1626,14 @@ function sep1(rule, sep) {
  *
  * @param {RuleOrLiteral} rule - The rule to be matched.
  */
-function section($, rule) {
+function section($, rule, ...tail) {
   return choice(
     rule,
-    seq($._layout_start, repeat(seq(rule, $._layout_terminator)), $._layout_end)
+    seq(
+      $._layout_start,
+      repeat(seq(rule, $._layout_terminator)),
+      ...tail,
+      $._layout_end
+    )
   );
 }

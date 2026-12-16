@@ -166,12 +166,20 @@ impl RuleSet {
     }
 
     pub fn check_world(&self, files: &[WorldFile<'_>]) -> Vec<Finding> {
+        let index = std::sync::LazyLock::new(|| {
+            files
+                .iter()
+                .map(|file| (file.path, file.facts))
+                .collect::<HashMap<_, _>>()
+        });
         self.world_rules
             .par_iter()
             .map(|(info, rule)| {
                 let mut found = Vec::new();
                 rule.check(files, &mut found);
-                self.finish_world_findings(info, files, &mut found);
+                if !found.is_empty() {
+                    self.finish_world_findings(info, &index, &mut found);
+                }
                 found
             })
             .collect::<Vec<Vec<Finding>>>()
@@ -339,7 +347,7 @@ impl RuleSet {
     fn finish_world_findings(
         &self,
         info: &RuleInfo,
-        files: &[WorldFile<'_>],
+        index: &HashMap<&str, &WorldFacts>,
         found: &mut Vec<Finding>,
     ) {
         let Some(Level::At(ceiling)) = self.levels.get(info.id).copied() else {
@@ -347,8 +355,6 @@ impl RuleSet {
             return;
         };
         let graded = self.graded.contains(info.id);
-        let index: HashMap<&str, &WorldFacts> =
-            files.iter().map(|file| (file.path, file.facts)).collect();
         found.retain_mut(|finding| {
             if graded {
                 if finding.severity > ceiling {

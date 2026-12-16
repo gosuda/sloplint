@@ -1,0 +1,171 @@
+================================================================================
+Default value with a backslash after a nested expansion
+================================================================================
+
+export AUTH_PROVIDER_GCP_WINDOWS_CONF_FILE="${AUTH_PROVIDER_GCP_WINDOWS_CONF_FILE:-${WINDOWS_K8S_DIR}\cri-auth-config.yaml}"
+
+--------------------------------------------------------------------------------
+
+(program
+  (declaration_command
+    (variable_assignment
+      (variable_name)
+      (string
+        (expansion
+          (variable_name)
+          (concatenation
+            (expansion
+              (variable_name))
+            (word)))))))
+
+================================================================================
+Default value with literal less-than thresholds
+================================================================================
+
+EVICTION_HARD=${EVICTION_HARD:-memory.available<250Mi,nodefs.available<10%,nodefs.inodesFree<5%}
+
+--------------------------------------------------------------------------------
+
+(program
+  (variable_assignment
+    (variable_name)
+    (expansion
+      (variable_name)
+      (concatenation
+        (word)
+        (word)
+        (word)
+        (word)))))
+
+================================================================================
+Quoted default value with literal less-than thresholds
+================================================================================
+
+EVICTION_HARD="${EVICTION_HARD:-memory.available<250Mi,nodefs.available<10%,nodefs.inodesFree<5%}"
+
+--------------------------------------------------------------------------------
+
+(program
+  (variable_assignment
+    (variable_name)
+    (string
+      (expansion
+        (variable_name)
+        (concatenation
+          (word)
+          (word)
+          (word)
+          (word))))))
+
+================================================================================
+Default value with a substitution after a literal less-than
+================================================================================
+
+x=${x:-a<$(date)}
+
+--------------------------------------------------------------------------------
+
+(program
+  (variable_assignment
+    (variable_name)
+    (expansion
+      (variable_name)
+      (concatenation
+        (word)
+        (word)
+        (command_substitution
+          (command
+            (command_name
+              (word))))))))
+
+================================================================================
+Default value keeps a process substitution
+================================================================================
+
+x=${x:-a<(echo hi)}
+
+--------------------------------------------------------------------------------
+
+(program
+  (variable_assignment
+    (variable_name)
+    (expansion
+      (variable_name)
+      (concatenation
+        (word)
+        (process_substitution
+          (command
+            (command_name
+              (word))
+            (word)))))))
+
+================================================================================
+Default value with a literal greater-than followed by a redirect
+================================================================================
+
+x=${x:-cpu>2} <in
+
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    (variable_assignment
+      (variable_name)
+      (expansion
+        (variable_name)
+        (concatenation
+          (word)
+          (word))))
+    (file_redirect
+      (word))))
+
+================================================================================
+Reject an escaped closing brace after a nested expansion
+================================================================================
+
+x=${x:-${dir}\}
+
+--------------------------------------------------------------------------------
+
+(program
+  (ERROR
+    (variable_name)
+    (variable_name)
+    (expansion
+      (variable_name))
+    (word)))
+
+================================================================================
+Reject an unterminated default value after a literal less-than
+================================================================================
+
+x=${x:-memory<2
+
+--------------------------------------------------------------------------------
+
+(program
+  (ERROR
+    (variable_name)
+    (variable_name)
+    (word))
+  (redirected_statement
+    (file_redirect
+      (number))))
+
+================================================================================
+Reject a missing redirect target after a literal default value
+================================================================================
+
+x=${x:-memory<2} <
+
+--------------------------------------------------------------------------------
+
+(program
+  (variable_assignment
+    (variable_name)
+    (expansion
+      (variable_name)
+      (concatenation
+        (word)
+        (word))))
+  (ERROR))

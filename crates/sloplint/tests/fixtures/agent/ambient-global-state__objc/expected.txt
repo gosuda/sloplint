@@ -1,0 +1,5 @@
+src/Cursor.m:7 info agent/ambient-global-state
+src/HitCounter.m:1 info agent/ambient-global-state
+src/Queue.m:7 info agent/ambient-global-state
+src/RetryPolicy.m:3 info agent/ambient-global-state
+src/RetryPolicy.m:11 info agent/ambient-global-state

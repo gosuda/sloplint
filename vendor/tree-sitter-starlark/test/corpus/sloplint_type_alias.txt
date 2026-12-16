@@ -1,0 +1,380 @@
+================================================================================
+Bazel builtin type aliases
+================================================================================
+
+type _Setting = dict[str, Any]
+
+type _FragmentCustomLogic = Callable[[_Setting], _Setting]
+
+type _Fragment = struct[{
+    "inputs": list[str],
+    "outputs": list[str],
+    "propagate": list[str],
+    "custom_logic": _FragmentCustomLogic,
+}]
+
+# Read-only view of a fragments map.
+type _Fragments = Mapping[str, _Fragment]
+
+bazel_fragments: dict[str, _Fragment] = {}
+
+--------------------------------------------------------------------------------
+
+(module
+  (type_alias_statement
+    left: (type
+      (identifier))
+    right: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (identifier))
+          (type
+            (identifier))))))
+  (type_alias_statement
+    left: (type
+      (identifier))
+    right: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (list
+              (type
+                (identifier))))
+          (type
+            (identifier))))))
+  (type_alias_statement
+    left: (type
+      (identifier))
+    right: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (dictionary
+              (pair
+                key: (string
+                  (string_start)
+                  (string_content)
+                  (string_end))
+                value: (type
+                  (generic_type
+                    (identifier)
+                    (type_parameter
+                      (type
+                        (identifier))))))
+              (pair
+                key: (string
+                  (string_start)
+                  (string_content)
+                  (string_end))
+                value: (type
+                  (generic_type
+                    (identifier)
+                    (type_parameter
+                      (type
+                        (identifier))))))
+              (pair
+                key: (string
+                  (string_start)
+                  (string_content)
+                  (string_end))
+                value: (type
+                  (generic_type
+                    (identifier)
+                    (type_parameter
+                      (type
+                        (identifier))))))
+              (pair
+                key: (string
+                  (string_start)
+                  (string_content)
+                  (string_end))
+                value: (type
+                  (identifier)))))))))
+  (comment)
+  (type_alias_statement
+    left: (type
+      (identifier))
+    right: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (identifier))
+          (type
+            (identifier))))))
+  (expression_statement
+    (assignment
+      left: (identifier)
+      type: (type
+        (generic_type
+          (identifier)
+          (type_parameter
+            (type
+              (identifier))
+            (type
+              (identifier)))))
+      right: (dictionary))))
+
+================================================================================
+Generic, optional and literal type aliases
+================================================================================
+
+type Pair[K, V,] = dict[K, list[V]]
+type Opt[T] = T | None
+type Mode = Literal["fast", r"raw\d", '\101', ...]
+type Fn = Callable[[], tuple[()]]
+type type[type] = type[type]
+
+--------------------------------------------------------------------------------
+
+(module
+  (type_alias_statement
+    left: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (identifier))
+          (type
+            (identifier)))))
+    right: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (identifier))
+          (type
+            (generic_type
+              (identifier)
+              (type_parameter
+                (type
+                  (identifier)))))))))
+  (type_alias_statement
+    left: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (identifier)))))
+    right: (type
+      (union_type
+        (type
+          (identifier))
+        (type
+          (none)))))
+  (type_alias_statement
+    left: (type
+      (identifier))
+    right: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (string
+              (string_start)
+              (string_content)
+              (string_end)))
+          (type
+            (string
+              (string_start)
+              (string_content)
+              (string_end)))
+          (type
+            (string
+              (string_start)
+              (string_content
+                (escape_sequence))
+              (string_end)))
+          (type
+            (ellipsis))))))
+  (type_alias_statement
+    left: (type
+      (identifier))
+    right: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (list))
+          (type
+            (generic_type
+              (identifier)
+              (type_parameter
+                (type
+                  (tuple)))))))))
+  (type_alias_statement
+    left: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (identifier)))))
+    right: (type
+      (generic_type
+        (identifier)
+        (type_parameter
+          (type
+            (identifier)))))))
+
+================================================================================
+Type aliases with bracketed line breaks
+================================================================================
+
+def f():
+    type Row = struct[{
+        "name": str,  # comment
+        "tags": list[str |
+            None],
+    }]
+    return Row
+
+--------------------------------------------------------------------------------
+
+(module
+  (function_definition
+    name: (identifier)
+    parameters: (parameters)
+    body: (block
+      (type_alias_statement
+        left: (type
+          (identifier))
+        right: (type
+          (generic_type
+            (identifier)
+            (type_parameter
+              (type
+                (dictionary
+                  (pair
+                    key: (string
+                      (string_start)
+                      (string_content)
+                      (string_end))
+                    value: (type
+                      (identifier)))
+                  (comment)
+                  (pair
+                    key: (string
+                      (string_start)
+                      (string_content)
+                      (string_end))
+                    value: (type
+                      (generic_type
+                        (identifier)
+                        (type_parameter
+                          (type
+                            (union_type
+                              (type
+                                (identifier))
+                              (type
+                                (none))))))))))))))
+      (return_statement
+        (identifier)))))
+
+================================================================================
+Type remains an ordinary name
+================================================================================
+
+type = rule
+type(x)
+type[0] = 1
+type.name = 2
+type if a else b
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      left: (identifier)
+      right: (identifier)))
+  (expression_statement
+    (call
+      function: (identifier)
+      arguments: (argument_list
+        (identifier))))
+  (expression_statement
+    (assignment
+      left: (subscript
+        value: (identifier)
+        subscript: (integer))
+      right: (integer)))
+  (expression_statement
+    (assignment
+      left: (attribute
+        object: (identifier)
+        attribute: (identifier))
+      right: (integer)))
+  (expression_statement
+    (conditional_expression
+      (identifier)
+      (identifier)
+      (identifier))))
+
+================================================================================
+Type alias value is not an arbitrary expression
+:error
+================================================================================
+
+type T = f()
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Type alias value is not a number
+:error
+================================================================================
+
+type T = 1
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Type alias value does not start on the next line
+:error
+================================================================================
+
+type T =
+str
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Top-level union operand does not start on the next line
+:error
+================================================================================
+
+type T = str |
+None
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Type application does not chain
+:error
+================================================================================
+
+type T = list[int][str]
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Keyword is not a type alias name
+:error
+================================================================================
+
+type if = int
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Type alias string has no hex escape
+:error
+================================================================================
+
+type T = Literal["\x41"]
+
+--------------------------------------------------------------------------------

@@ -1,0 +1,4 @@
+routes.rb:7 info agent/stringly-api
+routes.rb:14 info agent/stringly-api
+scoped.rb:20 info agent/stringly-api
+scoped.rb:25 info agent/stringly-api

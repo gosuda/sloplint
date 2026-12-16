@@ -1,1 +1,11 @@
 a.dfy:1 minor grep/generic-name
+# ledger.dfy: names a provides list or `reveals *` hands to importers stay public.
+ledger.dfy:4 minor grep/generic-name
+ledger.dfy:9 minor grep/generic-name
+ledger.dfy:18 minor grep/generic-name
+# refines.dfy: an inherited `provides *`, an inherited set a refinement extends with `...`, and a base bound by an import alias keep their names public.
+refines.dfy:10 minor grep/generic-name
+refines.dfy:16 minor grep/generic-name
+refines.dfy:32 minor grep/generic-name
+refines.dfy:43 minor grep/generic-name
+refines.dfy:51 minor grep/generic-name

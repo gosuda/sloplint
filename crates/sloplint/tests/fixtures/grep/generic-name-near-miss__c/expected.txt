@@ -1,1 +1,3 @@
 # Near-miss: private `run` is exempt; `process_settlement_batch` names its domain object.
+# fnptr.c: a function-pointer object and parameter are not functions; static `helper` is private.
+# linkage.c: a definition inherits internal linkage from an earlier file-scope `static` declaration, through `extern`, a shared declaration, a typedef'd function type and a header guard.

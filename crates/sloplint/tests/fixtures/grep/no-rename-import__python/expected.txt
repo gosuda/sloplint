@@ -1,3 +1,7 @@
 # Positive: neither alias contains its original name, so both fire at info.
 src/alias.py:1 info grep/no-rename-import
 src/alias.py:2 info grep/no-rename-import
+# Short aliases inside the original name (`js` in `json`, `r` in `requests`, `n` in `numpy`) hide it completely, so all three fire.
+src/short.py:1 info grep/no-rename-import
+src/short.py:2 info grep/no-rename-import
+src/short.py:3 info grep/no-rename-import

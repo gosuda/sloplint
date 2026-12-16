@@ -1,0 +1,220 @@
+====================
+Class : qualified and generic bases take the type literal shape
+====================
+
+class Grant : IComparable, System.IEquatable[Object] {
+    [string] $Name
+
+    [bool] Equals([object] $other) {
+        return $this.Name -eq $other.Name
+    }
+
+    [int] CompareTo([object] $other) {
+        return $this.Name.CompareTo($other.Name)
+    }
+}
+
+---
+
+(program
+  (statement_list
+    (class_statement
+      (simple_name)
+      (simple_name)
+      (type_spec
+        (generic_type_name
+          (type_name
+            (type_name
+              (type_identifier))
+            (type_identifier)))
+        (generic_type_arguments
+          (type_spec
+            (type_name
+              (type_identifier)))))
+      (class_property_definition
+        (type_literal
+          (type_spec
+            (type_name
+              (type_identifier))))
+        (variable))
+      (class_method_definition
+        (type_literal
+          (type_spec
+            (type_name
+              (type_identifier))))
+        (simple_name)
+        (class_method_parameter_list
+          (class_method_parameter
+            (type_literal
+              (type_spec
+                (type_name
+                  (type_identifier))))
+            (variable)))
+        (script_block
+          script_block_body: (script_block_body
+            statement_list: (statement_list
+              (flow_control_statement
+                (pipeline
+                  (pipeline_chain
+                    (logical_expression
+                      (bitwise_expression
+                        (comparison_expression
+                          (comparison_expression
+                            (additive_expression
+                              (multiplicative_expression
+                                (format_expression
+                                  (range_expression
+                                    (array_literal_expression
+                                      (unary_expression
+                                        (member_access
+                                          (variable)
+                                          (member_name
+                                            (simple_name))))))))))
+                          (comparison_operator)
+                          (additive_expression
+                            (multiplicative_expression
+                              (format_expression
+                                (range_expression
+                                  (array_literal_expression
+                                    (unary_expression
+                                      (member_access
+                                        (variable)
+                                        (member_name
+                                          (simple_name)))))))))))))))))))
+      (class_method_definition
+        (type_literal
+          (type_spec
+            (type_name
+              (type_identifier))))
+        (simple_name)
+        (class_method_parameter_list
+          (class_method_parameter
+            (type_literal
+              (type_spec
+                (type_name
+                  (type_identifier))))
+            (variable)))
+        (script_block
+          script_block_body: (script_block_body
+            statement_list: (statement_list
+              (flow_control_statement
+                (pipeline
+                  (pipeline_chain
+                    (logical_expression
+                      (bitwise_expression
+                        (comparison_expression
+                          (additive_expression
+                            (multiplicative_expression
+                              (format_expression
+                                (range_expression
+                                  (array_literal_expression
+                                    (unary_expression
+                                      (invokation_expression
+                                        (member_access
+                                          (variable)
+                                          (member_name
+                                            (simple_name)))
+                                        (member_name
+                                          (simple_name))
+                                        (argument_list
+                                          argument_expression_list: (argument_expression_list
+                                            (argument_expression
+                                              (logical_argument_expression
+                                                (bitwise_argument_expression
+                                                  (comparison_argument_expression
+                                                    (additive_argument_expression
+                                                      (multiplicative_argument_expression
+                                                        (format_argument_expression
+                                                          (range_argument_expression
+                                                            (unary_expression
+                                                              (member_access
+                                                                (variable)
+                                                                (member_name
+                                                                  (simple_name))))))))))))))))))))))))))))))))))
+
+====================
+Class : a qualified base and a one-part generic base
+====================
+
+class Child : System.Collections.CollectionBase, IEnumerable[string] {}
+
+---
+
+(program
+  (statement_list
+    (class_statement
+      (simple_name)
+      (type_spec
+        (type_name
+          (type_name
+            (type_name
+              (type_identifier))
+            (type_identifier))
+          (type_identifier)))
+      (type_spec
+        (generic_type_name
+          (type_name
+            (type_identifier)))
+        (generic_type_arguments
+          (type_spec
+            (type_name
+              (type_identifier))))))))
+
+====================
+Class : a generic base nests qualified generic arguments
+====================
+
+class Index : System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[int]] {}
+
+---
+
+(program
+  (statement_list
+    (class_statement
+      (simple_name)
+      (type_spec
+        (generic_type_name
+          (type_name
+            (type_name
+              (type_name
+                (type_name
+                  (type_identifier))
+                (type_identifier))
+              (type_identifier))
+            (type_identifier)))
+        (generic_type_arguments
+          (type_spec
+            (type_name
+              (type_identifier)))
+          (type_spec
+            (generic_type_name
+              (type_name
+                (type_name
+                  (type_name
+                    (type_name
+                      (type_identifier))
+                    (type_identifier))
+                  (type_identifier))
+                (type_identifier)))
+            (generic_type_arguments
+              (type_spec
+                (type_name
+                  (type_identifier))))))))))
+
+====================
+Class : a base list cannot end with a comma
+:error
+====================
+
+class Grant : System.Collections.IEnumerable, {}
+
+---
+
+====================
+Class : a generic base must close its bracket
+:error
+====================
+
+class Grant : System.IEquatable[Object {}
+
+---

@@ -1,0 +1,2 @@
+# else-if chains, conditional exits, scoped declarations, empty branches,
+# non-exit consequences, and if-case patterns keep their else: no finding.

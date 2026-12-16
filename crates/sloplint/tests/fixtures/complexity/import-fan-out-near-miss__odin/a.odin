@@ -9,6 +9,9 @@ import "core:math"
 import "core:time"
 import "core:mem"
 import "core:slice"
+import "vendor:glfw"
+import "vendor:raylib"
+import "vendor:lua"
 
 use_mods :: proc() {
     fmt.println("hi")

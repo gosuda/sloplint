@@ -26,15 +26,19 @@ fn run(source: &str) -> Analysis<'_> {
     analyze(&mut Parsers::new(), &input, &NO_CUSTOM)
 }
 
-/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
-/// `parse_error` alone could false-green; the raw tree must be healthy too.
-fn assert_raw_clean(source: &str) {
+fn parse_raw(source: &str) -> tree_sitter::Tree {
     let language: tree_sitter::Language = tree_sitter_racket::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&language)
         .expect("racket language loads");
-    let tree = parser.parse(source, None).expect("parser returns a tree");
+    parser.parse(source, None).expect("parser returns a tree")
+}
+
+/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
+/// `parse_error` alone could false-green; the raw tree must be healthy too.
+fn assert_raw_clean(source: &str) {
+    let tree = parse_raw(source);
     let root = tree.root_node();
     assert!(
         !root.has_error() && !root.to_sexp().contains("MISSING"),
@@ -158,7 +162,13 @@ fn provided_names_are_exported() {
 
 #[test]
 fn unterminated_forms_still_report_a_parse_error() {
-    let analysis = run("(define (broken x)\n");
+    let source = "(define (broken x)\n";
+    let analysis = run(source);
+    assert!(!analysis.timed_out, "unterminated define timed out");
+    assert!(
+        parse_raw(source).root_node().has_error(),
+        "unterminated define must leave a raw recovery node"
+    );
     assert!(
         analysis.parse_error.is_some(),
         "an unterminated define must still be a parse error"
@@ -448,4 +458,110 @@ fn submodule_define_does_not_inherit_the_parent_export() {
         .map(|function| function.visibility == sloplint_core::facts::Visibility::Exported)
         .collect();
     assert_eq!(vis, [true, false]);
+}
+
+fn callees<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
+    analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| call.callee)
+        .collect()
+}
+
+#[test]
+fn only_evaluated_operands_become_calls() {
+    let analysis = run_clean(concat!(
+        "#lang racket/base\n",
+        "(require racket/match)\n",
+        "(define (run v)\n",
+        "  '(sleep 1)\n",
+        "  `(f ,(g 1))\n",
+        "  #(h 1)\n",
+        "  (quote (k 2))\n",
+        "  (let ([x (p 1)]) (q x))\n",
+        "  (cond [(even? v) (r v)] [else v])\n",
+        "  (lambda (s [t (u)]) s)\n",
+        "  (match v [(list a b) (z a)] [_ v]))\n",
+        "(define-syntax-rule (m y) (n y))\n",
+    ));
+    assert_eq!(
+        callees(&analysis),
+        ["g", "p", "q", "even?", "r", "u", "z"],
+        "data, binding clauses, formals, patterns and macro templates are not applications"
+    );
+}
+
+#[test]
+fn local_bindings_shadow_module_variables() {
+    let analysis = run_clean(concat!(
+        "#lang racket/base\n",
+        "(define count 0)\n",
+        "(define (inner) (define count 1) (set! count 2) count)\n",
+        "(define (clause) (let ([count 1]) (set! count 2) count))\n",
+        "(define (param count) (set! count 2) count)\n",
+        "(define (global) (set! count 3))\n",
+    ));
+    let writes: Vec<u32> = analysis
+        .facts
+        .ambient
+        .iter()
+        .filter(|site| site.kind == sloplint_core::facts::AmbientKind::GlobalWrite)
+        .map(|site| site.pos.line)
+        .collect();
+    assert_eq!(
+        writes,
+        [6],
+        "only the unshadowed set! writes the module variable"
+    );
+}
+
+#[test]
+fn typed_racket_binders_carry_their_types() {
+    let analysis = run_clean(
+        "#lang typed/racket\n(define (route [origin : String] [hops : Integer 3]) : String origin)\n",
+    );
+    let params: Vec<(
+        &str,
+        Option<&str>,
+        sloplint_core::facts::PrimitiveKind,
+        bool,
+    )> = analysis.facts.functions[0]
+        .params
+        .iter()
+        .map(|param| {
+            (
+                param.name,
+                param.ty,
+                param.primitive_kind,
+                param.has_default,
+            )
+        })
+        .collect();
+    assert_eq!(
+        params,
+        [
+            (
+                "origin",
+                Some("String"),
+                sloplint_core::facts::PrimitiveKind::Str,
+                false
+            ),
+            (
+                "hops",
+                Some("Integer"),
+                sloplint_core::facts::PrimitiveKind::Int,
+                true
+            ),
+        ]
+    );
+}
+
+#[test]
+fn malformed_forms_lower_to_nothing() {
+    let analysis = run_clean("#lang racket/base\n(define)\n(define x)\n(let ([]) 1)\n()\n(set!)\n");
+    assert!(
+        analysis.facts.functions.is_empty() && analysis.facts.calls.is_empty(),
+        "incomplete forms are neither definitions nor applications"
+    );
 }

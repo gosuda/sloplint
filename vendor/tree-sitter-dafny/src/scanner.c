@@ -20,6 +20,7 @@ enum TokenType {
   CARET,            // ^  bitwise XOR
   AMPERSAND,        // &  bitwise AND
   AMP_AMP,          // && logical AND
+  BLOCK_COMMENT,
 };
 
 // ---- Helpers ----
@@ -147,6 +148,30 @@ void tree_sitter_dafny_external_scanner_deserialize(void *p, const char *b, unsi
   s->depth = l > 0 ? b[0] : 0;
   if (s->depth > MAX_BAR_DEPTH) s->depth = MAX_BAR_DEPTH;
   for (int i = 0; i < s->depth; i++) s->stack[i] = (i+1 < (int)l) ? b[i+1] : 1;
+}
+
+static bool scan_block_comment(TSLexer *lexer) {
+  skip_ws(lexer);
+  if (lexer->lookahead != '/') return false;
+  lexer->advance(lexer, false);
+  if (lexer->lookahead != '*') return false;
+  lexer->advance(lexer, false);
+
+  uint32_t depth = 1;
+  while (depth > 0) {
+    if (lexer->eof(lexer)) return false;
+    int32_t c = lexer->lookahead;
+    lexer->advance(lexer, false);
+    if (c == '/' && lexer->lookahead == '*') {
+      lexer->advance(lexer, false);
+      depth++;
+    } else if (c == '*' && lexer->lookahead == '/') {
+      lexer->advance(lexer, false);
+      depth--;
+    }
+  }
+  lexer->result_symbol = BLOCK_COMMENT;
+  return true;
 }
 
 // ---- Main scanner ----
@@ -302,5 +327,5 @@ bool tree_sitter_dafny_external_scanner_scan(void *payload, TSLexer *lexer, cons
     lexer->result_symbol = AMPERSAND; return true;
   }
 
-  return false;
+  return valid_symbols[BLOCK_COMMENT] && scan_block_comment(lexer);
 }

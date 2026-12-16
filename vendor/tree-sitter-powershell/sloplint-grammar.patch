@@ -1,11 +1,12 @@
 diff --git a/grammar.js b/grammar.js
-index 1f8b448..423e290 100644
 --- a/grammar.js
 +++ b/grammar.js
-@@ -7,29 +7,75 @@ const PREC = {
+@@ -7,36 +7,173 @@
    PARAM: 6,
  };
-
+ 
++const HERE_HEADER_SPACE = /[ \t\v\f\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*/;
++
 +// sloplint: a command-line word may hold quoted segments that contain spaces,
 +// pipes or parentheses: -x="a b", --format='%H||%P'. The segments are matched as
 +// a unit inside the word token. A double-quoted segment holds no nested quote,
@@ -29,9 +30,89 @@ index 1f8b448..423e290 100644
 +  return '(' + [plain, WORD_SQ, WORD_DQ, ARGUMENT_ESC].join('|') + ')*';
 +}
 +
++function unaryPrefix(operand) {
++  return seq(
++    choice(
++      reservedWord('-not'),
++      '!',
++      reservedWord('-bnot'),
++      '+',
++      '-',
++      reservedWord('-split'),
++      reservedWord('-join'),
++    ),
++    operand,
++  );
++}
++
++function unaryArgument($) {
++  return alias($._comma_free_unary_argument, $.unary_expression);
++}
++
++function argumentUnaryOperator($) {
++  return alias($._argument_unary_operator, $.expression_with_unary_operator);
++}
++
++function primaryExpressions(inArgument) {
++  const primary = inArgument ? '_argument_primary_expression' : '_primary_expression';
++  const name = (kind) => inArgument ? `_argument_${kind}` : kind;
++  const node = ($, kind) => inArgument ? alias($[name(kind)], $[kind]) : $[kind];
++  const memberSelection = ($) =>
++    seq($[primary], choice(token.immediate('.'), '::'), node($, 'member_name'));
++
++  return {
++    [primary]: ($) =>
++      choice(
++        $._value,
++        node($, 'member_access'),
++        node($, 'element_access'),
++        node($, 'invokation_expression'),
++        node($, 'post_increment_expression'),
++        node($, 'post_decrement_expression'),
++      ),
++
++    [name('post_increment_expression')]: ($) =>
++      prec(PREC.UNARY, seq($[primary], '++')),
++
++    [name('post_decrement_expression')]: ($) =>
++      prec(PREC.UNARY, seq($[primary], '--')),
++
++    [name('member_access')]: memberSelection,
++
++    [name('member_name')]: ($) =>
++      choice(
++        $.simple_name,
++        $.string_literal,
++        inArgument ? argumentUnaryOperator($) : $.expression_with_unary_operator,
++        $._value,
++      ),
++
++    [name('element_access')]: ($) =>
++      prec(PREC.ELEMENT_ACCESS, seq($[primary], '[', $._expression, ']')),
++
++    [name('invokation_expression')]: ($) =>
++      choice(
++        prec.dynamic(
++          1,
++          seq(
++            memberSelection($),
++            optional(seq('[', $.generic_type_arguments, ']')),
++            $.argument_list,
++          ),
++        ),
++        node($, 'invokation_foreach_expression'),
++      ),
++
++    [name('invokation_foreach_expression')]: ($) =>
++      seq($[primary], $._method_block_head, $.script_block_expression),
++  };
++}
++
  export default grammar({
    name: 'powershell',
-
++  word: ($) => $._command_identifier,
++  reserved: { global: ($) => [$._using_keyword] },
+ 
 -  externals: ($) => [$._statement_terminator, $._bare_dashes],
 +  externals: ($) => [
 +    $._statement_terminator,
@@ -43,8 +124,12 @@ index 1f8b448..423e290 100644
 +    $._elseif_branch,
 +    $._commented_argument,
 +    $._commented_redirect,
++    $._command_list_gap,
++    $._enter_interpolation,
++    $._leave_interpolation,
++    $._interpolation_quote,
 +  ],
-
+ 
    extras: ($) => [
      $.comment,
      /\s/,
@@ -54,20 +139,27 @@ index 1f8b448..423e290 100644
 +    /[\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/,
 +    /[\uFEFF\u2060\u200B]/,
    ],
-
+ 
    conflicts: ($) => [
-+    [$._cast_operand, $.invokation_foreach_expression],
++    [$._unary_without_comma, $.invokation_foreach_expression],
++    [$.member_access, $.invokation_expression],
++    [$._argument_member_access, $._argument_invokation_expression],
      [$._literal, $.member_name],
-     [$.class_property_definition, $.attribute],
-     [$.class_method_definition, $.attribute],
-     [$.expandable_string_literal],
+-    [$.class_property_definition, $.attribute],
+-    [$.class_method_definition, $.attribute],
+-    [$.expandable_string_literal],
++    [$._literal, $._argument_member_name],
      [$.path_command_name, $._value],
++    [$._command_word_with_optional_pipeline],
++    [$._adjacent_command_arguments, $._unary_without_comma],
++    [$._adjacent_command_arguments, $.member_access, $.invokation_expression],
++    [$._adjacent_command_arguments],
 +    [$._statement, $.attribute],
 +    // sloplint: `[T]` after a parameter comma may be the next
 +    // parameter's attribute or a cast inside the default's array literal.
-+    [$._cast_operand, $.member_access, $.invokation_expression],
++    [$._unary_without_comma, $.member_access, $.invokation_expression],
    ],
-
+ 
    rules: {
 -    program: ($) => seq(optional($.param_block), $.statement_list),
 +    // sloplint: a script file body may be a list of named blocks
@@ -75,16 +167,25 @@ index 1f8b448..423e290 100644
 +    // comment-only or param-only file is a valid script.
 +    program: ($) =>
 +      seq(
++        repeat($.using_statement),
 +        optional($.param_block),
 +        optional(choice($.statement_list, $.named_block_list)),
 +      ),
-
+ 
      // Comments
      comment: ($) =>
-@@ -48,22 +94,24 @@ export default grammar({
+       token(
+         choice(
+           /#[^\r\n]*/,
+-          seq('<#', repeat(choice(/[^#`]+/, /#+[^>#]/, /`.{1}|`\r?\n/)), /#+>/),
++          seq('<#', repeat(choice(/[^#]+/, /#+[^>#]/)), /#+>/),
+         ),
+       ),
+ 
+@@ -48,22 +185,24 @@
      integer_literal: ($) =>
        choice($.decimal_integer_literal, $.hexadecimal_integer_literal),
-
+ 
 +    // sloplint: numeric prefixes, exponents and multiplier suffixes are
 +    // case-insensitive in PowerShell (0XFF, 1E3, 1MB, 10Gb).
      decimal_integer_literal: ($) =>
@@ -97,7 +198,7 @@ index 1f8b448..423e290 100644
 +          optional(/[kmgtpKMGTP][bB]/),
          ),
        ),
-
+ 
      hexadecimal_integer_literal: ($) =>
        token(
          seq(
@@ -110,8 +211,8 @@ index 1f8b448..423e290 100644
 +          optional(/[kmgtpKMGTP][bB]/),
          ),
        ),
-
-@@ -73,18 +121,18 @@ export default grammar({
+ 
+@@ -73,18 +212,18 @@
          choice(
            seq(
              /[0-9]+\.[0-9]+/,
@@ -136,10 +237,10 @@ index 1f8b448..423e290 100644
            ),
          ),
        ),
-@@ -98,21 +146,24 @@ export default grammar({
+@@ -98,39 +237,54 @@
          $.verbatim_here_string_characters,
        ),
-
+ 
 +    _expandable_string_part: ($) =>
 +      choice(
 +        // sloplint: lexical precedence keeps a text run that starts at
@@ -147,16 +248,23 @@ index 1f8b448..423e290 100644
 +        // "$a ## y") from being read as a comment extra.
 +        token.immediate(prec(1, /[^\$\"`]+/)),
 +        $.variable,
-+        $.sub_expression,
++        alias($._interpolated_sub_expression, $.sub_expression),
 +        token.immediate(/\$(`.{1}|`\r?\n|[\s\\])/),
 +        token.immediate(/`.{1}|`\r?\n/),
 +        token.immediate('""'),
 +        $._loose_dollar,
 +      ),
 +
++    _interpolated_sub_expression: ($) =>
++      seq(
++        '$(', $._enter_interpolation,
++        field('statements', optional($.statement_list)),
++        ')', $._leave_interpolation,
++      ),
++
      expandable_string_literal: ($) =>
        seq(
-         /\"(\s*\#*)*/, // this is a trick to avoid tree-sitter allowing comment between tokens, as string should be tokenize but powershell allow subexpression inside it...
+-        /\"(\s*\#*)*/, // this is a trick to avoid tree-sitter allowing comment between tokens, as string should be tokenize but powershell allow subexpression inside it...
 -        repeat(
 -          choice(
 -            token.immediate(/[^\$\"`]+/),
@@ -169,40 +277,124 @@ index 1f8b448..423e290 100644
 -          ),
 -        ),
 -        repeat(token.immediate('$')),
+-        token.immediate(/(\s*\#*)*\"/),
++        choice(/\"(\s*\#*)*/, $._interpolation_quote),
 +        repeat($._expandable_string_part),
-         token.immediate(/(\s*\#*)*\"/),
++        choice(token.immediate(/(\s*\#*)*\"/), $._interpolation_quote),
        ),
-
-@@ -124,9 +175,14 @@ export default grammar({
-             token.immediate(/[^\$\r\n`]+/),
-             $.variable,
-             $.sub_expression,
+ 
+     expandable_here_string_literal: ($) =>
+-      seq(
+-        /@\" *\r?\n/,
+-        repeat(
+-          choice(
+-            token.immediate(/[^\$\r\n`]+/),
+-            $.variable,
+-            $.sub_expression,
 -            token.immediate(/(\r?\n)+[^\"\r\n]/),
-+            // sloplint: a line that starts with a backtick must not lose half
-+            // of an escape pair to the line-break token: ``````PowerShell.
-+            // The break takes the whole pair.
-+            token.immediate(/(\r?\n)+[^\"\$\r\n`]/),
-+            token.immediate(/(\r?\n)+(`.{1}|`\r?\n)/),
-             token.immediate(/(\r?\n)+\"[^@]/),
+-            token.immediate(/(\r?\n)+\"[^@]/),
 -            token.immediate('$'),
-+            $._here_string_newline,
-+            $._loose_dollar,
-             token.immediate(/`.{1}|`\r?\n/),
+-            token.immediate(/`.{1}|`\r?\n/),
++      choice(
++        token(seq('@"', HERE_HEADER_SPACE, /\r?\n"@/)),
++        seq(
++          token(seq('@"', HERE_HEADER_SPACE, /\r?\n/)),
++          repeat(
++            choice(
++              token.immediate(prec(1, /[^\$\r\n`]+/)),
++              $.variable,
++              $.sub_expression,
++              token.immediate(prec(1, /(\r?\n)+[^"\$\r\n`]/)),
++              token.immediate(prec(1, /(\r?\n)+(`.{1}|`\r?\n)/)),
++              token.immediate(prec(1, /(\r?\n)+"/)),
++              $._here_string_newline,
++              $._loose_dollar,
++              token.immediate(/`.{1}|`\r?\n/),
++            ),
            ),
++          token.immediate(prec(1, /(\r?\n)+"@/)),
          ),
-@@ -149,7 +205,10 @@ export default grammar({
-     simple_name: ($) => /[a-zA-Z_][a-zA-Z0-9_]*/,
-
+-        token.immediate(/(\r?\n)+\"@/),
+       ),
+ 
+     verbatim_string_characters: ($) =>
+@@ -139,17 +293,21 @@
+     verbatim_here_string_characters: ($) =>
+       token(
+         seq(
+-          /@\'\s*\r?\n/,
+-          repeat(choice(/[^\r\n]/, /(\r?\n)+[^\'\r\n]/, /\r?\n\'[^@]/)),
+-          /(\r?\n)+\'@/,
++          "@'",
++          HERE_HEADER_SPACE,
++          repeat(seq(/\r?\n/, optional(choice(/[^'\r\n][^\r\n]*/, /'[^@\r\n][^\r\n]*/, "'")))),
++          /\r?\n'@/,
+         ),
+       ),
+ 
+     // Simple names
+-    simple_name: ($) => /[a-zA-Z_][a-zA-Z0-9_]*/,
++    simple_name: ($) => new RustRegex(String.raw`[[\p{L}_]&&[\x00-\uFFFF]][[\p{L}\p{Nd}_]&&[\x00-\uFFFF]]*`),
+ 
      // Type names
 -    type_identifier: ($) => /[a-zA-Z0-9_]+/,
 +    // sloplint: a type name may hold nested-type `+` and generic-arity
 +    // backtick parts: System.Environment+SpecialFolder, System.Func`1,
 +    // Dictionary`2+Enumerator.
 +    type_identifier: ($) => /[a-zA-Z0-9_]+([`+]+[a-zA-Z0-9_]+)*/,
-
+ 
      type_name: ($) =>
        choice($.type_identifier, seq($.type_name, '.', $.type_identifier)),
-@@ -225,6 +284,11 @@ export default grammar({
+@@ -159,41 +317,21 @@
+ 
+     // Operators and punctuators
+     assignement_operator: ($) =>
+-      choice('=', '!=', '+=', '*=', '/=', '%=', '-='),
++      choice('=', '!=', '+=', '*=', '/=', '%=', '-=', '??='),
+ 
+     file_redirection_operator: ($) =>
+       choice(
+-        '>',
+-        '>>',
+-        '2>',
+-        '2>>',
+-        '3>',
+-        '3>>',
+-        '4>',
+-        '4>>',
+-        '5>',
+-        '5>>',
+-        '6>',
+-        '6>>',
+-        '*>',
+-        '*>>',
++        ...['', '1', '2', '3', '4', '5', '6', '*'].flatMap((stream) => [
++          token(prec(1, `${stream}>`)),
++          token(prec(1, `${stream}>>`)),
++        ]),
+         '<',
+       ),
+ 
+     merging_redirection_operator: ($) =>
+       choice(
+-        '*>&1',
+-        '2>&1',
+-        '3>&1',
+-        '4>&1',
+-        '5>&1',
+-        '6>&1',
+-        '*>&2',
+-        '1>&2',
+-        '3>&2',
+-        '4>&2',
+-        '5>&2',
+-        '6>&2',
++        ...['*', '2', '3', '4', '5', '6'].map((stream) => token(prec(1, `${stream}>&1`))),
++        ...['*', '1', '3', '4', '5', '6'].map((stream) => token(prec(1, `${stream}>&2`))),
+       ),
+ 
+     comparison_operator: ($) =>
+@@ -225,6 +363,11 @@
          reservedWord('-ilike'),
          reservedWord('-ilt'),
          reservedWord('-imatch'),
@@ -214,13 +406,14 @@ index 1f8b448..423e290 100644
          reservedWord('-in'),
          reservedWord('-ine'),
          reservedWord('-inotcontains'),
-@@ -306,19 +370,131 @@ export default grammar({
-
+@@ -306,19 +449,156 @@
+ 
      // Commands
      generic_token: ($) =>
 -      token(/[^\(\)\$\"\'\-\{\}@\|\[`\&\s][^\&\s\(\)\}\|;,]*/),
 +      choice(
-+        $._variable_path_word,
++        '$',
++        $._expandable_command_word,
 +        // A format mark after a dash-only prefix starts a literal word.
 +        // Prefer this token over attached options so an unescaped comma
 +        // keeps its native array boundary; protected segments stay inside.
@@ -247,9 +440,6 @@ index 1f8b448..423e290 100644
 +        ),
 +        token(
 +          choice(
-+            new RegExp(
-+              /[^()$"'\-{}@|\[`&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/.source + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source),
-+            ),
 +            // sloplint: option with an attached value, as in -I=dir,
 +            // --go_out=$dir or -buildmode=c-shared. A bare -Name or -Name:
 +            // stays a command_parameter. Commas belong to the value, as in
@@ -274,56 +464,83 @@ index 1f8b448..423e290 100644
 +            // sloplint: bare escape sequence used as a word, as in
 +            // Write-Host `r`n — expandable-string content without quotes.
 +            new RegExp(WORD_ESC + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source)),
-+            // sloplint: word that interleaves a variable head with quoted or
-+            // plain segments, as in $x"cat"$y — a single expandable word.
-+            new RegExp(
-+              /\$(\{[^\}]+\}|[a-zA-Z0-9_]+(:[a-zA-Z0-9_]+)?|\?)/.source +
-+                '(' + WORD_SQ + '|' + WORD_DQ + ')' +
-+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,]/.source),
-+            ),
-+            // sloplint: a variable head followed by `..` or by a `.` that
-+            // does not open a member name is argument-mode text, as in
-+            // `to $EndDate...` or `$v..$w`. `$v.foo` stays member access:
-+            // neither alternative takes a single `.` before an identifier
-+            // char.
-+            new RegExp(
-+              /\$(\{[^\}]+\}|[a-zA-Z0-9_]+(:[a-zA-Z0-9_]+)?|\?)/.source +
-+                '(' +
-+                  /\.{2,}[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]*/.source + '|' +
-+                  /\.[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`a-zA-Z0-9_$][^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]*/.source +
-+                ')',
-+            ),
-+            // sloplint: word that starts with a quoted segment and keeps
-+            // going as one expandable argument word, as in "a"`n"b" or
-+            // 'a'`n'b'. At least one continuation is required, so a bare
-+            // "a" still lexes as expandable_string.
-+            new RegExp(
-+              '(' + WORD_SQ + '|' + WORD_DQ + ')' +
-+                '(' +
-+                  /[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source + '|' + WORD_SQ + '|' + WORD_DQ + '|' + ARGUMENT_ESC +
-+                ')+',
-+            ),
 +          ),
++        ),
++      ),
+ 
++    _expandable_command_word: ($) =>
++      seq(
++        choice(
++          token(/[^()$"'\-{}@|\[`&,;>\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]*/),
++          $._variable_command_word,
++        ),
++        repeat($._command_word_tail),
++      ),
++
++    _variable_command_word: ($) =>
++      seq(
++        $.variable,
++        choice(
++          token.immediate(prec(1, /[+\\\/*-]/)),
++          token.immediate(/\.[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`a-zA-Z0-9_$]/),
++          $._command_word_segment,
 +        ),
 +      ),
 +
-+    // sloplint: variable-prefixed paths stay one argument, but expandable
-+    // quoted segments must parse their variables and subexpressions.
-+    _variable_path_word: ($) =>
-+      seq(
-+        token(/\$(\{[^\}]+\}|[a-zA-Z0-9_]+(:[a-zA-Z0-9_]+)?|\?)[\\\/]/),
-+        repeat(
-+          choice(
-+            token.immediate(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]+/),
-+            token.immediate(new RegExp(ARGUMENT_ESC)),
-+            token.immediate(new RegExp(WORD_SQ)),
-+            seq(token.immediate('"'), $._expandable_string_literal_immediate),
-+          ),
-+        ),
++    _command_word_tail: ($) =>
++      choice(
++        token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]+/)),
++        $._command_word_segment,
 +      ),
-
++
++    _adjacent_command_word: ($) =>
++      prec.right(seq(
++        choice(
++          token.immediate(/[^.$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`<>:\[\]@\-#0-9]+/),
++          token.immediate(new RegExp(WORD_ESC)),
++          $._variable_command_word,
++        ),
++        repeat($._command_word_tail),
++      )),
++
++    _adjacent_command_arguments: ($) =>
++      prec.dynamic(-1, seq(
++        repeat1($._primary_expression),
++        choice(
++          $._primary_expression,
++          alias($._adjacent_command_word, $.generic_token),
++          alias(token.immediate('.'), $.generic_token),
++          alias($._adjacent_argument_list, $.array_literal_expression),
++        ),
++      )),
++
++    _adjacent_argument_list: ($) =>
++      seq(alias($._adjacent_command_word, $.generic_token), repeat1($._command_list_tail)),
++
++    _command_word_segment: ($) =>
++      choice(
++        alias($._command_word_variable, $.variable),
++        alias($._command_word_sub_expression, $.sub_expression),
++        token.immediate('$'),
++        token.immediate(new RegExp(ARGUMENT_ESC)),
++        token.immediate(new RegExp(WORD_SQ)),
++        seq(token.immediate('"'), $._expandable_string_literal_immediate),
++      ),
++
++    _command_word_variable: ($) =>
++      choice(
++        token.immediate(/\$(\$|\^|([a-zA-Z0-9_]+:)?([a-zA-Z0-9_]+|\?))/),
++        alias($._command_word_braced_variable, $.braced_variable),
++      ),
++
++    _command_word_braced_variable: ($) =>
++      seq(token.immediate('${'), token.immediate(/[^}]+/), token.immediate('}')),
++
++    _command_word_sub_expression: ($) =>
++      seq(token.immediate('$('), field('statements', optional($.statement_list)), ')'),
++
      _command_token: ($) => token(/[^\(\)\{\}\s;\&]+/),
-
+ 
 +    // sloplint: a switch clause word may open with a double quote only when
 +    // it is a complete quoted word. Otherwise "^(a)$" is cut at the first
 +    // parenthesis, lexed as a word, and the clause fails to parse.
@@ -349,7 +566,42 @@ index 1f8b448..423e290 100644
            ),
          ),
          // A bare `--` or `-` argument (see scanner.c).
-@@ -399,6 +575,13 @@ export default grammar({
+@@ -349,6 +629,34 @@
+         ')',
+       ),
+ 
++    using_statement: ($) =>
++      prec.right(seq(
++        alias($._using_keyword, 'using'),
++        $._using_gap,
++        choice(
++          seq(reservedWord('namespace'), $._using_gap, field('namespace', choice($.using_namespace, alias($._using_string, $.string_literal)))),
++          seq(reservedWord('assembly'), $._using_gap, field('assembly', choice($.using_path, alias($._using_string, $.string_literal)))),
++          seq(
++            reservedWord('module'),
++            $._using_gap,
++            field('module', choice($.using_path, alias($._using_string, $.string_literal), alias($._using_module_spec, $.hash_literal_expression))),
++          ),
++        ),
++        $._statement_terminator,
++        repeat(';'),
++      )),
++
++    _using_gap: ($) => seq(
++      $._using_space,
++      repeat(seq($.comment, $._using_space)),
++    ),
++
++    _using_module_spec: ($) => seq(token.immediate('@{'), $.hash_literal_body, '}'),
++    _using_space: () => token.immediate(repeat1(choice(/[ \t]+/, /`\r?\n/))),
++    _using_string: () => token.immediate(choice(/'([^']|'')*'/, /"([^"$\x00-\x1f]|"")*"/)),
++    using_namespace: () => token.immediate(/[a-zA-Z_]\w*(\.[a-zA-Z_]\w*)*/),
++    using_path: () => token.immediate(/[^\s;|&(){}<>"'`#$]+/),
++
+     parameter_list: ($) =>
+       seq($.script_parameter, repeat(seq(',', $.script_parameter))),
+ 
+@@ -399,6 +707,13 @@
            $.inlinescript_statement,
            $.parallel_statement,
            $.sequence_statement,
@@ -363,7 +615,7 @@ index 1f8b448..423e290 100644
            seq($.pipeline, $._statement_terminator),
            // `npm run dev &` (PowerShell 7): runs the pipeline as a background job
            seq($.pipeline, $.background_operator),
-@@ -416,20 +599,23 @@ export default grammar({
+@@ -416,20 +731,23 @@
            reservedWord('if'),
            '(',
            field('condition', $.pipeline),
@@ -376,11 +628,11 @@ index 1f8b448..423e290 100644
 +          optional(seq($._else_branch, field('else_clause', $.else_clause))),
          ),
        ),
-
+ 
 -    elseif_clauses: ($) => prec.left(repeat1($.elseif_clause)),
 +    elseif_clauses: ($) =>
 +      prec.left(seq($.elseif_clause, repeat(seq($._elseif_branch, $.elseif_clause)))),
-
+ 
      elseif_clause: ($) =>
        seq(
          reservedWord('elseif'),
@@ -390,19 +642,19 @@ index 1f8b448..423e290 100644
          ')',
          $.statement_block,
        ),
-@@ -466,7 +652,7 @@ export default grammar({
-
+@@ -466,7 +784,7 @@
+ 
      switch_condition: ($) =>
        choice(
 -        seq('(', $.pipeline, ')'),
 +        seq('(', $.pipeline, $._statement_terminator, ')'),
          seq(reservedWord('-file'), $.switch_filename),
        ),
-
-@@ -476,16 +662,18 @@ export default grammar({
-
+ 
+@@ -476,16 +794,18 @@
+ 
      switch_clauses: ($) => repeat1($.switch_clause),
-
+ 
 +    // sloplint: terminators between switch clauses are optional in
 +    // PowerShell, so clauses may share a line: { 1 { "a" } default { "b" } }.
      switch_clause: ($) =>
@@ -413,14 +665,14 @@ index 1f8b448..423e290 100644
 +        optional($._statement_terminator),
          repeat(';'),
        ),
-
+ 
      switch_clause_condition: ($) =>
 -      choice($._command_token, $._primary_expression),
 +      choice($._switch_clause_token, $._primary_expression),
-
+ 
      foreach_statement: ($) =>
        seq(
-@@ -495,6 +683,7 @@ export default grammar({
+@@ -495,6 +815,7 @@
          $.variable,
          reservedWord('in'),
          $.pipeline,
@@ -428,19 +680,19 @@ index 1f8b448..423e290 100644
          ')',
          $.statement_block,
        ),
-@@ -556,7 +745,7 @@ export default grammar({
+@@ -556,7 +877,7 @@
          $.statement_block,
        ),
-
+ 
 -    while_condition: ($) => $.pipeline,
 +    while_condition: ($) => seq($.pipeline, $._statement_terminator),
-
+ 
      do_statement: ($) =>
        seq(
-@@ -568,8 +757,11 @@ export default grammar({
+@@ -568,8 +889,11 @@
          ')',
        ),
-
+ 
 +    // sloplint: attributes may precede a function definition, like they may
 +    // class and enum: [Alias('x')] function f {}, [OutputType([int])] f {}.
      function_statement: ($) =>
@@ -449,7 +701,7 @@ index 1f8b448..423e290 100644
          choice(
            reservedWord('function'),
            reservedWord('filter'),
-@@ -578,10 +770,19 @@ export default grammar({
+@@ -578,10 +902,19 @@
          $.function_name,
          optional($.function_parameter_declaration),
          '{',
@@ -459,7 +711,7 @@ index 1f8b448..423e290 100644
 +        ),
          '}',
        ),
-
+ 
 +    // sloplint: a function body may put its first statement right after the
 +    // param block on the same line: function f { param($a) $a }. The hidden
 +    // rule is aliased to script_block, the kind a body with a line break after
@@ -468,21 +720,21 @@ index 1f8b448..423e290 100644
 +      seq($.param_block, field('script_block_body', $.script_block_body)),
 +
      function_name: ($) => $._command_token,
-
+ 
      function_parameter_declaration: ($) =>
-@@ -598,7 +799,9 @@ export default grammar({
-
+@@ -598,7 +931,9 @@
+ 
      label: ($) => token(seq(':', /[a-zA-Z_][a-zA-Z0-9_]*/)),
-
+ 
 -    label_expression: ($) => choice($.label, $.unary_expression),
 +    // sloplint: a loop label may be a bare name: break outer, continue top.
 +    label_expression: ($) =>
 +      choice($.label, $.simple_name, $.unary_expression),
-
+ 
      trap_statement: ($) =>
        seq(reservedWord('trap'), optional($.type_literal), $.statement_block),
-@@ -710,18 +913,8 @@ export default grammar({
-
+@@ -710,18 +1045,8 @@
+ 
      _expandable_string_literal_immediate: ($) =>
        seq(
 -        repeat(
@@ -500,18 +752,31 @@ index 1f8b448..423e290 100644
 +        repeat($._expandable_string_part),
 +        token.immediate('"'),
        ),
-
+ 
      _string_literal_immediate: ($) =>
-@@ -733,7 +926,7 @@ export default grammar({
+@@ -730,13 +1055,20 @@
+         '\'',
+       ),
+ 
++    _command_identifier: () => /[^\{\}\(\);,\|\&`"'\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\r\n\[\]\+\-\*\/\$@<\!]+/,
++
++    _using_keyword: () => token(prec(PREC.KEYWORD, new RegExp(caseInsensitive('using')))),
++
      command_name: ($) =>
        seq(
          choice(
 -          /[^\{\}\(\);,\|\&`"'\s\r\n\[\]\+\-\*\/\$@<\!]+/,
-+          /[^\{\}\(\);,\|\&`"'\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\r\n\[\]\+\-\*\/\$@<\!]+/,
++          '/',
++          /`"/,
++          $._command_identifier,
            // tree-sitter does not allow to control lexer
            // each start keyword into _statement rule must be present here
            // https://github.com/airbus-cert/tree-sitter-powershell/issues/24
-@@ -754,10 +947,25 @@ export default grammar({
++          new RegExp(caseInsensitive('using-')),
+           new RegExp(caseInsensitive('break-')),
+           new RegExp(caseInsensitive('continue-')),
+           new RegExp(caseInsensitive('throw-')),
+@@ -754,10 +1086,25 @@
            new RegExp(caseInsensitive('for-')),
            new RegExp(caseInsensitive('while-')),
            new RegExp(caseInsensitive('parallel-')),
@@ -538,43 +803,51 @@ index 1f8b448..423e290 100644
              seq(token.immediate('"'), $._expandable_string_literal_immediate),
              seq(token.immediate('\''), $._string_literal_immediate),
              token.immediate('""'),
-@@ -766,7 +974,8 @@ export default grammar({
+@@ -766,7 +1113,8 @@
          ),
        ),
-
+ 
 -    path_command_name_token: ($) => /[0-9a-zA-Z_?\-\.\\]+/,
 +    // sloplint: `/` is a path separator too: . $PSScriptRoot/x.ps1, ./build.ps1.
 +    path_command_name_token: ($) => /[0-9a-zA-Z_?\-\.\\\/]+/,
-
+ 
      // Use to parse command path
      path_command_name: ($) =>
-@@ -781,41 +990,110 @@ export default grammar({
+@@ -781,41 +1129,118 @@
        prec.right(
          choice(
            $.command_parameter,
 -          seq($._command_argument, optional($.argument_list)),
 +          // Keep the separator and its comment guard in one command argument.
 +          // Comments remain extras before the existing parameter and word rules.
++          seq($.command_argument_sep, $._commented_argument, $.command_parameter),
 +          seq(
-+            $.command_argument_sep,
-+            $._commented_argument,
 +            choice(
-+              $.command_parameter,
 +              seq(
-+                choice($.generic_token, $._command_argument_list),
-+                optional(seq($.argument_list, repeat($._argument_member_tail))),
++                $.command_argument_sep,
++                optional($._commented_argument),
++                $._command_word_with_optional_pipeline,
 +              ),
++              seq($.command_argument_sep, $._adjacent_command_arguments),
++              seq($.command_argument_sep, $._commented_argument, $._command_argument_list),
++              $._command_argument,
 +            ),
-+          ),
-+          seq(
-+            $._command_argument,
 +            optional(seq($.argument_list, repeat($._argument_member_tail))),
 +          ),
            $.redirection,
            $.stop_parsing,
          ),
        ),
-
+ 
++    _command_word_with_optional_pipeline: ($) =>
++      choice(
++        $.generic_token,
++        prec.dynamic(
++          -1,
++          seq($.generic_token, $.parenthesized_expression, repeat($._argument_member_tail)),
++        ),
++      ),
++
 +    // sloplint: a call in an argument may be followed by more member access
 +    // and calls: foo $s.ToString().TrimEnd(). The pieces are siblings of the
 +    // argument, like the first argument_list.
@@ -585,7 +858,7 @@ index 1f8b448..423e290 100644
 +
      // Stop parsing is a token that end the parsing of command line
      stop_parsing: ($) => /--%[^\r\n]*/,
-
+ 
 -    // Generic token is hard to manage
 -    // So a definition is that a generic token must have to begin by one or more space char
 -    command_argument_sep: ($) => prec.right(choice(repeat1(' '), ':')),
@@ -607,9 +880,9 @@ index 1f8b448..423e290 100644
 +          ':',
 +        ),
 +      ),
-
+ 
      // Adapt the grammar to have same behavior
-
+ 
 +    // sloplint: a parenthesized list may start at once after `--`, as in
 +    // `--(Get-Date), (Get-Date)`: the commas continue the array without an
 +    // intervening separator.
@@ -628,14 +901,14 @@ index 1f8b448..423e290 100644
 -            ),
 -          ),
 -          seq($.command_argument_sep, $.array_literal_expression),
-+          seq($.command_argument_sep, optional($.generic_token)),
++          $.command_argument_sep,
 +          seq($.command_argument_sep, $._command_argument_list),
 +          alias($._command_list_from_paren, $.array_literal_expression),
            $.parenthesized_expression,
            $.script_block_expression,
          ),
        ),
-
+ 
 +    // sloplint: in argument position a comma list may hold bare words as
 +    // well as expressions: Select-Object Name,Length. The hidden rules are
 +    // aliased so that the node keeps the array_literal_expression kind.
@@ -647,24 +920,24 @@ index 1f8b448..423e290 100644
 +
 +    _command_list_from_expression: ($) =>
 +      prec.left(
-+        seq($.unary_expression, repeat(seq(',', $._command_list_element))),
++        seq(alias($._unary_without_comma, $.unary_expression), repeat($._command_list_tail)),
 +      ),
 +
 +    _command_list_from_word: ($) =>
-+      prec.left(
-+        seq($.generic_token, repeat1(seq(',', $._command_list_element))),
-+      ),
++      prec.left(seq($.generic_token, repeat1($._command_list_tail))),
 +
 +    _command_list_from_paren: ($) =>
-+      prec.left(
-+        seq($.parenthesized_expression, repeat1(seq(',', $._command_list_element))),
-+      ),
++      prec.left(seq($.parenthesized_expression, repeat1($._command_list_tail))),
 +
-+    _command_list_element: ($) =>
-+      choice(
-+        $.generic_token,
-+        $.unary_expression,
-+        alias($._command_list_parameter, $.generic_token),
++    _command_list_tail: ($) =>
++      seq(
++        optional($._command_list_gap),
++        ',',
++        choice(
++          $.generic_token,
++          alias($._unary_without_comma, $.unary_expression),
++          alias($._command_list_parameter, $.generic_token),
++        ),
 +      ),
 +
 +    _command_list_parameter: ($) =>
@@ -673,26 +946,94 @@ index 1f8b448..423e290 100644
 +
      verbatim_command_argument: ($) =>
        seq('--%', $._verbatim_command_argument_chars),
-
-@@ -827,8 +1105,16 @@ export default grammar({
+ 
+@@ -827,52 +1252,146 @@
          seq($.file_redirection_operator, $.redirected_file_name),
        ),
-
+ 
 +    // sloplint: a redirect may follow its operator with no separator, as
 +    // in '/r'>null — a bare word target then lexes as generic_token.
      redirected_file_name: ($) =>
 -      choice($._command_argument, $._primary_expression),
 +      choice(
 +        // Attached-option words keep the preceding comment outside the gap.
-+        seq($.command_argument_sep, $._commented_redirect, $.generic_token),
++        seq($.command_argument_sep, optional($._commented_redirect), $.generic_token),
 +        $._command_argument,
 +        $._primary_expression,
 +        $.generic_token,
 +      ),
-
+ 
      // Class
-     class_attribute: ($) =>
-@@ -857,13 +1143,26 @@ export default grammar({
+-    class_attribute: ($) =>
+-      choice(token(reservedWord('hidden')), token(reservedWord('static'))),
++    _class_hidden: ($) => token(reservedWord('hidden')),
++    _class_static: ($) => token(reservedWord('static')),
+ 
++    // sloplint: a consumed modifier is no longer a lexer candidate. Exclude
++    // the exact spellings even then; at equal precedence the longer name wins.
++    _class_method_name: ($) => {
++      const start = String.raw`[[\p{L}_]&&[\x00-\uFFFF]--[hHsS]]`;
++      const part = String.raw`[[\p{L}\p{Nd}_]&&[\x00-\uFFFF]]`;
++      const except = (word) => {
++        let tail = `${part}+`;
++        for (let i = word.length - 1; i > 0; i--) {
++          const letter = caseInsensitive(word[i]);
++          tail = `(${letter}${tail}|[${part}--${letter}]${part}*)?`;
++        }
++        return caseInsensitive(word[0]) + tail;
++      };
++      return token(prec(PREC.KEYWORD, new RustRegex(
++        `${start}${part}*|${except('hidden')}|${except('static')}`,
++      )));
++    },
++
++    _class_member_prefix: ($) => {
++      const attribute = alias($._parenthesized_attribute, $.attribute);
++      const modifier = (keyword) =>
++        seq(alias(keyword, $.class_attribute), repeat(attribute));
++      const hidden = modifier($._class_hidden);
++      const staticModifier = modifier($._class_static);
++      const type = seq($.type_literal, repeat(attribute));
++      const startingWith = (first, second, third) =>
++        seq(first, optional(choice(
++          seq(second, optional(third)),
++          seq(third, optional(second)),
++        )));
++      return choice(
++        repeat1(attribute),
++        seq(repeat(attribute), choice(
++          startingWith(type, hidden, staticModifier),
++          startingWith(hidden, staticModifier, type),
++          startingWith(staticModifier, type, hidden),
++        )),
++      );
++    },
++
+     class_property_definition: ($) =>
+       seq(
+-        optional($.attribute),
+-        repeat($.class_attribute),
+-        optional($.type_literal),
++        optional($._class_member_prefix),
+         $.variable,
+         optional(seq('=', $._expression)),
+       ),
+ 
+-    class_method_parameter: ($) => seq(optional($.type_literal), $.variable),
++    class_method_parameter: ($) =>
++      seq(optional($.type_literal), $.variable, optional($.script_parameter_default)),
+ 
+     class_method_parameter_list: ($) =>
+       seq($.class_method_parameter, repeat(seq(',', $.class_method_parameter))),
+ 
+     class_method_definition: ($) =>
+       seq(
+-        optional($.attribute),
+-        repeat($.class_attribute),
+-        optional($.type_literal),
+-        $.simple_name,
++        optional($._class_member_prefix),
++        alias($._class_method_name, $.simple_name),
          '(',
          optional($.class_method_parameter_list),
          ')',
@@ -708,7 +1049,43 @@ index 1f8b448..423e290 100644
          optional($.script_block),
          '}',
        ),
-
+ 
++    // sloplint: pwsh reads each base type with its TypeNameRule, so a base
++    // may be qualified or generic: class C : System.Collections.IEnumerable,
++    // System.IEquatable[Object] {}. A plain base stays a simple_name. A
++    // qualified or generic base takes the type_spec shape of a type literal;
++    // its first segment lexes as the simple_name valid after `:` or `,`.
++    _class_base: ($) =>
++      choice($.simple_name, alias($._class_base_type_spec, $.type_spec)),
++
++    _class_base_type_spec: ($) =>
++      choice(
++        alias($._class_base_type_name, $.type_name),
++        seq(
++          alias($._class_base_generic_type_name, $.generic_type_name),
++          $.generic_type_arguments,
++          ']',
++        ),
++      ),
++
++    _class_base_type_name: ($) =>
++      seq($._class_base_type_prefix, '.', $.type_identifier),
++
++    _class_base_generic_type_name: ($) =>
++      seq($._class_base_type_prefix, '['),
++
++    _class_base_type_prefix: ($) =>
++      alias(
++        choice(
++          $._class_base_type_identifier,
++          $._class_base_type_name,
++        ),
++        $.type_name,
++      ),
++
++    _class_base_type_identifier: ($) =>
++      alias($.simple_name, $.type_identifier),
++
 +    // sloplint: attributes may precede class and enum definitions:
 +    // [DscResource()] class R {}, [Flags()] enum E {}. pwsh also reports
 +    // CustomAttributeTypeNotFound for an unknown attribute type here, which
@@ -718,8 +1095,19 @@ index 1f8b448..423e290 100644
 +        optional($.attribute_list),
          token(reservedWord('class')),
          $.simple_name,
-         optional(seq(':', $.simple_name, repeat(seq(',', $.simple_name)))),
-@@ -884,6 +1183,7 @@ export default grammar({
+-        optional(seq(':', $.simple_name, repeat(seq(',', $.simple_name)))),
++        optional(seq(':', $._class_base, repeat(seq(',', $._class_base)))),
+         '{',
+         repeat(
+           choice(
+             seq(
+               $.class_property_definition,
+-              $._statement_terminator,
++              alias($._statement_terminator, 'class_property_terminator'),
+               repeat(';'),
+             ),
+             $.class_method_definition,
+@@ -884,6 +1403,7 @@
      // Enums
      enum_statement: ($) =>
        seq(
@@ -727,15 +1115,17 @@ index 1f8b448..423e290 100644
          token(reservedWord('enum')),
          $.simple_name,
          '{',
-@@ -895,7 +1195,20 @@ export default grammar({
-       seq($.simple_name, optional(seq('=', $.integer_literal))),
-
+@@ -892,11 +1412,22 @@
+       ),
+ 
+     enum_member: ($) =>
+-      seq($.simple_name, optional(seq('=', $.integer_literal))),
++      seq($.simple_name, optional(seq('=', $._expression))),
+ 
      // Expressions
 -    _expression: ($) => $.logical_expression,
-+    // sloplint: PowerShell 7 ternary: $a ? "x" : "y". The condition is a
-+    // binary expression; the branches are expressions or nested ternaries.
 +    _expression: ($) => choice($.logical_expression, $.ternary_expression),
-+
+ 
 +    ternary_expression: ($) =>
 +      prec.right(
 +        seq(
@@ -746,22 +1136,64 @@ index 1f8b448..423e290 100644
 +          choice($.logical_expression, $.ternary_expression),
 +        ),
 +      ),
-
++
      logical_expression: ($) =>
        prec.left(
-@@ -1008,7 +1321,35 @@ export default grammar({
+         choice(
+@@ -932,15 +1463,21 @@
+     comparison_expression: ($) =>
+       prec.left(
+         choice(
+-          $.additive_expression,
++          $._comparison_operand,
+           seq(
+             $.comparison_expression,
+             $.comparison_operator,
+-            $.additive_expression,
++            $._comparison_operand,
+           ),
+         ),
+       ),
+ 
++    _comparison_operand: ($) =>
++      choice($.additive_expression, $.null_coalescing_expression),
++
++    null_coalescing_expression: ($) =>
++      seq($._comparison_operand, '??', $.additive_expression),
++
+     additive_expression: ($) =>
+       prec.left(
+         choice(
+@@ -992,36 +1529,43 @@
+     expression_with_unary_operator: ($) =>
+       choice(
+         seq(',', $.unary_expression),
+-        seq(reservedWord('-not'), $.unary_expression),
+-        seq('!', $.unary_expression),
+-        seq(reservedWord('-bnot'), $.unary_expression),
+-        seq('+', $.unary_expression),
+-        seq('-', $.unary_expression),
++        unaryPrefix($.unary_expression),
+         $.pre_increment_expression,
+         $.pre_decrement_expression,
+         $.cast_expression,
+-        seq(reservedWord('-split'), $.unary_expression),
+-        seq(reservedWord('-join'), $.unary_expression),
+       ),
+ 
+     pre_increment_expression: ($) => seq('++', $.unary_expression),
      pre_decrement_expression: ($) => seq('--', $.unary_expression),
-
+ 
      cast_expression: ($) =>
 -      prec(PREC.CAST, seq($.type_literal, $.unary_expression)),
 +      prec(
 +        PREC.CAST,
-+        seq($.type_literal, alias($._cast_operand, $.unary_expression)),
++        seq($.type_literal, alias($._unary_without_comma, $.unary_expression)),
 +      ),
-+
-+    // sloplint: a cast operand may not begin with `,` — that comma is a
-+    // parameter or array separator, as in param($T = [Exception], $M).
-+    _cast_operand: ($) =>
+ 
+-    attributed_variable: ($) => seq($.type_literal, $.variable),
++    // Commas separate parameters after casts and elements in command arguments.
++    _unary_without_comma: ($) =>
 +      choice(
 +        $._primary_expression,
 +        alias(
@@ -769,36 +1201,42 @@ index 1f8b448..423e290 100644
 +          $.expression_with_unary_operator,
 +        ),
 +      ),
-+
+ 
+-    _primary_expression: ($) =>
 +    _expression_with_unary_operator_no_comma: ($) =>
-+      choice(
-+        seq(reservedWord('-not'), $.unary_expression),
-+        seq('!', $.unary_expression),
-+        seq(reservedWord('-bnot'), $.unary_expression),
-+        seq('+', $.unary_expression),
-+        seq('-', $.unary_expression),
+       choice(
+-        $._value,
+-        $.member_access,
+-        $.element_access,
+-        $.invokation_expression,
+-        $.post_increment_expression,
+-        $.post_decrement_expression,
++        unaryPrefix($.unary_expression),
 +        $.pre_increment_expression,
 +        $.pre_decrement_expression,
 +        $.cast_expression,
-+        seq(reservedWord('-split'), $.unary_expression),
-+        seq(reservedWord('-join'), $.unary_expression),
-+      ),
-
-     attributed_variable: ($) => seq($.type_literal, $.variable),
-
-@@ -1034,7 +1375,7 @@ export default grammar({
+       ),
+ 
++    attributed_variable: ($) => seq($.type_literal, $.variable),
++
++    ...primaryExpressions(false),
++
+     _value: ($) =>
+       choice(
+         $.parenthesized_expression,
+@@ -1034,7 +1578,7 @@
          $.variable,
        ),
-
+ 
 -    parenthesized_expression: ($) => seq('(', $.pipeline, ')'),
 +    parenthesized_expression: ($) => seq('(', $.pipeline, $._statement_terminator, ')'),
-
+ 
      sub_expression: ($) =>
        seq('$(', field('statements', optional($.statement_list)), ')'),
-@@ -1042,8 +1383,12 @@ export default grammar({
+@@ -1042,8 +1586,12 @@
      array_expression: ($) =>
        seq('@(', field('statements', optional($.statement_list)), ')'),
-
+ 
 +    // sloplint: an empty block is a valid script block expression: {} or { }.
      script_block_expression: ($) =>
 -      seq('{', optional($.param_block), $.script_block, '}'),
@@ -806,30 +1244,92 @@ index 1f8b448..423e290 100644
 +        seq('{', optional($.param_block), $.script_block, '}'),
 +        seq('{', '}'),
 +      ),
-
+ 
      hash_literal_expression: ($) =>
        seq('@{', optional($.hash_literal_body), '}'),
-@@ -1101,11 +1446,17 @@ export default grammar({
-         $.invokation_foreach_expression,
-       ),
-
+@@ -1061,54 +1609,6 @@
+ 
+     key_expression: ($) => choice($.simple_name, $.unary_expression),
+ 
+-    post_increment_expression: ($) =>
+-      prec(PREC.UNARY, seq($._primary_expression, '++')),
+-
+-    post_decrement_expression: ($) =>
+-      prec(PREC.UNARY, seq($._primary_expression, '--')),
+-
+-    member_access: ($) =>
+-      prec.left(
+-        choice(
+-          seq($._primary_expression, token.immediate('.'), $.member_name),
+-          seq($._primary_expression, '::', $.member_name),
+-        ),
+-      ),
+-
+-    member_name: ($) =>
+-      choice(
+-        $.simple_name,
+-        $.string_literal,
+-        $.expression_with_unary_operator,
+-        $._value,
+-      ),
+-
+-    element_access: ($) =>
+-      prec(
+-        PREC.ELEMENT_ACCESS,
+-        seq($._primary_expression, '[', $._expression, ']'),
+-      ),
+-
+-    invokation_expression: ($) =>
+-      choice(
+-        seq(
+-          $._primary_expression,
+-          token.immediate('.'),
+-          $.member_name,
+-          $.argument_list,
+-        ),
+-        seq($._primary_expression, '::', $.member_name, $.argument_list),
+-        $.invokation_foreach_expression,
+-      ),
+-
 -    // adding this rule to handle .foreach synthax
-+    // sloplint: a method name may take a script block with no parentheses
-+    // when the brace follows the name at once: $a.Where{ $_ },
-+    // $a.ForEach{ $_ }, $a::M{ $_ }. The external scanner lexes `.Name` or
-+    // `::Name` as one token only when `{` follows at once, so
-+    // `$a.ForEach({ $_ })` and `$a.Name` keep their usual shapes. The node
-+    // keeps the kind invokation_foreach_expression and the block keeps the
-+    // kind script_block_expression, as the upstream `.foreach` rule did.
-     invokation_foreach_expression: ($) =>
-       seq(
-         $._primary_expression,
+-    invokation_foreach_expression: ($) =>
+-      seq(
+-        $._primary_expression,
 -        token.immediate(reservedWord('.foreach')),
-+        $._method_block_head,
-         $.script_block_expression,
+-        $.script_block_expression,
+-      ),
+-
+     argument_list: ($) =>
+       seq(
+         '(',
+@@ -1121,8 +1621,25 @@
+         seq($.argument_expression, repeat(seq(',', $.argument_expression))),
        ),
-
-@@ -1145,10 +1496,13 @@ export default grammar({
+ 
+-    argument_expression: ($) => $.logical_argument_expression,
++    argument_expression: ($) => $._argument_operand,
+ 
++    _argument_operand: ($) =>
++      choice(
++        $.logical_argument_expression,
++        alias($._ternary_argument_expression, $.ternary_expression),
++      ),
++
++    _ternary_argument_expression: ($) =>
++      prec.right(
++        seq(
++          $.logical_argument_expression,
++          '?',
++          $._argument_operand,
++          ':',
++          $._argument_operand,
++        ),
++      ),
++
+     logical_argument_expression: ($) =>
+       prec.left(
+         choice(
+@@ -1145,10 +1662,13 @@
            $.comparison_argument_expression,
            seq(
              $.bitwise_argument_expression,
@@ -846,10 +1346,62 @@ index 1f8b448..423e290 100644
              ),
              $.comparison_argument_expression,
            ),
-@@ -1213,32 +1567,49 @@ export default grammar({
-
+@@ -1158,15 +1678,21 @@
+     comparison_argument_expression: ($) =>
+       prec.left(
+         choice(
+-          $.additive_argument_expression,
++          $._comparison_argument_operand,
+           seq(
+             $.comparison_argument_expression,
+             $.comparison_operator,
+-            $.additive_argument_expression,
++            $._comparison_argument_operand,
+           ),
+         ),
+       ),
+ 
++    _comparison_argument_operand: ($) =>
++      choice($.additive_argument_expression, $.null_coalescing_argument_expression),
++
++    null_coalescing_argument_expression: ($) =>
++      seq($._comparison_argument_operand, '??', $.additive_argument_expression),
++
+     additive_argument_expression: ($) =>
+       prec.left(
+         choice(
+@@ -1206,39 +1732,75 @@
+     range_argument_expression: ($) =>
+       prec.left(
+         choice(
+-          $.unary_expression,
+-          seq($.range_argument_expression, '..', $.unary_expression),
++          unaryArgument($),
++          seq($.range_argument_expression, '..', unaryArgument($)),
+         ),
+       ),
+ 
++    ...primaryExpressions(true),
++
++    _comma_free_unary_argument: ($) =>
++      prec.right(choice($._argument_primary_expression, argumentUnaryOperator($))),
++
++    _argument_unary_operator: ($) =>
++      choice(
++        unaryPrefix(unaryArgument($)),
++        alias($._argument_pre_increment, $.pre_increment_expression),
++        alias($._argument_pre_decrement, $.pre_decrement_expression),
++        alias($._argument_cast, $.cast_expression),
++      ),
++
++    _argument_pre_increment: ($) => seq('++', unaryArgument($)),
++    _argument_pre_decrement: ($) => seq('--', unaryArgument($)),
++
++    _argument_cast: ($) =>
++      prec(PREC.CAST, seq($.type_literal, unaryArgument($))),
++
      type_literal: ($) => seq('[', $.type_spec, ']'),
-
+ 
 +    // sloplint: array ranks may repeat after an array or generic type
 +    // (int[][], List[int][]), and a generic argument may be wrapped in its
 +    // own brackets: Dictionary[[string], [int]].
@@ -866,24 +1418,24 @@ index 1f8b448..423e290 100644
 +        ),
          $.type_name,
        ),
-
+ 
 +    _rank: ($) => seq('[', optional($.dimension), ']'),
 +
      dimension: ($) => repeat1(','),
-
+ 
      generic_type_arguments: ($) =>
 -      seq($.type_spec, repeat(seq(',', $.type_spec))),
 +      seq(
 +        $._generic_type_argument,
 +        repeat(seq(',', $._generic_type_argument)),
 +      ),
-+
+ 
 +    _generic_type_argument: ($) =>
 +      choice($.type_spec, seq('[', $.type_spec, ']')),
-
++
      // Attributes
      attribute_list: ($) => repeat1($.attribute),
-
+ 
      attribute: ($) =>
 -      choice(
 -        seq(
@@ -907,12 +1459,18 @@ index 1f8b448..423e290 100644
 +        ')',
 +        ']',
        ),
-
+ 
      attribute_name: ($) => $.type_spec,
 diff --git a/src/scanner.c b/src/scanner.c
 --- a/src/scanner.c
 +++ b/src/scanner.c
-@@ -6,7 +6,14 @@
+@@ -2,11 +2,24 @@
+ // Licensed under the MIT License. See the LICENSE file in the project root for full license information.
+ 
+ #include "tree_sitter/parser.h"
++#include "tree_sitter/alloc.h"
++#include <string.h>
+ #include <wctype.h>
  
  enum TOKEN_TYPE {
      STATEMENT_TERMINATOR,
@@ -924,21 +1482,33 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    ELSE_BRANCH,
 +    ELSEIF_BRANCH,
 +    COMMENTED_ARGUMENT,
-+    COMMENTED_REDIRECT
++    COMMENTED_REDIRECT,
++    COMMAND_LIST_GAP,
++    ENTER_INTERPOLATION,
++    LEAVE_INTERPOLATION,
++    INTERPOLATION_QUOTE
  };
  
  /* --- API --- */
-@@ -25,53 +32,258 @@
+@@ -25,53 +38,263 @@
  
  static void skip(TSLexer *lexer) { lexer->advance(lexer, true); }
  
 -static bool scan_statement_terminator(void *payload, TSLexer *lexer, const bool *valid_symbols)
--{
++// Match PowerShell CharExtensions.IsWhitespace without depending on the C locale.
++// CR and LF are statement boundaries and are handled separately.
++static bool is_powershell_space(int32_t c)
+ {
 -    if (valid_symbols[STATEMENT_TERMINATOR]) {
 -        lexer->result_symbol = STATEMENT_TERMINATOR;
 -        // This token has no characters -- everything is lookahead to determine its existence
 -        lexer->mark_end(lexer);
--
++    return c == ' ' || c == '\t' || c == '\v' || c == '\f' ||
++        c == 0x0085 || c == 0x00A0 || c == 0x1680 ||
++        (c >= 0x2000 && c <= 0x200A) || c == 0x2028 ||
++        c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
++}
+ 
 -        for (;;) {
 -            if (lexer->lookahead == 0) return true;
 -            if (lexer->lookahead == '}') return true;
@@ -946,21 +1516,6 @@ diff --git a/src/scanner.c b/src/scanner.c
 -            if (lexer->lookahead == ')') return true;
 -            if (lexer->lookahead == '\n') return true;
 -            if (!iswspace(lexer->lookahead)) return false;
--            skip(lexer);
--        }
--    }
--
--    return false;
-+// Match PowerShell CharExtensions.IsWhitespace without depending on the C locale.
-+// CR and LF are statement boundaries and are handled separately.
-+static bool is_powershell_space(int32_t c)
-+{
-+    return c == ' ' || c == '\t' || c == '\v' || c == '\f' ||
-+        c == 0x0085 || c == 0x00A0 || c == 0x1680 ||
-+        (c >= 0x2000 && c <= 0x200A) || c == 0x2028 ||
-+        c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
-+}
-+
 +// Native keyword lookup occurs only after the complete generic token.
 +// Punctuation such as '.', '/', '#', quotes and format marks stays in the word.
 +static bool ends_powershell_word(int32_t c)
@@ -1067,9 +1622,9 @@ diff --git a/src/scanner.c b/src/scanner.c
 +            if (!skip_parameter_escape(lexer)) return false;
 +        } else {
 +            if (!is_parameter_name_character(c) || (c >= '0' && c <= '9')) return false;
-+            skip(lexer);
-+        }
-+    }
+             skip(lexer);
+         }
+     }
 +    while (is_parameter_name_character(lexer->lookahead) || lexer->lookahead == '`') {
 +        if (lexer->lookahead == '`') {
 +            if (!skip_parameter_escape(lexer)) return false;
@@ -1085,14 +1640,16 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    lexer->result_symbol = COMMENTED_REDIRECT;
 +    return true;
 +}
-+
+ 
+-    return false;
 +static bool scan_statement_terminator(TSLexer *lexer, const bool *valid_symbols, bool comment_at_entry)
 +{
 +    bool terminator_valid = valid_symbols[STATEMENT_TERMINATOR];
 +    bool branch_valid = valid_symbols[ELSE_BRANCH] || valid_symbols[ELSEIF_BRANCH];
 +    bool commented_argument_valid = comment_at_entry && valid_symbols[COMMENTED_ARGUMENT];
 +    bool commented_redirect_valid = comment_at_entry && valid_symbols[COMMENTED_REDIRECT];
-+    if (!terminator_valid && !branch_valid && !commented_argument_valid && !commented_redirect_valid) return false;
++    bool list_gap_valid = valid_symbols[COMMAND_LIST_GAP];
++    if (!terminator_valid && !branch_valid && !commented_argument_valid && !commented_redirect_valid && !list_gap_valid) return false;
 +    lexer->result_symbol = STATEMENT_TERMINATOR;
 +    // Comments and whitespace are lookahead; the callback marked the empty token.
 +    bool saw_newline = false;
@@ -1163,6 +1720,10 @@ diff --git a/src/scanner.c b/src/scanner.c
 +            }
 +            continue;
 +        }
++        if (list_gap_valid && !saw_newline && c == ',') {
++            lexer->result_symbol = COMMAND_LIST_GAP;
++            return true;
++        }
 +        if (!saw_newline && c == '-') {
 +            if (commented_redirect_valid) return scan_commented_redirect(lexer);
 +            if (commented_argument_valid) return scan_commented_argument(lexer);
@@ -1212,7 +1773,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          case '}':
              lexer->result_symbol = BARE_DASHES;
              return true;
-@@ -82,12 +294,92 @@
+@@ -82,28 +305,151 @@
  
  /* --- API Implementation --- */
  
@@ -1279,13 +1840,45 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    return true;
 +}
 +
++static bool scan_interpolation_quote(TSLexer *lexer)
++{
++    for (;;) {
++        while (is_powershell_space(lexer->lookahead) || lexer->lookahead == '\r' || lexer->lookahead == '\n') skip(lexer);
++        if (lexer->lookahead != '`') return false;
++        lexer->advance(lexer, false);
++        if (lexer->lookahead == '"') break;
++        if (lexer->lookahead == '\r') skip(lexer);
++        if (lexer->lookahead != '\n') return false;
++        skip(lexer);
++    }
++    lexer->advance(lexer, false);
++    lexer->mark_end(lexer);
++    lexer->result_symbol = INTERPOLATION_QUOTE;
++    return true;
++}
++
  bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols)
  {
 -    // The statement terminator consumes nothing, so it must be tried last: when
 -    // both are valid, a `--` has to win over the empty terminator.
 -    if (scan_bare_dashes(payload, lexer, valid_symbols)) return true;
 -    return scan_statement_terminator(payload, lexer, valid_symbols);
-+    (void)payload;
++    uint32_t *depth = payload;
++    bool recovering = valid_symbols[ENTER_INTERPOLATION] && valid_symbols[LEAVE_INTERPOLATION];
++    if (!recovering && (valid_symbols[ENTER_INTERPOLATION] || valid_symbols[LEAVE_INTERPOLATION])) {
++        if (!depth) return false;
++        if (valid_symbols[ENTER_INTERPOLATION]) {
++            if (*depth == UINT32_MAX) return false;
++            ++*depth;
++            lexer->result_symbol = ENTER_INTERPOLATION;
++        } else {
++            if (*depth == 0) return false;
++            --*depth;
++            lexer->result_symbol = LEAVE_INTERPOLATION;
++        }
++        lexer->mark_end(lexer);
++        return true;
++    }
 +    if (valid_symbols[HERE_STRING_NEWLINE] &&
 +        (lexer->lookahead == '\r' || lexer->lookahead == '\n')) {
 +        return scan_here_string_newline(lexer);
@@ -1301,6 +1894,11 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    bool comment_at_entry = lexer->lookahead == '<';
 +    lexer->mark_end(lexer);
 +    while (is_powershell_space(lexer->lookahead)) skip(lexer);
++    if (valid_symbols[INTERPOLATION_QUOTE] && !recovering && depth && *depth != 0) {
++        bool continued_argument = !valid_symbols[STATEMENT_TERMINATOR] && !valid_symbols[LOOSE_DOLLAR] &&
++            (lexer->lookahead == '\r' || lexer->lookahead == '\n');
++        if (lexer->lookahead == '`' || continued_argument) return scan_interpolation_quote(lexer);
++    }
 +    // A failed consuming probe must return to tree-sitter before another probe.
 +    if (valid_symbols[BARE_DASHES] && lexer->lookahead == '-') {
 +        return scan_bare_dashes(lexer, valid_symbols);
@@ -1309,113 +1907,117 @@ diff --git a/src/scanner.c b/src/scanner.c
  }
  
  void *tree_sitter_powershell_external_scanner_create()
-@@ -95,15 +387,21 @@
-     return NULL;
+ {
+-    return NULL;
++    return ts_calloc(1, sizeof(uint32_t));
  }
  
 -void tree_sitter_powershell_external_scanner_destroy(void *p)
--{
 +void tree_sitter_powershell_external_scanner_destroy(void *payload)
-+{
-+    (void)payload;
+ {
++    ts_free(payload);
  }
  
  unsigned tree_sitter_powershell_external_scanner_serialize(void *payload, char *buffer)
  {
-+    (void)payload;
-+    (void)buffer;
-     return 0;
+-    return 0;
++    if (!payload || *(uint32_t *)payload == 0) return 0;
++    memcpy(buffer, payload, sizeof(uint32_t));
++    return sizeof(uint32_t);
  }
  
  void tree_sitter_powershell_external_scanner_deserialize(void *payload, const char *buffer, unsigned length)
  {
--}
-+    (void)payload;
-+    (void)buffer;
-+    (void)length;
-+}
-diff --git a/test/corpus/native_arguments.txt b/test/corpus/native_arguments.txt
-index e91d0a4..6043257 100644
---- a/test/corpus/native_arguments.txt
-+++ b/test/corpus/native_arguments.txt
-@@ -44,7 +44,7 @@ cargo test -p core -- --nocapture --test-threads=1
-             (command_argument_sep)
-             (command_parameter)
-             (command_argument_sep)
--            (command_parameter)))))))
-+            (generic_token)))))))
-
- ===
- Native: -- at the end of the command
-@@ -155,7 +155,7 @@ git log --format=%H
-             (command_argument_sep)
-             (generic_token)
-             (command_argument_sep)
--            (command_parameter)))))))
-+            (generic_token)))))))
-
- ===
- Native: --option=value with a quoted value
-@@ -175,9 +175,9 @@ git log --pretty=format:"%h %s" --since='2 weeks ago'
-             (command_argument_sep)
-             (generic_token)
-             (command_argument_sep)
--            (command_parameter)
-+            (generic_token)
-             (command_argument_sep)
--            (command_parameter)))))))
-+            (generic_token)))))))
-
- ===
- Native: short flag with an attached number
-@@ -272,9 +272,10 @@ Select-Object Id, State, Command
-           (command_name)
-           (command_elements
-             (command_argument_sep)
--            (generic_token)
--            (generic_token)
--            (generic_token)))))))
++    if (!payload) return;
++    if (length == sizeof(uint32_t)) memcpy(payload, buffer, length);
++    else *(uint32_t *)payload = 0;
+ }
+diff --git a/test/corpus/sloplint_command_paths_and_lists.txt b/test/corpus/sloplint_command_paths_and_lists.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/sloplint_command_paths_and_lists.txt
+@@ -0,0 +1,174 @@
++====================
++Absolute executable path on the right of an assignment
++====================
++
++$result = /bin/bash -c $cmd
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (assignment_expression
++        (left_assignment_expression
++          (logical_expression
++            (bitwise_expression
++              (comparison_expression
++                (additive_expression
++                  (multiplicative_expression
++                    (format_expression
++                      (range_expression
++                        (array_literal_expression
++                          (unary_expression
++                            (variable)))))))))))
++        (assignement_operator)
++        value: (pipeline
++          (pipeline_chain
++            (command
++              command_name: (command_name)
++              command_elements: (command_elements
++                (command_argument_sep)
++                (command_parameter)
++                (command_argument_sep)
++                (array_literal_expression
++                  (unary_expression
++                    (variable)))))))))))
++
++====================
++Absolute executable path after a pipe
++====================
++
++Get-Item | /bin/cat
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          command_name: (command_name)
++          command_elements: (command_elements
++            (command_argument_sep)))
++        (command
++          command_name: (command_name))))))
++
++====================
++Whitespace before a later property comma stays in one list
++====================
++
++Select-Object A, B , C
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          command_name: (command_name)
++          command_elements: (command_elements
++            (command_argument_sep)
 +            (array_literal_expression
 +              (generic_token)
 +              (generic_token)
 +              (generic_token))))))))
-
- ===
- Native: comma list without spaces
-@@ -292,8 +293,9 @@ Get-Process a,b
-           (command_name)
-           (command_elements
-             (command_argument_sep)
--            (generic_token)
--            (generic_token)))))))
-+            (array_literal_expression
-+              (generic_token)
-+              (generic_token))))))))
-
- ===
- Native: comma list as a parameter value
-@@ -313,8 +315,9 @@ Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-             (command_argument_sep)
-             (command_parameter)
-             (command_argument_sep)
--            (generic_token)
--            (generic_token)))))))
-+            (array_literal_expression
-+              (generic_token)
-+              (generic_token))))))))
-
- ===
- Native: quoted comma list still an array
-@@ -419,3 +422,441 @@ Write-Output a & Write-Output b
-           (command_elements
-             (command_argument_sep)
-             (generic_token)))))))
 +
-+===
-+Native: NBSP before -- still ends option parsing
-+===
++====================
++Whitespace before the first comma between variable arguments
++====================
 +
-+git log  -- foo.txt
++Select-Object $a , $b
 +
 +---
 +
@@ -1424,305 +2026,20 @@ index e91d0a4..6043257 100644
 +    (pipeline
 +      (pipeline_chain
 +        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
-+            (command_argument_sep)
-+            (generic_token)))))))
-+
-+===
-+Native: dash-colon word is one argument
-+===
-+
-+Write-Output --:warning
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)))))))
-+
-+===
-+Native: -- before a script block
-+===
-+
-+ForEach-Object --{ Get-Date }
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_parameter)
-+            (script_block_expression
-+              (script_block
-+                (script_block_body
-+                  (statement_list
-+                    (pipeline
-+                      (pipeline_chain
-+                        (command
-+                          (command_name))))))))))))))
-+
-+===
-+Native: tab-separated attached option stays one word
-+===
-+
-+git log	--format=zip
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_argument_sep)
-+            (generic_token)))))))
-+
-+===
-+Native: NBSP after -- still ends option parsing
-+===
-+
-+git log -- foo.txt
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
-+            (command_argument_sep)
-+            (generic_token)))))))
-+
-+===
-+Native: parenthesized list starting at once after --
-+===
-+
-+Write-Output --(Get-Date), (Get-Date)
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_parameter)
-+            (array_literal_expression
-+              (parenthesized_expression
-+                (pipeline
-+                  (pipeline_chain
-+                    (command
-+                      (command_name)))))
-+              (unary_expression
-+                (parenthesized_expression
-+                  (pipeline
-+                    (pipeline_chain
-+                      (command
-+                        (command_name)))))))))))))
-+
-+===
-+Native: dash-colon word ends before an unquoted comma
-+===
-+
-+Write-Output --:first,second
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (array_literal_expression
-+              (generic_token)
-+              (generic_token))))))))
-+
-+===
-+Native: quoted segment may follow the dash-colon at once
-+===
-+
-+Write-Output --:"warning text"
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)))))))
-+
-+===
-+Native: dash-colon list accepts a bare parameter word
-+===
-+
-+Write-Output --:first,-second
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (array_literal_expression
-+              (generic_token)
-+              (generic_token))))))))
-+
-+===
-+Native: spaced dash-colon list accepts a bare parameter word
-+===
-+
-+Write-Output --:first, -second
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (array_literal_expression
-+              (generic_token)
-+              (generic_token))))))))
-+
-+===
-+Native: two NBSP-separated arguments after double dash
-+===
-+
-+git add -- first.txt second.txt
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_argument_sep)
-+            (generic_token)))))))
-+
-+===
-+Native: NBSP ends an attached-option tail
-+===
-+
-+git add -- --format=zip second.txt
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_argument_sep)
-+            (generic_token)))))))
-+
-+===
-+Native: quoted NBSP stays inside one argument
-+===
-+
-+git add -- "first part" second.txt
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
++          command_name: (command_name)
++          command_elements: (command_elements
 +            (command_argument_sep)
 +            (array_literal_expression
 +              (unary_expression
-+                (string_literal
-+                  (expandable_string_literal))))
-+            (command_argument_sep)
-+            (generic_token)))))))
++                (variable))
++              (unary_expression
++                (variable)))))))))
 +
-+===
-+Native: escaped NBSP stays inside one argument
-+===
++====================
++Block comment before a property comma remains in the array
++====================
 +
-+git add -- first` part second.txt
-+
-+---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_argument_sep)
-+            (generic_token)))))))
-+
-+===
-+Native: standalone parameter remains a parameter
-+===
-+
-+Write-Output -second
++Select-Object A, B <#note#> , C
 +
 +---
 +
@@ -1731,126 +2048,71 @@ index e91d0a4..6043257 100644
 +    (pipeline
 +      (pipeline_chain
 +        (command
-+          (command_name)
-+          (command_elements
++          command_name: (command_name)
++          command_elements: (command_elements
 +            (command_argument_sep)
-+            (command_parameter)))))))
++            (array_literal_expression
++              (generic_token)
++              (generic_token)
++              (comment)
++              (generic_token))))))))
 +
-+===
-+Native: quoted variable path preserves NBSP
-+===
++====================
++An absolute path does not supply a missing pipeline command
++:error
++====================
 +
-+git add -- $env:TEMP/"first part"
++/usr/bin/tool |
 +
 +---
 +
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
-+            (command_argument_sep)
-+            (generic_token)))))))
++====================
++Division still requires a right operand
++:error
++====================
 +
-+===
-+Native: escaped variable path preserves NBSP
-+===
-+
-+git add -- $env:TEMP/first` part
++$q = 4 /
 +
 +---
 +
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
-+            (command_argument_sep)
-+            (generic_token)))))))
++====================
++No implicit continuation before a comma on the next line
++:error
++====================
 +
-+===
-+Native: unquoted variable path splits at NBSP
-+===
-+
-+git add -- $env:TEMP/first part
++Select-Object A, B
++ , C
 +
 +---
 +
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_parameter)
-+            (command_argument_sep)
-+            (generic_token)
-+            (command_argument_sep)
-+            (generic_token)))))))
++====================
++A command list cannot end in a spaced comma
++:error
++====================
 +
-+===
-+Native: NBSP delimits command name
-+===
-+
-+git status
++Select-Object A, B ,
 +
 +---
 +
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name)
-+          (command_elements
-+            (command_argument_sep)
-+            (generic_token)))))))
++====================
++A second comma cannot start a command argument word
++:error
++====================
 +
-+===
-+Native: quoted command name preserves NBSP
-+===
-+
-+git"first part"
++Select-Object A, B ,,C
 +
 +---
 +
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name))))))
++====================
++A second comma cannot start a unary command argument
++:error
++====================
 +
-+===
-+Native: escaped command name preserves NBSP
-+===
-+
-+git` status
++Select-Object A, B , ,$x
 +
 +---
-+
-+(program
-+  (statement_list
-+    (pipeline
-+      (pipeline_chain
-+        (command
-+          (command_name))))))
 diff --git a/test/corpus/sloplint_multiline_boundaries.txt b/test/corpus/sloplint_multiline_boundaries.txt
 new file mode 100644
-index 0000000..2466b75
 --- /dev/null
 +++ b/test/corpus/sloplint_multiline_boundaries.txt
 @@ -0,0 +1,680 @@
@@ -2534,12 +2796,1104 @@ index 0000000..2466b75
 +| Write-Output;;) { break }
 +
 +---
+diff --git a/test/corpus/sloplint_class_members.txt b/test/corpus/sloplint_class_members.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/sloplint_class_members.txt
+@@ -0,0 +1,231 @@
++====================
++Class : fields and return types stay direct on either side of static
++====================
++
++class C {
++    [int] $plain
++    [int] static $first
++    static [int] $last
++    [void] static First() {}
++    static [void] Last() {}
++}
++
++---
++
++(program
++  (statement_list
++    (class_statement
++      (simple_name)
++      (class_property_definition
++        (type_literal (type_spec (type_name (type_identifier))))
++        (variable))
++      (class_property_definition
++        (type_literal (type_spec (type_name (type_identifier))))
++        (class_attribute)
++        (variable))
++      (class_property_definition
++        (class_attribute)
++        (type_literal (type_spec (type_name (type_identifier))))
++        (variable))
++      (class_method_definition
++        (type_literal (type_spec (type_name (type_identifier))))
++        (class_attribute)
++        (simple_name))
++      (class_method_definition
++        (class_attribute)
++        (type_literal (type_spec (type_name (type_identifier))))
++        (simple_name)))))
++
++====================
++Class : parenthesized attributes interleave with one type and distinct modifiers
++====================
++
++class C {
++    [Obsolete()] [int] static [ValidateNotNull()] $x
++    [void] hidden [Obsolete()] static M() {}
++    static [ValidateNotNull()] [ValidateNotNullOrEmpty()] [string] $label
++}
++
++---
++
++(program
++  (statement_list
++    (class_statement
++      (simple_name)
++      (class_property_definition
++        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
++        (type_literal (type_spec (type_name (type_identifier))))
++        (class_attribute)
++        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
++        (variable))
++      (class_method_definition
++        (type_literal (type_spec (type_name (type_identifier))))
++        (class_attribute)
++        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
++        (class_attribute)
++        (simple_name))
++      (class_property_definition
++        (class_attribute)
++        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
++        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
++        (type_literal (type_spec (type_name (type_identifier))))
++        (variable)))))
++
++====================
++Class : a second bare bracket is not a field attribute
++:error
++====================
++
++class C { [string] [ValidateNotNull] $x }
++
++---
++
++====================
++Class : a method cannot declare two return types
++:error
++====================
++
++class C { [int] static [Obsolete()] [void] M() {} }
++
++---
++
++====================
++Class : a modifier cannot repeat across a type and attribute
++:error
++====================
++
++class C { hidden [string] [ValidateNotNull()] HIDDEN $x }
++
++---
++
++====================
++Class : static cannot repeat before a field
++:error
++====================
++
++class C { static static [int] $x }
++
++---
++
++====================
++Class : a member attribute requires its closing parenthesis
++:error
++====================
++
++class C { static [Obsolete(] [void] M() {} }
++
++---
++
++====================
++Class : a method name may start with a modifier keyword
++====================
++
++class C {
++    hidden [void] StaticCount() {}
++    static [void] hiddenText() {}
++    [void] hiDDen2() {}
++    HiddenHidden() {}
++    [void] static hidden staticCount() {}
++}
++
++---
++
++(program
++  (statement_list
++    (class_statement
++      (simple_name)
++      (class_method_definition
++        (class_attribute)
++        (type_literal (type_spec (type_name (type_identifier))))
++        (simple_name))
++      (class_method_definition
++        (class_attribute)
++        (type_literal (type_spec (type_name (type_identifier))))
++        (simple_name))
++      (class_method_definition
++        (type_literal (type_spec (type_name (type_identifier))))
++        (simple_name))
++      (class_method_definition
++        (simple_name))
++      (class_method_definition
++        (type_literal (type_spec (type_name (type_identifier))))
++        (class_attribute)
++        (class_attribute)
++        (simple_name)))))
++
++====================
++Class : a modifier keyword alone is not a method name
++:error
++====================
++
++class C { [void] Static() {} }
++
++---
++
++====================
++Class : a modifier keyword without a type is not a method name
++:error
++====================
++
++class C { Hidden() {} }
++
++---
++
++====================
++Class : a consumed static modifier cannot become a method name
++:error
++====================
++
++class C { static Static() {} }
++
++---
++
++====================
++Class : a consumed hidden modifier stays reserved across a type
++:error
++====================
++
++class C { hidden [void] Hidden() {} }
++
++---
++
++====================
++Class : both modifiers stay reserved after the full prefix
++:error
++====================
++
++class C { [void] Static hidden Hidden() {} }
++
++---
++
++====================
++Class : complete method names survive both modifiers and near misses
++====================
++
++class C {
++    [void] hidden static hiddenCount() {}
++    [void] static hidden M() {}
++    [void] Hidden_() {}
++    [void] HIiDEN() {}
++    Stati() {}
++    H() {}
++    ToString() {}
++}
++
++---
++
++(program
++  (statement_list
++    (class_statement
++      (simple_name)
++      (class_method_definition
++        (type_literal (type_spec (type_name (type_identifier))))
++        (class_attribute) (class_attribute) (simple_name))
++      (class_method_definition
++        (type_literal (type_spec (type_name (type_identifier))))
++        (class_attribute) (class_attribute) (simple_name))
++      (class_method_definition (type_literal (type_spec (type_name (type_identifier)))) (simple_name))
++      (class_method_definition (type_literal (type_spec (type_name (type_identifier)))) (simple_name))
++      (class_method_definition (simple_name))
++      (class_method_definition (simple_name))
++      (class_method_definition (simple_name)))))
+diff --git a/test/corpus/sloplint_class_member_boundaries.txt b/test/corpus/sloplint_class_member_boundaries.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/sloplint_class_member_boundaries.txt
+@@ -0,0 +1,8 @@
++====================
++Class : an interleaved field cannot swallow a missing member separator
++:error
++====================
++
++class C { [int] [ValidateNotNull()] $x [string] $y }
++
++---
+diff --git a/test/corpus/sloplint_class_bases.txt b/test/corpus/sloplint_class_bases.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/sloplint_class_bases.txt
+@@ -0,0 +1,220 @@
++====================
++Class : qualified and generic bases take the type literal shape
++====================
++
++class Grant : IComparable, System.IEquatable[Object] {
++    [string] $Name
++
++    [bool] Equals([object] $other) {
++        return $this.Name -eq $other.Name
++    }
++
++    [int] CompareTo([object] $other) {
++        return $this.Name.CompareTo($other.Name)
++    }
++}
++
++---
++
++(program
++  (statement_list
++    (class_statement
++      (simple_name)
++      (simple_name)
++      (type_spec
++        (generic_type_name
++          (type_name
++            (type_name
++              (type_identifier))
++            (type_identifier)))
++        (generic_type_arguments
++          (type_spec
++            (type_name
++              (type_identifier)))))
++      (class_property_definition
++        (type_literal
++          (type_spec
++            (type_name
++              (type_identifier))))
++        (variable))
++      (class_method_definition
++        (type_literal
++          (type_spec
++            (type_name
++              (type_identifier))))
++        (simple_name)
++        (class_method_parameter_list
++          (class_method_parameter
++            (type_literal
++              (type_spec
++                (type_name
++                  (type_identifier))))
++            (variable)))
++        (script_block
++          script_block_body: (script_block_body
++            statement_list: (statement_list
++              (flow_control_statement
++                (pipeline
++                  (pipeline_chain
++                    (logical_expression
++                      (bitwise_expression
++                        (comparison_expression
++                          (comparison_expression
++                            (additive_expression
++                              (multiplicative_expression
++                                (format_expression
++                                  (range_expression
++                                    (array_literal_expression
++                                      (unary_expression
++                                        (member_access
++                                          (variable)
++                                          (member_name
++                                            (simple_name))))))))))
++                          (comparison_operator)
++                          (additive_expression
++                            (multiplicative_expression
++                              (format_expression
++                                (range_expression
++                                  (array_literal_expression
++                                    (unary_expression
++                                      (member_access
++                                        (variable)
++                                        (member_name
++                                          (simple_name)))))))))))))))))))
++      (class_method_definition
++        (type_literal
++          (type_spec
++            (type_name
++              (type_identifier))))
++        (simple_name)
++        (class_method_parameter_list
++          (class_method_parameter
++            (type_literal
++              (type_spec
++                (type_name
++                  (type_identifier))))
++            (variable)))
++        (script_block
++          script_block_body: (script_block_body
++            statement_list: (statement_list
++              (flow_control_statement
++                (pipeline
++                  (pipeline_chain
++                    (logical_expression
++                      (bitwise_expression
++                        (comparison_expression
++                          (additive_expression
++                            (multiplicative_expression
++                              (format_expression
++                                (range_expression
++                                  (array_literal_expression
++                                    (unary_expression
++                                      (invokation_expression
++                                        (member_access
++                                          (variable)
++                                          (member_name
++                                            (simple_name)))
++                                        (member_name
++                                          (simple_name))
++                                        (argument_list
++                                          argument_expression_list: (argument_expression_list
++                                            (argument_expression
++                                              (logical_argument_expression
++                                                (bitwise_argument_expression
++                                                  (comparison_argument_expression
++                                                    (additive_argument_expression
++                                                      (multiplicative_argument_expression
++                                                        (format_argument_expression
++                                                          (range_argument_expression
++                                                            (unary_expression
++                                                              (member_access
++                                                                (variable)
++                                                                (member_name
++                                                                  (simple_name))))))))))))))))))))))))))))))))))
++
++====================
++Class : a qualified base and a one-part generic base
++====================
++
++class Child : System.Collections.CollectionBase, IEnumerable[string] {}
++
++---
++
++(program
++  (statement_list
++    (class_statement
++      (simple_name)
++      (type_spec
++        (type_name
++          (type_name
++            (type_name
++              (type_identifier))
++            (type_identifier))
++          (type_identifier)))
++      (type_spec
++        (generic_type_name
++          (type_name
++            (type_identifier)))
++        (generic_type_arguments
++          (type_spec
++            (type_name
++              (type_identifier))))))))
++
++====================
++Class : a generic base nests qualified generic arguments
++====================
++
++class Index : System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[int]] {}
++
++---
++
++(program
++  (statement_list
++    (class_statement
++      (simple_name)
++      (type_spec
++        (generic_type_name
++          (type_name
++            (type_name
++              (type_name
++                (type_name
++                  (type_identifier))
++                (type_identifier))
++              (type_identifier))
++            (type_identifier)))
++        (generic_type_arguments
++          (type_spec
++            (type_name
++              (type_identifier)))
++          (type_spec
++            (generic_type_name
++              (type_name
++                (type_name
++                  (type_name
++                    (type_name
++                      (type_identifier))
++                    (type_identifier))
++                  (type_identifier))
++                (type_identifier)))
++            (generic_type_arguments
++              (type_spec
++                (type_name
++                  (type_identifier))))))))))
++
++====================
++Class : a base list cannot end with a comma
++:error
++====================
++
++class Grant : System.Collections.IEnumerable, {}
++
++---
++
++====================
++Class : a generic base must close its bracket
++:error
++====================
++
++class Grant : System.IEquatable[Object {}
++
++---
+diff --git a/test/corpus/native_arguments.txt b/test/corpus/native_arguments.txt
+--- a/test/corpus/native_arguments.txt
++++ b/test/corpus/native_arguments.txt
+@@ -44,7 +44,7 @@
+             (command_argument_sep)
+             (command_parameter)
+             (command_argument_sep)
+-            (command_parameter)))))))
++            (generic_token)))))))
+ 
+ ===
+ Native: -- at the end of the command
+@@ -155,7 +155,7 @@
+             (command_argument_sep)
+             (generic_token)
+             (command_argument_sep)
+-            (command_parameter)))))))
++            (generic_token)))))))
+ 
+ ===
+ Native: --option=value with a quoted value
+@@ -175,9 +175,9 @@
+             (command_argument_sep)
+             (generic_token)
+             (command_argument_sep)
+-            (command_parameter)
++            (generic_token)
+             (command_argument_sep)
+-            (command_parameter)))))))
++            (generic_token)))))))
+ 
+ ===
+ Native: short flag with an attached number
+@@ -272,9 +272,10 @@
+           (command_name)
+           (command_elements
+             (command_argument_sep)
+-            (generic_token)
+-            (generic_token)
+-            (generic_token)))))))
++            (array_literal_expression
++              (generic_token)
++              (generic_token)
++              (generic_token))))))))
+ 
+ ===
+ Native: comma list without spaces
+@@ -292,8 +293,9 @@
+           (command_name)
+           (command_elements
+             (command_argument_sep)
+-            (generic_token)
+-            (generic_token)))))))
++            (array_literal_expression
++              (generic_token)
++              (generic_token))))))))
+ 
+ ===
+ Native: comma list as a parameter value
+@@ -313,8 +315,9 @@
+             (command_argument_sep)
+             (command_parameter)
+             (command_argument_sep)
+-            (generic_token)
+-            (generic_token)))))))
++            (array_literal_expression
++              (generic_token)
++              (generic_token))))))))
+ 
+ ===
+ Native: quoted comma list still an array
+@@ -419,3 +422,444 @@
+           (command_elements
+             (command_argument_sep)
+             (generic_token)))))))
++
++===
++Native: NBSP before -- still ends option parsing
++===
++
++git log  -- foo.txt
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: dash-colon word is one argument
++===
++
++Write-Output --:warning
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: -- before a script block
++===
++
++ForEach-Object --{ Get-Date }
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_parameter)
++            (script_block_expression
++              (script_block
++                (script_block_body
++                  (statement_list
++                    (pipeline
++                      (pipeline_chain
++                        (command
++                          (command_name))))))))))))))
++
++===
++Native: tab-separated attached option stays one word
++===
++
++git log	--format=zip
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: NBSP after -- still ends option parsing
++===
++
++git log -- foo.txt
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: parenthesized list starting at once after --
++===
++
++Write-Output --(Get-Date), (Get-Date)
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_parameter)
++            (array_literal_expression
++              (parenthesized_expression
++                (pipeline
++                  (pipeline_chain
++                    (command
++                      (command_name)))))
++              (unary_expression
++                (parenthesized_expression
++                  (pipeline
++                    (pipeline_chain
++                      (command
++                        (command_name)))))))))))))
++
++===
++Native: dash-colon word ends before an unquoted comma
++===
++
++Write-Output --:first,second
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (array_literal_expression
++              (generic_token)
++              (generic_token))))))))
++
++===
++Native: quoted segment may follow the dash-colon at once
++===
++
++Write-Output --:"warning text"
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: dash-colon list accepts a bare parameter word
++===
++
++Write-Output --:first,-second
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (array_literal_expression
++              (generic_token)
++              (generic_token))))))))
++
++===
++Native: spaced dash-colon list accepts a bare parameter word
++===
++
++Write-Output --:first, -second
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (array_literal_expression
++              (generic_token)
++              (generic_token))))))))
++
++===
++Native: two NBSP-separated arguments after double dash
++===
++
++git add -- first.txt second.txt
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (generic_token)
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: NBSP ends an attached-option tail
++===
++
++git add -- --format=zip second.txt
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (generic_token)
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: quoted NBSP stays inside one argument
++===
++
++git add -- "first part" second.txt
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (array_literal_expression
++              (unary_expression
++                (string_literal
++                  (expandable_string_literal))))
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: escaped NBSP stays inside one argument
++===
++
++git add -- first` part second.txt
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (generic_token)
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: standalone parameter remains a parameter
++===
++
++Write-Output -second
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (command_parameter)))))))
++
++===
++Native: quoted variable path preserves NBSP
++===
++
++git add -- $env:TEMP/"first part"
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (generic_token
++              (variable))))))))
++
++===
++Native: escaped variable path preserves NBSP
++===
++
++git add -- $env:TEMP/first` part
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (generic_token
++              (variable))))))))
++
++===
++Native: unquoted variable path splits at NBSP
++===
++
++git add -- $env:TEMP/first part
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_parameter)
++            (command_argument_sep)
++            (generic_token
++              (variable))
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: NBSP delimits command name
++===
++
++git status
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)))))))
++
++===
++Native: quoted command name preserves NBSP
++===
++
++git"first part"
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name))))))
++
++===
++Native: escaped command name preserves NBSP
++===
++
++git` status
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name))))))
+diff --git a/test/corpus/enum.txt b/test/corpus/enum.txt
+--- a/test/corpus/enum.txt
++++ b/test/corpus/enum.txt
+@@ -68,9 +68,27 @@
+         (simple_name))
+       (enum_member
+         (simple_name)
+-        (integer_literal
+-          (decimal_integer_literal)))
++        (logical_expression
++          (bitwise_expression
++            (comparison_expression
++              (additive_expression
++                (multiplicative_expression
++                  (format_expression
++                    (range_expression
++                      (array_literal_expression
++                        (unary_expression
++                          (integer_literal
++                            (decimal_integer_literal))))))))))))
+       (enum_member
+         (simple_name)
+-        (integer_literal
+-          (decimal_integer_literal))))))
+\ No newline at end of file
++        (logical_expression
++          (bitwise_expression
++            (comparison_expression
++              (additive_expression
++                (multiplicative_expression
++                  (format_expression
++                    (range_expression
++                      (array_literal_expression
++                        (unary_expression
++                          (integer_literal
++                            (decimal_integer_literal)))))))))))))))
+\ No newline at end of file
 diff --git a/test/corpus/sloplint_word_boundaries.txt b/test/corpus/sloplint_word_boundaries.txt
 new file mode 100644
-index 0000000..8ba60b5
 --- /dev/null
 +++ b/test/corpus/sloplint_word_boundaries.txt
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,181 @@
++====================
++Attached stream redirects retain the operator and target
++====================
++
++cmd 2>$null >$null
++cmd 1>>out.log *>&1
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (redirection
++              (file_redirection_operator)
++              (redirected_file_name
++                (variable)))
++            (command_argument_sep)
++            (redirection
++              (file_redirection_operator)
++              (redirected_file_name
++                (variable)))))))
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (redirection
++              (file_redirection_operator)
++              (redirected_file_name
++                (generic_token)))
++            (command_argument_sep)
++            (redirection
++              (merging_redirection_operator))))))))
++
++====================
++Only a stream prefix at a word boundary starts a redirect
++====================
++
++cmd left>right 12>file `>quoted 7>name 0>file
++
++---
++
++(program
++  (statement_list
++    (pipeline
++      (pipeline_chain
++        (command
++          (command_name)
++          (command_elements
++            (command_argument_sep)
++            (generic_token)
++            (command_argument_sep)
++            (generic_token)
++            (command_argument_sep)
++            (generic_token)
++            (command_argument_sep)
++            (generic_token)
++            (command_argument_sep)
++            (generic_token)))))))
++
 +====================
 +Variable path parses a balanced subexpression
 +====================
@@ -2557,6 +3911,7 @@ index 0000000..8ba60b5
 +          command_elements: (command_elements
 +            (command_argument_sep)
 +            (generic_token
++              (variable)
 +              (sub_expression
 +                statements: (statement_list
 +                  (pipeline
@@ -2584,7 +3939,8 @@ index 0000000..8ba60b5
 +          command_name: (command_name)
 +          command_elements: (command_elements
 +            (command_argument_sep)
-+            (generic_token)
++            (generic_token
++              (variable))
 +            (command_argument_sep)
 +            (array_literal_expression
 +              (unary_expression
@@ -2635,7 +3991,8 @@ index 0000000..8ba60b5
 +          (command_name)
 +          (command_elements
 +            (command_argument_sep)
-+            (generic_token)
++            (generic_token
++              (variable))
 +            (command_argument_sep)
 +            (array_literal_expression
 +              (unary_expression
@@ -2646,7 +4003,8 @@ index 0000000..8ba60b5
 +          (command_name)
 +          (command_elements
 +            (command_argument_sep)
-+            (generic_token)
++            (generic_token
++              (variable))
 +            (command_argument_sep)
 +            (array_literal_expression
 +              (unary_expression

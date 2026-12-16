@@ -6,7 +6,8 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     CallHead, Container, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, child_by_field,
-    named_children, narrow, pos_of, preceding_comments, region_of, text,
+    first_named_child_matching, named_children, narrow, pos_of, preceding_comments, region_of,
+    text,
 };
 use crate::lang::c_family::{
     self, CPP_DECLARATORS, bin_op, init_value, pair_source, plain_assert, root_of, sole_call, word,
@@ -15,17 +16,21 @@ use crate::spec::Role;
 use sloplint_core::role::CodeRole;
 
 mod calls;
-mod funcs;
+pub(crate) mod funcs;
+mod guarded;
 mod handlers;
 mod imports;
 mod macro_locals;
+mod modules;
 mod scope;
+mod sleeps;
 mod types;
 
 use macro_locals::push_cpp_piece_name;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_definition", Role::Function),
+    ("guarded_function", Role::Function),
     // `TEST(...)`/`TEST_F(...)` bodies parse as `macro_braced_declaration`;
     // routing them here keeps the test-region hook alive (the hook returns
     // None for non-test macro names, so other braced decls are unaffected).
@@ -48,6 +53,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("field_declaration", Role::Decl),
     ("assignment_expression", Role::Write),
     ("update_expression", Role::Write),
+    ("translation_unit", Role::Import),
     ("preproc_include", Role::Import),
     ("using_declaration", Role::Import),
     ("namespace_alias_definition", Role::Import),
@@ -72,6 +78,28 @@ pub(crate) static HOOKS: CppHooks = CppHooks;
 impl LangHooks for CppHooks {
     fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
         c_family::flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
+    }
+
+    fn function_symbols<'s>(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, 's>,
+        functions: &[sloplint_core::facts::Function<'s>],
+        _references: Vec<sloplint_core::facts::FunctionReference<'s>>,
+    ) -> sloplint_core::facts::FunctionSymbols<'s> {
+        funcs::function_bindings(cx, root, functions)
+    }
+
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        modules::type_module(cx, root)
     }
 
     fn shadow_filter(&self) -> ShadowKind {
@@ -111,36 +139,42 @@ impl LangHooks for CppHooks {
                 sole_call: body.and_then(sole_call),
             });
         }
-        let body = child_by_field(n, "body")?;
-        let (fd, name_node) = c_family::func_parts(
-            n,
-            &CPP_DECLARATORS,
-            &[
-                "identifier",
-                "field_identifier",
-                "destructor_name",
-                "operator_name",
-            ],
-        )?;
+        let (specifiers, outer, body) = if n.kind() == "guarded_function" {
+            let (arm, decl) = guarded::signature(cx, n)?;
+            let body = first_named_child_matching(n, &["compound_statement"])?;
+            (arm, decl, body)
+        } else {
+            (
+                n,
+                child_by_field(n, "declarator")?,
+                child_by_field(n, "body")?,
+            )
+        };
+        let (name_node, Some(fd)) = funcs::declarator_parts(outer)? else {
+            return None;
+        };
         let header = cx
             .parent()
             .filter(|p| p.kind() == "template_declaration")
             .unwrap_or(n);
         let (doc, doc_pos) = preceding_comments(cx, header, &["comment"], &[]);
-        let scope = funcs::scope_name(cx, fd);
+        let qualified = funcs::qualified_function(cx, fd);
+        let name_node = qualified.as_ref().map_or(name_node, |found| found.name);
         let name = text(cx, name_node);
-        let slot = scope.and_then(|found| funcs::scope_member(cx, found, name));
-        let public = funcs::is_public(cx, n, funcs::member_list(cx, n), slot);
-        let test_macro = matches!(
-            text(cx, name_node),
-            "TEST" | "TEST_F" | "TEST_P" | "TEST_CASE"
-        );
+        let slot = qualified
+            .as_ref()
+            .and_then(|found| found.class)
+            .and_then(|class| class.get(name))
+            .and_then(|overloads| funcs::overload_member(cx, overloads, fd));
+        let list = funcs::member_list(cx, n);
+        let public = funcs::is_public(cx, specifiers, fd, list, slot);
+        let test_macro = matches!(name, "TEST" | "TEST_F" | "TEST_P" | "TEST_CASE");
         let entry = name == "main"
             && name_node.kind() == "identifier"
-            && scope.is_none()
-            && funcs::member_list(cx, n).is_none()
+            && qualified.is_none()
+            && list.is_none()
             && !c_family::in_function(cx)
-            && !word(cx, n, &["storage_class_specifier"], &["static"]);
+            && !word(cx, specifiers, &["storage_class_specifier"], &["static"]);
         Some(FunctionHead {
             shadow_params: Vec::new(),
             name,
@@ -151,7 +185,7 @@ impl LangHooks for CppHooks {
                 Visibility::Private
             },
             signature_forced: name_node.kind() == "operator_name"
-                || funcs::is_bound(n, fd)
+                || funcs::is_bound(specifiers, fd)
                 || slot.is_some_and(|found| found.forced),
             entry_point: entry,
             in_test: test_macro,
@@ -167,7 +201,7 @@ impl LangHooks for CppHooks {
                 &CPP_DECLARATORS,
                 &["parameter_declaration", "optional_parameter_declaration"],
             ),
-            return_type: funcs::return_type(cx, n, fd),
+            return_type: funcs::return_type(cx, specifiers, fd),
             missing_annotations: Vec::new(),
             doc,
             doc_pos,
@@ -298,6 +332,7 @@ impl LangHooks for CppHooks {
     }
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
         match n.kind() {
+            "translation_unit" => modules::push_modules(cx, n, out),
             "preproc_include" => imports::push_include(cx, n, out),
             "using_declaration" => imports::push_using(cx, n, out),
             "namespace_alias_definition" => {
@@ -317,17 +352,13 @@ impl LangHooks for CppHooks {
         }
     }
     fn container(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Container> {
-        if n.kind() != "function_definition" {
-            return None;
-        }
-        let fd = c_family::unwrap(child_by_field(n, "declarator")?, CPP_DECLARATORS.wrap);
-        if fd.kind() != "function_declarator" {
-            return None;
-        }
-        let scope = funcs::scope_name(cx, fd)?;
-        if !types::declared_names(cx).contains(&scope) {
-            return None;
-        }
+        let outer = match n.kind() {
+            "function_definition" => child_by_field(n, "declarator")?,
+            "guarded_function" => guarded::first_arm(n)?.1,
+            _ => return None,
+        };
+        let (_, fd) = funcs::declarator_parts(outer)?;
+        funcs::qualified_function(cx, fd?)?.class?;
         Some(Container::Class {
             exported: true,
             implements: false,
@@ -405,6 +436,9 @@ impl LangHooks for CppHooks {
     ) {
         match n.kind() {
             "declaration" if !in_function => handlers::global_ambient(cx, n, out),
+            "assignment_expression" | "update_expression" => {
+                handlers::write_ambient(cx, n, in_function, out)
+            }
             "call_expression" => handlers::env_ambient(cx, n, out),
             _ => {}
         }
@@ -417,7 +451,7 @@ impl LangHooks for CppHooks {
                     .contains("##")
                     .then_some("token-pasting macro")
             }
-            "call_expression" => calls::runtime_symbol_lookup(cx, n),
+            "call_expression" => c_family::lookup::runtime_symbol(cx, n),
             _ => None,
         }
     }

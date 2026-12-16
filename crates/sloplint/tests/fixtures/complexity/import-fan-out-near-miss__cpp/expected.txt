@@ -1,1 +1,3 @@
-# near-miss: 9 modules < strict minor_at 10.
+# near-miss: C++ includes and using-forms carry no external root, so the
+# rule never counts them: 9 quoted plus 2 system headers, 2 using
+# declarations and a namespace alias stay silent.

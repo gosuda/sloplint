@@ -1,1 +1,3 @@
 # Near-miss: process_settlement_batch names its domain object.
+# sealed.ml: an empty signature seals the nested Steps module, and a local
+# module's signature declares no public name.

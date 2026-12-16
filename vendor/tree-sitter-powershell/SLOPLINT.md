@@ -33,7 +33,54 @@ also end analysis with a timeout.
   `bash scripts/grammars.sh verify tree-sitter-powershell` checks the result
   against the vendored files. Run `tree-sitter test` in the vendor directory
   to include the sloplint corpus.
-- The regenerated parser uses ABI 15 and has 2,065 states.
+- The regenerated parser uses ABI 15.
+
+## Backtick quotes inside interpolation
+
+PowerShell 7.7.1 accepts the following format string in a double-quoted
+subexpression:
+
+```powershell
+$name = "x/$((Get-Date).ToString(`"yyMMddHHmmss`"))"
+```
+
+The scanner tracks the depth of `$()` inside double-quoted text. At positive
+depth, a backtick followed by a double quote can open or close a string.
+The grammar still parses the arguments, variables and nested calls. Outside
+that scope the pair stays literal text or part of a command name. It cannot
+delimit a method argument, even inside a standalone `$()`.
+
+## Absolute command paths and spaced property lists
+
+A leading slash can start a `command_name` at a command boundary. The existing
+immediate fragments complete `/bin/bash` and quoted path segments. Division
+and division assignment still use their expression operators.
+
+Before a comma in a command argument, the scanner marks a zero-width gap so
+horizontal space and block comments stay in the list instead of starting
+another argument. An ordinary newline ends that lookahead. The grammar still
+requires the comma and its next element. A leading comma, semicolon or `>`
+cannot start a plain argument word, and the non-comma unary rule shared with
+cast operands keeps consecutive commas from supplying a missing element.
+
+PowerShell 7.7.1 `Parser.ParseFile` accepts the `/bin/bash` assignments in
+`Environment-Variables.Tests.ps1` and `ConsoleHost.Tests.ps1`, and reports
+one four-element array for each `Select-Object` call at lines 993 and 994 of
+dbatools `Backup-DbaDatabase.ps1`. The raw corpus in
+`sloplint_command_paths_and_lists.txt` covers both boundaries and malformed
+controls. The independent method-chain index in `ConsoleHost.Tests.ps1` at
+line 1134 still recovers with a missing `>` before `[0]`. This local change
+targets the pinned grammar's command rules; no upstream patch was imported.
+
+## Script blocks next to quoted arguments
+
+In PowerShell's `New-TimeSpan.Tests.ps1` and PSScriptAnalyzer's
+`GetScriptAnalyzerRule.tests.ps1`, a script block can start immediately
+after a quoted argument, as in `It "case"{ Write-Output $ok }`. The first
+continuation of a quoted word excludes an unescaped opening brace, so the
+parser keeps the string and the script block as separate arguments. Quoted
+braces and backtick-escaped braces remain part of the word. An unclosed
+block still reports a syntax error.
 
 ## Native Unicode argument separators
 
@@ -185,6 +232,16 @@ upstream-relative patch with tree-sitter-cli 0.27.1 as described above.
 
 ## Multiline interpolation and parenthesized pipelines
 
+A `#` or `<# ... #>` in expandable here-string text must not start a
+comment. This applies at the start of a line and after interpolation.
+Comments inside a `$()` expression still belong to that expression.
+The comment query tests check the original byte spans with LF and CRLF.
+
+Both here-string forms accept an empty body and PowerShell whitespace
+between the opening quotes and the line break. A quote alone on a line
+does not close the string. Only a matching quote followed by `@` at the
+start of a line closes it.
+
 An expandable here-string line break immediately before a dollar is a separate
 external token. It leaves the interpolation opener intact. Closing delimiters
 and line-start escapes retain their existing line-break tokens. Parenthesized pipelines use the same statement terminator
@@ -194,6 +251,33 @@ A blank line cannot reconnect either form to a leading pipe.
 The focused Rust regressions cover both LF and CRLF. The vendored corpus covers
 valid interpolation and escapes after a literal-dollar line, malformed braced
 variables and subexpressions, and adjacent versus blank-separated pipes.
+
+## Qualified and generic class bases
+
+A PowerShell class base is a type name, so it may be namespace-qualified or
+generic:
+`class C3 : system.collections.collectionbase {}`,
+`class Grant : IComparable, System.IEquatable[Object] {}`. Upstream accepts
+only a plain name after `:` or `,`, so the first `.` or `[` was an error.
+
+A plain base keeps its `simple_name` node. A qualified or generic base is a
+`type_spec` with the same `type_name`, `generic_type_name` and
+`generic_type_arguments` nesting as the matching type literal. Its first
+segment lexes as the `simple_name` that is already valid after `:` or `,`
+and is aliased to `type_identifier`, so the change adds no token and no
+conflict. Generic arguments use the ordinary `type_spec`.
+
+Witnesses are PowerShell's own class, parser and ETS tests and SqlServerDsc
+permission classes. pwsh was not available when this change was made, so no
+native parse was run. The five cases in `sloplint_class_bases.txt` cover
+comparison methods on a generic base, qualified and one-part generic bases,
+nested generic arguments, a trailing comma and an unclosed generic bracket.
+The three valid cases fail on the previous grammar.
+
+Limits: the first segment of a qualified base must be a `simple_name`, so a
+leading digit, a backtick arity or a `+` nested type (`Outer+Inner`) is not
+accepted there; later segments use the ASCII `type_identifier`. An array
+rank after a base is not accepted.
 
 ## What v0.26.6 replaces
 
@@ -223,8 +307,8 @@ The remaining local groups do not have an upstream fix in this release:
 | Case-insensitive numbers, cast operands, type names and generic ranks, bitwise and membership operators | No issue or PR identified for these changes |
 | String text and here-string escapes, statement terminators, method-block scanner | No issue or PR identified for these changes |
 
-The current patch has 2,621 lines and 44 diff hunks. It includes the
-native argument corpus along with the grammar and scanner changes.
+The patch includes the native argument and class member cases along with
+the grammar and scanner changes.
 
 ## Round 1 grammar changes
 
@@ -335,6 +419,7 @@ More valid code that the same sweep files turned up, fixed because it blocked fi
 
 ## Round 3 grammar changes
 
+- Leading `using namespace`, `using module` and `using assembly` directives can precede a parameter block, and only literal module names contribute external module roots.
 - Attributes may stand before any statement, not only `class` and `enum`:
   `[SuppressMessageAttribute('x','')] $x = 1`. The `[Name(args)]` form is the
   hidden rule `_parenthesized_attribute`, aliased to `attribute`; a bare
@@ -348,32 +433,39 @@ More valid code that the same sweep files turned up, fixed because it blocked fi
   The backtick run is ``[`+]+``, not a single `` ` ``.
 - A redirect may follow its operator with no separator, `'/r'>null`: the file
   name then lexes as `generic_token` and is a `redirected_file_name` alternative.
+  At a command-word boundary, `>` and `>>` with an optional stream selector
+  (`1` through `6` or `*`) outrank a longer argument word. `2>$null` and
+  `>$null` now expose the operator and target under `redirection`. Merging
+  operators such as `2>&1` stay intact. `left>right`, `12>file` and escaped
+  operators remain argument text, as in PowerShell 7.7.1.
 - A cast operand may no longer begin with `,`. Before, `param($T = [Exception],`
   read the comma as the comma-prefix unary inside the cast and `param($a = 1, $b)`
   worked only because `1` cannot head a cast. `script_parameter_default` keeps
   `_expression`, so `= 1,2` inside `param(...)` still errors (upstream behaviour
   for a number default: `,` is the parameter separator). The operand is the hidden
-  `_cast_operand`, aliased to `unary_expression`, so node kinds are unchanged;
-  two conflicts (`[_cast_operand, member_access, invokation_expression]`,
-  `[_cast_operand, invokation_foreach_expression]`) cover the member-access
+  `_unary_without_comma`, aliased to `unary_expression`, so node kinds are unchanged;
+  two conflicts (`[_unary_without_comma, member_access, invokation_expression]`,
+  `[_unary_without_comma, invokation_foreach_expression]`) cover the member-access
   ambiguity the shadow rule introduces.
 
 ## Round 4 grammar changes
 
-- `generic_token` has two more forms.
-  - A variable head followed by `..` or by a `.` that does not open a member
-    name is one argument-mode word: `to $EndDate...`, `$v..$w`. `$v.foo`
-    still parses as member access — neither alternative accepts a single `.`
-    before an identifier char, and the post-dot char is limited to the word
-    tail set, so `$v.` at end of line still lexes as upstream did (it errors;
-    argument-mode `.` at EOL is a PS edge the token language cannot express
-    without lookahead).
-  - A word that starts with a quoted segment and keeps going: `"a"`n"b"`,
-    `'a'`n'b'`. At least one continuation is required, so a bare `"a"` still
-    lexes as `expandable_string`/`string_literal`.
+- A variable can start an expandable word, as in `$root/path` and
+  `$x+2`. A member such as `$v.foo` remains a member access.
+- A leading string or subexpression ends its argument even without a
+  space. In `Write-Output $(Get-Location)/dir`, the path is a second
+  argument. In `Write-Output name$(Get-Item)" suffix"`, the bare word
+  and its expansions form one argument. PowerShell 7.7.1 reports these
+  boundaries in `CommandAst.CommandElements`.
 - Round-4 residuals observed and rejected as broken-PS parity with upstream:
   backtick followed by trailing spaces before EOL (no line continuation in
   pwsh either) and Unicode-dash operator typos (`–replace` with U+2013).
+- A class method name can start with a modifier: `StaticCount()`,
+  `hiddenText()`, `HiddenÉté()`. The `_class_method_name` token keeps the
+  full name but excludes the exact words `hidden` and `static` in any
+  letter case, even after a modifier. Class and method names accept letters
+  in the basic multilingual plane. An underscore can start a name, and a
+  decimal digit can follow the first character.
 
 ## node-types.json changes
 
@@ -381,12 +473,24 @@ No node kind or field was renamed or removed in the v0.26.6 update. The
 adapter does not need to change. Relative to plain v0.26.6, the local changes
 add the kinds and children below.
 
-- New named node: `ternary_expression`. It is a child wherever an expression is.
-- New anonymous nodes: `base`, `this`, `?`, `-cin`, `-cnotin`, `-iin`, `-inotin`.
+- `null_coalescing_expression` and `null_coalescing_argument_expression`
+  are operands of `comparison_expression` and `comparison_argument_expression`,
+  respectively. In both forms, `??` groups left to right and binds more
+  tightly than comparisons but less tightly than addition.
+- `ternary_expression` can appear wherever the grammar accepts an
+  expression. In method calls, both branches use the argument rules.
+  In `[Math]::Max($ready ? $x : $y ?? 0, $limit)`, `$y ?? 0` is the
+  false branch and `$limit` is a separate argument. Parenthesize a
+  unary comma in a fallback, as in `$x ?? (,$item)`.
+- `??=` is an `assignement_operator`. In `$cached ??= $candidate ?? $default`,
+  the entire `$candidate ?? $default` expression is the assignment's `value`.
+- New anonymous nodes: `base`, `this`, `?`, `??`, `??=`, `-cin`, `-cnotin`,
+  `-iin`, `-inotin`.
 - `program` children are no longer required, and may be `named_block_list`.
 - `array_literal_expression` children may include `generic_token`.
 - `class_method_definition` children may include `argument_list`.
 - `class_statement` and `enum_statement` may have an `attribute_list` child.
+- `class_statement` may have a `type_spec` child: a qualified or generic base.
 - `command_elements` may hold a `member_name` sibling after an argument list.
 - `script_block_expression` children are no longer required: `{}` is valid.
 - `label_expression` may hold a `simple_name`.
@@ -458,13 +562,9 @@ PowerShell unless noted. The v0.26.6 update does not address these limits.
 - `$env:TEMP\x.ps1` as a statement. Invalid PowerShell.
 - A smart double quote closes a string in PowerShell: `"globalVar“`
   (PSScriptAnalyzer `AvoidGlobalOrUnitializedVars.ps1`). Not handled.
-- `using namespace X` followed by an attribute and a `param()` block at file level
-  (PSScriptAnalyzer `AvoidUsingArrayList.tests.ps1`). The `using` line parses as a
-  command, and a param block cannot follow a statement.
 - A backtick followed by a space and a line break as an argument
   (PSScriptAnalyzer `MisleadingBacktick.ps1`).
-- `Write-Output $a+2`, `foo $a.b\c`, `foo "$a"\b`, `foo --x=$(Get-Date)`, a tab
-  between arguments, bare `foo --%`, `foo -a,-b`.
+- `foo --x=$(Get-Date)`, a tab between arguments, bare `foo --%`, `foo -a,-b`.
 - For contrast, these parse: `foo -x="a b"` and `foo -x='a b'` are one word, and
   `foo -Name:"x"` is a parameter and an argument.
 - A double-quoted segment that holds a nested quote inside a command-line word
@@ -472,14 +572,9 @@ PowerShell unless noted. The v0.26.6 update does not address these limits.
 - `-p:Name=value` and `-Name:value` options: the parser sees a parameter, a separator
   and a word, so the adapter counts two arguments where a native command gets one.
 - `$a.Foo {1}` (white space before the brace) is invalid and stays an error.
+- A generic method call on a type, `[T]::GetGetter[U]()` (PowerShell `scripting.Classes.inheritance.tests.ps1`).
 - A bare `[Flags]` before `enum` or `class` parses here; pwsh rejects it.
 - Trailing comma `foo a,b,`. about_Parsing says trailing commas are not supported.
-- `2>$null` and `>$null` with no space after the operator lex as one `generic_token`
-  word, not as a redirection. No error is reported, and the stock grammar does the
-  same. `2>&1` and `> $null` with a space are redirections.
-- `param()` blocks inside a function body give the adapter an empty parameter list.
-  The adapter only reads the parameter list of `function f($a)`. This is the same
-  on the stock grammar.
 - Files that are not PowerShell: btcrs libbitcoin `templates/gsl.build.ps1` (GSL),
   virtualenv `activation/powershell/activate.ps1` (`__BIN_NAME__` placeholders),
   PSScriptAnalyzer `Tests/Engine/CSharp.ps1` (pwsh `ExpectedExpression`).
@@ -487,14 +582,14 @@ PowerShell unless noted. The v0.26.6 update does not address these limits.
 
 ## Corpus (`tree-sitter test`)
 
-- With CLI 0.27.1: 165 upstream cases and 54 sloplint cases pass (219 total).
+- With CLI 0.27.1 all 302 cases pass: 186 in upstream-named files and 116 in `sloplint_*.txt` files.
 - In `native_arguments.txt`, six expected trees use the retained local
   shapes: three attached-option cases and three comma-list cases. All six
   inputs are unchanged.
 - The sloplint double-dash case in `sloplint_round2.txt` expects one fewer
   separator node. The other 53 sloplint expected trees are unchanged.
-- The nvidia-smi corpus case leaves out `2>$null` on purpose. A tree that pins the
-  redirect as a word would record the defect above as correct.
+- The nvidia-smi corpus case omits `2>$null`. `sloplint_word_boundaries.txt`
+  covers the attached redirects and the similar-looking argument words.
 
 ## Historical differential against the 0.26.4 crate
 
@@ -550,4 +645,4 @@ passed checked that invalid snippets still report a parse error.
 
 ## Compiler warnings
 
-The `cc` build (`-Wall -Wextra`) reported warnings here. `src/scanner.c` drops the unused `payload` parameter from `scan_statement_terminator`, `scan_bare_dashes`, and `scan_loose_dollar`, and casts the unused parameters of the fixed tree-sitter entry points to `void`. This removes every `-Wunused-parameter` warning. `sloplint-grammar.patch` carries the change.
+The `cc` build (`-Wall -Wextra`) reported warnings here. `src/scanner.c` drops the unused `payload` parameter from `scan_statement_terminator`, `scan_bare_dashes`, and `scan_loose_dollar`. The tree-sitter entry points now use the scanner payload for interpolation depth. `sloplint-grammar.patch` carries the change.

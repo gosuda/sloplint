@@ -14,15 +14,15 @@ echo 16#$h
   (variable_assignment
     (variable_name)
     (arithmetic_expansion
-      (ERROR)
-      (simple_expansion
-        (variable_name))))
+      (number
+        (simple_expansion
+          (variable_name)))))
   (command
     (command_name
       (word))
-    (ERROR)
-    (simple_expansion
-      (variable_name))))
+    (number
+      (simple_expansion
+        (variable_name)))))
 
 ================================================================================
 Base-prefixed number with a literal or braced variable
@@ -44,3 +44,72 @@ echo 16#${h}
     (number
       (expansion
         (variable_name)))))
+
+================================================================================
+Base-prefixed variable in an arithmetic command
+================================================================================
+
+if ((10#$h >= 9)); then :; fi
+
+--------------------------------------------------------------------------------
+
+(program
+  (if_statement
+    (compound_statement
+      (binary_expression
+        (number
+          (simple_expansion
+            (variable_name)))
+        (number)))
+    (command
+      (command_name
+        (word)))))
+
+================================================================================
+Adjacent expansions form one arithmetic operand
+================================================================================
+
+y=$(( 7 ^ ${p}$1 ))
+z=$(( $a$b + 1 ))
+
+--------------------------------------------------------------------------------
+
+(program
+  (variable_assignment
+    (variable_name)
+    (arithmetic_expansion
+      (binary_expression
+        (number)
+        (concatenation
+          (expansion
+            (variable_name))
+          (simple_expansion
+            (variable_name))))))
+  (variable_assignment
+    (variable_name)
+    (arithmetic_expansion
+      (binary_expression
+        (concatenation
+          (simple_expansion
+            (variable_name))
+          (simple_expansion
+            (variable_name)))
+        (number)))))
+
+================================================================================
+Whitespace still separates a base prefix from its digits
+:error
+================================================================================
+
+x=$((16# $h))
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Whitespace still separates expansions in an arithmetic operand
+:error
+================================================================================
+
+y=$(( ${p} $1 ))
+
+--------------------------------------------------------------------------------

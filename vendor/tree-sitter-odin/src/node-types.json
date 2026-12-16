@@ -926,6 +926,10 @@
             "named": true
           },
           {
+            "type": "bit_set_type",
+            "named": true
+          },
+          {
             "type": "boolean",
             "named": true
           },

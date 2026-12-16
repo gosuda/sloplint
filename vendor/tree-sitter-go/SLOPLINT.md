@@ -32,65 +32,34 @@ Date: 2026-10-20.
   src/ byte for byte. The header comment differs, array.h differs, and node-types.json
   drops the `_type` supertype entry (`_type` is both a supertype and inlined, and 0.27.1
   warns and ignores the supertype). These differences exist without any sloplint patch.
-- parser.c is 1703326 bytes (published: 1572685 bytes). STATE_COUNT is 1553 (was 1442).
-- Regenerating after the PR #202/#198 cherry-picks reproduces parser.c and
-  node-types.json byte for byte (the picked rules are identical in substance
-  to the retired self-patch); only src/grammar.json changes, in the order of
-  the `conflicts` list, because the upstream conflict entry now sits where
-  upstream put it instead of at the end.
 
-## grammar.js changes
+## Local grammar changes
 
-`sloplint-grammar.patch` is the unified diff against the v0.25.0 grammar.js.
-Apply it from this directory with `patch -p1 < sloplint-grammar.patch` on the upstream file.
-- G1, `new` with a value (upstream PR #202, commit e9739428, kept verbatim
-  including its comment): `special_argument_list` takes
-  `choice(prec.dynamic(2, _type), _expression)` as its first element.
-  `new(42)` and `new(int64(-64))` parse. A type still wins when both
-  readings fit, so `new(int)`, `new(a.B)` and `make([]int, n)` keep their
-  shape. A shadowed `new` called like a function parses the same way.
-- G2, generic method declaration (upstream PR #198, commit 9c4b082, kept
-  verbatim): `method_declaration` gets an optional `type_parameters` field
-  after the name, plus the conflict
-  `[type_parameter_declaration, _simple_type]`.
-- G3, type literal as method-expression base: `selector_expression.operand` also accepts
-  `struct_type`, `interface_type`, and a parenthesized type made only of struct types,
-  interface types, pointers to them, and parentheses. The parenthesized form is aliased to
-  `parenthesized_type` and the pointer form to `pointer_type`. Named types stay
-  expressions: `(*T).M` is still a `parenthesized_expression`. New hidden rules:
-  `_parenthesized_type_literal`, `_type_literal`, `_pointer_type_literal`. One new
-  conflict: `[_simple_type, _type_literal]`.
-- G4, empty initializer: `if`, expression `switch`, and type `switch` accept an empty
-  initializer: `if ; x {}`, `switch ; {}`.
-- G4, empty statement: `statement_list` is rebuilt. An `empty_statement` needs no
-  terminator after it, so `{ ; f() }` and `a();; b()` parse. New hidden rules:
-  `_non_empty_statement`, `_last_statement`. `_statement` is now
-  `choice(_non_empty_statement, empty_statement)`.
-- G4, nested labels: `empty_labeled_statement` may contain another one, so `L:` newline
-  `L1:` newline `}` parses as nested `labeled_statement` nodes.
-- G5, single-line const group: `const_declaration` uses `optionalTrailingSep(const_spec,
-  terminator)`, so the last spec may be followed directly by `)`.
+Apply `patch -p1 < sloplint-grammar.patch` to the upstream grammar.js.
+The LoGOs patch takes the resulting file as its base and preserves its
+own grammar. Regenerate the Go parser before running `tree-sitter test`.
 
-Node kinds read by crates/sloplint-syntax/src/lang/go.rs are unchanged:
-`function_declaration`, `method_declaration`, `statement_list`,
-`call_expression`, `selector_expression` (fields operand, field),
-`if_statement` (fields condition, consequence, alternative), `var_declaration`,
-`type_spec`, `composite_literal`, `default_case`. The adapter reads
-`method_declaration` by field name, so the new `type_parameters` field is
-ignored by it. node-types.json gains the `method_declaration.type_parameters`
-field and lists the statement kinds under `statement_list` one by one instead
-of through `_statement`.
+- G1 extends the upstream value form of `new` to shadowed calls. A spread
+  argument must be last. Parenthesized `new` and `make` accept type literals
+  without changing the expression reading of `(new)(x)`.
+- G2 accepts generic method declarations. Selectors can also yield instantiated
+  method values without a call, as in `S[T1, T2]{}.n[T3, T4]`. Ordinary
+  indexing still takes precedence over single-argument instantiation.
+- G3 keeps named method-expression bases as expressions and accepts
+  parenthesized type literals such as `(*[3]int).f` as syntax.
+- G4 accepts empty initializers, extra semicolons and nested labels. A labeled
+  empty statement supplies its own terminator. A bare label can end a block
+  but cannot stand immediately before a `case` or `default` clause.
+- G5 accepts a const group whose last spec has no explicit semicolon before `)`.
+- A general comment with a newline can terminate a declaration or statement.
+  A comment on one line cannot replace a separator.
+- A parameter list uses either named or unnamed declarations. This keeps
+  `true, false int` in a single declaration. Only the last parameter can be
+  variadic. The upstream example with two variadics is a rejection test.
 
-## Constructs verified fixed
-
-Each repro is accepted by `gofmt` and by the Go 1.27.2 compiler.
-`crates/sloplint-syntax/tests/grammar_gaps/go.rs` and `test/corpus/sloplint_*.txt` guard them.
-
-- G1: `var _ = new(42)`, `var _ = new(int64(-64))`, `new(x + 1)`, `new(T{1})`, `new(f())`.
-- G2: `func (O[T]) G[U any](u U) U { return u }`.
-- G3: `var _ = (*struct{ J }).M`, `var _ = interface{ m1(string) }.m1`.
-- G4: `if ; x {}`, `switch ; {}`, `func f() { ; println("x") }`, `L:` newline `L1:` newline `}`.
-- G5: `const ( F = 1 )`.
+The grammar corpus checks node roles. The Rust tests in
+`crates/sloplint-syntax/tests/grammar_gaps/go.rs` check the facts those nodes
+produce. Neither gate substitutes for Go type checking.
 
 ### G2 check against the Go toolchain
 
@@ -111,9 +80,6 @@ Each repro is accepted by `gofmt` and by the Go 1.27.2 compiler.
   corpus input before and after; the reported position moves from line 8 column 3 to
   line 8 column 5. The vendored literals.txt expects the new tree. With the unmodified
   upstream literals.txt the patched grammar passes 66 of 67 cases.
-- `new(nil[A, B])` and `make(true[A, B], ...)` no longer parse. They used to parse as a
-  generic type named `nil` or `true`. `new` and `make` now accept an expression first, so
-  `nil` and `true` lex as keywords there. No real Go source uses these names as types.
 - `new(true)`, `new(false)`, `new(nil)` and `new(iota)` now yield a `true`, `false`, `nil`
   or `iota` node. They used to yield a `type_identifier`. The Go adapter reads neither.
 - `;;;` runs yield one `empty_statement` per extra `;`. A trailing comment after a final
@@ -135,55 +101,14 @@ Each repro is accepted by `gofmt` and by the Go 1.27.2 compiler.
   generated const, type and function groups, none parses with the unpatched grammar and
   fails with the patched one while `go/parser` accepts it.
 
-## Error visibility regression for some invalid Go
+## Error visibility
 
-sloplint reports a parse error only when its cursor walk finds an `ERROR` node or a
-`MISSING` node (`first_error_pos` in crates/sloplint-syntax/src/lib.rs). tree-sitter can
-insert a `MISSING` terminator token that has no visible node. In that case the tree has
-`has_error()` true, `analyze` returns empty facts, and `parse_error` is `None`: no
-`meta/parse-error` finding, no other findings. This is not new. The unpatched grammar is
-silent on `const ( A = 1 B = 2 )` (measured with the unpatched binary). With the patched
-grammar, a file that ends in `const ( A = 1 )` with no trailing newline takes the same path:
-`has_error()` is true, `analyze` returns `parse_error` None and no functions.
+The analyzer reports the first visible `ERROR` or `MISSING` node. If only
+`has_error()` reveals the missing terminator, it reports `meta/parse-error`
+at the root end. This position can be later than the actual error.
 
-The patched grammar moves some invalid inputs the other way. Measured with the real
-binaries over 23 realistic invalid snippets, the unpatched binary reports 22 and the
-patched one reports 22: `func f() { go f()L1: }` is reported before and silent now, and
-`const ( A = 1 B = 2 )` is silent before and reported now. For `func f() { go f()L1: }`
-the linked patched grammar gives `has_error()` true with a `(MISSING
-"source_file_token1")` node, and `analyze` gives `parse_error` None and no functions.
+## Remaining syntax limits
 
-Over the generated inputs, `go/parser` rejects 9509 inputs that the unpatched binary reports
-and the patched binary parses without a finding: 6536 of 30000 statement lists, 2956 of
-8000 const, type and function groups, and 17 of 40000 expressions. Twelve sampled
-statement-list inputs are token-glued gibberish such as `go f()L1: }`. The remaining inputs
-were not inspected one by one.
-
-The fix belongs in `first_error_pos` or `analyze`: report a position when `has_error()` is
-true but the walk finds nothing. It does not belong in this grammar.
-
-## Known still failing
-
-These are valid Go, or constructs near the fixed rows, that this grammar still rejects.
-
-- `S[T1, T2]{}.n[T3, T4]` and `x.y.z[A, B]` without a call: instantiating a generic
-  method as a value. Calls such as `o.G[int](3)` parse. Seen in loGos test/genmeth1.go.
-  Not part of G2, which covers declarations only.
-- `(make)([]int, 0)`: a parenthesized builtin called with a type argument. `(new)(T)`
-  parses. Seen in x/tools testdata (static.go, mapsloop.go).
-- Type literals other than struct and interface as method-expression base, such as
-  `[]int.f` or `(*[3]int).f`. `go/parser` accepts them, but no such method exists, so no
-  compiling program contains them.
-- `L:;stmt` with a label, a `;` and a statement on one line. `gofmt` output puts the `;`
-  on its own line, and that form parses.
-- A label before `default:` or `case`, as in `case 1: L: default:`. The grammar accepts it
-  and Go rejects it. Upstream already accepted labels at the end of a case body.
-- Not fixed and not in scope: the other `go/parser`-accepted compile-error fixtures
-  in the Go test suite (`[...]int` outside a literal, `x.(type)` outside a switch,
-  `const _ int`, `new(int...)`).
-
-## Upstream corpus (`tree-sitter test`, tree-sitter-cli 0.27.1)
-
-- Before, unpatched v0.25.0: 67 cases, 67 pass.
-- After, this directory: 80 cases, 80 pass. That is the 67 upstream cases (one expectation
-  updated, see above) and 13 sloplint cases in test/corpus/sloplint_*.txt.
+- Some `go/parser` inputs that fail type checking remain outside the
+  expression grammar. For example, `[]int.f` can denote a slice whose
+  element type is `int.f`, used where a value is required.

@@ -29,15 +29,33 @@ fn run(source: &str) -> Analysis<'_> {
 /// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
 /// `parse_error` alone could false-green; the raw tree must be healthy too.
 fn assert_raw_clean(source: &str) {
-    let language: tree_sitter::Language = tree_sitter_cpp::LANGUAGE.into();
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).expect("cpp language loads");
-    let tree = parser.parse(source, None).expect("parser returns a tree");
+    let tree = parse_raw(source);
     let root = tree.root_node();
     assert!(
         !root.has_error() && !root.to_sexp().contains("MISSING"),
         "raw tree must be error-free, sexp: {}",
         root.to_sexp()
+    );
+}
+
+fn parse_raw(source: &str) -> tree_sitter::Tree {
+    let language: tree_sitter::Language = tree_sitter_cpp::LANGUAGE.into();
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language).expect("cpp language loads");
+    parser.parse(source, None).expect("parser returns a tree")
+}
+
+#[track_caller]
+fn run_error(source: &str) {
+    let analysis = run(source);
+    assert!(!analysis.timed_out, "C++ parse timed out:\n{source}");
+    assert!(
+        parse_raw(source).root_node().has_error(),
+        "expected a raw C++ recovery node:\n{source}"
+    );
+    assert!(
+        analysis.parse_error.is_some(),
+        "expected a C++ parse error:\n{source}"
     );
 }
 
@@ -58,6 +76,287 @@ fn function_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
 
 fn callees<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
     analysis.facts.calls.iter().map(|c| c.callee).collect()
+}
+
+#[test]
+fn guarded_signatures_share_one_function_and_one_forwarded_call() {
+    let analysis = run_clean(concat!(
+        "int send(bool, bool);\n",
+        "#ifdef FAST\n",
+        "inline int forward(bool preview, bool commit)\n",
+        "#elif defined(SMALL)\n",
+        "int forward(bool preview,bool commit)\n",
+        "#else\n",
+        "int forward(bool preview, /* mode */ bool commit)\n",
+        "#endif\n",
+        "{ return send(preview, commit); }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["forward"]);
+    assert_eq!(callees(&analysis), ["send"]);
+    let function = &analysis.facts.functions[0];
+    assert!(function.actionable_api());
+    assert_eq!((function.pos.line, function.end_line), (3, 9));
+    assert_eq!(function.return_type, Some("int"));
+    assert_eq!(function.sole_call, Some(0));
+    let params: Vec<_> = function.params.iter().map(|p| (p.name, p.ty)).collect();
+    assert_eq!(
+        params,
+        [("preview", Some("bool")), ("commit", Some("bool"))]
+    );
+}
+
+#[test]
+fn guarded_macros_leave_the_shared_block_in_the_enclosing_function() {
+    let analysis = run_clean(concat!(
+        "#define ENTER() if (true)\n",
+        "#define ALSO_ENTER() if (true)\n",
+        "void work();\n",
+        "void f() {\n",
+        "#ifdef X\n",
+        "ENTER()\n",
+        "#else\n",
+        "ALSO_ENTER()\n",
+        "#endif\n",
+        "{ work(); }\n",
+        "}\n",
+    ));
+    assert_eq!(function_names(&analysis), ["f"]);
+    assert_eq!(callees(&analysis), ["work"]);
+}
+
+#[test]
+fn guarded_switch_labels_keep_each_case_call_in_its_enclosing_function() {
+    let analysis = run_clean(concat!(
+        "int shared(); int first(); int second();\n",
+        "int enabled(); int fallback(); int miss();\n",
+        "int grouped(int x) { switch (x) {\n",
+        "case 0:\n",
+        "#ifdef X\n",
+        "case 1:\n",
+        "#endif\n",
+        "case 2: return shared();\n",
+        "default: return miss(); } }\n",
+        "int braced(int x) { switch (x) {\n",
+        "case 0: { return first(); }\n",
+        "#ifdef X\n",
+        "case 1: { return second(); }\n",
+        "#endif\n",
+        "default: return miss(); } }\n",
+        "int alternatives(int x) { switch (x) {\n",
+        "case 0:\n",
+        "#if X\n",
+        "case 1: return enabled();\n",
+        "#else\n",
+        "case 2: return fallback();\n",
+        "#endif\n",
+        "default: return miss(); } }\n",
+    ));
+    assert_eq!(
+        function_names(&analysis),
+        ["grouped", "braced", "alternatives"]
+    );
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| {
+            let owner = analysis
+                .facts
+                .functions
+                .iter()
+                .find(|f| (f.body_start_byte..f.end_byte).contains(&call.pos.byte))
+                .expect("each switch call belongs to a function body");
+            (owner.name, call.callee)
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("grouped", "shared"),
+            ("grouped", "miss"),
+            ("braced", "first"),
+            ("braced", "second"),
+            ("braced", "miss"),
+            ("alternatives", "enabled"),
+            ("alternatives", "fallback"),
+            ("alternatives", "miss"),
+        ]
+    );
+}
+
+#[test]
+fn guarded_switch_labels_require_a_colon_and_a_matching_endif() {
+    run_error(concat!(
+        "int f(int x) { switch (x) {\n",
+        "case 0:\n#ifdef X\ncase 1 return 2;\n#endif\n",
+        "default: return 3; } }\n",
+    ));
+    run_error(concat!(
+        "int f(int x) { switch (x) {\n",
+        "case 0:\n#if X\ncase 1: return 2;\n#else\ncase 2: return 4;\n",
+        "default: return 3; } }\n",
+    ));
+}
+
+#[test]
+fn split_case_values_share_one_function_and_one_body_call() {
+    let cases = [
+        concat!(
+            "int g(); int f(int x){switch(x){case\n",
+            "#ifdef X\n1\n#else\n2\n#endif\n",
+            ":return g();default:return 0;}}\n",
+        ),
+        concat!(
+            "int g(); int f(int x) { switch (x) {\n",
+            "case\n#if X\n1\n#elif Y\n2\n#else\n3\n#endif\n",
+            ": return g();\ndefault: return 0; } }\n",
+        ),
+        concat!(
+            "int g(); int f(int x) { switch (x) {\n",
+            "case\n#ifdef X\n1\n#else\n2\n#endif\n",
+            ": case 3: return g();\ndefault: return 0; } }\n",
+        ),
+        concat!(
+            "int g(); int f(int x) { switch (x) { case 0: switch (x) {\n",
+            "case\n#ifdef X\n1\n#else\n2\n#endif\n",
+            ": return g();\ndefault: return 0; }\n",
+            "default: return 0; } }\n",
+        ),
+    ];
+    for source in cases {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), ["f"]);
+        assert_eq!(callees(&analysis), ["g"]);
+    }
+}
+
+#[test]
+fn split_case_values_require_a_value_in_every_arm_a_colon_and_an_endif() {
+    run_error(concat!(
+        "int g(); int f(int x) { switch (x) {\n",
+        "case\n#ifdef X\n1\n#else\n#endif\n",
+        ": return g();\ndefault: return 0; } }\n",
+    ));
+    run_error(concat!(
+        "int g(); int f(int x) { switch (x) {\n",
+        "case\n#if X\n1\n#elif Y\n#else\n3\n#endif\n",
+        ": return g();\ndefault: return 0; } }\n",
+    ));
+    run_error(concat!(
+        "int g(); int f(int x) { switch (x) {\n",
+        "case\n#ifdef X\n1\n#else\n2\n#endif\n",
+        "return g();\ndefault: return 0; } }\n",
+    ));
+    run_error(concat!(
+        "int g(); int f(int x) { switch (x) {\n",
+        "case\n#ifdef X\n1\n#else\n2\n",
+        ": return g();\ndefault: return 0; } }\n",
+    ));
+}
+
+#[test]
+fn guarded_operators_and_qualified_members_keep_their_constraints() {
+    let analysis = run_clean(concat!(
+        "struct A { int x; private: int *get(bool); };\n",
+        "#if defined(X)\n",
+        "bool operator<(const A& a, const A& b)\n",
+        "#else\n",
+        "bool operator<(const A& a, const A& b)\n",
+        "#endif\n",
+        "{ return a.x < b.x; }\n",
+        "#ifndef X\n",
+        "int *A::get(bool first)\n",
+        "#else\n",
+        "int *A::get(bool first)\n",
+        "#endif\n",
+        "{ return first ? &x : nullptr; }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["operator<", "get"]);
+    let operator = &analysis.facts.functions[0];
+    assert!(operator.signature_forced);
+    assert_eq!(operator.params.len(), 2);
+    let member = &analysis.facts.functions[1];
+    assert!(member.is_method && !member.exported());
+    assert_eq!(member.return_type, Some("int *"));
+    assert_eq!(member.params[0].name, "first");
+}
+
+#[test]
+fn guarded_linkage_and_test_regions_end_at_the_shared_body() {
+    let analysis = run_clean(concat!(
+        "#ifdef X\nstatic void helper()\n#else\nstatic void helper()\n#endif\n{}\n",
+        "#if defined(X)\nvoid TEST()\n#else\nvoid TEST()\n#endif\n{ helper(); }\n",
+        "void after() {}\n",
+    ));
+    assert_eq!(function_names(&analysis), ["helper", "TEST", "after"]);
+    assert!(!analysis.facts.functions[0].exported());
+    assert!(analysis.facts.functions[1].in_test);
+    assert_eq!(analysis.facts.role_at(12), CodeRole::Test);
+    assert_eq!(analysis.facts.role_at(13), CodeRole::Library);
+}
+
+#[test]
+fn guarded_signatures_do_not_invent_an_api_for_a_conflicting_arm_or_an_object() {
+    for alternate in [
+        "int other(bool x)",
+        "int choose(int x)",
+        "int choose(bool y)",
+        "static int choose(bool x)",
+        "long choose(bool x)",
+    ] {
+        let source = format!(
+            "#ifdef X\nint choose(bool x)\n#elif defined(Y)\n{alternate}\n\
+             #else\nint choose(bool x)\n#endif\n{{ return 0; }}\n"
+        );
+        assert!(run_clean(&source).facts.functions.is_empty(), "{source}");
+    }
+    let different_pointees = run_clean(concat!(
+        "#ifdef X\nconst int *read(bool x)\n#else\nint *read(bool x)\n#endif\n",
+        "{ return nullptr; }\n",
+    ));
+    assert!(different_pointees.facts.functions.is_empty());
+    for object in ["int value", "int (*callback)(bool)"] {
+        let source = format!("#ifdef X\n{object}\n#else\n{object}\n#endif\n{{}};\n");
+        assert!(run_clean(&source).facts.functions.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn member_constraints_belong_to_the_declared_method_not_its_neighbors_or_defaults() {
+    let analysis = run_clean(concat!(
+        "struct Base { virtual int *first(), *last(); };\n",
+        "struct Child : Base {\n",
+        "  int *first() override, *second();\n",
+        "  int normal(), *last() final;\n",
+        "  int local(int n = []{ struct Tag final {}; return 1; }());\n",
+        "};\n",
+        "int *Base::first() { return nullptr; }\n",
+        "int *Base::last() { return nullptr; }\n",
+        "int *Child::first() { return nullptr; }\n",
+        "int *Child::second() { return nullptr; }\n",
+        "int Child::normal() { return 0; }\n",
+        "int *Child::last() { return nullptr; }\n",
+        "int Child::local(int n) { return n; }\n",
+    ));
+    let methods: Vec<_> = analysis
+        .facts
+        .functions
+        .iter()
+        .filter(|f| f.is_method && !f.name.is_empty())
+        .map(|f| (f.name, f.signature_forced))
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            ("first", true),
+            ("last", true),
+            ("first", true),
+            ("second", false),
+            ("normal", false),
+            ("last", true),
+            ("local", false),
+        ]
+    );
 }
 
 #[test]
@@ -113,12 +412,7 @@ fn has_embed_and_has_warning_with_strings_parse() {
 
 #[test]
 fn an_unclosed_has_include_still_reports_a_parse_error() {
-    assert!(
-        run("#if __has_include(<a.h>\n#endif\n")
-            .parse_error
-            .is_some(),
-        "an unclosed `__has_include(` must not parse"
-    );
+    run_error("#if __has_include(<a.h>\n#endif\n");
 }
 
 #[test]
@@ -300,28 +594,17 @@ fn a_braced_dependent_type_parses_as_an_initializer() {
 
 #[test]
 fn a_bitfield_without_a_width_still_reports_a_parse_error() {
-    assert!(
-        run("struct S { int : ; };\n").parse_error.is_some(),
-        "a bit-field needs a width"
-    );
+    run_error("struct S { int : ; };\n");
 }
 
 #[test]
 fn an_enum_base_without_a_type_still_reports_a_parse_error() {
-    assert!(
-        run("enum : {A};\n").parse_error.is_some(),
-        "an unnamed enum needs a base type"
-    );
+    run_error("enum : {A};\n");
 }
 
 #[test]
 fn a_missing_semicolon_after_delete_still_reports_a_parse_error() {
-    assert!(
-        run("bool operator==(A a, B b) = delete\n")
-            .parse_error
-            .is_some(),
-        "a deleted operator needs its semicolon"
-    );
+    run_error("bool operator==(A a, B b) = delete\n");
 }
 
 #[test]
@@ -359,16 +642,13 @@ fn gnu_asm_fused_sections_parse() {
 // bare identifiers are allowed there.
 #[test]
 fn gnu_asm_fused_goto_labels_parse() {
-    let language: tree_sitter::Language = tree_sitter_cpp::LANGUAGE.into();
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).expect("cpp language loads");
     let source = concat!(
         "void f(void) {\n",
         "  __asm__ goto(\"j\" :::: done, fail);\n",
         "done:\n  return;\nfail:\n  return;\n",
         "}\n",
     );
-    let tree = parser.parse(source, None).expect("parser returns a tree");
+    let tree = parse_raw(source);
     let sexp = tree.root_node().to_sexp();
     assert!(
         !tree.root_node().has_error() && !sexp.contains("MISSING"),
@@ -381,20 +661,10 @@ fn gnu_asm_fused_goto_labels_parse() {
     // A fifth section can't parse: `code : out : in : clob : goto` is
     // already four colons — `::` after clobbers must error.
     let bad = "void f(void) {\n  __asm__(\"x\" : \"o\"(a) : \"i\"(b) : \"m\" : l : e);\n}\n";
-    let bad_tree = parser.parse(bad, None).expect("parser returns a tree");
-    assert!(
-        bad_tree.root_node().has_error(),
-        "five-section asm must error"
-    );
+    run_error(bad);
     // Same bound fused: `::` + `:` + `::` is five separators.
     let bad_fused = "void f(void) {\n  __asm__ goto(\"x\" :: \"i\"(a) : \"m\" :: done);\n}\n";
-    let bad_fused_tree = parser
-        .parse(bad_fused, None)
-        .expect("parser returns a tree");
-    assert!(
-        bad_fused_tree.root_node().has_error(),
-        "fused five-separator asm must error"
-    );
+    run_error(bad_fused);
 }
 
 // Fused middle sections take the operand|clobber-string union: raw
@@ -530,4 +800,297 @@ fn braced_temporary_with_lambda_or_raw_string_stays_init() {
             "must stay an initializer, sexp: {sexp}"
         );
     }
+}
+
+#[test]
+fn cv_stdcall_function_pointer_typedef_and_variants_parse() {
+    run_clean("IppStatus (CV_STDCALL* g_cb)(int);\n");
+    let analysis = run_clean(concat!(
+        "typedef IppStatus (CV_STDCALL* ippiGeneralFunc)(const void* pSrc, int srcStep, void* pDst, int dstStep, IppiSize roiSize);\n",
+        "typedef IppStatus (CV_STDCALL *ippiSpacedFunc)(int);\n",
+        "static int (CV_STDCALL* callback)(int);\n",
+        "IppStatus CV_STDCALL direct_call(int x) { return x; }\n",
+        "int invoke(ippiGeneralFunc fn, const void* s, void* d, IppiSize sz) { return fn(s, 0, d, 0, sz); }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["direct_call", "invoke"]);
+    assert_eq!(callees(&analysis), ["fn"]);
+
+    let language: tree_sitter::Language = tree_sitter_cpp::LANGUAGE.into();
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language).expect("cpp language loads");
+    let source =
+        "typedef IppStatus (CV_STDCALL* ippiGeneralFunc)(const void* pSrc, int srcStep);\n";
+    let tree = parser.parse(source, None).expect("parser returns a tree");
+    let sexp = tree.root_node().to_sexp();
+    assert!(
+        !tree.root_node().has_error() && !sexp.contains("MISSING"),
+        "must parse clean, sexp: {sexp}"
+    );
+    assert!(
+        sexp.contains("(macro_attribute)"),
+        "CV_STDCALL must emit macro_attribute, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn cv_stdcall_does_not_change_ordinary_function_pointer_typedef() {
+    let source = "typedef int (*PlainFn)(int);\nvoid cleanup(int* p) { delete [] p; }\n";
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["cleanup"]);
+
+    let language: tree_sitter::Language = tree_sitter_cpp::LANGUAGE.into();
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language).expect("cpp language loads");
+    let tree = parser.parse(source, None).expect("parser returns a tree");
+    let sexp = tree.root_node().to_sexp();
+    assert!(
+        !tree.root_node().has_error() && !sexp.contains("MISSING"),
+        "must parse clean, sexp: {sexp}"
+    );
+    assert!(
+        !sexp.contains("macro_attribute"),
+        "an ordinary function pointer must not emit macro_attribute, sexp: {sexp}"
+    );
+}
+
+#[test]
+fn static_macro_declarations_do_not_invent_a_function_or_a_call() {
+    let analysis = run_clean(concat!(
+        "#define TABLE(kind, name) const struct kind name\n",
+        "struct entry { int key; };\n",
+        "TABLE(entry, other) = { .key = 2 };\n",
+        "namespace store {\n",
+        "static TABLE(entry, first) = { .key = 1 };\n",
+        "static TABLE(entry, second) = {};\n",
+        "#define DEFINE_SLOTS(name, count) int name[count]\n",
+        "static DEFINE_SLOTS(slots, 9);\n",
+        "#define DECLARE(type, name) type name\n",
+        "static thread_local DECLARE(int, delta);\n",
+        "static DECLARE(int, scale){2};\n",
+        "static DECLARE(int, weights)[2] = {1, 2};\n",
+        "void sink(int);\n",
+        "int use_storage() { const static DECLARE(int, index) = 0; sink(first.key + slots[index]); return slots[index] + delta; }\n",
+        "namespace tags { struct Id { int value; }; }\n",
+        "static tags::DECLARE(Id, current){1};\n",
+        "}\n",
+    ));
+    assert_eq!(function_names(&analysis), ["use_storage"]);
+    assert_eq!(callees(&analysis), ["sink"]);
+    run_error("TABLE(entry, broken) = ;");
+    run_error("namespace store { static DECLARE(int, rate) = ; }");
+    run_error("static DECLARE(int, slots)[3 = {1};");
+    run_error(concat!(
+        "#define TABLE(kind, name) const struct kind name\n",
+        "struct entry { int key; };\n",
+        "static TABLE(entry, first) = ;\n",
+    ));
+    run_error(concat!(
+        "#define TABLE(kind, name) const struct kind name\n",
+        "struct entry { int key; };\n",
+        "static TABLE(entry, first = { .key = 1 };\n",
+    ));
+    run_error(concat!(
+        "#define DEFINE_SLOTS(name, count) int name[count]\n",
+        "static DEFINE_SLOTS(slots, 9;\n",
+    ));
+}
+
+#[test]
+fn parenthesized_comma_after_assignment_in_if_init_statement_parses() {
+    let analysis = run_clean(
+        "bool call(int);\nint f() { if (int m{}; (m = 2, call(m))) return m; return 0; }\n",
+    );
+    assert_eq!(function_names(&analysis), ["f"]);
+    assert_eq!(callees(&analysis), ["call"]);
+    run_error("int f() { int n; return (n = 1,); }\n");
+}
+
+#[test]
+fn using_alias_member_pointer_types_parse() {
+    for source in [
+        "using Field = int A::B::*;\n",
+        "using Field = const int A::*;\n",
+        "using Field = int * C::*;\n",
+        "using Field = int C::* const;\n",
+        "using MemberFn = int (C::*)(int);\n",
+    ] {
+        run_clean(&format!(
+            "struct A {{ struct B {{}}; }}; struct C {{}};\n{source}"
+        ));
+    }
+    let analysis = run_clean("void cleanup(int *p) { delete [] p; }\n");
+    assert_eq!(function_names(&analysis), ["cleanup"]);
+}
+
+#[test]
+fn using_alias_member_pointer_rejects_a_missing_class_and_a_named_declarator() {
+    run_error("using Bad = int ::*;\n");
+    run_error("using Bad = int C::*named;\n");
+}
+
+#[test]
+fn calling_convention_macro_function_pointer_typedefs_parse() {
+    let analysis = run_clean(concat!(
+        "#define CUDAAPI\n",
+        "#define STDMETHODCALLTYPE __stdcall\n",
+        "typedef int (CUDAAPI *Cb)(int);\n",
+        "typedef int (STDMETHODCALLTYPE *Scb)(int);\n",
+        "typedef int (_stdcall *StdCb)(int);\n",
+    ));
+    assert!(
+        analysis.facts.functions.is_empty(),
+        "typedefs record no functions: {:?}",
+        analysis.facts.functions
+    );
+    assert!(
+        analysis.facts.calls.is_empty(),
+        "typedefs record no calls: {:?}",
+        callees(&analysis)
+    );
+}
+
+#[test]
+fn attribute_macro_before_a_qualified_method_preserves_the_method() {
+    let analysis = run_clean(concat!(
+        "#define LLVM_ATTRIBUTE_USED __attribute__((used))\n",
+        "struct T { void f() const; };\n",
+        "void LLVM_ATTRIBUTE_USED T::f() const {}\n",
+    ));
+    assert_eq!(function_names(&analysis), ["f"]);
+    let method = &analysis.facts.functions[0];
+    assert!(method.is_method, "qualified definition stays a method");
+}
+
+#[test]
+fn windows_rpc_and_sal_parameters_parse_without_annotation_calls() {
+    let analysis = run_clean(concat!(
+        "#define __RPC_FAR\n",
+        "#define _In_reads_(x)\n",
+        "#define _COM_Outptr_\n",
+        "#define STDMETHODCALLTYPE\n",
+        "using HRESULT = int;\n",
+        "HRESULT STDMETHODCALLTYPE f(_In_reads_(n) char **names, int n) { return n; }\n",
+        "struct C { int STDMETHODCALLTYPE query(int n, _COM_Outptr_ void __RPC_FAR *__RPC_FAR *out) { return n; } };\n",
+    ));
+    assert_eq!(function_names(&analysis), ["f", "query"]);
+    assert!(
+        callees(&analysis).is_empty(),
+        "SAL/RPC annotations are not calls: {:?}",
+        callees(&analysis)
+    );
+    run_error(concat!(
+        "#define __RPC_FAR\n",
+        "#define _In_reads_(x)\n",
+        "#define _COM_Outptr_\n",
+        "#define STDMETHODCALLTYPE\n",
+        "using HRESULT = int;\n",
+        "HRESULT STDMETHODCALLTYPE f(_In_reads_(n) char **names, int n { return n; }\n",
+    ));
+}
+
+#[test]
+fn sal_byte_bound_is_not_a_call_while_a_real_bound_call_is() {
+    let analysis = run_clean(concat!(
+        "#define _In_reads_bytes_(x)\n",
+        "#define _Out_writes_bytes_(x)\n",
+        "typedef int __stdcall Handler(int);\n",
+        "int bound() { return 0; }\n",
+        "int transfer(_In_reads_bytes_(bound()) const char* src, _Out_writes_bytes_(bound()) char* dst, Handler* handler) { return handler != nullptr; }\n",
+        "int caller() { return bound(); }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["bound", "transfer", "caller"]);
+    assert_eq!(callees(&analysis), ["bound"]);
+    run_error(concat!(
+        "#define _In_reads_bytes_(x)\n",
+        "#define _Out_writes_bytes_(x)\n",
+        "typedef int __stdcall Handler(int);\n",
+        "int transfer(_In_reads_bytes_(bound()) const char* src, _Out_writes_bytes_(bound()) char* dst, Handler* handler { return 0; }\n",
+    ));
+}
+
+#[test]
+fn statement_macro_runs_do_not_consume_following_calls() {
+    let source = concat!(
+        "struct Result {};\nstruct Input { bool ready; };\nvoid check();\n",
+        "Result compute(const Input & in) {\n",
+        "#define STEP(T) if (in.ready) return {};\n",
+        "STEP(Type0)\nSTEP(Type1)\nSTEP(Type2)\nSTEP(Type3)\nSTEP(Type4)\n",
+        "#undef STEP\ncheck();\nreturn {};\n}\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["compute"]);
+    assert_eq!(callees(&analysis), ["check"]);
+}
+
+#[test]
+fn callback_function_and_winapi_parameter_keep_exact_call() {
+    let analysis = run_clean(
+        "int CALLBACK(int v) { return v; }\nint caller(int WINAPI) { return CALLBACK(WINAPI); }\n",
+    );
+    assert_eq!(function_names(&analysis), ["CALLBACK", "caller"]);
+    assert_eq!(
+        analysis.facts.functions[1]
+            .params
+            .iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>(),
+        ["WINAPI"]
+    );
+    assert_eq!(callees(&analysis), ["CALLBACK"]);
+    let call = &analysis.facts.calls[0];
+    assert_eq!(call.args.len(), 1);
+    assert_eq!(
+        call.args[0].shape,
+        sloplint_core::facts::ArgShape::Ident("WINAPI")
+    );
+}
+
+#[test]
+fn sal_ternary_bounds_keep_params_and_sole_real_call() {
+    let analysis = run_clean(concat!(
+        "#define _Inout_updates_bytes_(x)\n",
+        "#define _Out_writes_to_(x, y)\n",
+        "int sink(int);\n",
+        "int resize_copy(_Inout_updates_bytes_(n > 0 && n < 17 ? n+1 : 0) char* src, _Out_writes_to_(n, m) char* dst, int n, int m) { return sink(n); }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["resize_copy"]);
+    assert_eq!(
+        analysis.facts.functions[0]
+            .params
+            .iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>(),
+        ["src", "dst", "n", "m"]
+    );
+    assert_eq!(callees(&analysis), ["sink"]);
+    assert_eq!(
+        analysis.facts.calls[0].args[0].shape,
+        sloplint_core::facts::ArgShape::Ident("n")
+    );
+}
+
+#[test]
+fn typeid_distinguishes_type_operands_from_calls() {
+    let analysis = run_clean(concat!(
+        "#include <typeinfo>\n",
+        "namespace A { struct T {}; }\n",
+        "int get();\n",
+        "bool f(){return typeid(const A::T*) == typeid(get()) || typeid(1, get()) == typeid(A::T(*)(int));}\n",
+    ));
+    assert_eq!(function_names(&analysis), ["f"]);
+    assert_eq!(callees(&analysis), ["get", "get"]);
+    let wrapped = run_clean(concat!(
+        "#include <typeinfo>\n",
+        "#define KEY(x) (x)\n",
+        "namespace A { struct T {}; }\n",
+        "int get();\n",
+        "bool check() {return KEY(typeid(get())) == typeid(A::T);}\n",
+    ));
+    assert_eq!(callees(&wrapped), ["KEY", "get"]);
+}
+
+#[test]
+fn typeid_requires_a_complete_operand() {
+    run_error("bool f(){return typeid() == typeid(int);}\n");
+    run_error("bool f(){return typeid(1,) == typeid(int);}\n");
 }

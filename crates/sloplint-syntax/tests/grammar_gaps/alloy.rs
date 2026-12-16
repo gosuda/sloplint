@@ -170,6 +170,52 @@ fn imports_record_module_and_alias() {
 }
 
 #[test]
+fn barrel_targets_resolve_public_opens_from_the_module_root() {
+    let targets = |path: &'static str, source: &'static str| {
+        assert_raw_clean(source);
+        let input = FileInput {
+            lang: Lang::Alloy,
+            path,
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+        assert!(analysis.parse_error.is_none(), "{source}");
+        analysis.facts.barrel.map(|barrel| barrel.targets)
+    };
+    let forwarder = "module graph/api\n\
+                     open graph/shared\n\
+                     private open graph/hidden\n\
+                     open other/edges as edgeSet\n";
+    assert_eq!(
+        targets("models/graph/api.als", forwarder),
+        Some(vec![
+            vec!["models/graph/shared.als".to_string()],
+            vec!["models/other/edges.als".to_string()],
+        ])
+    );
+    assert_eq!(
+        targets("api.als", forwarder),
+        Some(vec![vec!["shared.als".to_string()]])
+    );
+    assert_eq!(targets("models/lib/api.als", forwarder), None);
+    assert_eq!(
+        targets(
+            "models/graph/api.als",
+            "module graph/api\nprivate open graph/shared\n"
+        ),
+        None
+    );
+    assert_eq!(
+        targets(
+            "models/graph/api.als",
+            "module graph/api\nopen graph/shared\npred holds {}\n"
+        ),
+        None
+    );
+}
+
+#[test]
 fn types_record_first_name_and_abstract() {
     let analysis =
         run_clean("abstract sig Shape {}\nsig Book, Library {}\nprivate sig Hidden {}\n");
@@ -218,7 +264,7 @@ fn sig_scoped_names_parse_clean() {
          fun kidsOf[]: set GrandParent::children { GrandParent::children }\n",
     );
     let names: Vec<_> = analysis.facts.functions.iter().map(|f| f.name).collect();
-    assert!(names.contains(&"root"), "pred name kept, got {names:?}");
+    assert_eq!(names, ["root", "kidsOf"]);
 }
 
 #[test]
@@ -299,17 +345,28 @@ fn primed_paragraph_name_keeps_primes() {
 }
 
 #[test]
-fn infix_qual_call_records_call_fact() {
-    let analysis =
-        run_clean("fun total[a, b: Int]: Int { a fun/add b }\nfun add[x, y: Int]: Int { x + y }\n");
-    assert!(
-        analysis.facts.calls.iter().any(|c| c.callee == "fun/add"),
-        "missing infix call fact: {:?}",
-        analysis
-            .facts
-            .calls
-            .iter()
-            .map(|c| &c.callee)
-            .collect::<Vec<_>>()
+fn qualified_calls_keep_their_roots_but_computed_joins_have_none() {
+    let analysis = run_clean(
+        "sig A {}\n\
+         pred ordered[items: set A, first: A, next: A -> A] { pred/totalOrder[items, first, next] }\n\
+         fun boxed[x, y: Int]: Int { fun/add[x, y] }\n\
+         fun total[a, b: Int]: Int { a fun/add b }\n\
+         fun add[x, y: Int]: Int { x + y }\n\
+         fun joined[r, s: A -> A, x: A]: set A { (r + s)[x] }\n",
+    );
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| (call.callee, call.callee_root, call.is_simple_path))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("pred/totalOrder", Some("pred"), true),
+            ("fun/add", Some("fun"), true),
+            ("fun/add", Some("fun"), true),
+            ("(r + s)", None, false),
+        ]
     );
 }

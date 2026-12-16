@@ -1,0 +1,3 @@
+# Near-miss: the rule fires nothing here. Odin has no wildcard import syntax;
+# `using strings` pulls package scope into the file, but the adapter records no
+# import fact for it, so there is nothing to flag.

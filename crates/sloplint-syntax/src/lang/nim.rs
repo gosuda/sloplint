@@ -11,9 +11,11 @@ use crate::hooks::{
 use crate::spec::Role;
 
 mod calls;
+mod flow;
 mod funcs;
-mod imports;
+pub(crate) mod imports;
 mod items;
+mod sleeps;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("proc_declaration", Role::Function),
@@ -139,6 +141,10 @@ impl LangHooks for NimHooks {
         Some(funcs::closure_head(cx, n))
     }
 
+    fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        funcs::untyped_throws(cx, n)
+    }
+
     fn shadow_filter(&self) -> ShadowKind {
         ShadowKind::Decls
     }
@@ -230,5 +236,13 @@ impl LangHooks for NimHooks {
 
     fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
         calls::assertion(cx, n)
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
     }
 }

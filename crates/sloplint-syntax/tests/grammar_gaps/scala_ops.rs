@@ -98,6 +98,26 @@ fn grammar_patch_covers_the_scanner() {
 }
 
 #[test]
+fn mathematical_names_keep_their_declarations_and_arrow_roles() {
+    let source = concat!(
+        "object Ops {\n",
+        "  val ⁄ = \"/\"\n",
+        "  val path = \"a\" + ⁄ + \"b\"\n",
+        "  def ⦁ (n: Int): Int = n * 2\n",
+        "  def twice(x: Int): Int = ⦁(x)\n",
+        "  val scaled = List(1, 2).map(x ⇒ twice(x))\n",
+        "}\n",
+    );
+    let analysis = run_clean(source);
+    assert!(function_names(&analysis).contains(&"⦁"));
+    assert!(function_names(&analysis).contains(&"twice"));
+    assert!(analysis.facts.calls.iter().any(|call| call.callee == "⦁"));
+    assert!(sexp_of(source).contains("lambda_expression"));
+    let invalid = run("object Broken { val ⦁ = }");
+    assert!(invalid.parse_error.is_some() && !invalid.timed_out);
+}
+
+#[test]
 fn reserved_operator_symbol_literals_parse() {
     // `'=`, `':`, `'<-`, `'->` name operators; `'='` stays a char literal.
     let source = concat!(

@@ -1,1 +1,2 @@
 # Module state written on adjacent lines never forms a function-scoped mutable span.
+# nondet-shadow.qnt: the line-7 `nondet total` shadows `var total`, so the primed targets on lines 9-24 resolve to it, but a nondet is immutable; counting them as writes would span 15 and fire.

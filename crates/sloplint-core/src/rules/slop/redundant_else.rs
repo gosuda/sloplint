@@ -1,6 +1,7 @@
 use crate::config::Strictness;
 use crate::facts::FileFacts;
 use crate::finding::{Confidence, Finding, Level, Severity};
+use crate::lang::Lang;
 use crate::role::RolePolicy;
 use crate::rules::{
     Build, EmptyOptions, Family, FileRule, Preset, RuleInfo, Settings, parse_options,
@@ -43,7 +44,7 @@ impl FileRule for RedundantElse {
                 INFO.id,
                 Severity::Minor,
                 "`else` follows a branch that already exits".to_string(),
-                "remove `else` and dedent its body, preserving any nested block scopes".to_string(),
+                match facts.lang { Lang::Tlaplus => "move the labelled branch after the guard, keep its label and regenerate the PlusCal translation", _ => "remove `else` and dedent its body, preserving any nested block scopes", }.to_string(),
             ));
         }
     }

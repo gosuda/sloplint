@@ -5,6 +5,7 @@ use tree_sitter::Node;
 
 use super::ambient::{hoisted_shadows_for, pattern_names};
 use super::imports::is_test_path;
+use super::jsdoc_params::apply_jsdoc_params;
 use super::{COMMENTS, first_code, header_of, parent_kind_is};
 use crate::hooks::{
     Cx, FunctionHead, child_by_field, code_children, find_named_child, pos_of, preceding_comments,
@@ -189,6 +190,28 @@ fn field_site<'a>(cx: &Cx<'_, '_>, n: Node<'a>, field: Node<'a>) -> Option<Closu
     })
 }
 
+fn pair_site<'a>(cx: &Cx<'a, '_>, n: Node<'a>, pair: Node<'a>) -> Option<ClosureSite<'a>> {
+    if child_by_field(pair, "value")?.id() != n.id() {
+        return None;
+    }
+    Some(ClosureSite {
+        name: module_exports_key(cx, pair, "key")?,
+        visibility: Visibility::Exported,
+        header: pair,
+    })
+}
+
+fn module_exports_key<'a>(cx: &Cx<'a, '_>, member: Node<'a>, key: &str) -> Option<Node<'a>> {
+    let object = cx
+        .parent_of(member)
+        .filter(|object| object.kind() == "object")?;
+    let assignment = export_assignment(cx, object)?;
+    if !child_by_field(assignment, "left").is_some_and(|left| is_module_exports(cx, left)) {
+        return None;
+    }
+    child_by_field(member, key).filter(|name| name.kind() == "property_identifier")
+}
+
 fn closure_site<'a>(
     cx: &Cx<'a, '_>,
     n: Node<'a>,
@@ -198,6 +221,7 @@ fn closure_site<'a>(
     match parent.kind() {
         "variable_declarator" => declarator_site(cx, n, parent),
         "field_definition" => field_site(cx, n, parent),
+        "pair" => pair_site(cx, n, parent),
         _ => None,
     }
 }
@@ -287,9 +311,12 @@ fn is_deprecated_named(node: Node<'_>, doc: &[&str], cx: &Cx<'_, '_>) -> bool {
 pub(crate) fn head_for<'s>(
     cx: &Cx<'_, 's>,
     site: HeadSite<'_>,
-    params: Vec<Param<'s>>,
+    mut params: Vec<Param<'s>>,
 ) -> FunctionHead<'s> {
     let (doc, doc_pos) = preceding_comments(cx, site.header, COMMENTS, &[]);
+    if site.visibility == Visibility::Exported {
+        apply_jsdoc_params(&mut params, &doc);
+    }
     let deprecated = is_deprecated_named(site.node, &doc, cx);
     FunctionHead {
         shadow_params: Vec::new(),
@@ -325,7 +352,8 @@ pub(crate) fn function_head<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<Function
     let body = child_by_field(n, "body")?;
     let name = child_by_field(n, "name")?;
     let public = if n.kind() == "method_definition" {
-        exported_class_member(cx, n) && name.kind() != "private_property_identifier"
+        (exported_class_member(cx, n) && name.kind() != "private_property_identifier")
+            || module_exports_key(cx, n, "name").is_some()
     } else {
         declared_public(cx, n, name)
     };
@@ -372,13 +400,27 @@ fn anonymous_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>, body: Node<'_>) -> FunctionH
     }
 }
 
+fn ungrouped<'a>(
+    cx: &Cx<'a, '_>,
+    n: Node<'a>,
+    parent: Option<Node<'a>>,
+) -> (Node<'a>, Option<Node<'a>>) {
+    let (mut value, mut parent) = (n, parent);
+    while let Some(group) = parent.filter(|node| node.kind() == "parenthesized_expression") {
+        value = group;
+        parent = cx.parent_of(group);
+    }
+    (value, parent)
+}
+
 pub(crate) fn closure_head<'s>(
     n: Node<'_>,
     parent: Option<Node<'_>>,
     cx: &Cx<'_, 's>,
 ) -> Option<FunctionHead<'s>> {
     let body = child_by_field(n, "body")?;
-    if let Some(found) = closure_site(cx, n, parent) {
+    let (value, parent) = ungrouped(cx, n, parent);
+    if let Some(found) = closure_site(cx, value, parent) {
         let site = HeadSite {
             name: found.name,
             node: n,
@@ -399,8 +441,8 @@ pub(crate) fn closure_head<'s>(
         let name = closure_export_name(n);
         return Some(exported_closure_head(cx, n, exported, name, body));
     }
-    if let Some(assignment) = export_assignment(cx, n) {
-        let name = closure_export_name(n).or_else(|| export_property(cx, assignment));
+    if let Some(assignment) = export_assignment(cx, value) {
+        let name = export_property(cx, assignment).or_else(|| closure_export_name(n));
         return Some(exported_closure_head(cx, n, assignment, name, body));
     }
     let bound = parent

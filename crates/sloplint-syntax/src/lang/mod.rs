@@ -16,6 +16,7 @@ pub(crate) mod dart;
 pub(crate) mod go;
 pub(crate) mod java;
 pub(crate) mod javascript;
+mod jvm;
 pub(crate) mod kotlin;
 pub(crate) mod lean;
 pub(crate) mod logos;

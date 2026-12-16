@@ -177,6 +177,8 @@ fn open_import_keeps_module_scope_and_no_external_root() {
         "lib.ml",
         "open Printf\ninclude Set\nopen Yojson.Safe\nmodule J = Yojson.Basic\nlet id x = x\n",
         |facts| {
+            let alias = &facts.imports[3];
+            assert_eq!((alias.name, alias.alias), ("Basic", Some("J")));
             facts
                 .imports
                 .iter()
@@ -227,7 +229,7 @@ fn open_import_keeps_module_scope_and_no_external_root() {
     assert_eq!(
         imports[3],
         (
-            ImportKind::Namespace,
+            ImportKind::Named,
             ImportScope::Module,
             false,
             false,

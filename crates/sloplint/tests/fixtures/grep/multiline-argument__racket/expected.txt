@@ -1,0 +1,2 @@
+# Positive: the vector literal argument spans lines 2-16 (15 lines).
+src/size.rkt:2 info grep/multiline-argument

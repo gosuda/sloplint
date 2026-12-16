@@ -2,7 +2,7 @@ use tree_sitter::Node;
 
 use sloplint_core::facts::Pos;
 
-use crate::hooks::{Cx, any_named_child, child_by_field, named_children, pos_of, text};
+use crate::hooks::{Cx, child_by_field, named_children, pos_of, text};
 
 use super::funcs::closure_shadow_params;
 use super::syntax::has_anon;
@@ -38,41 +38,6 @@ pub(crate) fn switch_case_decl(cx: &Cx<'_, '_>, node: Node<'_>) -> bool {
             "switch_statement_case" | "switch_statement_default"
         )
     })
-}
-
-pub(crate) fn closure_bare_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
-    let mut stack = Vec::new();
-    for c in named_children(n) {
-        if c.kind() == "formal_parameter_list" {
-            stack.extend(named_children(c));
-        }
-    }
-    while let Some(cur) = stack.pop() {
-        if cur.kind() == "formal_parameter" {
-            if let Some(nm) = child_by_field(cur, "name") {
-                // Named function-typed formals (`bool cb()`) are skipped by
-                // parameter collection (their `type` child is only the return
-                // type), so push their names here to keep them shadowing.
-                // The base grammar gave these formals no `name` field and the
-                // bare scan below picked them up.
-                if any_named_child(cur, |c| c.kind() == "formal_parameter_list") {
-                    out.push(text(cx, nm));
-                }
-            } else {
-                push_direct_identifiers(cx, cur, out);
-            }
-        } else if cur.kind() == "optional_formal_parameters" {
-            stack.extend(named_children(cur));
-        }
-    }
-}
-
-fn push_direct_identifiers<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
-    for kid in named_children(n) {
-        if kid.kind() == "identifier" {
-            out.push(text(cx, kid));
-        }
-    }
 }
 
 pub(crate) fn push_pattern_names<'s>(

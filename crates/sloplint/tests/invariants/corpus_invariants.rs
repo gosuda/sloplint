@@ -144,11 +144,23 @@ fn walk_source_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Puts a blank line before every source file, moving each finding one line down.
-fn shift_every_source_file(root: &Path) {
-    for entry in walk_source_files(root) {
-        let text = std::fs::read_to_string(&entry).unwrap_or_else(|e| panic!("read: {e}"));
-        std::fs::write(&entry, format!("\n{text}")).unwrap_or_else(|e| panic!("shift: {e}"));
+fn reserve_line_shift(sources: &[PathBuf]) {
+    use std::io::Write;
+    for source in sources {
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(source)
+            .and_then(|mut file| file.write_all(b"\n\n"))
+            .unwrap_or_else(|e| panic!("pad {}: {e}", source.display()));
+    }
+}
+
+fn shift_preserving_file_budget(sources: &[PathBuf]) {
+    for source in sources {
+        let mut bytes = std::fs::read(source).unwrap_or_else(|e| panic!("read: {e}"));
+        assert!(bytes.ends_with(b"\n\n"));
+        bytes.rotate_right(1);
+        std::fs::write(source, bytes).unwrap_or_else(|e| panic!("shift: {e}"));
     }
 }
 
@@ -183,13 +195,15 @@ fn synthetic_corpus_exercises_root_config_and_file_size() {
 #[test]
 fn ratchet_is_stable_across_line_shifts_and_still_reports_new_findings() {
     for (label, _tmp, root) in corpora() {
+        let sources = walk_source_files(&root);
+        reserve_line_shift(&sources);
         let count = run_ok(&at(&root, Strictness::Strict, 2)).findings.len();
         assert!(count > 0, "{label}: no finding to baseline");
         run_ok(&RunOptions {
             write_baseline: true,
             ..at(&root, Strictness::Strict, 2)
         });
-        shift_every_source_file(&root);
+        shift_preserving_file_budget(&sources);
         let gate = RunOptions {
             mode: Some(Mode::Ratchet),
             ..at(&root, Strictness::Strict, 2)

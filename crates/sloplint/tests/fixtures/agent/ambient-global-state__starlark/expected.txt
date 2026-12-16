@@ -1,0 +1,1 @@
+counters.star:1 info agent/ambient-global-state

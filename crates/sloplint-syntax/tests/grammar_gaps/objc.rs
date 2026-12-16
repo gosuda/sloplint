@@ -6,18 +6,19 @@
 //! `NS_ASSUME_NONNULL_BEGIN`/`END` and `NS_SWIFT_*` annotations, stacked and
 //! mid-enumerator availability attributes, `__has_warning` with a string
 //! operand, `__has_include` with an angle-bracket operand,
-//! and the `NS_ENUM`/`NS_OPTIONS` fallback `#define`s. An `#ifdef` around a
-//! property or a method definition still needs preprocessing. The equivalent
-//! `#if defined(...)` form parses. The guard tests pin inputs that
-//! already parsed (a lone trailing availability attribute, the `NS_ENUM`
-//! fallback defines, forward declarations, generics), and the control tests
-//! pin inputs that stay errors, so the grammar cannot drift toward accepting
+//! and the `NS_ENUM`/`NS_OPTIONS` fallback `#define`s. Both `#ifdef` and
+//! `#if defined(...)` preserve guarded properties and method definitions.
+//! The guard tests pin inputs that already parsed (a lone trailing
+//! availability attribute, the `NS_ENUM` fallback defines, forward
+//! declarations, generics), and the control tests pin inputs that stay
+//! errors, so the grammar cannot drift toward accepting
 //! invalid code or regress existing behavior. The control tests read facts
 //! from the parsed tree, so a node-shape regression shows up as a changed
 //! fact and not only as a new error.
 
 use std::sync::LazyLock;
 
+use sloplint_core::facts::ArgShape;
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
@@ -67,6 +68,132 @@ fn function_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
 
 fn type_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
     analysis.facts.types.iter().map(|t| t.name).collect()
+}
+
+#[test]
+fn guarded_ivar_blocks_and_fields_keep_the_following_method() {
+    for definition in [
+        "#if FEATURE\n{ int value; }\n#endif\n",
+        "{ int value;\n#if FEATURE\nlong extra;\n#endif\n}\n",
+    ] {
+        let source = format!(
+            "@interface Box\n@end\n@implementation Box\n{definition}- (int)read {{ return 1; }}\n@end\n"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["read"]);
+        assert!(analysis.facts.ambient.is_empty());
+        let broken = source.replace("#endif", "");
+        let rejected = run(&broken);
+        assert!(!rejected.timed_out && rejected.parse_error.is_some());
+    }
+}
+
+#[test]
+fn dictionary_arms_preserve_values_and_require_separators() {
+    let header = concat!(
+        "typedef unsigned long NSUInteger;\n@interface NSDictionary\n",
+        "+ (id)dictionaryWithObjects:(const id [])o forKeys:(const id [])k count:(NSUInteger)c;\n",
+        "@end\nid extra(id);\nid table(id a, id b) { return @{\n",
+    );
+    for entries in [
+        "a:b,\n#if FLAG\nb:extra(a),\n#endif\na:b",
+        "a:b,\n#if FLAG\nb:extra(a)\n#endif",
+        "a:b,\n#ifdef FLAG\nb:extra(a)\n#endif",
+        "#if FLAG\na:extra(b)\n#else\nb:a\n#endif",
+    ] {
+        let source = format!("{header}{entries}\n}}; }}\n");
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["table"]);
+        let [call] = analysis.facts.calls.as_slice() else {
+            panic!("expected only the call inside the value");
+        };
+        assert_eq!(call.callee, "extra");
+    }
+    for entries in ["a:b\n#if FLAG\nb:a,\n#endif\na:b", "a:b,\n#if FLAG\nb:a,"] {
+        let source = format!("{header}{entries}\n}}; }}\n");
+        let rejected = run(&source);
+        assert!(!rejected.timed_out && rejected.parse_error.is_some());
+    }
+}
+
+#[test]
+fn conditional_parameters_can_hide_the_thread_class() {
+    let source = concat!(
+        "@interface NSThread\n+ (void)sleepUntilDate:(id)date;\n@end\n",
+        "void example(id d\n#ifdef FLAG\n, NSThread *NSThread\n#endif\n) {\n",
+        "[NSThread sleepUntilDate:d]; }\n",
+        "void work(id d) { void (^b)(int\n#ifdef FLAG\n, NSThread *\n#endif\n) = ",
+        "^(int a\n#ifdef FLAG\n, NSThread *NSThread\n#endif\n) { [NSThread sleepUntilDate:d]; };\n",
+        "[NSThread sleepUntilDate:d]; }\n",
+    );
+    let analysis = run_clean(source);
+    let [sleep] = analysis.facts.blocking_sleeps.as_slice() else {
+        panic!("only the class message outside the block is a blocking sleep");
+    };
+    assert_eq!(
+        sleep.byte as usize,
+        source.rfind("[NSThread").expect("class message")
+    );
+    let distinct = source.replace("*NSThread", "*thread");
+    assert_eq!(run_clean(&distinct).facts.blocking_sleeps.len(), 3);
+}
+
+#[test]
+fn optional_static_on_a_prototype_rules_out_an_unconditional_public_api() {
+    let analysis = run_clean(
+        "#if FLAG\nstatic\n#else\nextern\n#endif\nint send(int);\nint send(int x){return x;}\n",
+    );
+    assert_eq!(function_names(&analysis), ["send"]);
+    assert!(!analysis.facts.functions[0].exported());
+}
+
+#[test]
+fn block_qualifiers_are_not_parameter_names() {
+    let analysis = run_clean(concat!(
+        "#define NS_NOESCAPE __attribute__((noescape))\n",
+        "int apply(int (^work)(int) NS_NOESCAPE, int n) { return work(n); }\n",
+        "@interface Store\n-(void)send:(int (^)(void))op;\n@end\n",
+        "@implementation Store\n- (void)send:(int (^NS_NOESCAPE)(void))op { op(); }\n@end\n",
+    ));
+    assert_eq!(function_names(&analysis), ["apply", "send"]);
+    assert_eq!(analysis.facts.functions[0].params[0].name, "work");
+    assert_eq!(analysis.facts.functions[1].params[0].name, "op");
+    assert_eq!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .collect::<Vec<_>>(),
+        ["work", "op"]
+    );
+}
+
+#[test]
+fn concatenated_receivers_stop_before_the_selector() {
+    let declaration =
+        "@interface NSString\n- (int)length;\n- (int)dataUsingEncoding:(int)enc;\n@end\n";
+    for (message, selector, arity) in [
+        (r#"@"a" @"b" length"#, "length", 0),
+        (r#"@"a" "b" length"#, "length", 0),
+        ("@\"a\"\n@\"b\" dataUsingEncoding:4", "dataUsingEncoding", 1),
+    ] {
+        let source = format!("{declaration}int f(void) {{ return [{message}]; }}\n");
+        let analysis = run_clean(&source);
+        let [call] = analysis.facts.calls.as_slice() else {
+            panic!("expected one message send: {message}");
+        };
+        assert_eq!(call.callee, selector);
+        assert_eq!(call.args.len(), arity);
+    }
+    for missing in ["", "dataUsingEncoding:"] {
+        let source = format!("{declaration}int f(void) {{ return [@\"a\" @\"b\" {missing}]; }}\n");
+        let analysis = run(&source);
+        assert!(
+            !analysis.timed_out && analysis.parse_error.is_some(),
+            "{source}"
+        );
+    }
 }
 
 #[test]
@@ -258,6 +385,90 @@ fn available_with_version_groups_on_property_parses() {
 }
 
 #[test]
+fn availability_annotation_before_function_pointer_typedef_parses() {
+    for annotation in [
+        "API_AVAILABLE(ios(13.0), tvos(13.0))\n",
+        concat!(
+            "API_AVAILABLE(ios(13.0), tvos(13.0))\n",
+            "API_DEPRECATED(\"Use X instead\", ios(8.0))\n",
+            "API_UNAVAILABLE(ios, tvos, watchos)\n",
+        ),
+        "API_DEPRECATED_WITH_REPLACEMENT(\"new_callback\", ios(13.0))\n",
+    ] {
+        let source = format!(
+            "{annotation}typedef void (*Callback)(int);\nint call_callback(void) {{ return 42; }}\n"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["call_callback"], "{source}");
+        assert!(type_names(&analysis).contains(&"Callback"), "{source}");
+    }
+    let ordinary = run_clean("API_AVAILABLE(ios(13.0)) int global;\n");
+    assert!(type_names(&ordinary).is_empty());
+    for broken in [
+        concat!(
+            "API_AVAILABLE(ios(13.0), tvos(13.0)\n",
+            "typedef void (*Callback)(int);\n",
+            "int call_callback(void) { return 42; }\n",
+        ),
+        concat!(
+            "API_AVAILABLE(ios(13.0), tvos(13.0))\n",
+            "typedef void (*Callback)(int)\n",
+            "int call_callback(void) { return 42; }\n",
+        ),
+    ] {
+        assert!(
+            run(broken).parse_error.is_some(),
+            "a broken availability annotation before a function-pointer typedef must not parse:\n{broken}"
+        );
+    }
+}
+
+#[test]
+fn foundation_static_inline_before_extension_unavailable_parses() {
+    let source = concat!(
+        "FOUNDATION_STATIC_INLINE NS_EXTENSION_UNAVAILABLE(\"Unavailable in extension\")\n",
+        "void load(void) { step(); }\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["load"], "{source}");
+    let [call] = analysis.facts.calls.as_slice() else {
+        panic!("expected only the real call in:\n{source}");
+    };
+    assert_eq!(call.callee, "step", "{source}");
+
+    let control_source = concat!(
+        "FOUNDATION_STATIC_INLINE API_AVAILABLE(ios(13.0))\n",
+        "void load(void) { step(); }\n",
+    );
+    let control = run_clean(control_source);
+    assert_eq!(function_names(&control), ["load"], "{control_source}");
+    let [call] = control.facts.calls.as_slice() else {
+        panic!("expected only the real call in:\n{control_source}");
+    };
+    assert_eq!(call.callee, "step", "{control_source}");
+
+    let trailing = run_clean("void load(void) API_AVAILABLE(ios(13.0)) { step(); }\n");
+    assert_eq!(function_names(&trailing), ["load"]);
+    assert_eq!(
+        trailing
+            .facts
+            .calls
+            .iter()
+            .map(|c| c.callee)
+            .collect::<Vec<_>>(),
+        ["step"]
+    );
+    let broken = concat!(
+        "FOUNDATION_STATIC_INLINE NS_EXTENSION_UNAVAILABLE(\"Unavailable in extension\"\n",
+        "void load(void) { step(); }\n",
+    );
+    assert!(
+        run(broken).parse_error.is_some(),
+        "missing closing parenthesis of NS_EXTENSION_UNAVAILABLE must not parse:\n{broken}"
+    );
+}
+
+#[test]
 fn has_warning_with_string_operand_parses() {
     let source = concat!(
         "#if __has_warning(\"-Wunguarded-availability-new\")\n",
@@ -394,7 +605,7 @@ fn directive_items_after_a_comment_exclude_the_separator() {
 }
 
 #[test]
-fn ifdef_around_property_in_interface_needs_preprocessing() {
+fn ifdef_around_property_preserves_the_interface() {
     let source = concat!(
         "@interface User : NSObject\n",
         "@property (readonly, nonatomic, assign) NSUInteger userID;\n",
@@ -403,8 +614,9 @@ fn ifdef_around_property_in_interface_needs_preprocessing() {
         "#endif\n",
         "@end\n",
     );
-    let analysis = run(source);
-    assert!(!analysis.timed_out && analysis.parse_error.is_some());
+    let analysis = run_clean(source);
+    assert!(!analysis.timed_out);
+    assert!(type_names(&analysis).contains(&"User"));
     run_clean(&source.replace(
         "#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED",
         "#if defined(__MAC_OS_X_VERSION_MIN_REQUIRED)",
@@ -412,7 +624,7 @@ fn ifdef_around_property_in_interface_needs_preprocessing() {
 }
 
 #[test]
-fn ifdef_around_method_definition_needs_preprocessing() {
+fn ifdef_around_method_definition_preserves_the_method() {
     let source = concat!(
         "@implementation Foo\n",
         "#ifdef FOO\n",
@@ -421,12 +633,12 @@ fn ifdef_around_method_definition_needs_preprocessing() {
         "#endif\n",
         "@end\n",
     );
-    let analysis = run(source);
-    assert!(!analysis.timed_out && analysis.parse_error.is_some());
-    assert!(!function_names(&analysis).contains(&"bar"));
+    let analysis = run_clean(source);
+    assert!(!analysis.timed_out);
+    assert_eq!(function_names(&analysis), ["bar"]);
 
-    let supported = source.replace("#ifdef FOO", "#if defined(FOO)");
-    assert_eq!(function_names(&run_clean(&supported)), ["bar"]);
+    let if_defined = source.replace("#ifdef FOO", "#if defined(FOO)");
+    assert_eq!(function_names(&run_clean(&if_defined)), ["bar"]);
 }
 
 #[test]
@@ -627,4 +839,173 @@ fn init_declarator_with_trailing_macro_attribute_parses() {
         "  SEL selector __unused = 0;\n",
         "}\n",
     ));
+}
+
+#[test]
+fn storage_class_macro_declarations_parse() {
+    let source = concat!(
+        "#define DECLARE(type, name) type name\n",
+        "typedef int Count;\n",
+        "struct counters { DECLARE(int, count); Count (*value)(int); };\n",
+        "DECLARE(int, offset) = { 0 };\n",
+        "extern DECLARE(int, amount);\n",
+        "static DECLARE(int, weights)[2] = {1, 2};\n",
+        "const static DECLARE(int, rate) = 2;\n",
+        "int get(void) { static DECLARE(int, base) = 4; return base + amount * rate; }\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["get"]);
+    assert!(analysis.facts.calls.is_empty());
+    let broken = source.replace("= 2;", "= ;");
+    assert!(
+        run(&broken).parse_error.is_some(),
+        "a storage-class macro declaration with an empty initializer must not parse"
+    );
+}
+
+#[test]
+fn in_reads_annotation_with_nested_capacity_call_parses() {
+    let source = concat!(
+        "#define _In_reads_(x)\n",
+        "int capacity(void);\n",
+        "void consume(const int *buf);\n",
+        "void process(_In_reads_(capacity()) const int *buf) {\n",
+        "  consume(buf);\n",
+        "}\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["process"], "{source}");
+    assert_eq!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .map(|c| c.callee)
+            .collect::<Vec<_>>(),
+        ["consume"],
+        "{source}"
+    );
+}
+
+#[test]
+fn guarded_method_signatures_own_one_body() {
+    let source = concat!(
+        "int work(int);\n",
+        "#define NS_CLASS_AVAILABLE_IOS(n)\n",
+        "NS_CLASS_AVAILABLE_IOS(14)\n",
+        "@interface Host\n@end\n@implementation Host\n",
+        "#if PHONE\n+ (int)render:(int)v phone:(int)n {\n",
+        "#elif DESKTOP\n+ (int)render:(int)v desktop:(int)n {\n",
+        "#endif\nreturn work(v + n); }\n@end\n",
+    );
+    let analysis = run_clean(source);
+    assert!(type_names(&analysis).contains(&"Host"));
+    assert_eq!(function_names(&analysis), ["render"]);
+    let render = &analysis.facts.functions[0];
+    assert_eq!(
+        render.params.iter().map(|p| p.name).collect::<Vec<_>>(),
+        ["v", "n"]
+    );
+    assert_eq!(render.sole_call, Some(0));
+    assert!(!render.actionable_api());
+    let same = source.replace("desktop:(int)n", "phone: /* label */ (int)n");
+    assert!(run_clean(&same).facts.functions[0].actionable_api());
+    assert_eq!(analysis.facts.calls[0].callee, "work");
+    assert!(run(&source.replace("n); }", "n);")).parse_error.is_some());
+}
+
+#[test]
+fn alternate_message_prefixes_share_the_tail_but_not_the_receiver() {
+    let source = concat!(
+        "@interface Host\n",
+        "- (int)phone:(int)value done:(int)code;\n",
+        "- (int)desktop:(int)value done:(int)code;\n@end\n",
+        "void send(id left, id right, int x, int y, int z) {\n",
+        "#if PHONE\n [left phone:x\n#else\n [right desktop:y\n#endif\n done:z]; }\n",
+    );
+    let analysis = run_clean(source);
+    let calls = &analysis.facts.calls;
+    assert_eq!(
+        calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["phone", "desktop"]
+    );
+    for (call, owner, value) in [(&calls[0], "left", "x"), (&calls[1], "right", "y")] {
+        assert_eq!(call.callee_root, Some(owner));
+        let [first, last] = call.args.as_slice() else {
+            panic!("wrong arguments: {call:?}")
+        };
+        assert_eq!(first.shape, ArgShape::Ident(value));
+        assert_eq!(last.shape, ArgShape::Ident("z"));
+    }
+    for broken in [
+        source.replace("done:z];", "done:];"),
+        source.replace("done:z];", "done:z;"),
+    ] {
+        let result = run(&broken);
+        assert!(
+            !result.timed_out && result.parse_error.is_some(),
+            "{broken}"
+        );
+    }
+}
+
+#[test]
+fn a_guard_between_message_arguments_does_not_duplicate_the_call() {
+    let analysis = run_clean(concat!(
+        "@interface Host\n",
+        "- (void)render:(int)v phone:(int)p done:(int)code;\n",
+        "- (void)render:(int)v desktop:(int)d done:(int)code;\n@end\n",
+        "void send(id obj, int v, int p, int d, int k) {\n [obj render:v\n",
+        "#if PHONE\n phone:p\n#else\n desktop:d\n#endif\n done:k]; }\n",
+    ));
+    let [call] = analysis.facts.calls.as_slice() else {
+        panic!("expected one message send")
+    };
+    assert_eq!((call.callee_root, call.callee), (Some("obj"), "render"));
+    let [first, _, last] = call.args.as_slice() else {
+        panic!("wrong arguments: {call:?}")
+    };
+    assert_eq!(first.shape, ArgShape::Ident("v"));
+    assert_eq!(last.shape, ArgShape::Ident("k"));
+}
+
+#[test]
+fn guarded_conditions_and_wrapped_messages_keep_their_operands() {
+    let analysis = run_clean(concat!(
+        "@interface API\n- (int)phone;\n- (int)desktop:(int)p;\n@end\n",
+        "void verify(int);\nvoid notify(int);\nvoid perform(id obj, int n) {\n",
+        "#if PHONE\n if (n > 1)\n#else\n if (n > 2)\n#endif\n {\n",
+        "#if PHONE\n verify([obj phone\n#else\n notify([obj desktop:n\n#endif\n ]);\n }\n}\n",
+    ));
+    assert_eq!(function_names(&analysis), ["perform"]);
+    assert_eq!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .map(|c| (c.callee, c.args.len()))
+            .collect::<Vec<_>>(),
+        [("verify", 1), ("phone", 0), ("notify", 1), ("desktop", 1)]
+    );
+}
+
+#[test]
+fn a_shared_selector_tail_requires_an_argument_in_each_branch() {
+    let source = "@interface Host\n- (int)ping;\n- (int)read:(int)n;\n@end\nint readValue(id a,id b,int x) {\nreturn\n#if PHONE\n [a ping\n#else\n [b read:x\n#endif\n ];\n}\n";
+    let analysis = run_clean(source);
+    assert_eq!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .map(|c| (c.callee, c.args.len()))
+            .collect::<Vec<_>>(),
+        [("ping", 0), ("read", 1)]
+    );
+    let invalid = source.replace(" ];", " next:x];");
+    let analysis = run(&invalid);
+    assert!(
+        !analysis.timed_out && analysis.parse_error.is_some(),
+        "{invalid}"
+    );
 }

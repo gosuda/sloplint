@@ -263,7 +263,9 @@ fn handler_stmt<'s>(cx: &Cx<'_, 's>, stmt: Node<'_>, binding: &str) -> Stmt<'s> 
     } else {
         stmt
     };
-    if is_call_kind(inner.kind()) || inner.kind() == "object_creation_expression" {
+    if (is_call_kind(inner.kind()) && !super::callables::is_callable(inner))
+        || inner.kind() == "object_creation_expression"
+    {
         let (callee, kind) = call_stmt_callee(cx, inner);
         return Stmt::Call { callee, kind };
     }

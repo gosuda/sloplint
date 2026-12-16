@@ -1,0 +1,1 @@
+# Near-miss: fallthrough, elseif chains, nested alternatives, and if values bound by assignments or hash entries.

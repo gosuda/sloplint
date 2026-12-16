@@ -2,6 +2,8 @@
 // Licensed under the MIT License. See the LICENSE file in the project root for full license information.
 
 #include "tree_sitter/parser.h"
+#include "tree_sitter/alloc.h"
+#include <string.h>
 #include <wctype.h>
 
 enum TOKEN_TYPE {
@@ -13,7 +15,11 @@ enum TOKEN_TYPE {
     ELSE_BRANCH,
     ELSEIF_BRANCH,
     COMMENTED_ARGUMENT,
-    COMMENTED_REDIRECT
+    COMMENTED_REDIRECT,
+    COMMAND_LIST_GAP,
+    ENTER_INTERPOLATION,
+    LEAVE_INTERPOLATION,
+    INTERPOLATION_QUOTE
 };
 
 /* --- API --- */
@@ -173,7 +179,8 @@ static bool scan_statement_terminator(TSLexer *lexer, const bool *valid_symbols,
     bool branch_valid = valid_symbols[ELSE_BRANCH] || valid_symbols[ELSEIF_BRANCH];
     bool commented_argument_valid = comment_at_entry && valid_symbols[COMMENTED_ARGUMENT];
     bool commented_redirect_valid = comment_at_entry && valid_symbols[COMMENTED_REDIRECT];
-    if (!terminator_valid && !branch_valid && !commented_argument_valid && !commented_redirect_valid) return false;
+    bool list_gap_valid = valid_symbols[COMMAND_LIST_GAP];
+    if (!terminator_valid && !branch_valid && !commented_argument_valid && !commented_redirect_valid && !list_gap_valid) return false;
     lexer->result_symbol = STATEMENT_TERMINATOR;
     // Comments and whitespace are lookahead; the callback marked the empty token.
     bool saw_newline = false;
@@ -243,6 +250,10 @@ static bool scan_statement_terminator(TSLexer *lexer, const bool *valid_symbols,
                 return terminator_valid && saw_newline;
             }
             continue;
+        }
+        if (list_gap_valid && !saw_newline && c == ',') {
+            lexer->result_symbol = COMMAND_LIST_GAP;
+            return true;
         }
         if (!saw_newline && c == '-') {
             if (commented_redirect_valid) return scan_commented_redirect(lexer);
@@ -357,9 +368,41 @@ static bool scan_here_string_newline(TSLexer *lexer)
     return true;
 }
 
+static bool scan_interpolation_quote(TSLexer *lexer)
+{
+    for (;;) {
+        while (is_powershell_space(lexer->lookahead) || lexer->lookahead == '\r' || lexer->lookahead == '\n') skip(lexer);
+        if (lexer->lookahead != '`') return false;
+        lexer->advance(lexer, false);
+        if (lexer->lookahead == '"') break;
+        if (lexer->lookahead == '\r') skip(lexer);
+        if (lexer->lookahead != '\n') return false;
+        skip(lexer);
+    }
+    lexer->advance(lexer, false);
+    lexer->mark_end(lexer);
+    lexer->result_symbol = INTERPOLATION_QUOTE;
+    return true;
+}
+
 bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols)
 {
-    (void)payload;
+    uint32_t *depth = payload;
+    bool recovering = valid_symbols[ENTER_INTERPOLATION] && valid_symbols[LEAVE_INTERPOLATION];
+    if (!recovering && (valid_symbols[ENTER_INTERPOLATION] || valid_symbols[LEAVE_INTERPOLATION])) {
+        if (!depth) return false;
+        if (valid_symbols[ENTER_INTERPOLATION]) {
+            if (*depth == UINT32_MAX) return false;
+            ++*depth;
+            lexer->result_symbol = ENTER_INTERPOLATION;
+        } else {
+            if (*depth == 0) return false;
+            --*depth;
+            lexer->result_symbol = LEAVE_INTERPOLATION;
+        }
+        lexer->mark_end(lexer);
+        return true;
+    }
     if (valid_symbols[HERE_STRING_NEWLINE] &&
         (lexer->lookahead == '\r' || lexer->lookahead == '\n')) {
         return scan_here_string_newline(lexer);
@@ -375,6 +418,11 @@ bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer,
     bool comment_at_entry = lexer->lookahead == '<';
     lexer->mark_end(lexer);
     while (is_powershell_space(lexer->lookahead)) skip(lexer);
+    if (valid_symbols[INTERPOLATION_QUOTE] && !recovering && depth && *depth != 0) {
+        bool continued_argument = !valid_symbols[STATEMENT_TERMINATOR] && !valid_symbols[LOOSE_DOLLAR] &&
+            (lexer->lookahead == '\r' || lexer->lookahead == '\n');
+        if (lexer->lookahead == '`' || continued_argument) return scan_interpolation_quote(lexer);
+    }
     // A failed consuming probe must return to tree-sitter before another probe.
     if (valid_symbols[BARE_DASHES] && lexer->lookahead == '-') {
         return scan_bare_dashes(lexer, valid_symbols);
@@ -384,24 +432,24 @@ bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer,
 
 void *tree_sitter_powershell_external_scanner_create()
 {
-    return NULL;
+    return ts_calloc(1, sizeof(uint32_t));
 }
 
 void tree_sitter_powershell_external_scanner_destroy(void *payload)
 {
-    (void)payload;
+    ts_free(payload);
 }
 
 unsigned tree_sitter_powershell_external_scanner_serialize(void *payload, char *buffer)
 {
-    (void)payload;
-    (void)buffer;
-    return 0;
+    if (!payload || *(uint32_t *)payload == 0) return 0;
+    memcpy(buffer, payload, sizeof(uint32_t));
+    return sizeof(uint32_t);
 }
 
 void tree_sitter_powershell_external_scanner_deserialize(void *payload, const char *buffer, unsigned length)
 {
-    (void)payload;
-    (void)buffer;
-    (void)length;
+    if (!payload) return;
+    if (length == sizeof(uint32_t)) memcpy(payload, buffer, length);
+    else *(uint32_t *)payload = 0;
 }

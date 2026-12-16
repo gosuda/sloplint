@@ -30,6 +30,7 @@ fn world_facts(barrel: Option<Vec<Vec<String>>>) -> WorldFacts {
         definitions: Vec::new(),
         abstractions: Vec::new(),
         impls: Vec::new(),
+        type_module: None,
         barrel,
         imports: Vec::new(),
         reexports: Vec::new(),
@@ -55,12 +56,15 @@ fn file_facts(line_count: u32) -> FileFacts<'static> {
         impls: Vec::new(),
         wildcard_arms: Vec::new(),
         handlers: Vec::new(),
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         redundant_elses: Vec::new(),
         blocking_sleeps: Vec::new(),
         assertions: Vec::new(),
         field_copies: Vec::new(),
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
+        type_module: None,
         barrel: None,
         has_inline_tests: false,
     }
@@ -206,6 +210,9 @@ fn test_role_finding_lowers_one_rung() {
     );
     facts.functions = vec![Function {
         name: "process_order",
+        body_start_byte: 0,
+        end_byte: u32::MAX,
+        shadow_params: Vec::new(),
         pos: Pos { line: 1, byte: 0 },
         doc: vec!["process order"],
         doc_pos: None,

@@ -22,6 +22,11 @@ export default grammar({
     $.escape_sequence,
     $.regex_pattern,
     $.jsx_text,
+    $._unescaped_double_jsx_string_fragment,
+    $._unescaped_single_jsx_string_fragment,
+    $._module_automatic_semicolon,
+    'from',
+    'with',
   ],
 
   extras: $ => [
@@ -85,6 +90,7 @@ export default grammar({
     $._formal_parameter,
     $._expressions,
     $._semicolon,
+    $._module_semicolon,
     $._identifier,
     $._reserved_identifier,
     $._jsx_attribute,
@@ -166,16 +172,7 @@ export default grammar({
     //
 
     export_statement: $ => choice(
-      seq(
-        'export',
-        choice(
-          seq('*', $._from_clause),
-          seq($.namespace_export, $._from_clause),
-          seq($.export_clause, $._from_clause),
-          $.export_clause,
-        ),
-        $._semicolon,
-      ),
+      seq('export', $._export_clause, $._module_semicolon),
       seq(
         repeat(field('decorator', $.decorator)),
         'export',
@@ -195,14 +192,22 @@ export default grammar({
       ),
     ),
 
+    _export_clause: $ => choice(
+      $.export_clause,
+      seq(
+        choice('*', $.namespace_export, $.export_clause),
+        $._from_clause,
+        optional($.import_attribute),
+      ),
+    ),
+
     namespace_export: $ => seq(
       '*', 'as', $._module_export_name,
     ),
 
     export_clause: $ => seq(
       '{',
-      commaSep($.export_specifier),
-      optional(','),
+      optional(seq(commaSep1($.export_specifier), optional(','))),
       '}',
     ),
 
@@ -244,7 +249,7 @@ export default grammar({
         field('source', $.string),
       ),
       optional($.import_attribute),
-      $._semicolon,
+      $._module_semicolon,
     ),
 
     import_clause: $ => choice(
@@ -272,8 +277,7 @@ export default grammar({
 
     named_imports: $ => seq(
       '{',
-      commaSep($.import_specifier),
-      optional(','),
+      optional(seq(commaSep1($.import_specifier), optional(','))),
       '}',
     ),
 
@@ -286,7 +290,25 @@ export default grammar({
       ),
     ),
 
-    import_attribute: $ => seq('with', $.object),
+    import_attribute: $ => seq('with', alias($._import_attributes, $.object)),
+
+    _import_attributes: $ => seq(
+      '{',
+      optional(seq(
+        commaSep1(alias($._import_attribute_entry, $.pair)),
+        optional(','),
+      )),
+      '}',
+    ),
+
+    _import_attribute_entry: $ => seq(
+      field('key', choice(
+        reserved('properties', alias($.identifier, $.property_identifier)),
+        $.string,
+      )),
+      ':',
+      field('value', $.string),
+    ),
 
     //
     // Statements
@@ -670,10 +692,7 @@ export default grammar({
       field('close_tag', $.jsx_closing_element),
     ),
 
-    // An entity can be named, numeric (decimal), or numeric (hexadecimal). The
-    // longest entity name is 29 characters long, and the HTML spec says that
-    // no more will ever be added.
-    html_character_reference: _ => /&(#([xX][0-9a-fA-F]{1,6}|[0-9]{1,5})|[A-Za-z]{1,30});/,
+    html_character_reference: _ => /&(#([xX][0-9a-fA-F]+|[0-9]+)|[A-Za-z][A-Za-z0-9]*);/,
 
     jsx_expression: $ => seq(
       '{',
@@ -754,7 +773,7 @@ export default grammar({
       seq(
         '"',
         repeat(choice(
-          alias($.unescaped_double_jsx_string_fragment, $.string_fragment),
+          alias($._unescaped_double_jsx_string_fragment, $.string_fragment),
           $.html_character_reference,
         )),
         '"',
@@ -762,21 +781,12 @@ export default grammar({
       seq(
         '\'',
         repeat(choice(
-          alias($.unescaped_single_jsx_string_fragment, $.string_fragment),
+          alias($._unescaped_single_jsx_string_fragment, $.string_fragment),
           $.html_character_reference,
         )),
         '\'',
       ),
     ),
-
-    // Workaround to https://github.com/tree-sitter/tree-sitter/issues/1156
-    // We give names to the token() constructs containing a regexp
-    // so as to obtain a node in the CST.
-    //
-    unescaped_double_jsx_string_fragment: _ => token.immediate(prec(1, /([^"&]|&[^#A-Za-z])+/)),
-
-    // same here
-    unescaped_single_jsx_string_fragment: _ => token.immediate(prec(1, /([^'&]|&[^#A-Za-z])+/)),
 
     _jsx_attribute_value: $ => choice(
       alias($._jsx_string, $.string),
@@ -1325,6 +1335,8 @@ export default grammar({
     ),
 
     _semicolon: $ => choice($._automatic_semicolon, ';'),
+
+    _module_semicolon: $ => choice($._module_automatic_semicolon, ';'),
   },
 });
 

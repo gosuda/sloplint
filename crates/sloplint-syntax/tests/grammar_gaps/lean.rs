@@ -14,7 +14,7 @@ mod strings;
 use std::ops::ControlFlow;
 use std::sync::LazyLock;
 
-use sloplint_core::facts::ImportKind;
+use sloplint_core::facts::{ArgShape, ImportKind};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
@@ -29,7 +29,9 @@ fn run<'s>(path: &'s str, source: &'s str) -> Analysis<'s> {
         source,
         role: CodeRole::Library,
     };
-    analyze(&mut Parsers::new(), &input, &NO_CUSTOM)
+    let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+    assert!(!analysis.timed_out, "{path}: parse timed out:\n{source}");
+    analysis
 }
 
 fn run_clean<'s>(path: &'s str, source: &'s str) -> Analysis<'s> {
@@ -46,6 +48,21 @@ fn run_clean<'s>(path: &'s str, source: &'s str) -> Analysis<'s> {
         analysis.parse_error
     );
     analysis
+}
+
+#[track_caller]
+fn run_error(path: &str, source: &str) -> tree_sitter::Tree {
+    let analysis = run(path, source);
+    let tree = parse_raw(source);
+    assert!(
+        first_problem(&tree).is_some(),
+        "{path}: expected a raw recovery node:\n{source}"
+    );
+    assert!(
+        analysis.parse_error.is_some(),
+        "{path}: expected a parse error:\n{source}"
+    );
+    tree
 }
 
 fn parse_raw(source: &str) -> tree_sitter::Tree {
@@ -73,7 +90,7 @@ fn parse_raw(source: &str) -> tree_sitter::Tree {
 #[test]
 fn malformed_nested_tactic_keeps_progress_and_later_declarations() {
     let source = "theorem nested (h : True) : True := by\n  have inner : True := by\n    have copy := h\n    exact copy ?\n  have outer := inner\n  exact outer\ndef after : Nat := 0\n";
-    let tree = parse_raw(source);
+    let tree = run_error("src/malformed_nested.lean", source);
     let root = tree.root_node();
     assert!(root.has_error(), "a dangling named-hole marker is invalid");
     assert_eq!(root.end_byte(), source.len());
@@ -156,6 +173,26 @@ fn inline_block_comment_after_by_keeps_full_token_span() {
 }
 
 #[test]
+fn outdented_comments_do_not_close_a_do_block() {
+    let source = "def f : IO Nat := do\n  pure ()\n-- note\n/- b -/\n-- last\n  pure 2\n";
+    let analysis = run_clean("src/f.lean", source);
+    assert_eq!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .filter(|c| c.callee == "pure")
+            .map(|c| c.pos.line)
+            .collect::<Vec<_>>(),
+        [2, 6]
+    );
+    run_error(
+        "src/f.lean",
+        "def f : IO Nat := do\n  pure ()\n/- broken\n  pure 2\n",
+    );
+}
+
+#[test]
 fn inline_raw_string_after_by_keeps_full_token_span() {
     // Tactics are generic terms, so a raw string can occupy the first tactic
     // slot: the layout probe runs there, which is exactly the stale-mark
@@ -233,11 +270,24 @@ fn function_names<'a>(analysis: &'a Analysis<'a>) -> Vec<&'a str> {
 
 #[test]
 fn invalid_lean_still_reports_a_parse_error() {
-    let analysis = run("src/bad.lean", "def f (x : Nat) :=");
-    assert!(
-        analysis.parse_error.is_some(),
-        "a missing definition body must not parse cleanly"
-    );
+    run_error("src/bad.lean", "def f (x : Nat) :=");
+}
+
+#[test]
+fn extended_norm_keeps_its_suffix_and_inner_application() {
+    let source = "def magnitude (f : ℝ → ℝ) (x : ℝ) := ‖f x‖ₑ\ndef after := 0\n";
+    let analysis = run_clean("src/norm.lean", source);
+    assert_eq!(function_names(&analysis), ["magnitude", "after"]);
+    let tree = parse_raw(source);
+    assert_eq!(node_texts(&tree, source, "norm_lit"), ["‖f x‖ₑ"]);
+    assert_eq!(node_texts(&tree, source, "app"), ["f x"]);
+}
+
+#[test]
+fn norm_close_rejects_detached_repeated_or_unknown_subscripts() {
+    for source in ["#check ‖x‖ ₑ", "#check ‖x‖ₑₑ", "#check ‖x‖ₐ"] {
+        run_error("src/bad_norm.lean", source);
+    }
 }
 
 #[test]
@@ -330,63 +380,35 @@ fn control_and_match_terms_keep_their_shapes() {
 fn modules_imports_and_comments_parse_clean() {
     let source = "/-! module doc !-/\nimport Std.Data.HashMap\nopen Nat hiding Term in\nopen scoped BigOperators\nopen Nat renaming succ \u{2192} mySucc\nexport Nat (succ add)\nopen only Nat\n/- block -/\n-- line\n/-- doc -/\ndef s : String := \"hello\"\ndef t : String := s!\"value {1 + 2} end\"\n";
     let analysis = run_clean("src/module.lean", source);
+    use ImportKind::{Named, Namespace, SideEffect, Wildcard};
+
+    let imports: Vec<_> = analysis
+        .facts
+        .imports
+        .iter()
+        .map(|i| {
+            (
+                i.pos.line,
+                i.module.as_ref(),
+                i.kind,
+                i.name,
+                i.alias,
+                i.is_reexport,
+            )
+        })
+        .collect();
     assert_eq!(
-        analysis.facts.imports.len(),
-        8,
-        "one import, four opens, two named re-exports (upstream parity: `hiding`/`Term` splits into extra open nodes, and `open only Nat` parses `only` as a real first namespace plus `Nat`, so the modifier shapes contribute eight entries), got {:?}",
-        analysis
-            .facts
-            .imports
-            .iter()
-            .map(|i| i.module.clone())
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        analysis
-            .facts
-            .imports
-            .iter()
-            .any(|i| i.module == "Std.Data.HashMap"),
-        "the dotted import path must stay whole"
-    );
-    assert!(
-        analysis
-            .facts
-            .imports
-            .iter()
-            .any(|i| i.module == "BigOperators"),
-        "an open-scoped namespace must record an import"
-    );
-    assert!(
-        analysis
-            .facts
-            .imports
-            .iter()
-            .any(|i| i.module == "BigOperators" && i.kind == ImportKind::SideEffect),
-        "an open-scoped namespace is a side-effect open, not a wildcard"
-    );
-    assert!(
-        !analysis
-            .facts
-            .imports
-            .iter()
-            .any(|i| i.module == "hiding" || i.module == "Term" || i.module == "renaming"),
-        "open modifiers and hidden names are not namespaces"
-    );
-    assert!(
-        analysis.facts.imports.iter().any(|i| i.module == "only"),
-        "an open modifier word in first position is a real namespace"
-    );
-    assert!(
-        analysis
-            .facts
-            .imports
-            .iter()
-            .filter(|i| i.is_reexport)
-            .map(|i| i.name)
-            .collect::<Vec<_>>()
-            == ["succ", "add"],
-        "an export list names its re-exported symbols"
+        imports,
+        [
+            (2, "Std/Data/HashMap", Namespace, "HashMap", None, false),
+            (3, "Nat", Wildcard, "", None, false),
+            (4, "BigOperators", SideEffect, "", None, false),
+            (5, "Nat", Named, "succ", Some("mySucc"), false),
+            (6, "Nat", Named, "succ", None, true),
+            (6, "Nat", Named, "add", None, true),
+            (7, "only", Wildcard, "", None, false),
+            (7, "Nat", Wildcard, "", None, false),
+        ]
     );
     assert!(
         analysis
@@ -414,6 +436,43 @@ fn modules_imports_and_comments_parse_clean() {
             "tree must contain {shape}, got {sexp}"
         );
     }
+}
+
+#[test]
+fn selective_opens_bind_only_listed_names_and_keep_alias_positions() {
+    use ImportKind::{Named, SideEffect, Wildcard};
+
+    let source = "namespace only\ndef abc := 1\nend only\nopen List hiding head tail in\nopen scoped Classical\nopen List (map reverse)\nopen Nat renaming succ /- gap -/ → advance, zero -> origin\nopen Nat only\nopen scoped List only\n";
+    let analysis = run_clean("src/opens.lean", source);
+    let imports: Vec<_> = analysis
+        .facts
+        .imports
+        .iter()
+        .map(|i| {
+            assert!(!i.is_reexport && i.external_root.is_none());
+            let local = i.alias.unwrap_or(i.name);
+            let start = i.pos.byte as usize;
+            if !local.is_empty() {
+                assert!(source[start..].starts_with(local));
+            }
+            (i.module.as_ref(), i.kind, i.name, i.alias)
+        })
+        .collect();
+    assert_eq!(
+        imports,
+        [
+            ("List", Wildcard, "", None),
+            ("Classical", SideEffect, "", None),
+            ("List", Named, "map", None),
+            ("List", Named, "reverse", None),
+            ("Nat", Named, "succ", Some("advance")),
+            ("Nat", Named, "zero", Some("origin")),
+            ("Nat", Wildcard, "", None),
+            ("only", Wildcard, "", None),
+            ("List", SideEffect, "", None),
+            ("only", SideEffect, "", None),
+        ]
+    );
 }
 
 /// `Init`, `Lean`, `Std`, and `Lake` ship with the toolchain; only a root
@@ -455,6 +514,34 @@ fn hash_commands_parse_clean() {
 }
 
 #[test]
+fn capitalized_arguments_reach_call_facts_without_absorbing_the_next_command() {
+    let source = "def M := StateT Nat IO\nWorld \"Lecture10\"\n#check List\n  String\ndef delayed : IO Unit := IO.sleep X\n";
+    let analysis = run_clean("src/application.lean", source);
+    let tree = parse_raw(source);
+    assert_eq!(node_texts(&tree, source, "custom_command_head"), ["World"]);
+    let state = analysis
+        .facts
+        .calls
+        .iter()
+        .find(|call| call.callee == "StateT" && call.args.len() == 2)
+        .expect("StateT retains both type arguments");
+    assert!(matches!(state.args[0].shape, ArgShape::Ident("Nat")));
+    assert!(matches!(state.args[1].shape, ArgShape::Ident("IO")));
+    assert!(analysis.facts.calls.iter().any(|call| {
+        call.callee == "List"
+            && call.args.len() == 1
+            && matches!(call.args[0].shape, ArgShape::Ident("String"))
+    }));
+    let sleep_lines: Vec<u32> = analysis
+        .facts
+        .blocking_sleeps
+        .iter()
+        .map(|pos| pos.line)
+        .collect();
+    assert_eq!(sleep_lines, [5]);
+}
+
+#[test]
 fn custom_command_heads_parse_clean() {
     let source = "World \"Lecture10\"\net.semantics.termination \"total\"\n";
     run_clean("src/customcmd.lean", source);
@@ -482,6 +569,430 @@ fn do_try_catch_finally_parse_clean() {
 }
 
 #[test]
+fn do_if_without_else_keeps_the_next_statement_outside_the_branch() {
+    run_clean(
+        "src/do_if.lean",
+        "def f : IO Unit := do if true then pure ()\n",
+    );
+
+    let source = "def f : IO Nat := do\n  if true then\n    pure ()\n  pure 42\n";
+    let analysis = run_clean("src/do_if.lean", source);
+    assert!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .any(|call| call.callee == "pure" && call.pos.line == 4)
+    );
+    let tree = parse_raw(source);
+    let start = source.find("if true").expect("conditional");
+    let enclosing = tree
+        .root_node()
+        .named_descendant_for_byte_range(start, source.trim_end().len())
+        .expect("common ancestor of the conditional and the final call");
+    assert_eq!(enclosing.kind(), "do_block", "pure 42 must be a sibling");
+}
+
+#[track_caller]
+fn assert_blocking_sleep_lines(path: &str, source: &str, expected: &[u32]) {
+    let analysis = run_clean(path, source);
+    let sleeps = &analysis.facts.blocking_sleeps;
+    let lines = sleeps.iter().map(|pos| pos.line);
+    assert!(
+        lines.eq(expected.iter().copied()),
+        "{path}: expected blocking sleeps on {expected:?}, got {sleeps:?}"
+    );
+}
+
+#[test]
+fn do_let_shadows_sleep_across_statements_but_a_nested_let_does_not() {
+    assert_blocking_sleep_lines(
+        "tests/scope.lean",
+        "structure Clock where\n  sleep : UInt32 → IO Unit\ndef f (x : Clock) : IO Unit := do\n  let IO := x; IO.sleep 1\n  IO.sleep 2\n",
+        &[],
+    );
+    assert_blocking_sleep_lines(
+        "tests/nested.lean",
+        "structure Clock where\n  sleep : UInt32 → IO Unit\ndef f (x : Clock) : IO Unit := do\n  (let IO := x; IO.sleep 1)\n  IO.sleep 2\n",
+        &[5],
+    );
+}
+
+#[test]
+fn do_let_shadows_sleep_only_within_its_try_catch_or_finally_body() {
+    assert_blocking_sleep_lines(
+        "tests/regions.lean",
+        "structure Clock where\n  sleep : String → IO Unit\ndef f (clock : Clock) : IO Unit := do\n  try\n    IO.sleep 1\n    let IO := clock\n    IO.sleep \"a\"\n  catch _ =>\n    IO.sleep 2\n  finally\n    IO.sleep 3\n    let IO := clock\n    IO.sleep \"b\"\n",
+        &[5, 9, 11],
+    );
+}
+
+#[test]
+fn if_let_parenthesized_binding_shadows_sleep_but_nested_constructor_does_not() {
+    assert_blocking_sleep_lines(
+        "tests/ctorLocal.lean",
+        "inductive W where\n  | IO (n : Nat)\nnamespace W\ndef test (v : Option W) : _root_.IO Unit := do\n  if let some (IO n) := v then IO.sleep 1 else pure ()\nend W\n",
+        &[5],
+    );
+    assert_blocking_sleep_lines(
+        "tests/parenthesized.lean",
+        "structure Clock where\n  sleep : UInt32 → IO Unit\ndef f (clock : Option Clock) : IO Unit := do\n  if let some (IO) := clock then IO.sleep 1 else pure ()\n  IO.sleep 2\n",
+        &[5],
+    );
+}
+
+#[test]
+fn if_let_shadows_sleep_only_in_the_success_branch() {
+    assert_blocking_sleep_lines(
+        "tests/guarded.lean",
+        "structure Clock where\n  sleep : UInt32 → IO Unit\ndef f (clock : Option Clock) : IO Unit := do\n  if let some IO := clock then IO.sleep 1 else pure ()\n  IO.sleep 2\n",
+        &[5],
+    );
+    assert_blocking_sleep_lines(
+        "tests/failed_match.lean",
+        "structure Clock where\n  sleep : UInt32 → IO Unit\ndef f (clocks : List Clock) : IO Unit := do\n  if let List.cons IO _rest := clocks then IO.sleep 1 else\n    IO.sleep 2\n  IO.sleep 3\n",
+        &[5, 6],
+    );
+    assert_blocking_sleep_lines(
+        "tests/no_else.lean",
+        "structure Clock where\n  sleep : UInt32 → IO Unit\ndef f (clock : Option Clock) : IO Unit := do\n  if let some IO := clock then IO.sleep 1\n  if let some IO := clock then _root_.IO.sleep 2\n  IO.sleep 3\n",
+        &[5, 6],
+    );
+}
+
+#[test]
+fn dependent_if_hyp_shadows_sleep_in_both_branches_but_not_condition_or_after() {
+    assert_blocking_sleep_lines(
+        "tests/bound.lean",
+        "def Eq.sleep {a b : Bool} (_h : a = b) (_t : UInt32) : IO Unit := pure ()\ndef Not.sleep {p : Prop} (_h : Not p) (_t : UInt32) : IO Unit := pure ()\ndef check (b : Bool) : IO Unit := do\n  if IO : b = true then IO.sleep 1 else IO.sleep 2\n  IO.sleep 3\n",
+        &[5],
+    );
+    assert_blocking_sleep_lines(
+        "tests/bound_root.lean",
+        "def Eq.sleep {a b : Bool} (_h : a = b) (_t : UInt32) : IO Unit := pure ()\ndef Not.sleep {p : Prop} (_h : Not p) (_t : UInt32) : IO Unit := pure ()\ndef check (b : Bool) : IO Unit := do\n  if IO : b = true then _root_.IO.sleep 1 else\n    _root_.IO.sleep 2\n  IO.sleep 3\n",
+        &[4, 5, 6],
+    );
+    assert_blocking_sleep_lines(
+        "tests/bound_cond.lean",
+        "def check : IO Unit := do\n  if IO : IO.sleep 1 = pure () then IO.sleep 2 else IO.sleep 3\n  IO.sleep 4\n",
+        &[2, 3],
+    );
+}
+
+#[test]
+fn nested_do_if_binds_else_to_the_inner_conditional() {
+    let source = "def f : IO Unit := do if true then if false then pure () else IO.println 0";
+    run_clean("src/nested_do_if.lean", source);
+    let tree = parse_raw(source);
+    let start = source.find("if false").expect("inner conditional");
+    let inner = tree
+        .root_node()
+        .named_descendant_for_byte_range(start, source.len())
+        .expect("inner conditional through the else branch");
+    assert_eq!(
+        inner.start_byte(),
+        start,
+        "else must not bind to the outer if"
+    );
+}
+
+#[test]
+fn do_if_does_not_allow_incomplete_terms_or_empty_else_branches() {
+    for source in [
+        "def f : IO Unit := if true then pure ()\n",
+        "def f : IO Nat := do\n  let n := if true then 1\n  pure n\n",
+        "def f : IO Unit := do if true then pure () else\n",
+    ] {
+        run_error("src/do_if.lean", source);
+    }
+}
+
+#[test]
+fn conditional_operands_keep_whole_if_and_bif_as_rhs() {
+    fn field_text<'a>(node: tree_sitter::Node<'_>, source: &'a str, field: &str) -> &'a str {
+        node.child_by_field_name(field)
+            .expect("conditional field")
+            .utf8_text(source.as_bytes())
+            .expect("field text stays in bounds")
+    }
+
+    fn conditional_at<'tree>(
+        tree: &'tree tree_sitter::Tree,
+        source: &str,
+        anchor: &str,
+        prefix: &str,
+    ) -> tree_sitter::Node<'tree> {
+        let anchor_start = source.find(anchor).expect("anchor declaration");
+        let start = source[anchor_start..]
+            .find(prefix)
+            .expect("conditional prefix")
+            + anchor_start;
+        let node = tree
+            .root_node()
+            .named_descendant_for_byte_range(start, start + prefix.len())
+            .expect("node covering conditional");
+        assert_eq!(node.kind(), "if_then_else", "{prefix}");
+        assert_eq!(node.start_byte(), start, "{prefix}");
+        node
+    }
+
+    let source = r"def simple (b : Bool) : Nat := if b then 1 else 0
+def decideBool (b : Bool) : Nat := bif b then 1 else 0
+def chooseSum (b : Bool) : Nat := 2 + if b then 3 else 1
+def scale (b : Bool) : Nat := 2 * if b then 3 else 1
+def alias (b : Bool) : Nat := 1 + bif b then 1 else 0
+def appendIf (b : Bool) : List Nat := [1] ++ if b then [] else [2]
+def wrap (b : Bool) : List Nat := 1 :: if b then [] else [2]
+def dollar (b : Bool) : Nat := id $
+  if b then 1 else 0
+def commaIf (b : Bool) : List Nat :=
+  [2] ++
+    if b then [] else [3]
+def direct (b : Bool) : Ordering :=
+  Ordering.eq.then $
+  if b then .eq else
+  .gt
+def comp (x : Nat) : Prop := x = if x == 0 then 0 else x
+def plusHyp (x : Nat) : Nat := x + if h : x = 0 then 1 else x
+def nestedCond (b c : Bool) : Nat := if b then bif c then 1 else 2 else 3
+def consume : List Bool → Nat
+  | [] => 0
+  | b :: bs => bif b then 1 else consume bs
+def runDo (b : Bool) : IO Unit := do
+  if b then IO.println 1
+  bif b then pure () else pure ()
+  pure ()
+def after : Nat := 0
+";
+    let analysis = run_clean("src/conditional_operands.lean", source);
+    assert_eq!(
+        function_names(&analysis),
+        [
+            "simple",
+            "decideBool",
+            "chooseSum",
+            "scale",
+            "alias",
+            "appendIf",
+            "wrap",
+            "dollar",
+            "commaIf",
+            "direct",
+            "comp",
+            "plusHyp",
+            "nestedCond",
+            "consume",
+            "runDo",
+            "after",
+        ]
+    );
+    assert!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .all(|call| call.callee != "if" && call.callee != "bif"),
+        "conditional heads must not surface as calls, got {:?}",
+        analysis
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .collect::<Vec<_>>()
+    );
+    let tree = parse_raw(source);
+    for (anchor, prefix, cond, then_text, else_text, op) in [
+        ("def simple", "if b then 1 else 0", "b", "1", "0", None),
+        ("def decideBool", "bif b then 1 else 0", "b", "1", "0", None),
+        (
+            "def chooseSum",
+            "if b then 3 else 1",
+            "b",
+            "3",
+            "1",
+            Some("+"),
+        ),
+        ("def scale", "if b then 3 else 1", "b", "3", "1", Some("*")),
+        ("def alias", "bif b then 1 else 0", "b", "1", "0", Some("+")),
+        (
+            "def appendIf",
+            "if b then [] else [2]",
+            "b",
+            "[]",
+            "[2]",
+            Some("++"),
+        ),
+        (
+            "def wrap",
+            "if b then [] else [2]",
+            "b",
+            "[]",
+            "[2]",
+            Some("::"),
+        ),
+        ("def dollar", "if b then 1 else 0", "b", "1", "0", Some("$")),
+        (
+            "def commaIf",
+            "if b then [] else [3]",
+            "b",
+            "[]",
+            "[3]",
+            Some("++"),
+        ),
+        ("def direct", "if b then .eq", "b", ".eq", ".gt", Some("$")),
+        (
+            "def comp",
+            "if x == 0 then 0 else x",
+            "x == 0",
+            "0",
+            "x",
+            Some("="),
+        ),
+        (
+            "def plusHyp",
+            "if h : x = 0 then 1 else x",
+            "x = 0",
+            "1",
+            "x",
+            Some("+"),
+        ),
+        (
+            "def nestedCond",
+            "if b then bif c then 1 else 2 else 3",
+            "b",
+            "bif c then 1 else 2",
+            "3",
+            None,
+        ),
+        (
+            "def consume",
+            "bif b then 1 else consume bs",
+            "b",
+            "1",
+            "consume bs",
+            None,
+        ),
+        (
+            "def runDo",
+            "bif b then pure () else pure ()",
+            "b",
+            "pure ()",
+            "pure ()",
+            None,
+        ),
+    ] {
+        let node = conditional_at(&tree, source, anchor, prefix);
+        assert_eq!(field_text(node, source, "cond"), cond, "{prefix} cond");
+        assert_eq!(field_text(node, source, "then"), then_text, "{prefix} then");
+        assert_eq!(field_text(node, source, "else"), else_text, "{prefix} else");
+        if let Some(op) = op {
+            let parent = node.parent().expect("conditional parent");
+            assert_eq!(parent.kind(), "binary_op", "{prefix} parent");
+            assert_eq!(parent.child_by_field_name("rhs"), Some(node), "{prefix}");
+            assert_eq!(field_text(parent, source, "op"), op, "{prefix}");
+        }
+    }
+    let short_do = conditional_at(&tree, source, "def runDo", "if b then IO.println 1");
+    assert!(
+        short_do.child_by_field_name("else").is_none(),
+        "short do if keeps no else branch"
+    );
+    assert_eq!(field_text(short_do, source, "then"), "IO.println 1");
+    let inner = conditional_at(&tree, source, "def nestedCond", "bif c then 1 else 2");
+    let outer = inner.parent().expect("inner conditional parent");
+    assert_eq!(
+        outer.kind(),
+        "if_then_else",
+        "inner bif binds inside the outer then"
+    );
+    assert_eq!(outer.child_by_field_name("then"), Some(inner));
+    let hyp_node = conditional_at(&tree, source, "def plusHyp", "if h : x = 0 then 1 else x");
+    assert_eq!(field_text(hyp_node, source, "hyp"), "h");
+}
+
+#[test]
+fn conditional_operands_reject_missing_else_and_incomplete_branches() {
+    for source in [
+        "def invalid (b : Bool) : Nat := if b then 4\n",
+        "def incomplete (b : Bool) : Nat := 1 + if b then 4\n",
+        "def badB (b : Bool) : Nat := bif b then 0\n",
+        "def inspectBool (p : Bool) : IO Unit := do\n  bif p then pure ()\n  pure ()\n",
+        "def incomplete (b : Bool) : Nat := 1 + if b then\n",
+        "def empty (x : Nat) : Nat := x + if x == 0 then else 3\n",
+    ] {
+        run_error("src/conditional_operands.lean", source);
+    }
+}
+
+#[test]
+fn do_let_bar_distinguishes_pattern_bindings_from_local_functions() {
+    for (source, name) in [
+        (
+            "def check (x : Option Nat) : IO Nat := do\n  let some n := x | return 0\n  return n\n",
+            "n",
+        ),
+        (
+            "def check (x : IO (Option Nat)) : IO Nat := do\n  let some n ← x | return 0\n  return n\n",
+            "n",
+        ),
+        (
+            "def main (args : List String) : IO Unit := do\n  let [dir] := args | throw <| IO.userError \"x\"\n  pure ()\n",
+            "dir",
+        ),
+        (
+            "def check : IO Nat := do\n  let bump n := n + 1\n  return (bump 0)\n",
+            "bump",
+        ),
+    ] {
+        let analysis = run_clean("src/do_let.lean", source);
+        let names = analysis.facts.bindings.iter().map(|binding| binding.name);
+        assert!(names.eq([name]), "wrong binding for:\n{source}");
+    }
+}
+
+#[test]
+fn do_let_rejects_empty_or_missing_pattern_fallbacks() {
+    for source in [
+        "def check (x : Option Nat) : IO Nat := do\n  let some n := x |\n",
+        "def check (x : IO (Option Nat)) : IO Nat := do\n  let some n ← x |; return n\n",
+        "def main (args : List String) : IO Unit := do\n  let [dir] := args |\n",
+        "def main (args : List String) : IO Unit := do\n  let [dir] := args\n  pure ()\n",
+    ] {
+        run_error("src/do_let.lean", source);
+    }
+}
+
+#[test]
+fn destructured_declarations_bind_identifier_leaves_and_receive_writes() {
+    let source = "def update (x : Nat) (p : Nat × Nat) : Id Nat := do\n  let mut (x, y) := (x, p.2)\n  x := x + y\n  return x\ndef evidence (p : Nat × Nat × Nat) : Nat :=\n  have ⟨x, ⟨_, z⟩⟩ := p; x + z\ntheorem projection (p : True ∧ True) : True := by\n  obtain ⟨proof, _⟩ := p\n  exact proof\n";
+    let analysis = run_clean("src/destructure.lean", source);
+    let bindings: Vec<_> = analysis
+        .facts
+        .bindings
+        .iter()
+        .map(|binding| {
+            assert!(source[binding.pos.byte as usize..].starts_with(binding.name));
+            (
+                binding.name,
+                binding.pos.line,
+                binding.write_lines,
+                binding.last_write_line,
+            )
+        })
+        .collect();
+    assert_eq!(
+        bindings,
+        [
+            ("x", 2, 1, 3),
+            ("y", 2, 0, 2),
+            ("x", 6, 0, 6),
+            ("z", 6, 0, 6),
+            ("proof", 8, 0, 8),
+        ]
+    );
+}
+
+#[test]
 fn do_block_assign_and_tactic_apps_parse() {
     // NOTE: `calc` chains and `first | …` alternation inside `by` blocks are
     // upstream-parity gaps (identical or worse ERRORs on the pinned grammar),
@@ -500,7 +1011,17 @@ fn do_block_assign_and_tactic_apps_parse() {
 #[test]
 fn variables_omit_elab_and_relative_imports_parse() {
     let source = "import Std.Basic\nimport .mm0\nimport ..rel\nvariable (x : Nat)\nvariables {α : Type} [Inhabited α]\nomit [Sort] in\ndef f : Nat := 0\nelab \"foo\" x:term : term => x\n";
-    run_clean("src/misc.lean", source);
+    let analysis = run_clean("src/misc.lean", source);
+    let modules: Vec<_> = analysis
+        .facts
+        .imports
+        .iter()
+        .map(|i| (i.module.as_ref(), i.name))
+        .collect();
+    assert_eq!(
+        modules,
+        [("Std/Basic", "Basic"), ("mm0", "mm0"), ("rel", "rel")]
+    );
     let sexp = parse_raw(source).root_node().to_sexp();
     for shape in ["(import ", "(variable ", "(omit ", "(elab_cmd "] {
         assert!(
@@ -526,14 +1047,12 @@ fn nested_do_block_sibling_after_dedent() {
 
 #[test]
 fn first_problem_agrees_with_has_error() {
-    for source in ["def f (x : Nat) : Nat := x\n", "def broken (x : Nat) :=\n"] {
-        let tree = parse_raw(source);
-        assert_eq!(
-            first_problem(&tree).is_some(),
-            tree.root_node().has_error(),
-            "first_problem must agree with has_error for {source:?}"
-        );
-    }
+    let clean = parse_raw("def f (x : Nat) : Nat := x\n");
+    assert!(!clean.root_node().has_error());
+    assert!(first_problem(&clean).is_none());
+
+    let broken = run_error("src/broken.lean", "def broken (x : Nat) :=\n");
+    assert!(broken.root_node().has_error());
 }
 
 #[test]

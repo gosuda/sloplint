@@ -11,7 +11,7 @@
 
 use std::sync::LazyLock;
 
-use sloplint_core::facts::{ImportKind, MutBinding, Visibility};
+use sloplint_core::facts::{AmbientKind, ImportKind, MutBinding, Visibility};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
@@ -155,13 +155,24 @@ fn state_var_is_global_mutable_state() {
     let source =
         "module M {\n  var balance: int\n  action deposit = all { balance' = balance + 1 }\n}\n";
     let analysis = run_clean(source);
+    let sites: Vec<(AmbientKind, &str, u32)> = analysis
+        .facts
+        .ambient
+        .iter()
+        .map(|site| (site.kind, site.name, site.pos.line))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            (AmbientKind::GlobalMutable, "balance", 2),
+            (AmbientKind::GlobalWrite, "balance", 3),
+        ],
+        "module var is global mutable state and its unshadowed primed assignment a global write"
+    );
     assert!(
-        analysis
-            .facts
-            .ambient
-            .iter()
-            .any(|site| site.name == "balance"),
-        "module var is global mutable state"
+        analysis.facts.bindings.is_empty(),
+        "module state is never a function-scoped binding: {:?}",
+        analysis.facts.bindings
     );
 }
 
@@ -208,7 +219,7 @@ fn record_copy_requires_matching_field_names_and_direct_source() {
 
 #[test]
 fn nondet_bindings_declare_without_writes() {
-    let source = "module M {\n  var total: int\n  action step = any {\n    { nondet v = 1\n      total' = v },\n    { nondet v = 2\n      total' = v },\n    { nondet v = 3\n      total' = v }\n  }\n}\n";
+    let source = "module M {\n  var total: int\n  action step = any {\n    { nondet v = Set(1).oneOf()\n      total' = v },\n    { nondet v = Set(2).oneOf()\n      total' = v },\n    { nondet v = Set(3).oneOf()\n      total' = v }\n  }\n}\n";
     let analysis = run_clean(source);
     let v: Vec<&MutBinding> = analysis
         .facts
@@ -220,6 +231,38 @@ fn nondet_bindings_declare_without_writes() {
     assert!(
         v.iter().all(|binding| binding.write_lines == 0),
         "Quint `nondet` names are immutable locals: {v:?}"
+    );
+}
+
+#[test]
+fn nondet_shadowing_a_state_var_takes_no_primed_writes() {
+    let source = "module M {\n  var total: int\n  action init = total' = 0\n  action step = {\n    nondet total = Set(1, 2).oneOf()\n    any {\n      total' = total + 1,\n      total' = total + 2\n    }\n  }\n}\n";
+    let analysis = run_clean(source);
+    let total: Vec<&MutBinding> = analysis
+        .facts
+        .bindings
+        .iter()
+        .filter(|binding| binding.name == "total")
+        .collect();
+    assert_eq!(
+        total.len(),
+        1,
+        "only the nondet declares a local `total`: {total:?}"
+    );
+    assert_eq!(
+        (total[0].pos.line, total[0].write_lines),
+        (5, 0),
+        "the nondet keeps its declaration, and primed targets that resolve to it are not writes: {total:?}"
+    );
+    assert!(
+        analysis
+            .facts
+            .ambient
+            .iter()
+            .any(|site| site.kind == AmbientKind::GlobalWrite
+                && site.name == "total"
+                && site.pos.line == 3),
+        "the unshadowed state assignment stays a global write"
     );
 }
 

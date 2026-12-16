@@ -1,0 +1,202 @@
+================================================================================
+An else after an unbraced try and handler belongs to the if (sloplint SC-IFTRY)
+================================================================================
+
+object Example { def read = if (ok) try readFile() catch { case _ => fallback } else fallback }
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (object_definition
+    name: (identifier)
+    body: (template_body
+      (function_definition
+        name: (identifier)
+        body: (if_expression
+          condition: (parenthesized_expression
+            (identifier))
+          consequence: (try_expression
+            body: (call_expression
+              function: (identifier)
+              arguments: (arguments))
+            (catch_clause
+              (case_block
+                (case_clause
+                  pattern: (wildcard)
+                  body: (identifier)))))
+          alternative: (identifier))))))
+
+================================================================================
+A braced try and handler before a next-line else (sloplint SC-IFTRY)
+================================================================================
+
+object Example {
+  def read = if (ok) try {
+    readFile()
+  } catch {
+    case _ => fallback
+  }
+  else fallback
+}
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (object_definition
+    name: (identifier)
+    body: (template_body
+      (function_definition
+        name: (identifier)
+        body: (if_expression
+          condition: (parenthesized_expression
+            (identifier))
+          consequence: (try_expression
+            body: (block
+              (call_expression
+                function: (identifier)
+                arguments: (arguments)))
+            (catch_clause
+              (case_block
+                (case_clause
+                  pattern: (wildcard)
+                  body: (identifier)))))
+          alternative: (identifier))))))
+
+================================================================================
+A handler before else in a Scala 3 then branch (sloplint SC-IFTRY)
+================================================================================
+
+def read = if ok then try readFile() catch { case _ => fallback } else fallback
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (function_definition
+    name: (identifier)
+    body: (if_expression
+      condition: (identifier)
+      consequence: (try_expression
+        body: (call_expression
+          function: (identifier)
+          arguments: (arguments))
+        (catch_clause
+          (case_block
+            (case_clause
+              pattern: (wildcard)
+              body: (identifier)))))
+      alternative: (identifier))))
+
+================================================================================
+The nearest try owns both clauses before else (sloplint SC-IFTRY)
+================================================================================
+
+object Example { def read = if (ok) try try readFile() catch { case _ => fallback } finally close() else fallback }
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (object_definition
+    name: (identifier)
+    body: (template_body
+      (function_definition
+        name: (identifier)
+        body: (if_expression
+          condition: (parenthesized_expression
+            (identifier))
+          consequence: (try_expression
+            body: (try_expression
+              body: (call_expression
+                function: (identifier)
+                arguments: (arguments))
+              (catch_clause
+                (case_block
+                  (case_clause
+                    pattern: (wildcard)
+                    body: (identifier))))
+              (finally_clause
+                (call_expression
+                  function: (identifier)
+                  arguments: (arguments)))))
+          alternative: (identifier))))))
+
+================================================================================
+A catch keyword cannot stand in for a missing try body (sloplint SC-IFTRY)
+================================================================================
+
+object Example { def read = if (ok) try catch { case _ => fallback } else fallback }
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (object_definition
+    name: (identifier)
+    body: (template_body
+      (function_definition
+        name: (identifier)
+        body: (if_expression
+          condition: (parenthesized_expression
+            (identifier))
+          consequence: (try_expression
+            (ERROR)
+            body: (case_block
+              (case_clause
+                pattern: (wildcard)
+                body: (identifier))))
+          alternative: (identifier))))))
+
+================================================================================
+An else keyword cannot stand in for a missing handler (sloplint SC-IFTRY)
+================================================================================
+
+object Example { def read = if (ok) try readFile() catch else fallback }
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (object_definition
+    name: (identifier)
+    body: (template_body
+      (function_definition
+        name: (identifier)
+        body: (if_expression
+          condition: (parenthesized_expression
+            (identifier))
+          consequence: (try_expression
+            body: (call_expression
+              function: (identifier)
+              arguments: (arguments))
+            (catch_clause
+              (ERROR)
+              (identifier))))))))
+
+================================================================================
+Backticks and Scala 2 symbols still allow the keyword names (sloplint SC-IFTRY)
+================================================================================
+
+object Example {
+  val `else` = 1
+  def `catch` = `else`
+  val symbols = List('catch, 'else)
+}
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (object_definition
+    name: (identifier)
+    body: (template_body
+      (val_definition
+        pattern: (identifier)
+        value: (integer_literal))
+      (function_definition
+        name: (identifier)
+        body: (identifier))
+      (val_definition
+        pattern: (identifier)
+        value: (call_expression
+          function: (identifier)
+          arguments: (arguments
+            (quote_expression
+              (identifier))
+            (quote_expression
+              (identifier))))))))

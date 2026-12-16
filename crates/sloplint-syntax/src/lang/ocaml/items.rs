@@ -12,8 +12,8 @@ use super::calls::case_stmts;
 use super::funcs::pattern_ident;
 use super::params::is_parameter;
 use crate::hooks::{
-    Container, Cx, TypeHead, child_by_field, first_of_kind, last_segment, named_children, narrow,
-    pos_of, text,
+    Container, Cx, TypeHead, child_by_field, find_named_child, first_of_kind, has_child_kind,
+    last_segment, named_children, narrow, pos_of, text,
 };
 
 fn is_match_case(c: &Node<'_>) -> bool {
@@ -93,7 +93,7 @@ fn external_root_for(module: &str) -> Option<&str> {
 
 pub(crate) fn imports_head<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
     let pos = pos_of(n);
-    if n.kind() == "open_module" || n.kind() == "include_module" {
+    if n.kind() == "open_module" || n.kind() == "open_module_signature" {
         let Some(module) = child_by_field(n, "module") else {
             return;
         };
@@ -107,10 +107,35 @@ pub(crate) fn imports_head<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Impor
             kind: ImportKind::Wildcard,
             scope: ImportScope::Module,
             in_test: false,
-            is_reexport: n.kind() == "include_module",
+            is_reexport: false,
             external_root: external_root_for(raw),
         };
         out.push(opened);
+        return;
+    }
+    if n.kind() == "include_module" || n.kind() == "include_module_type" {
+        let field = if n.kind() == "include_module" {
+            "module"
+        } else {
+            "module_type"
+        };
+        let Some(module) = child_by_field(n, field) else {
+            return;
+        };
+        let raw = text(cx, module);
+        let module = Cow::Borrowed(raw);
+        let included = Import {
+            pos,
+            module,
+            name: "",
+            alias: None,
+            kind: ImportKind::Wildcard,
+            scope: ImportScope::Module,
+            in_test: false,
+            is_reexport: true,
+            external_root: external_root_for(raw),
+        };
+        out.push(included);
         return;
     }
     if n.kind() != "module_binding" {
@@ -135,7 +160,11 @@ pub(crate) fn imports_head<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Impor
         module,
         name,
         alias,
-        kind: ImportKind::Namespace,
+        kind: if alias.is_some() {
+            ImportKind::Named
+        } else {
+            ImportKind::Namespace
+        },
         scope: ImportScope::Module,
         in_test: false,
         is_reexport: false,
@@ -390,39 +419,53 @@ pub(crate) fn struct_lit_head<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldC
     })
 }
 
+fn forwarded_module(mut node: Node<'_>) -> Option<Node<'_>> {
+    if has_child_kind(node, "functor") {
+        return None;
+    }
+    loop {
+        node = match node.kind() {
+            "include_module_type" => child_by_field(node, "module_type")?,
+            "include_module" | "module_type_of" => child_by_field(node, "module")?,
+            "parenthesized_module_type" | "parenthesized_module_expression" => {
+                find_named_child(node, |child| child.kind() != "comment")?
+            }
+            "module_path" => return Some(node),
+            _ => return None,
+        };
+    }
+}
+
 pub(crate) fn barrel_head(root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
     if root.kind() != "compilation_unit" {
         return None;
     }
-    let kids: Vec<Node<'_>> = named_children(root)
-        .into_iter()
-        .filter(|c| c.kind() != "comment")
-        .collect();
-    if kids.is_empty() || !kids.iter().all(|c| c.kind() == "include_module") {
-        return None;
-    }
-    let dir = match cx.path.rfind('/') {
-        Some(at) => &cx.path[..at],
-        None => "",
+    let dir = cx.path.rfind('/').map_or("", |at| &cx.path[..=at]);
+    let extensions = if cx.lang == Lang::OcamlInterface {
+        ["mli", "ml"]
+    } else {
+        ["ml", "mli"]
     };
     let mut targets = Vec::new();
-    for child in kids {
-        let Some(module) = child_by_field(child, "module") else {
+    let mut cursor = root.walk();
+    for item in root.named_children(&mut cursor) {
+        if item.kind() == "comment" {
             continue;
-        };
+        }
+        let module = forwarded_module(item)?;
+        if has_child_kind(module, "module_path") {
+            continue;
+        }
         let name = text(cx, module);
-        if name.contains('.') {
-            continue;
+        let mut chars = name.chars();
+        let initial = chars.next()?.to_lowercase();
+        let rest = chars.as_str();
+        let mut candidates = Vec::with_capacity(4);
+        for extension in extensions {
+            candidates.push(format!("{dir}{initial}{rest}.{extension}"));
+            candidates.push(format!("{dir}{name}.{extension}"));
         }
-        let lower = name.to_lowercase();
-        if dir.is_empty() {
-            targets.push(vec![format!("{lower}.ml"), format!("{lower}.mli")]);
-        } else {
-            targets.push(vec![
-                format!("{dir}/{lower}.ml"),
-                format!("{dir}/{lower}.mli"),
-            ]);
-        }
+        targets.push(candidates);
     }
     (!targets.is_empty()).then_some(Barrel { targets })
 }

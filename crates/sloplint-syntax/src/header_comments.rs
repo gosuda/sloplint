@@ -52,7 +52,9 @@ pub(crate) fn preceding_comments<'s>(
                 break;
             }
             let comment = text(cx, sibling);
-            if !is_directive_comment(comment) {
+            let annotation = cx.lang == sloplint_core::lang::Lang::Odin
+                && crate::lang::odin::is_annotation_comment(comment);
+            if !annotation && !is_directive_comment(comment) {
                 doc.push(comment);
                 doc_pos = Some(pos_of(sibling));
             }

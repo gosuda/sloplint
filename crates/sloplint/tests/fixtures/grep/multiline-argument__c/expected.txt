@@ -1,0 +1,2 @@
+# Positive: compound-literal Collection argument spans 17 lines (>= strict min_span 15).
+src/batch.c:4 info grep/multiline-argument

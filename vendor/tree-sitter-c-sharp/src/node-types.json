@@ -236,6 +236,10 @@
         "named": true
       },
       {
+        "type": "conditional_chain_expression",
+        "named": true
+      },
+      {
         "type": "conditional_expression",
         "named": true
       },
@@ -1019,6 +1023,10 @@
         "required": true,
         "types": [
           {
+            "type": "conditional_chain_expression",
+            "named": true
+          },
+          {
             "type": "invocation_expression",
             "named": true
           },
@@ -1173,6 +1181,10 @@
         {
           "type": "attribute_argument",
           "named": true
+        },
+        {
+          "type": "preproc_if",
+          "named": true
         }
       ]
     }
@@ -1249,7 +1261,7 @@
     "fields": {
       "left": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "binary_expression",
@@ -1287,7 +1299,7 @@
       },
       "operator": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "!=",
@@ -1373,7 +1385,7 @@
       },
       "right": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "binary_expression",
@@ -1409,6 +1421,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "preproc_if",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -1831,6 +1853,32 @@
         },
         {
           "type": "member_binding_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "conditional_chain_expression",
+    "named": true,
+    "fields": {
+      "expression": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "preproc_if",
           "named": true
         }
       ]
@@ -2263,6 +2311,10 @@
           "named": true
         },
         {
+          "type": "preproc_if",
+          "named": true
+        },
+        {
           "type": "preproc_if_in_attribute_list",
           "named": true
         },
@@ -2662,6 +2714,10 @@
           "named": true
         },
         {
+          "type": "conditional_chain_expression",
+          "named": true
+        },
+        {
           "type": "invocation_expression",
           "named": true
         },
@@ -2721,6 +2777,10 @@
         },
         {
           "type": "extension_body",
+          "named": true
+        },
+        {
+          "type": "preproc_if",
           "named": true
         },
         {
@@ -2856,7 +2916,18 @@
   {
     "type": "fixed_statement",
     "named": true,
-    "fields": {},
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "statement",
+            "named": true
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": true,
       "required": true,
@@ -2946,7 +3017,7 @@
       },
       "left": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "expression",
@@ -2964,7 +3035,7 @@
       },
       "right": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "expression",
@@ -2982,6 +3053,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "preproc_if",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -3206,17 +3287,21 @@
       },
       "condition": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "expression",
+            "named": true
+          },
+          {
+            "type": "preproc_if",
             "named": true
           }
         ]
       },
       "consequence": {
         "multiple": false,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "statement",
@@ -3625,6 +3710,10 @@
           },
           {
             "type": "member_access_expression",
+            "named": true
+          },
+          {
+            "type": "member_binding_expression",
             "named": true
           },
           {
@@ -4231,6 +4320,10 @@
             "named": true
           },
           {
+            "type": "preproc_if",
+            "named": true
+          },
+          {
             "type": "qualified_name",
             "named": true
           }
@@ -4674,6 +4767,10 @@
           "named": true
         },
         {
+          "type": "preproc_if",
+          "named": true
+        },
+        {
           "type": "preproc_if_in_attribute_list",
           "named": true
         }
@@ -4939,6 +5036,24 @@
           }
         ]
       },
+      "left": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "tuple_pattern",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": true,
         "required": false,
@@ -4946,6 +5061,14 @@
           {
             "type": "add",
             "named": false
+          },
+          {
+            "type": "alias_qualified_name",
+            "named": true
+          },
+          {
+            "type": "generic_name",
+            "named": true
           },
           {
             "type": "get",
@@ -4960,12 +5083,36 @@
             "named": false
           },
           {
+            "type": "qualified_name",
+            "named": true
+          },
+          {
             "type": "remove",
             "named": false
           },
           {
             "type": "set",
             "named": false
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type",
+            "named": true
           }
         ]
       }
@@ -4980,6 +5127,10 @@
         },
         {
           "type": "argument_list",
+          "named": true
+        },
+        {
+          "type": "attribute_argument",
           "named": true
         },
         {
@@ -5027,11 +5178,27 @@
           "named": true
         },
         {
+          "type": "invocation_expression",
+          "named": true
+        },
+        {
+          "type": "member_binding_expression",
+          "named": true
+        },
+        {
           "type": "modifier",
           "named": true
         },
         {
+          "type": "parameter",
+          "named": true
+        },
+        {
           "type": "parameter_list",
+          "named": true
+        },
+        {
+          "type": "preproc_error",
           "named": true
         },
         {
@@ -5043,6 +5210,10 @@
           "named": true
         },
         {
+          "type": "switch_section",
+          "named": true
+        },
+        {
           "type": "type",
           "named": true
         },
@@ -5051,11 +5222,19 @@
           "named": true
         },
         {
+          "type": "type_parameter_constraint",
+          "named": true
+        },
+        {
           "type": "type_parameter_constraints_clause",
           "named": true
         },
         {
           "type": "type_parameter_list",
+          "named": true
+        },
+        {
+          "type": "variable_declaration",
           "named": true
         }
       ]
@@ -5079,6 +5258,24 @@
           }
         ]
       },
+      "left": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "tuple_pattern",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": true,
         "required": false,
@@ -5086,6 +5283,14 @@
           {
             "type": "add",
             "named": false
+          },
+          {
+            "type": "alias_qualified_name",
+            "named": true
+          },
+          {
+            "type": "generic_name",
+            "named": true
           },
           {
             "type": "get",
@@ -5100,12 +5305,36 @@
             "named": false
           },
           {
+            "type": "qualified_name",
+            "named": true
+          },
+          {
             "type": "remove",
             "named": false
           },
           {
             "type": "set",
             "named": false
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type",
+            "named": true
           }
         ]
       }
@@ -5120,6 +5349,10 @@
         },
         {
           "type": "argument_list",
+          "named": true
+        },
+        {
+          "type": "attribute_argument",
           "named": true
         },
         {
@@ -5167,11 +5400,27 @@
           "named": true
         },
         {
+          "type": "invocation_expression",
+          "named": true
+        },
+        {
+          "type": "member_binding_expression",
+          "named": true
+        },
+        {
           "type": "modifier",
           "named": true
         },
         {
+          "type": "parameter",
+          "named": true
+        },
+        {
           "type": "parameter_list",
+          "named": true
+        },
+        {
+          "type": "preproc_error",
           "named": true
         },
         {
@@ -5183,6 +5432,10 @@
           "named": true
         },
         {
+          "type": "switch_section",
+          "named": true
+        },
+        {
           "type": "type",
           "named": true
         },
@@ -5191,11 +5444,19 @@
           "named": true
         },
         {
+          "type": "type_parameter_constraint",
+          "named": true
+        },
+        {
           "type": "type_parameter_constraints_clause",
           "named": true
         },
         {
           "type": "type_parameter_list",
+          "named": true
+        },
+        {
+          "type": "variable_declaration",
           "named": true
         }
       ]
@@ -5225,7 +5486,7 @@
     "fields": {},
     "children": {
       "multiple": false,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "preproc_arg",
@@ -5300,6 +5561,34 @@
           }
         ]
       },
+      "consequence": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "statement",
+            "named": true
+          }
+        ]
+      },
+      "left": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "tuple_pattern",
+            "named": true
+          }
+        ]
+      },
       "name": {
         "multiple": true,
         "required": false,
@@ -5307,6 +5596,14 @@
           {
             "type": "add",
             "named": false
+          },
+          {
+            "type": "alias_qualified_name",
+            "named": true
+          },
+          {
+            "type": "generic_name",
+            "named": true
           },
           {
             "type": "get",
@@ -5321,12 +5618,36 @@
             "named": false
           },
           {
+            "type": "qualified_name",
+            "named": true
+          },
+          {
             "type": "remove",
             "named": false
           },
           {
             "type": "set",
             "named": false
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "expression",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type",
+            "named": true
           }
         ]
       }
@@ -5341,6 +5662,10 @@
         },
         {
           "type": "argument_list",
+          "named": true
+        },
+        {
+          "type": "attribute_argument",
           "named": true
         },
         {
@@ -5388,11 +5713,27 @@
           "named": true
         },
         {
+          "type": "invocation_expression",
+          "named": true
+        },
+        {
+          "type": "member_binding_expression",
+          "named": true
+        },
+        {
           "type": "modifier",
           "named": true
         },
         {
+          "type": "parameter",
+          "named": true
+        },
+        {
           "type": "parameter_list",
+          "named": true
+        },
+        {
+          "type": "preproc_error",
           "named": true
         },
         {
@@ -5404,6 +5745,10 @@
           "named": true
         },
         {
+          "type": "switch_section",
+          "named": true
+        },
+        {
           "type": "type",
           "named": true
         },
@@ -5412,11 +5757,19 @@
           "named": true
         },
         {
+          "type": "type_parameter_constraint",
+          "named": true
+        },
+        {
           "type": "type_parameter_constraints_clause",
           "named": true
         },
         {
           "type": "type_parameter_list",
+          "named": true
+        },
+        {
+          "type": "variable_declaration",
           "named": true
         }
       ]
@@ -6337,6 +6690,10 @@
       "required": false,
       "types": [
         {
+          "type": "statement",
+          "named": true
+        },
+        {
           "type": "switch_section",
           "named": true
         }
@@ -6672,6 +7029,10 @@
           "named": true
         },
         {
+          "type": "preproc_if",
+          "named": true
+        },
+        {
           "type": "type_parameter_constraint",
           "named": true
         }
@@ -6986,6 +7347,10 @@
         "types": [
           {
             "type": "expression",
+            "named": true
+          },
+          {
+            "type": "preproc_if",
             "named": true
           }
         ]

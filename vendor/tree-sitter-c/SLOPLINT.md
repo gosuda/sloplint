@@ -41,6 +41,29 @@ Every repro below was first checked with `gcc -fsyntax-only -std=gnu2x`
 
 ## Changes to grammar.js
 
+- `typeof` and `typeof_unqual` accept type and expression operands,
+  including the GNU spellings. A `noreturn` attribute between the return
+  type and function name does not replace the declarator.
+- Preprocessor alternatives can select a function header, its return
+  type, its name, or a parameter tail. Each complete header shares one
+  body. Sloplint keeps the first signature for local analysis and skips
+  signature-dependent advice when alternatives differ. An `if` or
+  `while` can also have conditional headers and a common body.
+- A calling-convention macro can precede a function name. Its arguments
+  can contain nested calls and arithmetic. Known attribute macros can
+  follow a parameter. A macro can supply a
+  function header, including a token such as `sizeof` as its argument.
+  Sloplint does not infer a function name from an opaque macro body.
+- At file and block scope a storage class can precede a macro that declares
+  an object. For example, `static TABLE(entry, first) = { .key = 1 };` and
+  `extern DECLARE(int, total);` are declarations, not calls. A declaration
+  can also supply a function body. The parser keeps the body but does not
+  guess which macro argument names the function. Normal declarations take
+  priority. Objective-C inherits this rule.
+- Adjacent literals: after a string literal, accept a macro call such as
+  `XSTR(x)` or `CAT(S_, 1)(x)` without treating the preceding literal as
+  its callee. This keeps long runs of literals in one `concatenated_string`
+  and preserves the `call_expression` node for the macro.
 - Complex types: `type_qualifier` accepts `_Complex` and `complex`
   (`double complex z;`, `complex double u;`, `long double _Complex q;`).
   No scanner is used; `complex` is a plain keyword, so a declarator literally
@@ -112,11 +135,13 @@ Every repro below was first checked with `gcc -fsyntax-only -std=gnu2x`
 - Generic macro fallbacks for names no literal list can enumerate
   (`ASIO_DECL`, `FMT_API`, `MYLIB_EXPORT` and friends):
   - `macro_qualifier` is a bare `identifier` with an optional
-    `macro_argument_list` usable only in the pre-type position of
+    `macro_argument_list` usable in the pre-type position of
     `_declaration_specifiers` and before a struct/union/enum name. It is
     deliberately absent from `_declaration_modifiers`'s post-type
     position: there an identifier is a declarator, and allowing it
     produced `int name : 1` and `bool f(T a, T* b)` mis-parses.
+    In a function definition, a separate qualifier before the concrete
+    declarator can take arguments. Ordinary declarations take precedence.
     `prec.dynamic(-1)` makes every real type or declarator read win.
     The argument list is `macro_argument_list` only, never
     `argument_list`: `identifier + argument_list` is token-identical to
@@ -159,6 +184,10 @@ Every repro below was first checked with `gcc -fsyntax-only -std=gnu2x`
 - Calling-convention and pointer-model macros inside declarators
   (`void* __cdecl memset(...)`, `VOID(NTAPI* FN)(...)`, `fd_set FAR*`,
   `int WINAPI WinMain(...)`, `_In_`-style SAL annotations):
+  - A calling convention can precede a function typedef. `WINAPI` and
+    `CALLBACK` still name variables, functions, fields, typedefs or parameters when no
+    declarator follows. SAL read and write bounds are macro arguments,
+    not calls made by the function.
   - `repeat(choice($.ms_call_modifier, $.far_ptr_modifier,
     $.macro_attribute, $.macro_qualifier))` before `'*'` and a merged
     literal-only `repeat(choice($.ms_pointer_modifier,
@@ -249,8 +278,13 @@ Every repro below was first checked with `gcc -fsyntax-only -std=gnu2x`
   `asm` through that macro name: `__ASM volatile ("cpsie i" : : :
   "memory")`, `__ASM("dsb" : : : "memory")`). A literal keyword, not a
   regex token — the `word` token out-lexes any identifier-shaped regex.
-- `'__packed'` (lowercase) joins the CMSIS `macro_attribute` group next
-  to `'__PACKED'` (`__packed struct S { ... } g;`).
+- Packed struct and union declarations accept `__packed` and `__PACKED`
+  before and after the record, with or without an object declarator. A
+  name in `int __packed = 0;` remains an identifier. A field can have an
+  `__aligned(n)` suffix before a comma or semicolon. An unrecognized
+  bare name after a field cannot replace a missing separator.
+- `__attribute__((fallthrough));` is a GNU attributed statement, not a
+  function call.
 - `#if` arms inside declaration specifiers: a new
   `preprocIf('_in_declaration_specifiers')` suite whose arm items are
   `_declaration_modifiers`, `macro_qualifier` and `type_specifier`,
@@ -331,9 +365,6 @@ Each was a parse error with the published crate and is valid for
   keyword because the assigned `double complex` repro needs it.
 - Two `#embed` directives in a row with no separating comma.
 - `vector` type names (AltiVec, target-specific and contextual; out of scope).
-- A declaratorless `__packed struct S { ... };` (attribute prefix routes
-  to `declaration`, which requires a declarator — same gap as upstream
-  for `__attribute__((x)) struct S { ... };`).
 - `__kconfig` (a BPF section-attribute macro, not a language construct).
 - `typedef enum : unsigned char t;` (anonymous enum with an underlying type
   but no body). gcc and clang both reject this, so it correctly stays an error.

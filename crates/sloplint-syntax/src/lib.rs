@@ -20,7 +20,7 @@ use std::ops::ControlFlow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use sloplint_core::facts::FileFacts;
+use sloplint_core::facts::{FileFacts, WorldFacts};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_core::{CommentText, CustomHit, Pos};
@@ -190,17 +190,70 @@ pub fn analyze<'s>(
     input: &FileInput<'s>,
     custom: &'s CustomRules,
 ) -> Analysis<'s> {
+    analyze_file(parsers, input, custom).0
+}
+
+pub type SwiftScopes = Box<[(usize, Box<str>)]>;
+
+pub struct ProjectAnalysis<'s> {
+    pub analysis: Analysis<'s>,
+    pub world: WorldFacts,
+    pub swift_scopes: SwiftScopes,
+    pub properties: Option<Box<sloplint_core::facts::logos::PropertyFile>>,
+}
+
+pub fn analyze_project_file<'s>(
+    parsers: &mut Parsers<'_>,
+    input: &FileInput<'s>,
+    custom: &'s CustomRules,
+) -> ProjectAnalysis<'s> {
+    let (analysis, tree) = analyze_file(parsers, input, custom);
+    let mut world = WorldFacts::from_facts(&analysis.facts);
+    let mut properties = None;
+    let swift_scopes = match (input.lang, tree) {
+        (Lang::Swift, Some(tree)) => {
+            lang::swift::qualify_protocols(tree.root_node(), &analysis.facts, &mut world)
+        }
+        (Lang::Dafny, Some(tree)) => {
+            lang::dafny::traits::resolve(tree.root_node(), &analysis.facts, &mut world);
+            SwiftScopes::default()
+        }
+        (Lang::Logos, Some(tree)) => {
+            properties = lang::logos::properties::collect(tree.root_node(), &analysis.facts);
+            SwiftScopes::default()
+        }
+        _ => SwiftScopes::default(),
+    };
+    ProjectAnalysis {
+        analysis,
+        world,
+        swift_scopes,
+        properties,
+    }
+}
+
+fn analyze_file<'s>(
+    parsers: &mut Parsers<'_>,
+    input: &FileInput<'s>,
+    custom: &'s CustomRules,
+) -> (Analysis<'s>, Option<Tree>) {
     // One deadline for the whole file: the first parse, every fallback
     // retry, and every rescue re-parse share it, so a divergent file costs
     // at most one budget no matter how many rounds it would need.
     let deadline = Instant::now() + PARSE_BUDGET;
     let Some(tree) = parsers.parse(input.lang, input.source, deadline) else {
-        return timeout_analysis(input);
+        return (timeout_analysis(input), None);
     };
     if !tree.root_node().has_error() {
-        return clean_analysis(parsers, input, input.lang, &tree, custom);
+        return (
+            clean_analysis(parsers, input, input.lang, &tree, custom),
+            matches!(input.lang, Lang::Swift | Lang::Dafny | Lang::Logos).then_some(tree),
+        );
     }
-    retry_analysis(parsers, input, &tree, custom, deadline)
+    (
+        retry_analysis(parsers, input, &tree, custom, deadline),
+        None,
+    )
 }
 
 /// The first parse failed: try each fallback grammar, then the rescue, and

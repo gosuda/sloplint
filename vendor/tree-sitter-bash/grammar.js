@@ -20,6 +20,22 @@ const SPECIAL_CHARACTERS = [
   '\\s',
 ];
 
+const NEWLINE = token(prec(1, /\n/));
+const SINGLE_HEREDOC_NEWLINE = token(prec(2, choice(prec(1, '\n'), prec(1, '\r\n'))));
+
+const LIST_SEPARATOR = choice(';', '&');
+const LIST_OPERATOR = choice('&&', '||');
+const PIPE_OPERATOR = choice('|', '|&');
+const FILE_OPERATOR = choice('<', '>', '>>', '&>', '&>>', '<&', '>&', '>|', '<>');
+const CLOSE_DESCRIPTOR = choice('<&-', '>&-');
+
+const ESCAPED_CHARACTER = seq('\\', choice(noneOf('\\s'), ' ', '\t'));
+
+const WORD_CHARACTER = seq(
+  repeat(/\\\r?\n/),
+  choice(noneOf(...SPECIAL_CHARACTERS), ESCAPED_CHARACTER),
+);
+
 const PREC = {
   UPDATE: 0,
   ASSIGN: 1,
@@ -48,10 +64,15 @@ module.exports = grammar({
   conflicts: $ => [
     [$._expression, $.command_name],
     [$.command, $.variable_assignments],
+    [$.redirected_statement],
     [$.redirected_statement, $.command],
-    [$.redirected_statement, $.command_substitution],
+    [$.redirected_statement, $._continued_redirected_statement],
+    [$.redirected_statement, $._continued_redirected_statement, $.command],
+    [$.redirected_statement, $.command, $.command_substitution],
     [$.function_definition, $.command_name],
     [$.pipeline],
+    [$._backtick_body],
+    [$._extglob_blob],
   ],
 
   inline: $ => [
@@ -59,13 +80,19 @@ module.exports = grammar({
     $._terminator,
     $._literal,
     $._terminated_statement,
+    $._complete_statement,
     $._primary_expression,
+    $._substitution,
     $._simple_variable_name,
     $._multiline_variable_name,
     $._special_variable_name,
     $._c_word,
     $._statement_not_subshell,
     $._redirect,
+    $._redirect_list,
+    $._prefix_assignment,
+    $._heredoc_opener,
+    $._heredoc_expression,
   ],
 
   externals: $ => [
@@ -94,16 +121,22 @@ module.exports = grammar({
     ']',
     '<<',
     '<<-',
-    /\n/,
+    $._herestring_arrow,
+    NEWLINE,
     '(',
+    $._arithmetic_open,
+    $._expansion_open,
     'esac',
+    $._file_destination,
+    $._enter_backticks,
+    $._leave_backticks,
     $.__error_recovery,
   ],
 
   extras: $ => [
     $.comment,
     /\s/,
-    /\\\r?\n/,
+    $._line_continuation,
     /\\( |\t|\v|\f)/,
   ],
 
@@ -120,15 +153,15 @@ module.exports = grammar({
 
     _statements: $ => prec(1, seq(
       repeat(seq(
-        $._statement,
+        $._complete_statement,
         $._terminator,
       )),
-      $._statement,
+      $._complete_statement,
       optional($._terminator),
     )),
 
     _terminated_statement: $ => repeat1(seq(
-      $._statement,
+      $._complete_statement,
       $._terminator,
     )),
 
@@ -182,19 +215,56 @@ module.exports = grammar({
     redirected_statement: $ => prec.dynamic(-1, prec.right(-1, choice(
       seq(
         field('body', $._statement),
-        field('redirect', choice(
-          repeat1(choice(
-            $.file_redirect,
-            $.heredoc_redirect,
-          )),
-        )),
+        field('redirect', $._redirect_list),
       ),
       seq(
-        field('body', choice($.if_statement, $.while_statement)),
+        field('body', choice(
+          $.if_statement,
+          $.while_statement,
+          $.for_statement,
+          $.c_style_for_statement,
+          $.case_statement,
+          $.compound_statement,
+          $.subshell,
+        )),
         $.herestring_redirect,
       ),
-      field('redirect', repeat1($._redirect)),
+      seq(
+        field('body', choice($.variable_assignment, $.variable_assignments)),
+        field('redirect', repeat1($._redirect)),
+        repeat($._prefix_assignment),
+      ),
+      seq(
+        field('redirect', repeat1($._redirect)),
+        optional(seq($._prefix_assignment, repeat($._prefix_assignment))),
+      ),
       $.herestring_redirect,
+    ))),
+
+    _prefix_assignment: $ => seq(
+      $.variable_assignment,
+      field('redirect', repeat($._redirect)),
+    ),
+
+    _redirect_list: $ => seq(
+      choice($.file_redirect, $.heredoc_redirect),
+      repeat(choice($._redirect, $.heredoc_redirect)),
+    ),
+
+    _complete_statement: $ => seq(
+      repeat(seq(
+        alias($._continued_redirected_statement, $.redirected_statement),
+        NEWLINE,
+      )),
+      $._statement,
+    ),
+
+    _continued_redirected_statement: $ => prec.dynamic(-1, prec.right(-1, seq(
+      field('body', $._statement),
+      field('redirect', seq(
+        optional($._redirect_list),
+        alias($._continued_heredoc_redirect, $.heredoc_redirect),
+      )),
     ))),
 
     // Without an `in` list, `do` may follow the variable directly: `for x do`.
@@ -237,6 +307,7 @@ module.exports = grammar({
     ),
     _c_expression_not_assignment: $ => choice(
       $._c_word,
+      alias($._c_subscript, $.subscript),
       $.simple_expansion,
       $.expansion,
       $.number,
@@ -245,11 +316,18 @@ module.exports = grammar({
       alias($._c_binary_expression, $.binary_expression),
       alias($._c_postfix_expression, $.postfix_expression),
       alias($._c_parenthesized_expression, $.parenthesized_expression),
-      $.command_substitution,
+      $._substitution,
+    ),
+
+    _c_subscript: $ => seq(
+      field('name', alias($._c_word, $.variable_name)),
+      '[',
+      field('index', $._c_expression),
+      ']',
     ),
 
     _c_variable_assignment: $ => seq(
-      field('name', alias($._c_word, $.variable_name)),
+      field('name', choice(alias($._c_word, $.variable_name), alias($._c_subscript, $.subscript))),
       '=',
       field('value', $._c_expression),
     ),
@@ -387,25 +465,28 @@ module.exports = grammar({
           $.if_statement,
         ),
       ),
-      field('redirect', optional($._redirect)),
+      field('redirect', repeat($._redirect)),
     )),
 
     compound_statement: $ => choice(
       seq(
         '{',
         optional($._terminated_statement),
+        optional(choice(
+          $.compound_statement,
+          $.subshell,
+          alias($._group_ending_pipeline, $.pipeline),
+        )),
         token(prec(-1, '}')),
       ),
-      seq(
-        '((',
-        repeat(
-          seq(
-            $._arithmetic_expression,
-            ',',
-          ),
-        ),
-        $._arithmetic_expression,
-        '))'),
+      seq('(', alias($._arithmetic_open, '('), $._arithmetic_body),
+    ),
+
+    _group_ending_pipeline: $ => seq(
+      $._statement_not_pipeline,
+      repeat(seq(PIPE_OPERATOR, $._statement_not_pipeline)),
+      PIPE_OPERATOR,
+      choice($.compound_statement, $.subshell),
     ),
 
     subshell: $ => seq(
@@ -417,14 +498,14 @@ module.exports = grammar({
     pipeline: $ => prec.right(seq(
       $._statement_not_pipeline,
       repeat1(seq(
-        choice('|', '|&'),
+        PIPE_OPERATOR,
         $._statement_not_pipeline,
       )),
     )),
 
     list: $ => prec.left(-1, seq(
       $._statement,
-      choice('&&', '||'),
+      LIST_OPERATOR,
       $._statement,
     )),
 
@@ -440,26 +521,9 @@ module.exports = grammar({
       ),
     ),
 
-    test_command: $ => seq(
-      choice(
-        seq('[', optional(choice($._expression, $.redirected_statement)), ']'),
-        seq(
-          '[[',
-          choice(
-            $._expression,
-            alias($._test_command_binary_expression, $.binary_expression),
-          ),
-          ']]',
-        ),
-      ),
-    ),
-
-    _test_command_binary_expression: $ => prec(PREC.ASSIGN,
-      seq(
-        field('left', $._expression),
-        field('operator', '='),
-        field('right', alias($._regex_no_space, $.regex)),
-      ),
+    test_command: $ => choice(
+      seq('[', optional(choice($._expression, $.redirected_statement)), ']'),
+      seq('[[', $._expression, ']]'),
     ),
 
     declaration_command: $ => prec.left(seq(
@@ -467,9 +531,15 @@ module.exports = grammar({
       repeat(choice(
         $._literal,
         $._simple_variable_name,
+        alias($._declaration_word, $.concatenation),
         $.variable_assignment,
       )),
     )),
+
+    _declaration_word: $ => seq(
+      alias($.variable_name, $.word),
+      alias(token.immediate(seq(':', repeat(WORD_CHARACTER))), $.word),
+    ),
 
     unset_command: $ => prec.left(seq(
       choice('unset', 'unsetenv'),
@@ -480,10 +550,8 @@ module.exports = grammar({
     )),
 
     command: $ => prec.left(seq(
-      repeat(choice(
-        $.variable_assignment,
-        field('redirect', $._redirect),
-      )),
+      field('redirect', repeat($._redirect)),
+      optional(seq($._prefix_assignment, repeat($._prefix_assignment))),
       field('name', $.command_name),
       choice(
         repeat(choice(
@@ -533,53 +601,93 @@ module.exports = grammar({
       field('descriptor', optional($.file_descriptor)),
       choice(
         seq(
-          choice('<', '>', '>>', '&>', '&>>', '<&', '>&', '>|', '<>'),
+          FILE_OPERATOR,
+          $._file_destination,
           field('destination', repeat1($._literal)),
         ),
         seq(
-          choice('<&-', '>&-'), // close file descriptor
+          CLOSE_DESCRIPTOR,
           optional(field('destination', $._literal)),
         ),
       ),
     )),
 
-    heredoc_redirect: $ => seq(
+    _single_destination_file_redirect: $ => seq(
+      field('descriptor', optional($.file_descriptor)),
+      choice(
+        seq(FILE_OPERATOR, $._file_destination, field('destination', $._literal)),
+        CLOSE_DESCRIPTOR,
+      ),
+    ),
+
+    _heredoc_opener: $ => seq(
       field('descriptor', optional($.file_descriptor)),
       choice('<<', '<<-'),
       $.heredoc_start,
-      optional(choice(
-        alias($._heredoc_pipeline, $.pipeline),
-        seq(
-          field('redirect', repeat1($._redirect)),
-          optional(choice($._heredoc_expression, $._heredoc_operator_eol)),
-        ),
-        $._heredoc_expression,
-        $._heredoc_command,
-        // An operator that ends the opener line takes its right side after the
-        // heredoc body, as the next statement. A right side on the next line
-        // would otherwise be read from the body text.
-        $._heredoc_operator_eol,
+      repeat(choice(
+        field('argument', $._literal),
+        field('argument', alias($._bare_dollar, '$')),
+        field('redirect', choice(
+          alias($._single_destination_file_redirect, $.file_redirect),
+          $.herestring_redirect,
+        )),
       )),
-      /\n/,
-      choice($._heredoc_body, $._simple_heredoc_body),
     ),
 
-    _heredoc_operator_eol: $ => field('operator', choice('&&', '||')),
+    heredoc_redirect: $ => $._heredoc_group,
 
-    _heredoc_pipeline: $ => seq(
-      choice('|', '|&'),
+    _heredoc_group: $ => seq(
+      $._heredoc_opener,
+      choice(
+        $._heredoc_group,
+        seq(
+          optional($._heredoc_tail),
+          repeat(seq(LIST_SEPARATOR, $._statement)),
+          optional(LIST_SEPARATOR),
+        ),
+      ),
+      $._heredoc_document,
+    ),
+
+    _continued_heredoc_redirect: $ => seq(
+      $._heredoc_opener,
+      choice(
+        $._continued_heredoc_redirect,
+        field('operator', choice(LIST_OPERATOR, PIPE_OPERATOR)),
+        seq($._heredoc_expression, field('operator', LIST_OPERATOR)),
+        alias($._continued_heredoc_pipeline, $.pipeline),
+        seq(
+          optional($._heredoc_tail),
+          repeat(seq(LIST_SEPARATOR, $._statement)),
+          LIST_SEPARATOR,
+          $._statement,
+          field('operator', LIST_OPERATOR),
+        ),
+      ),
+      $._heredoc_document,
+    ),
+
+    _heredoc_tail: $ => choice(
+      alias($._heredoc_pipeline, $.pipeline),
+      $._heredoc_expression,
+    ),
+
+    _heredoc_pipeline: $ => seq(PIPE_OPERATOR, $._statement),
+
+    _continued_heredoc_pipeline: $ => seq(
+      PIPE_OPERATOR,
       $._statement,
+      LIST_OPERATOR,
     ),
 
     _heredoc_expression: $ => seq(
-      field('operator', choice('||', '&&')),
+      field('operator', LIST_OPERATOR),
       field('right', $._statement),
     ),
 
-    _heredoc_command: $ => repeat1(field('argument', $._literal)),
-
-    _heredoc_body: $ => seq(
-      $.heredoc_body,
+    _heredoc_document: $ => seq(
+      choice(SINGLE_HEREDOC_NEWLINE, NEWLINE),
+      choice($.heredoc_body, alias($.simple_heredoc_body, $.heredoc_body)),
       $.heredoc_end,
     ),
 
@@ -588,19 +696,14 @@ module.exports = grammar({
       repeat(choice(
         $.expansion,
         $.simple_expansion,
-        $.command_substitution,
+        $._substitution,
         $.heredoc_content,
       )),
     ),
 
-    _simple_heredoc_body: $ => seq(
-      alias($.simple_heredoc_body, $.heredoc_body),
-      $.heredoc_end,
-    ),
-
     herestring_redirect: $ => prec.left(seq(
       field('descriptor', optional($.file_descriptor)),
-      '<<<',
+      alias($._herestring_arrow, '<<<'),
       $._literal,
     )),
 
@@ -621,14 +724,14 @@ module.exports = grammar({
     binary_expression: $ => {
       const table = [
         [choice('+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '&=', '^=', '|='), PREC.UPDATE],
-        [choice('=', '=~'), PREC.ASSIGN],
+        [choice('=', '=~'), PREC.EQUALITY],
         ['||', PREC.LOGICAL_OR],
         ['&&', PREC.LOGICAL_AND],
         ['|', PREC.BITWISE_OR],
         ['^', PREC.BITWISE_XOR],
         ['&', PREC.BITWISE_AND],
         [choice('==', '!='), PREC.EQUALITY],
-        [choice('<', '>', '<=', '>='), PREC.COMPARE],
+        [choice('<', '>', '<=', '>=', '\\<', '\\>'), PREC.COMPARE],
         [$.test_operator, PREC.TEST],
         [choice('<<', '>>'), PREC.SHIFT],
         [choice('+', '-'), PREC.ADD],
@@ -646,9 +749,9 @@ module.exports = grammar({
             field('right', $._expression),
           ));
         })),
-        prec(PREC.ASSIGN, seq(
+        prec(PREC.EQUALITY, seq(
           field('left', $._expression),
-          field('operator', '=~'),
+          field('operator', choice('=', '=~')),
           field('right', alias($._regex_no_space, $.regex)),
         )),
         prec(PREC.EQUALITY, seq(
@@ -707,6 +810,8 @@ module.exports = grammar({
 
     _primary_expression: $ => choice(
       $.word,
+      // A lone backslash at EOF must lose to escapes and line continuations.
+      alias(token(prec(-9, '\\')), $.word),
       alias($.test_operator, $.word),
       $.string,
       $.raw_string,
@@ -715,15 +820,21 @@ module.exports = grammar({
       $.number,
       $.expansion,
       $.simple_expansion,
-      $.command_substitution,
+      $._substitution,
       $.process_substitution,
-      $.arithmetic_expansion,
       $.brace_expression,
     ),
 
+    _substitution: $ => choice($.command_substitution, $.arithmetic_expansion),
+
     arithmetic_expansion: $ => choice(
-      seq('$((', commaSep1($._arithmetic_expression), '))'),
+      seq('$(', alias($._expansion_open, '('), $._arithmetic_body),
       seq('$[', $._arithmetic_expression, ']'),
+    ),
+
+    _arithmetic_body: $ => seq(
+      optional(commaSep1($._arithmetic_expression)),
+      choice('))', alias(token(seq(')', repeat1(/\\\r?\n/), ')')), '))')),
     ),
 
     brace_expression: $ => seq(
@@ -741,7 +852,7 @@ module.exports = grammar({
       alias($._arithmetic_binary_expression, $.binary_expression),
       alias($._arithmetic_postfix_expression, $.postfix_expression),
       alias($._arithmetic_parenthesized_expression, $.parenthesized_expression),
-      $.command_substitution,
+      $._substitution,
     )),
 
     _arithmetic_literal: $ => prec(1, choice(
@@ -749,11 +860,21 @@ module.exports = grammar({
       $.subscript,
       $.simple_expansion,
       $.expansion,
+      alias($._arithmetic_concatenation, $.concatenation),
       $._simple_variable_name,
       $.variable_name,
       $.string,
       $.raw_string,
     )),
+
+    _arithmetic_concatenation: $ => seq(
+      choice($.simple_expansion, $.expansion, alias(choice('0x', '0X'), $.number)),
+      repeat1(choice(
+        alias($._immediate_simple_expansion, $.simple_expansion),
+        alias($._immediate_expansion, $.expansion),
+        alias(token.immediate(/\d+/), $.number),
+      )),
+    ),
 
     _arithmetic_binary_expression: $ => {
       const table = [
@@ -822,9 +943,10 @@ module.exports = grammar({
       choice(
         $._primary_expression,
         alias($._special_character, $.word),
+        alias($._bare_dollar, '$'),
       ),
       repeat1(seq(
-        choice($._concat, alias(/`\s*`/, '``')),
+        $._concat,
         choice(
           $._primary_expression,
           alias($._special_character, $.word),
@@ -832,7 +954,6 @@ module.exports = grammar({
           alias($._bare_dollar, '$'),
         ),
       )),
-      optional(seq($._concat, '$')),
     )),
 
     _special_character: _ => token(prec(-1, choice('{', '}', '[', ']'))),
@@ -844,8 +965,7 @@ module.exports = grammar({
           seq(optional('$'), $.string_content),
           $.expansion,
           $.simple_expansion,
-          $.command_substitution,
-          $.arithmetic_expansion,
+          $._substitution,
         ),
         optional($._concat),
       )),
@@ -869,8 +989,11 @@ module.exports = grammar({
 
     number: $ => choice(
       /-?(0x)?[0-9]+(#[0-9A-Za-z@_]+)?/,
-      // the base can be an expansion or command substitution
-      seq(/-?(0x)?[0-9]+#/, choice($.expansion, $.command_substitution)),
+      seq(/-?(0x)?[0-9]+#/, choice(
+        $.expansion,
+        $._substitution,
+        alias($._immediate_simple_expansion, $.simple_expansion),
+      )),
     ),
 
     simple_expansion: $ => seq(
@@ -885,7 +1008,25 @@ module.exports = grammar({
       ),
     ),
 
+    _immediate_simple_expansion: $ => seq(
+      token.immediate('$'),
+      choice(
+        $._simple_variable_name,
+        $._multiline_variable_name,
+        $._special_variable_name,
+        $.variable_name,
+        alias('!', $.special_variable_name),
+        alias('#', $.special_variable_name),
+      ),
+    ),
+
     string_expansion: $ => seq('$', $.string),
+
+    _immediate_expansion: $ => seq(
+      token.immediate('${'),
+      optional($._expansion_body),
+      '}',
+    ),
 
     expansion: $ => seq(
       '${',
@@ -902,6 +1043,10 @@ module.exports = grammar({
           alias($._external_expansion_sym_equal, '='),
         ),
       )),
+      seq(
+        alias(choice($._external_expansion_sym_bang, $._external_expansion_sym_hash), $.special_variable_name),
+        $._expansion_expression,
+      ),
       seq(
         optional(field('operator', token.immediate('!'))),
         choice($.variable_name, $._simple_variable_name, $._special_variable_name, $.subscript),
@@ -928,7 +1073,7 @@ module.exports = grammar({
           $.subscript,
           $._simple_variable_name,
           $._special_variable_name,
-          $.command_substitution,
+          $._substitution,
         ),
         repeat(field(
           'operator',
@@ -946,7 +1091,7 @@ module.exports = grammar({
       optional(seq(
         choice(
           alias($._concatenation_in_expansion, $.concatenation),
-          $.command_substitution,
+          $._substitution,
           $.word,
           $.expansion,
           $.simple_expansion,
@@ -975,8 +1120,9 @@ module.exports = grammar({
       optional(choice(
         alias($._regex_no_slash, $.regex),
         $.string,
-        $.command_substitution,
-        seq($.string, alias($._regex_no_slash, $.regex)),
+        $.raw_string,
+        $._substitution,
+        seq(choice($.string, $.raw_string), alias($._regex_no_slash, $.regex)),
       )),
       // This can be elided
       optional(seq(
@@ -985,7 +1131,7 @@ module.exports = grammar({
           choice(
             $._primary_expression,
             alias(prec(-2, repeat1($._special_character)), $.word),
-            seq($.command_substitution, alias($._expansion_word, $.word)),
+            seq($._substitution, alias($._expansion_word, $.word)),
             alias($._expansion_word, $.word),
             alias($._concatenation_in_expansion, $.concatenation),
             $.array,
@@ -1002,54 +1148,12 @@ module.exports = grammar({
 
     _expansion_max_length: $ => seq(
       field('operator', ':'),
-      optional(choice(
-        $._simple_variable_name,
-        $.number,
-        $.arithmetic_expansion,
-        $.expansion,
-        $.parenthesized_expression,
-        $.command_substitution,
-        alias($._expansion_max_length_binary_expression, $.binary_expression),
-        /\n/,
-      )),
+      optional(choice($._arithmetic_expression, NEWLINE)),
       optional(seq(
         field('operator', ':'),
-        optional($.simple_expansion),
-        optional(choice(
-          $._simple_variable_name,
-          $.number,
-          $.arithmetic_expansion,
-          $.expansion,
-          $.parenthesized_expression,
-          $.command_substitution,
-          alias($._expansion_max_length_binary_expression, $.binary_expression),
-          /\n/,
-        )),
+        optional(choice($._arithmetic_expression, NEWLINE)),
       )),
     ),
-
-    _expansion_max_length_expression: $ => choice(
-      $._simple_variable_name,
-      $.number,
-      $.expansion,
-      alias($._expansion_max_length_binary_expression, $.binary_expression),
-    ),
-    _expansion_max_length_binary_expression: $ => {
-      const table = [
-        [choice('+', '-'), PREC.ADD],
-        [choice('*', '/', '%'), PREC.MULTIPLY],
-      ];
-
-      return choice(...table.map(([operator, precedence]) => {
-        // @ts-ignore
-        return prec.left(precedence, seq(
-          $._expansion_max_length_expression,
-          // @ts-ignore
-          field('operator', operator),
-          $._expansion_max_length_expression,
-        ));
-      }));
-    },
 
     _expansion_operator: _ => seq(
       field('operator', token.immediate('@')),
@@ -1065,13 +1169,13 @@ module.exports = grammar({
         $.string,
         $.raw_string,
         $.ansi_c_string,
-        $.command_substitution,
+        $._substitution,
         alias($._expansion_word, $.word),
         $.array,
         $.process_substitution,
       ),
       repeat1(seq(
-        choice($._concat, alias(/`\s*`/, '``')),
+        $._concat,
         choice(
           $.word,
           $.variable_name,
@@ -1080,7 +1184,7 @@ module.exports = grammar({
           $.string,
           $.raw_string,
           $.ansi_c_string,
-          $.command_substitution,
+          $._substitution,
           alias($._expansion_word, $.word),
           $.array,
           $.process_substitution,
@@ -1091,8 +1195,18 @@ module.exports = grammar({
     command_substitution: $ => choice(
       seq('$(', $._statements, ')'),
       seq('$(', field('redirect', $.file_redirect), ')'),
-      prec(1, seq('`', $._statements, '`')),
-      seq('$`', $._statements, '`'),
+      prec(1, seq('`', $._backtick_command)),
+      seq('$`', $._backtick_command),
+    ),
+
+    _backtick_command: $ => seq($._enter_backticks, optional($._backtick_body), '`', $._leave_backticks),
+
+    _backtick_body: $ => choice(
+      $._statements,
+      seq(
+        alias(token(prec(-9, /#([^`\\\r\n]|\\.)*/)), $.comment),
+        optional($._statements),
+      ),
     ),
 
     process_substitution: $ => seq(
@@ -1101,27 +1215,33 @@ module.exports = grammar({
       ')',
     ),
 
-    _extglob_blob: $ => choice(
+    _extglob_blob: $ => seq(
       $.extglob_pattern,
-      seq(
-        $.extglob_pattern,
-        choice($.string, $.raw_string, $.expansion, $.command_substitution),
-        optional($.extglob_pattern),
-      ),
+      repeat(seq(
+        $._concat,
+        choice(
+          $.extglob_pattern,
+          $.word,
+          $.string,
+          $.raw_string,
+          $.ansi_c_string,
+          $.simple_expansion,
+          $.expansion,
+          $._substitution,
+        ),
+      )),
     ),
+
+    _line_continuation: _ => /\\\r?\n/,
 
     comment: _ => token(prec(-10, /#.*/)),
 
     _comment_word: _ => token(prec(-8, seq(
       choice(
         noneOf(...SPECIAL_CHARACTERS),
-        seq('\\', noneOf('\\s')),
+        ESCAPED_CHARACTER,
       ),
-      repeat(choice(
-        noneOf(...SPECIAL_CHARACTERS),
-        seq('\\', noneOf('\\s')),
-        '\\ ',
-      )),
+      repeat(WORD_CHARACTER),
     ))),
 
     _simple_variable_name: $ => alias(/\w+/, $.variable_name),
@@ -1134,18 +1254,15 @@ module.exports = grammar({
 
     word: _ => token(seq(
       choice(
+        seq(choice('[[', '{'), '='),
         noneOf('#', ...SPECIAL_CHARACTERS),
-        seq('\\', noneOf('\\s')),
+        ESCAPED_CHARACTER,
       ),
-      repeat(choice(
-        noneOf(...SPECIAL_CHARACTERS),
-        seq('\\', noneOf('\\s')),
-        '\\ ',
-      )),
+      repeat(WORD_CHARACTER),
     )),
 
-    _c_terminator: _ => choice(';', /\n/, '&'),
-    _terminator: _ => choice(';', ';;', /\n/, '&'),
+    _c_terminator: _ => choice(';', NEWLINE, '&'),
+    _terminator: _ => choice(';', ';;', NEWLINE, '&'),
   },
 });
 

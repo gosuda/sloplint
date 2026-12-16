@@ -1,0 +1,10 @@
+package parcels
+
+type measured interface { const Width int }
+type span = measured
+
+type Parcel struct : measured { Width int }
+type Envelope struct : span { Width int }
+
+var _ measured = Parcel{Width: 2}
+var _ measured = Envelope{Width: 3}

@@ -34,7 +34,7 @@ fn mutable_borrow_records_no_write() {
     let source = "fn f() {\nlet mut x = 0;\nlet y = &mut x;\nx = 1;\n}\n";
     assert_eq!(
         writes(source),
-        vec![("x".to_string(), 4, 1)],
+        vec![("x".to_string(), 4, 1), ("y".to_string(), 3, 0)],
         "the borrow on line 3 is not a write; only the assignment counts"
     );
 }
@@ -44,7 +44,7 @@ fn borrow_only_leaves_zero_write_lines() {
     let source = "fn f() {\nlet mut x = 0;\nlet y = &mut x;\n}\n";
     assert_eq!(
         writes(source),
-        vec![("x".to_string(), 2, 0)],
+        vec![("x".to_string(), 2, 0), ("y".to_string(), 3, 0)],
         "with no assignment the borrow records nothing"
     );
 }

@@ -1,1 +1,2 @@
 # domain-specific name shares nothing with the generic list.
+# unnamed_extension.dart: an unnamed extension has a fresh private name, so its members stay inside the library.

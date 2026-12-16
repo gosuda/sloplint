@@ -39,6 +39,7 @@ enum TokenType {
 
 #define NORM_BAR        0x2016 // ‖
 #define SUBSCRIPT_PLUS  0x208a // ₊
+#define SUBSCRIPT_E     0x2091
 
 #define ID_BEGIN_ESCAPE 0x00ab // «
 #define ID_END_ESCAPE   0x00bb // »
@@ -105,6 +106,9 @@ static bool is_id_rest(int32_t c) {
  */
 struct Scanner {
   Array(uint16_t) indents;
+  /* Columns where a block comment ended and where code follows it on the
+     same line; zero when no comment-induced layout is pending. */
+  struct CommentLayout { uint16_t end, code; } after_comment;
 };
 
 static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
@@ -207,6 +211,25 @@ static bool scan_identifier(TSLexer *lexer) {
     return true;
   }
   if (!is_id_first(c)) return false;
+  if (c >= 'A' && c <= 'Z' && lexer->get_column(lexer) != 0) {
+    char word[6] = {0};
+    size_t len = 0;
+    while (lexer->lookahead < 0x80 && lexer->lookahead != '<'
+        && lexer->lookahead != '>' && is_id_rest(lexer->lookahead)) {
+      if (len < sizeof(word) - 1) word[len] = (char)lexer->lookahead;
+      len++;
+      advance(lexer);
+    }
+    lexer->mark_end(lexer);
+    if (lexer->lookahead != '<' && lexer->lookahead != '>'
+        && scan_identifier_continue(lexer, false)) return true;
+    if (len < sizeof(word)
+        && (strcmp(word, "Type") == 0 || strcmp(word, "Sort") == 0
+         || strcmp(word, "Prop") == 0 || strcmp(word, "True") == 0
+         || strcmp(word, "False") == 0)) return false;
+    lexer->result_symbol = SCANNED_IDENT;
+    return true;
+  }
   bool seen_unusual = (c >= 0x80);
   advance(lexer);
   return scan_identifier_continue(lexer, seen_unusual);
@@ -214,11 +237,18 @@ static bool scan_identifier(TSLexer *lexer) {
 
 /* ---------- comments ----------------------------------------------------- */
 
+static bool scan_block_comment_start(TSLexer *lexer) {
+  advance(lexer);
+  if (lexer->lookahead != '-') return false;
+  advance(lexer);
+  return true;
+}
+
 /*
  * Consume the body of a `/- … -/` style comment, honoring nesting.
  * The opening `/-` (or `/--`, `/-!`) must already have been consumed.
  */
-static bool scan_block_comment_body(TSLexer *lexer) {
+static bool scan_block_comment_body(TSLexer *lexer, enum TokenType kind) {
   unsigned depth = 1;
   while (depth > 0) {
     if (lexer->eof(lexer)) return false;
@@ -238,6 +268,8 @@ static bool scan_block_comment_body(TSLexer *lexer) {
       advance(lexer);
     }
   }
+  lexer->mark_end(lexer);
+  lexer->result_symbol = kind;
   return true;
 }
 
@@ -247,12 +279,9 @@ static bool scan_block_comment_body(TSLexer *lexer) {
  */
 static bool scan_block_or_doc_comment(TSLexer *lexer,
                                       const bool *valid_symbols) {
-  if (lexer->lookahead != '/') return false;
-  advance(lexer);
-  if (lexer->lookahead != '-') return false;
-  advance(lexer);
+  if (!scan_block_comment_start(lexer)) return false;
 
-  int kind;
+  enum TokenType kind;
   if (lexer->lookahead == '-' && valid_symbols[DOC_COMMENT]) {
     advance(lexer);
     /* Avoid eating `/---` style ASCII rulers as doc comments? Lean does
@@ -267,10 +296,7 @@ static bool scan_block_or_doc_comment(TSLexer *lexer,
     return false;
   }
 
-  if (!scan_block_comment_body(lexer)) return false;
-  lexer->mark_end(lexer);
-  lexer->result_symbol = kind;
-  return true;
+  return scan_block_comment_body(lexer, kind);
 }
 
 /* ---------- raw strings -------------------------------------------------- */
@@ -310,6 +336,24 @@ static bool scan_raw_string_after_r(TSLexer *lexer) {
 
 /* ---------- layout (indent / dedent / newline) -------------------------- */
 
+enum LayoutClause { NO_CLAUSE, TRY_CLAUSE, PROOF_CLAUSE };
+
+static enum LayoutClause layout_clause(TSLexer *lexer) {
+  if (lexer->lookahead != 'c' && lexer->lookahead != 'f'
+      && lexer->lookahead != 'b') return NO_CLAUSE;
+  char word[8];
+  int n = 0;
+  while (n < 7 && is_alpha_ascii(lexer->lookahead)) {
+    word[n++] = (char)lexer->lookahead;
+    advance(lexer);
+  }
+  if (is_id_rest(lexer->lookahead)) return NO_CLAUSE;
+  word[n] = 0;
+  if (strcmp(word, "catch") == 0 || strcmp(word, "finally") == 0) return TRY_CLAUSE;
+  if (strcmp(word, "by") == 0 || strcmp(word, "from") == 0) return PROOF_CLAUSE;
+  return NO_CLAUSE;
+}
+
 /*
  * If we're sitting on a newline AND any layout token is valid, walk
  * forward to the next non-blank, non-comment line and report what
@@ -324,24 +368,16 @@ static bool scan_raw_string_after_r(TSLexer *lexer) {
  * participate — they're skipped, and we use the indent of the next
  * real content line.
  */
-/* scan_layout returns 1 when it emits a layout token, -1 when it
- * suppresses a NEWLINE for an aligned catch/finally line (the peek has
- * already consumed the keyword characters, so the caller must return false
- * at once so tree-sitter rewinds and lexes the keyword first instead of
- * falling through to a block comment), and 0 when no layout token
- * applies. */
+/* Return 1 for a token, -1 to rewind a peek for the internal lexer,
+ * or 0 to continue external dispatch. */
 static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
                        const bool *valid_symbols) {
-  if (!(valid_symbols[INDENT]
-     || valid_symbols[DEDENT]
-     || valid_symbols[NEWLINE])) {
-    return 0;
-  }
-
   /* A dedent changes the stack but leaves its triggering newline unread.
      Further dedents and the enclosing separator re-measure that same input;
      every zero-width token therefore changes serialized scanner state. */
   lexer->mark_end(lexer);
+  bool resumes = scanner->after_comment.end != 0
+    && lexer->get_column(lexer) == scanner->after_comment.end;
 
   /* Skip trailing spaces/tabs on the current line; we only care about
      layout once we reach a newline. */
@@ -350,8 +386,9 @@ static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
     skip(lexer);
   }
 
-  /* If we're not at a newline (or EOF), no layout token applies. */
-  if (lexer->lookahead != '\n' && !lexer->eof(lexer)) return 0;
+  /* If we're not at a newline (or EOF), no layout token applies, unless a
+     block comment hid the newline before this code. */
+  if (!resumes && lexer->lookahead != '\n' && !lexer->eof(lexer)) return 0;
 
   uint32_t indent = 0;
   bool saw_newline = false;
@@ -380,7 +417,11 @@ static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
       break;
     }
   }
-  if (!saw_newline) return 0;
+  if (saw_newline) scanner->after_comment = (struct CommentLayout){0};
+  else if (resumes && lexer->get_column(lexer) == scanner->after_comment.code) {
+    indent = scanner->after_comment.code;
+  }
+  else return 0;
 
   uint16_t top = scanner->indents.size > 0
     ? *array_back(&scanner->indents)
@@ -392,6 +433,10 @@ static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
      inside the match/inductive/etc. */
   if (lexer->lookahead == '|') return 0;
 
+  /* Code between two levels after a comment-induced dedent starts a new
+     item of the enclosing block. */
+  if (!saw_newline && indent > top) indent = top;
+
   if (indent > top) {
     if (valid_symbols[INDENT]) {
       array_push(&scanner->indents, (uint16_t)indent);
@@ -399,44 +444,65 @@ static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
       lexer->result_symbol = INDENT;
       return 1;
     }
-    /* Continuation of a multi-line expression: the new line is more
-       indented than the surrounding block, so neither INDENT, DEDENT,
-       nor NEWLINE applies. Returning nothing lets the parser keep
-       consuming tokens as part of the same enclosing rule. */
-    return 0;
-  }
-  if (indent < top && valid_symbols[DEDENT]) {
-    (void)array_pop(&scanner->indents);
-    lexer->result_symbol = DEDENT;
-    return 1;
-  }
-  if (indent == top && valid_symbols[NEWLINE]) {
-    lexer->mark_end(lexer);
-    /* A `catch`/`finally` line closes out a do_try's inner block and
-       attaches via extras — emitting NEWLINE here would feed the
-       enclosing statement separator instead, orphaning the clause.
-       mark_end before the peek: the word's characters must stay
-       outside the NEWLINE token or any other `c`/`f`-led line
-       (`for`, `fun`, `cases`, `calc`, …) would lose its first word. */
-    if (lexer->lookahead == 'c' || lexer->lookahead == 'f') {
-      lexer->mark_end(lexer);
-      char word[8];
-      int n = 0;
-      while (n < 7 && is_alpha_ascii(lexer->lookahead)) {
-        word[n++] = (char)lexer->lookahead;
-        advance(lexer);
-      }
-      word[n] = 0;
-      if (((n == 5 && memcmp(word, "catch", 5) == 0)
-           || (n == 7 && memcmp(word, "finally", 7) == 0))
-          && !is_id_rest(lexer->lookahead)) {
-        return -1;
-      }
+    if (valid_symbols[SCANNED_IDENT]
+        || (!is_id_first(lexer->lookahead) && lexer->lookahead != ID_BEGIN_ESCAPE)) {
+      return 0;
     }
-    lexer->result_symbol = NEWLINE;
-    return 1;
   }
-  return 0;
+
+  enum TokenType layout = indent < top ? DEDENT : NEWLINE;
+  if (!valid_symbols[layout]) return 0;
+  if (layout == NEWLINE) lexer->mark_end(lexer);
+
+  if (lexer->lookahead == '-') {
+    advance(lexer);
+    if (lexer->lookahead == '-') return -1;
+  } else if (lexer->lookahead == '/' && valid_symbols[BLOCK_COMMENT]) {
+    if (scan_block_comment_start(lexer)
+        && lexer->lookahead != '-' && lexer->lookahead != '!'
+        && scan_block_comment_body(lexer, BLOCK_COMMENT)) {
+      return 1;
+    }
+  } else if (layout == NEWLINE) {
+    enum LayoutClause clause = layout_clause(lexer);
+    if (clause == TRY_CLAUSE || (indent > top && clause == PROOF_CLAUSE)) return -1;
+  }
+  if (layout == DEDENT) {
+    (void)array_pop(&scanner->indents);
+    if (!saw_newline && indent >= *array_back(&scanner->indents)
+        && layout_clause(lexer) == TRY_CLAUSE) {
+      scanner->after_comment = (struct CommentLayout){0};
+    }
+  }
+  lexer->result_symbol = layout;
+  return 1;
+}
+
+/* A block comment can hide the newline that layout measures: code may follow
+   it on the comment's last line. Record the comment end and code columns so
+   the next scan, which starts at the comment end, measures that code. Keep
+   the record only when that scan emits DEDENT or NEWLINE. */
+static void record_comment_layout(struct Scanner *scanner, TSLexer *lexer,
+                                  const bool *valid_symbols) {
+  scanner->after_comment = (struct CommentLayout){0};
+  uint32_t end = lexer->get_column(lexer);
+  while (lexer->lookahead == ' ' || lexer->lookahead == '\t'
+      || lexer->lookahead == '\r') {
+    advance(lexer);
+  }
+  if (lexer->eof(lexer) || lexer->lookahead == '\n'
+      || lexer->lookahead == '|' || lexer->lookahead == '/') return;
+  uint32_t code = lexer->get_column(lexer);
+  uint16_t top = *array_back(&scanner->indents);
+  if (code > top) return;
+  if (lexer->lookahead == '-') {
+    advance(lexer);
+    if (lexer->lookahead == '-') return;
+  } else if (code == top && layout_clause(lexer) == TRY_CLAUSE) {
+    return;
+  }
+  if (!valid_symbols[code < top ? DEDENT : NEWLINE]) return;
+  scanner->after_comment = (struct CommentLayout){(uint16_t)end, (uint16_t)code};
 }
 
 /* String gaps consume exactly one physical line break. A second newline
@@ -486,12 +552,14 @@ static bool scan(struct Scanner *scanner, TSLexer *lexer,
   /* Norm bars `‖ … ‖`. The same glyph opens and closes, disambiguated
      by parser context: prefer CLOSE (only valid once a norm is open and
      its term parsed) so non-nested `‖x‖` closes eagerly; otherwise OPEN.
-     A trailing `₊` (non-negative norm `‖x‖₊`) folds into the close. */
+     The closing token includes an adjacent `₊` or `ₑ`. */
   if (lexer->lookahead == NORM_BAR
       && (valid_symbols[NORM_OPEN] || valid_symbols[NORM_CLOSE])) {
     advance(lexer);
     if (valid_symbols[NORM_CLOSE]) {
-      if (lexer->lookahead == SUBSCRIPT_PLUS) advance(lexer);
+      if (lexer->lookahead == SUBSCRIPT_PLUS || lexer->lookahead == SUBSCRIPT_E) {
+        advance(lexer);
+      }
       lexer->mark_end(lexer);
       lexer->result_symbol = NORM_CLOSE;
       return true;
@@ -566,6 +634,13 @@ unsigned tree_sitter_lean_external_scanner_serialize(void *payload, char *buffer
     memcpy(buffer + offset, &v, sizeof v);
     offset += sizeof v;
   }
+  /* An odd length marks a trailing comment layout record. */
+  if (s->after_comment.end != 0
+      && offset + sizeof s->after_comment < TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+    memcpy(buffer + offset, &s->after_comment, sizeof s->after_comment);
+    offset += sizeof s->after_comment;
+    buffer[offset++] = 1;
+  }
   return offset;
 }
 
@@ -574,6 +649,12 @@ void tree_sitter_lean_external_scanner_deserialize(void *payload,
                                                    unsigned length) {
   struct Scanner *s = payload;
   array_clear(&s->indents);
+  s->after_comment = (struct CommentLayout){0};
+  if (length >= 1 + sizeof s->after_comment
+      && length % sizeof(uint16_t) != 0) {
+    length -= 1 + sizeof s->after_comment;
+    memcpy(&s->after_comment, buffer + length, sizeof s->after_comment);
+  }
   unsigned offset = 0;
   while (offset + sizeof(uint16_t) <= length) {
     uint16_t v;
@@ -586,5 +667,12 @@ void tree_sitter_lean_external_scanner_deserialize(void *payload,
 
 bool tree_sitter_lean_external_scanner_scan(void *payload, TSLexer *lexer,
                                             const bool *valid_symbols) {
-  return scan((struct Scanner *)payload, lexer, valid_symbols);
+  struct Scanner *scanner = payload;
+  if (!scan(scanner, lexer, valid_symbols)) return false;
+  if (lexer->result_symbol == BLOCK_COMMENT) {
+    record_comment_layout(scanner, lexer, valid_symbols);
+  } else if (lexer->result_symbol != DEDENT) {
+    scanner->after_comment = (struct CommentLayout){0};
+  }
+  return true;
 }

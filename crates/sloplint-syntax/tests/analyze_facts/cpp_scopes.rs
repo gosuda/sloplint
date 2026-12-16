@@ -1,7 +1,361 @@
-use sloplint_core::facts::MutBinding;
+use sloplint_core::facts::{MutBinding, Visibility};
 use sloplint_core::lang::Lang;
 
 use crate::support::run_clean;
+
+fn check_cpp_functions(source: &str, expected: &[(&str, Visibility, bool, bool)]) {
+    let analysis = run_clean(Lang::Cpp, "case.cpp", source);
+    let found: Vec<_> = analysis
+        .facts
+        .functions
+        .iter()
+        .map(|f| (f.name, f.visibility, f.signature_forced, f.is_method))
+        .collect();
+    assert_eq!(found, expected, "{source}");
+}
+
+#[track_caller]
+fn check_cpp_wrappers(source: &str, expected_lines: &[u32]) {
+    let analysis = run_clean(Lang::Cpp, "case.cpp", source);
+    assert!(!analysis.timed_out, "{source}");
+    let mut config = sloplint_core::Config::default();
+    config.project.strictness = sloplint_core::Strictness::Strict;
+    let rules = sloplint_core::RuleSet::new(&config, &sloplint_core::RuleFilter::default())
+        .expect("strict rules resolve");
+    let lines: Vec<_> = rules
+        .check_file(&analysis.facts)
+        .into_iter()
+        .filter(|finding| finding.rule.as_ref() == "slop/passthrough-wrapper")
+        .map(|finding| {
+            assert!(finding.message.starts_with("`run` "), "{}", finding.message);
+            finding.line
+        })
+        .collect();
+    assert_eq!(lines, expected_lines, "{source}");
+}
+
+#[test]
+fn sibling_namespaces_do_not_hide_inline_or_qualified_wrappers() {
+    check_cpp_wrappers(
+        concat!(
+            "namespace alpha {\n",
+            "int impl(int x) { return x + 1; }\n",
+            "struct Worker {\n",
+            "  int run(int x) { return impl(x); }\n",
+            "};\n}\n",
+            "namespace beta {\n",
+            "int impl(int x) { return x + 2; }\n",
+            "struct Worker {\n",
+            "  int run(int x) { return impl(x) + 1; }\n",
+            "};\n}\n",
+        ),
+        &[4],
+    );
+    check_cpp_wrappers(
+        concat!(
+            "namespace alpha {\n",
+            "int impl(int x) { return x + 1; }\n",
+            "struct Worker { int run(int x); };\n}\n",
+            "namespace beta {\n",
+            "int impl(int x) { return x + 2; }\n",
+            "struct Worker { int run(int x); };\n}\n",
+            "int alpha::Worker::run(int x) { return alpha::impl(x); }\n",
+            "int beta::Worker::run(int x) { return beta::impl(x) + 1; }\n",
+        ),
+        &[9],
+    );
+}
+
+#[test]
+fn repeated_definitions_share_an_owner_only_with_their_overloads() {
+    check_cpp_wrappers(
+        concat!(
+            "int impl(int);\n",
+            "namespace api::v1 { struct Worker {\n",
+            "    int run(int x) { return impl(x); }\n",
+            "    int run(double);\n",
+            "}; }\n",
+            "namespace api { int v1::Worker::run(double x) { return int(x); } }\n",
+            "namespace api::v1 { struct Other { int run(int x) { return impl(x); } }; }\n",
+            "int run(int x) { return impl(x); }\n",
+        ),
+        &[7, 8],
+    );
+}
+
+#[test]
+fn out_of_line_members_use_their_own_namespace_in_either_declaration_order() {
+    let a = "namespace A { class W { virtual void tick(); virtual void reset(); }; }";
+    let b = "namespace B { struct W { void tick(); void reset(); }; }";
+    for (first, second) in [(a, b), (b, a)] {
+        let source = format!(
+            "{first}\n{second}\n\
+             namespace A {{ void W::tick() {{}} }}\n\
+             namespace B {{ void W::tick() {{}} }}\n\
+             void A::W::reset() {{}}\n\
+             void B::W::reset() {{}}\n"
+        );
+        check_cpp_functions(
+            &source,
+            &[
+                ("tick", Visibility::Private, true, true),
+                ("tick", Visibility::Exported, false, true),
+                ("reset", Visibility::Private, true, true),
+                ("reset", Visibility::Exported, false, true),
+            ],
+        );
+    }
+}
+
+#[test]
+fn nested_scopes_resolve_class_bodies_not_forwards_or_unrelated_names() {
+    let source = "namespace A::N {
+        class W;
+        class W { virtual void tick(); virtual void reset(); };
+        class W;
+        struct Outer { class W { void tick(); }; };
+    }
+    namespace A { namespace N { void W::tick() {} } }
+    namespace A { void N::W::reset() {} }
+    void A::N::Outer::W::tick() {}
+    namespace B::N { void W::tick() {} }
+    void B::N::W::reset() {}";
+    check_cpp_functions(
+        source,
+        &[
+            ("tick", Visibility::Private, true, true),
+            ("reset", Visibility::Private, true, true),
+            ("tick", Visibility::Private, false, true),
+            ("tick", Visibility::Exported, false, false),
+            ("reset", Visibility::Exported, false, false),
+        ],
+    );
+}
+
+#[test]
+fn qualifiers_can_start_at_an_enclosing_namespace() {
+    let source = "namespace A {
+        class W { virtual void tick(); };
+        void A::W::tick() {}
+    }
+    namespace A::N {
+        struct W { virtual void tick(); void reset(); };
+        void A::N::W::tick() {}
+        void N::W::reset() {}
+    }";
+    check_cpp_functions(
+        source,
+        &[
+            ("tick", Visibility::Private, true, true),
+            ("tick", Visibility::Exported, true, true),
+            ("reset", Visibility::Exported, false, true),
+        ],
+    );
+}
+
+#[test]
+fn only_visible_using_declarations_select_a_class() {
+    for import in ["using namespace A;", "using A::W;"] {
+        let source = format!(
+            "namespace A {{ class W {{ virtual void before(), tick(), ambiguous(); }}; }}
+             namespace B {{ struct W {{ void tick(), ambiguous(); }}; }}
+             void W::before() {{}}
+             {import}
+             void W::tick() {{}}
+             using namespace B;
+             void W::ambiguous() {{}}"
+        );
+        check_cpp_functions(
+            &source,
+            &[
+                ("before", Visibility::Exported, false, false),
+                ("tick", Visibility::Private, true, true),
+                ("ambiguous", Visibility::Exported, false, false),
+            ],
+        );
+    }
+}
+
+#[test]
+fn namespace_imports_follow_scope_across_reopenings() {
+    let source = "namespace A::N { class W { virtual void tick(); }; }
+    namespace A { using namespace N; }
+    void W::tick() {}
+    namespace A { void W::tick() {} }
+    namespace B::N { class W { virtual void reset(); }; }
+    using namespace B::N;
+    namespace B { void W::reset() {} }";
+    check_cpp_functions(
+        source,
+        &[
+            ("tick", Visibility::Exported, false, false),
+            ("tick", Visibility::Private, true, true),
+            ("reset", Visibility::Private, true, true),
+        ],
+    );
+}
+
+#[test]
+fn only_inline_namespaces_expose_members_to_the_parent() {
+    let source = "namespace alpha {
+        inline namespace current { class Worker { void process(); }; }
+        namespace old { class Legacy { void process(); }; }
+    }
+    void alpha::Worker::process() {}
+    void alpha::Legacy::process() {}";
+    check_cpp_functions(
+        source,
+        &[
+            ("process", Visibility::Private, false, true),
+            ("process", Visibility::Exported, false, false),
+        ],
+    );
+}
+
+#[test]
+fn implicit_namespaces_preserve_member_access_across_qualifiers() {
+    let source = "namespace api {
+        inline namespace v1 {
+            inline namespace detail { class W { virtual void tick(); void reset(); }; }
+        }
+    }
+    void api::W::tick() {}
+    using namespace api;
+    void W::reset() {}
+    namespace { struct Local { virtual void run(); }; }
+    void Local::run() {}";
+    check_cpp_functions(
+        source,
+        &[
+            ("tick", Visibility::Private, true, true),
+            ("reset", Visibility::Private, false, true),
+            ("run", Visibility::Private, true, true),
+        ],
+    );
+}
+
+#[test]
+fn a_direct_class_takes_precedence_from_its_declaration() {
+    let source = "namespace A { class W { virtual void tick(), reset(); }; }
+    using namespace A;
+    void W::tick() {}
+    struct W { void reset(); };
+    void W::reset() {}";
+    check_cpp_functions(
+        source,
+        &[
+            ("tick", Visibility::Private, true, true),
+            ("reset", Visibility::Exported, false, true),
+        ],
+    );
+}
+
+#[test]
+fn last_conditional_body_wins_over_other_bodies_and_forwards() {
+    let source = "#if FIRST
+    struct W { void tick(); };
+    #else
+    class W { virtual void tick(); };
+    #endif
+    class W;
+    void W::tick() {}";
+    check_cpp_functions(source, &[("tick", Visibility::Private, true, true)]);
+}
+
+#[test]
+fn global_template_and_anonymous_class_scopes_stay_distinct() {
+    let source = "class W { void tick(); };
+    void W::tick() {}
+    namespace A { template<typename T> struct W { virtual void tick(); }; }
+    template<typename T> void A::W<T>::tick() {}
+    namespace { struct W { virtual void tick(); }; void W::tick() {} }";
+    check_cpp_functions(
+        source,
+        &[
+            ("tick", Visibility::Private, false, true),
+            ("tick", Visibility::Exported, true, true),
+            ("tick", Visibility::Private, true, true),
+        ],
+    );
+}
+
+#[test]
+fn a_qualified_method_pointer_only_hides_the_referenced_sibling() {
+    check_cpp_wrappers(
+        concat!(
+            "int impl(int);\n",
+            "namespace a { struct Worker { int run(int x) { return impl(x); } }; }\n",
+            "namespace b { struct Worker { int run(int x) { return impl(x); } }; }\n",
+            "void bind(int run) { auto method = &a::Worker::run; }\n",
+        ),
+        &[3],
+    );
+}
+
+#[test]
+fn an_unqualified_callback_resolves_in_its_namespace_but_a_capture_is_local() {
+    check_cpp_wrappers(
+        concat!(
+            "int impl(int);\n",
+            "namespace a { int run(int x) { return impl(x); } }\n",
+            "namespace b { int run(int x) { return impl(x); } }\n",
+            "namespace a { auto callback = run; }\n",
+            "namespace b { int caller(int run) { auto f = [&] { return impl(run); }; return f(); } }\n",
+        ),
+        &[3],
+    );
+}
+
+#[test]
+fn free_overloads_in_reopened_namespaces_keep_their_own_twin_guard() {
+    check_cpp_wrappers(
+        concat!(
+            "int impl(int);\n",
+            "namespace a { int run(int x) { return impl(x); } }\n",
+            "namespace b { int run(int x) { return impl(x); } }\n",
+            "namespace a { int run(double x) { return 1; } }\n",
+        ),
+        &[3],
+    );
+}
+
+#[test]
+fn taking_a_free_functions_address_only_hides_the_resolved_wrapper() {
+    check_cpp_wrappers(
+        concat!(
+            "int impl(int);\n",
+            "namespace a { int run(int x) { return impl(x); } }\n",
+            "namespace b { int run(int x) { return impl(x); } }\n",
+            "namespace b { auto callback = &run; }\n",
+        ),
+        &[2],
+    );
+}
+
+#[test]
+fn a_read_where_a_base_class_could_supply_the_name_hides_every_twin() {
+    for read in [
+        "struct Derived : Base { void bind() { auto f = run; } };\n",
+        "struct Derived : Base { void bind(); };\nvoid Derived::bind() { auto f = run; }\n",
+        "struct Derived : Base { struct Inner { void bind() { auto f = run; } }; };\n",
+    ] {
+        let source = format!(
+            "int impl(int);\nstruct Base {{ static int run(int x) {{ return impl(x); }} }};\nnamespace n {{\nint run(int x) {{ return impl(x); }}\n{read}}}\n"
+        );
+        check_cpp_wrappers(&source, &[]);
+    }
+    check_cpp_wrappers(
+        concat!(
+            "int impl(int);\n",
+            "struct Base { static int run(int x) { return impl(x); } };\n",
+            "namespace n {\n",
+            "int run(int x) { return impl(x); }\n",
+            "struct Plain { void bind() { auto f = run; } };\n",
+            "}\n",
+        ),
+        &[2],
+    );
+}
 
 fn with_cpp_bindings<R>(source: &str, read: impl FnOnce(&[MutBinding<'_>]) -> R) -> R {
     let analysis = run_clean(Lang::Cpp, "case.cpp", source);

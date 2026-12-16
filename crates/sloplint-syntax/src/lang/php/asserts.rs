@@ -1,99 +1,168 @@
 use sloplint_core::facts::{AssertShape, Assertion};
 use tree_sitter::Node;
 
-use super::calls::{ArgsIter, arg_expr, arg_nodes, callee_last, stmt_callee};
-use crate::hooks::{Cx, child_by_field, narrow, pos_of, text};
+use super::calls::{arg_expr, arg_nodes, callee_last, is_call_kind, stmt_callee};
+use crate::hooks::{Cx, any_named_child, child_by_field, pos_of, text};
 
-fn two_operand(rest: &str) -> bool {
-    matches!(
+fn required_operands(rest: &str) -> usize {
+    if matches!(rest, "EqualsWithDelta" | "NotEqualsWithDelta") {
+        return 3;
+    }
+    if matches!(
         rest,
         "Same"
             | "NotSame"
             | "Equals"
             | "NotEquals"
+            | "EqualsCanonicalizing"
+            | "NotEqualsCanonicalizing"
+            | "EqualsIgnoringCase"
+            | "NotEqualsIgnoringCase"
+            | "FileEquals"
+            | "FileNotEquals"
+            | "FileEqualsCanonicalizing"
+            | "FileNotEqualsCanonicalizing"
+            | "FileEqualsIgnoringCase"
+            | "FileNotEqualsIgnoringCase"
+            | "SameSize"
+            | "NotSameSize"
+            | "GreaterThan"
+            | "GreaterThanOrEqual"
+            | "LessThan"
+            | "LessThanOrEqual"
             | "Count"
+            | "NotCount"
             | "InstanceOf"
+            | "NotInstanceOf"
+            | "Contains"
+            | "NotContains"
+            | "ContainsEquals"
+            | "NotContainsEquals"
+            | "ContainsOnlyInstancesOf"
+            | "ContainsNotOnlyInstancesOf"
             | "MatchesRegularExpression"
+            | "DoesNotMatchRegularExpression"
+            | "StringStartsWith"
+            | "StringStartsNotWith"
+            | "StringEndsWith"
+            | "StringEndsNotWith"
             | "StringContainsString"
-    ) || rest.starts_with("GreaterThan")
-        || rest.starts_with("LessThan")
-        || rest.starts_with("Contains")
+            | "StringContainsStringIgnoringCase"
+            | "StringContainsStringIgnoringLineEndings"
+            | "StringNotContainsString"
+            | "StringNotContainsStringIgnoringCase"
+    ) {
+        return 2;
+    }
+    1
 }
 
 pub(crate) fn assertion_head(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
-    let kind = n.kind();
-    if kind != "function_call_expression"
-        && kind != "member_call_expression"
-        && kind != "scoped_call_expression"
-        && kind != "nullsafe_member_call_expression"
+    if !is_call_kind(n.kind()) {
+        return None;
+    }
+    if n.kind() == "function_call_expression"
+        && !matches!(
+            child_by_field(n, "function")?.kind(),
+            "name" | "qualified_name" | "relative_name"
+        )
     {
         return None;
     }
     let (callee, _) = stmt_callee(cx, n);
-    let name = callee_last(cx, n, callee);
-    if !name.starts_with("assert") {
+    let rest = callee_last(cx, n, callee).strip_prefix("assert")?;
+    let builtin = rest.is_empty();
+    if !builtin && !rest.starts_with(char::is_uppercase) {
         return None;
     }
-    let two = two_operand(name.strip_prefix("assert").unwrap_or(name));
-    if child_by_field(n, "arguments").is_none() {
-        let assertion = if two {
-            eq_assertion(n)
-        } else {
-            bare_assertion(n)
-        };
-        return Some(assertion);
+
+    let operands = required_operands(rest);
+    let message_index = operands;
+    let message_name = if builtin { "description" } else { "message" };
+    let mut first = None;
+    let mut has_message = false;
+    for (index, arg) in arg_nodes(n).enumerate() {
+        let label = child_by_field(arg, "name").map(|name| text(cx, name));
+        if label.map_or(index == message_index, |name| name == message_name) {
+            has_message = message_string(cx, arg_expr(arg));
+        } else if operands == 1
+            && first.is_none()
+            && (!builtin || label.is_none_or(|name| name == "assertion"))
+        {
+            first = Some(arg_expr(arg));
+        }
     }
-    let mut args = arg_nodes(n);
-    let first = args.next();
-    let (last, count) = scan_tail(args, first);
-    let last_str = last
-        .map(arg_expr)
-        .is_some_and(|expr| expr.kind() == "string" || expr.kind() == "encapsed_string");
-    let shape = if two {
+    let shape = if operands > 1 {
         AssertShape::TopEqNe
     } else {
-        assertion_shape(cx, first.map(arg_expr))
+        assertion_shape(cx, first)
     };
     Some(Assertion {
         pos: pos_of(n),
-        has_message: count > u32::from(two) + 1 && last_str,
-        comparison: two,
+        has_message,
+        comparison: operands > 1,
         shape,
         in_typecheck: false,
         value_is_bool_literal: false,
     })
 }
 
-fn eq_assertion(n: Node<'_>) -> Assertion {
-    Assertion {
-        pos: pos_of(n),
-        has_message: false,
-        comparison: true,
-        shape: AssertShape::TopEqNe,
-        in_typecheck: false,
-        value_is_bool_literal: false,
+fn message_string(cx: &Cx<'_, '_>, expr: Node<'_>) -> bool {
+    let mut cursor = expr.walk();
+    loop {
+        let node = cursor.node();
+        let descend = match node.kind() {
+            "parenthesized_expression" | "heredoc" | "nowdoc" => true,
+            "binary_expression" => {
+                child_by_field(node, "operator").is_some_and(|op| text(cx, op) == ".")
+            }
+            "string" | "encapsed_string" | "heredoc_body" | "nowdoc_body"
+                if any_named_child(node, |part| nonblank_string_part(cx, part)) =>
+            {
+                return true;
+            }
+            _ => false,
+        };
+        if descend && cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return false;
+            }
+        }
     }
 }
 
-fn bare_assertion(n: Node<'_>) -> Assertion {
-    Assertion {
-        pos: pos_of(n),
-        has_message: false,
-        comparison: false,
-        shape: AssertShape::Other,
-        in_typecheck: false,
-        value_is_bool_literal: false,
+fn nonblank_string_part(cx: &Cx<'_, '_>, part: Node<'_>) -> bool {
+    match part.kind() {
+        "string_content" | "nowdoc_string" => !text(cx, part).trim().is_empty(),
+        "escape_sequence" => !whitespace_escape(text(cx, part)),
+        _ => true,
     }
 }
 
-fn scan_tail<'n>(args: ArgsIter<'n>, first: Option<Node<'n>>) -> (Option<Node<'n>>, u32) {
-    let mut last = first;
-    let mut count = usize::from(first.is_some());
-    for arg in args {
-        last = Some(arg);
-        count += 1;
+fn whitespace_escape(escape: &str) -> bool {
+    if matches!(escape, r"\n" | r"\r" | r"\t" | r"\v" | r"\f") {
+        return true;
     }
-    (last, narrow(count))
+    if let Some(hex) = escape.strip_circumfix(r"\u{", "}") {
+        return u32::from_str_radix(hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .is_some_and(char::is_whitespace);
+    }
+    let byte = if let Some(hex) = escape.strip_prefix(r"\x") {
+        u16::from_str_radix(hex, 16)
+    } else if let Some(octal) = escape.strip_prefix('\\') {
+        u16::from_str_radix(octal, 8)
+    } else {
+        return false;
+    };
+    byte.is_ok_and(|value| {
+        let low_byte = value.to_le_bytes()[0];
+        matches!(low_byte, b'\t'..=b'\r' | b' ')
+    })
 }
 
 fn assertion_shape(cx: &Cx<'_, '_>, first: Option<Node<'_>>) -> AssertShape {

@@ -1,6 +1,7 @@
 use sloplint_core::facts::{Arg, ArgShape};
 use tree_sitter::Node;
 
+use super::identifier;
 use crate::hooks::{
     Cx, Link, child_by_field, first_named_child, first_named_child_matching, last_segment, narrow,
     only_named_child_matching, pos_of, string_arg_shape, text,
@@ -21,11 +22,15 @@ fn unwrap_parens(n: Node<'_>) -> Node<'_> {
 pub(super) fn callee_text<'s>(cx: &Cx<'_, 's>, func: Node<'_>) -> &'s str {
     let cur = unwrap_parens(func);
     if is_simple_path(cur) {
-        return text(cx, cur);
+        return identifier(text(cx, cur));
     }
     match cur.kind() {
-        "field_expression" => child_by_field(cur, "field").map_or("", |field| text(cx, field)),
-        "scoped_identifier" => child_by_field(cur, "name").map_or("", |name| text(cx, name)),
+        "field_expression" => {
+            child_by_field(cur, "field").map_or("", |field| identifier(text(cx, field)))
+        }
+        "scoped_identifier" => {
+            child_by_field(cur, "name").map_or("", |name| identifier(text(cx, name)))
+        }
         _ => "",
     }
 }
@@ -77,13 +82,13 @@ pub(super) fn callee_root<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
     if !is_simple_path(n) {
         return None;
     }
-    let root = cx.chain_root(RUST_CALLEE, n, |cur| match cur.kind() {
+    let root = identifier(cx.chain_root(RUST_CALLEE, n, |cur| match cur.kind() {
         "field_expression" => child_by_field(cur, "value").map_or(Link::Root(cur), Link::Next),
         "scoped_identifier" => child_by_field(cur, "path").map_or(Link::Root(cur), Link::Next),
         "parenthesized_expression" => first_named_child(cur).map_or(Link::Root(cur), Link::Next),
         "generic_function" => child_by_field(cur, "function").map_or(Link::Root(cur), Link::Next),
         _ => Link::Root(cur),
-    });
+    }));
     (!root.is_empty()).then_some(root)
 }
 pub(super) fn initializes_binding(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
@@ -147,6 +152,48 @@ fn token_opener_shape<'s>(cx: &Cx<'_, 's>, tt: Node<'_>) -> ArgShape<'s> {
         Some("{") => ArgShape::CodeBody,
         _ => ArgShape::Other,
     }
+}
+
+fn is_paste_group(cx: &Cx<'_, '_>, tt: Node<'_>) -> bool {
+    let mut cursor = tt.walk();
+    let mut children = tt
+        .children(&mut cursor)
+        .filter(|c| !matches!(c.kind(), "line_comment" | "block_comment"));
+    let Some(open) = children.next() else {
+        return false;
+    };
+    if open.is_named() || text(cx, open) != "[" {
+        return false;
+    }
+    let Some(angle) = children.next() else {
+        return false;
+    };
+    if angle.is_named() || text(cx, angle) != "<" {
+        return false;
+    }
+    let mut prev_gt = false;
+    for child in children {
+        if !child.is_named() && text(cx, child) == "]" {
+            return prev_gt;
+        }
+        prev_gt = !child.is_named() && text(cx, child) == ">";
+    }
+    false
+}
+
+pub(super) fn has_paste_syntax(cx: &Cx<'_, '_>, tt: Node<'_>) -> bool {
+    let mut pending = vec![tt];
+    while let Some(cur) = pending.pop() {
+        if cur.id() != tt.id() && is_paste_group(cx, cur) {
+            return true;
+        }
+        let mut cursor = cur.walk();
+        pending.extend(
+            cur.children(&mut cursor)
+                .filter(|child| matches!(child.kind(), "token_tree" | "token_repetition")),
+        );
+    }
+    false
 }
 
 fn is_format_macro(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
@@ -240,7 +287,7 @@ fn shaped_arg<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Arg<'s> {
 fn arg_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
     match n.kind() {
         "string_literal" | "raw_string_literal" => string_arg_shape(cx, n, &["string_content"]),
-        "identifier" => ArgShape::Ident(text(cx, n)),
+        "identifier" => ArgShape::Ident(identifier(text(cx, n))),
         "array_expression" | "tuple_expression" => collection_shape(n),
         "reference_expression" => ref_arg_shape(cx, n),
         "closure_expression" | "block" | "match_expression" | "if_expression"
@@ -339,7 +386,7 @@ fn longest_str_shape<'s>(cx: &Cx<'_, 's>, group: &[Node<'_>]) -> Option<ArgShape
 fn single_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
     match n.kind() {
         "string_literal" | "raw_string_literal" => string_arg_shape(cx, n, &["string_content"]),
-        "identifier" => ArgShape::Ident(text(cx, n)),
+        "identifier" => ArgShape::Ident(identifier(text(cx, n))),
         "token_tree" => token_opener_shape(cx, n),
         _ => ArgShape::Other,
     }

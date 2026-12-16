@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { Q_TEMPORAL = 19, Q_LOW_ID = 65, Q_PROPERTY = 72 };
+static const char q_invariant[] = "invariant";
+static const char q_observation[] = "observation";
 typedef struct { uint32_t start, end; int16_t kind; } QToken;
 typedef struct { uint32_t start, end; uint8_t kind; } QBoundary;
 typedef struct {
@@ -83,7 +86,7 @@ static bool q_tokenize(QDocument *doc, const char *source, size_t length) {
       }
     } else if (q_letter(c) || (c == '_' && i + 1 < length && q_ident((unsigned char)source[i + 1]))) {
       for (i++; i < length && q_ident((unsigned char)source[i]); i++) {}
-      kind = c >= 'A' && c <= 'Z' ? 66 : 65;
+      kind = c >= 'A' && c <= 'Z' ? 66 : Q_LOW_ID;
       for (size_t j = 0; j < sizeof(q_literals) / sizeof(q_literals[0]); j++) {
         if (strlen(q_literals[j].text) == i - start && !memcmp(source + start, q_literals[j].text, i - start)) {
           kind = q_literals[j].kind; break;
@@ -91,6 +94,9 @@ static bool q_tokenize(QDocument *doc, const char *source, size_t length) {
       }
       if ((i - start == 4 && !memcmp(source + start, "true", 4)) ||
           (i - start == 5 && !memcmp(source + start, "false", 5))) kind = 37;
+      if ((i - start == sizeof(q_invariant) - 1 && !memcmp(source + start, q_invariant, i - start)) ||
+          (i - start == sizeof(q_observation) - 1 && !memcmp(source + start, q_observation, i - start)))
+        kind = Q_PROPERTY;
     } else {
       size_t longest = 0;
       for (size_t j = 0; j < sizeof(q_literals) / sizeof(q_literals[0]); j++) {
@@ -229,6 +235,7 @@ static bool q_push(QRecognizer *r, QMemo *m) {
   return true;
 }
 static bool q_matches(const QTransition *t, int token) {
+  if (token == Q_PROPERTY) return q_matches(t, Q_TEMPORAL) || q_matches(t, Q_LOW_ID);
   if (token < -1 || token > 71) return false;
   unsigned bit = (unsigned)(token + 1);
   return bit < 64 ? ((t->low >> bit) & 1) : ((t->high >> (bit - 64)) & 1);

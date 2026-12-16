@@ -198,7 +198,8 @@ Invoke-WebRequest 'https://example.invalid/Setup-DevEnv.ps1' -OutFile $env:TEMP\
             (command_argument_sep)
             (command_parameter)
             (command_argument_sep)
-            (generic_token)))))))
+            (generic_token
+              (variable))))))))
 
 ===
 sloplint: path argument after a root variable
@@ -231,7 +232,8 @@ New-ItemProperty -Path $RegistryKey -Name "DisplayIcon" -Value $BunBin\bun.exe -
             (command_argument_sep)
             (command_parameter)
             (command_argument_sep)
-            (generic_token)
+            (generic_token
+              (variable))
             (command_argument_sep)
             (command_parameter)
             (command_argument_sep)
@@ -258,7 +260,9 @@ Start-Process ${env:ProgramFiles(x86)}\Tool\tool.exe
           (command_name)
           (command_elements
             (command_argument_sep)
-            (generic_token)))))))
+            (generic_token
+              (variable
+                (braced_variable)))))))))
 
 ===
 sloplint: comma list of bare words without spaces
@@ -542,14 +546,17 @@ $y = $v.foo
             (command_argument_sep)
             (generic_token)
             (command_argument_sep)
-            (generic_token)))))
+            (generic_token
+              (variable))))))
     (pipeline
       (pipeline_chain
         (command
           (command_name)
           (command_elements
             (command_argument_sep)
-            (generic_token)))))
+            (generic_token
+              (variable)
+              (variable))))))
     (pipeline
       (assignment_expression
         (left_assignment_expression
@@ -581,7 +588,7 @@ $y = $v.foo
                                   (simple_name))))))))))))))))))
 
 ===
-sloplint: quote-headed expandable argument word
+sloplint: leading quoted arguments end before an escape
 ===
 
 Write-Progress -Activity "`n text $CurrentEnd.."`n" count: $ProcessedAuditCount"
@@ -599,11 +606,17 @@ Write-Output "a"`n"b"
             (command_argument_sep)
             (command_parameter)
             (command_argument_sep)
-            (generic_token)))))
+            (string_literal
+              (expandable_string_literal
+                (variable)))
+            (generic_token
+              (variable))))))
     (pipeline
       (pipeline_chain
         (command
           (command_name)
           (command_elements
             (command_argument_sep)
+            (string_literal
+              (expandable_string_literal))
             (generic_token)))))))

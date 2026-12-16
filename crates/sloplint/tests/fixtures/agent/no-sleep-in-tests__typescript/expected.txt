@@ -1,0 +1,5 @@
+tests/bindings.test.ts:7 info agent/no-sleep-in-tests
+tests/bindings.test.ts:9 info agent/no-sleep-in-tests
+tests/clock.test.ts:8 info agent/no-sleep-in-tests
+tests/clock.test.ts:16 info agent/no-sleep-in-tests
+tests/clock.test.ts:17 info agent/no-sleep-in-tests

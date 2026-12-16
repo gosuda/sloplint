@@ -1,0 +1,34 @@
+================================================================================
+Statements before and after a constructor invocation
+================================================================================
+
+class Child extends Parent { Child(int x) { int n = x; super(n); run(); } }
+
+--------------------------------------------------------------------------------
+
+(program
+  (class_declaration
+    name: (identifier)
+    superclass: (superclass
+      (type_identifier))
+    body: (class_body
+      (constructor_declaration
+        name: (identifier)
+        parameters: (formal_parameters
+          (formal_parameter
+            type: (integral_type)
+            name: (identifier)))
+        body: (constructor_body
+          (local_variable_declaration
+            type: (integral_type)
+            declarator: (variable_declarator
+              name: (identifier)
+              value: (identifier)))
+          (explicit_constructor_invocation
+            constructor: (super)
+            arguments: (argument_list
+              (identifier)))
+          (expression_statement
+            (method_invocation
+              name: (identifier)
+              arguments: (argument_list))))))))

@@ -4,6 +4,7 @@
 
 use std::sync::LazyLock;
 
+use sloplint_core::facts::AmbientKind;
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
@@ -174,6 +175,73 @@ fn a_plain_right_hand_side_star_keeps_parsing() {
     // These parsed before the patch and must keep parsing.
     let analysis = run_clean("_ = *x,\n_ = a, *b\n_ = a, *c.d, e[0]\n_ = g(*x), h()\n");
     assert_eq!(call_names(&analysis), ["g", "h"]);
+}
+
+// --- Starred unpacking targets -----------------------------------------------
+
+#[test]
+fn parenthesized_starred_targets_parse_in_assignments_and_loops() {
+    let analysis = run_clean(concat!(
+        "*(a), (b) = 1, 2\n",
+        "a, *(obj.attr) = vals\n",
+        "*(rest), = vals\n",
+        "(head, *(tail)) = vals\n",
+        "[*(items[index()])] = vals\n",
+        "for *(x), y in xs: pass\n",
+        "out = [y for *(x), y in xs]\n",
+    ));
+    assert_eq!(call_names(&analysis), ["index"]);
+}
+
+#[test]
+fn starred_unpacking_binds_module_names_but_not_attribute_targets() {
+    for (source, expected) in [
+        ("b, *(a) = vals\n", &["a", "b"][..]),
+        ("b, *a = vals\n", &["a", "b"]),
+        ("b, *(obj.attr) = vals\n", &["b"]),
+        ("head, *(*rest,) = values\n", &["head", "rest"]),
+    ] {
+        let analysis = run_clean(source);
+        let mut names: Vec<_> = analysis
+            .facts
+            .ambient
+            .iter()
+            .map(|site| {
+                assert_eq!(site.kind, AmbientKind::GlobalMutable, "{source}");
+                site.name
+            })
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, expected, "{source}");
+    }
+}
+
+#[test]
+fn a_starred_name_shadows_the_time_import_but_an_attribute_write_does_not() {
+    let shadowed = run_clean("import time\nb, *(time) = vals\ntime.sleep(1)\n");
+    assert!(shadowed.facts.blocking_sleeps.is_empty());
+
+    let unshadowed = run_clean("import time\nb, *(time.attr) = vals\ntime.sleep(1)\n");
+    assert!(matches!(
+        unshadowed.facts.blocking_sleeps.as_slice(),
+        [sleep] if sleep.line == 3
+    ));
+}
+
+#[test]
+fn parenthesized_starred_targets_require_unpacking_and_an_assignable_operand() {
+    run_error("*(a) = 1\n");
+    run_error("head, *(*rest) = values\n");
+    run_error("for *(x) in xs: pass\n");
+    run_error("a, *(b + c) = vals\n");
+    run_error("for *(f()), y in xs: pass\n");
+}
+
+#[test]
+fn starred_parameters_and_match_captures_still_require_plain_names() {
+    run_clean("def f(*args): pass\nmatch vals:\n    case [head, *tail]: pass\n");
+    run_error("def f(*(a)): pass\n");
+    run_error("match vals:\n    case [head, *(tail)]: pass\n");
 }
 
 // --- Starred subscripts -------------------------------------------------------

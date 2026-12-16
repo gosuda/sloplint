@@ -1,4 +1,4 @@
-use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, Pos};
+use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind};
 use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
@@ -305,11 +305,6 @@ pub(crate) fn call_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHead<'s>
 
 fn first_arg_count(n: Node<'_>) -> usize {
     arg_nodes(n).len()
-}
-
-pub(crate) fn blocking_sleep(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
-    let callee = func_node(n)?;
-    crate::lang::java::sleeps::thread_sleep(cx, n, callee, iter_arg_nodes(n), "import_declaration")
 }
 
 pub(crate) fn assertion_head(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {

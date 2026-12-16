@@ -1,5 +1,6 @@
-//! `agent/typed-error-boundary` reads Swift's `throws` clause from its own fact and the
-//! return type of Rust and Zig functions, and quotes the return type only when it applies.
+//! `agent/typed-error-boundary` reads Swift's `throws` clause and Rust's resolved
+//! error channel from their `untyped_throws` fact, Zig's error set from its return
+//! type, and quotes the return type only when it applies.
 
 use sloplint_core::lang::Lang;
 use sloplint_core::suppress::RulePattern;
@@ -13,7 +14,10 @@ public func fetch() throws -> Int { 1 }
 public func typed() throws(LoadError) -> Int { 1 }
 ";
 
-const RUST: &str = "pub fn run() {}\n";
+const RUST: &str = "\
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {}
+pub fn payload() -> Result<Vec<Box<dyn std::error::Error>>, ApplyError> {}
+";
 
 fn boundary_findings(facts: &FileFacts<'_>) -> Vec<Finding> {
     let exact = RulePattern::Exact("agent/typed-error-boundary".into());
@@ -55,16 +59,19 @@ fn swift_flags_plain_throws_whatever_the_return_type() {
 }
 
 #[test]
-fn rust_still_flags_an_untyped_return_and_quotes_it() {
+fn rust_flags_the_resolved_untyped_channel_and_quotes_its_return() {
     let mut facts = facts_for(Lang::Rust, "src/api.rs", RUST);
     let mut run = function("run", pos_of(RUST, "run"));
+    run.untyped_throws = true;
     run.return_type = Some("Result<(), Box<dyn std::error::Error>>");
-    facts.functions = vec![run];
+    let mut payload = function("payload", pos_of(RUST, "payload"));
+    payload.return_type = Some("Result<Vec<Box<dyn std::error::Error>>, ApplyError>");
+    facts.functions = vec![run, payload];
     let found = boundary_findings(&facts);
     let messages: Vec<&str> = found.iter().map(|f| f.message.as_str()).collect();
     assert_eq!(
         messages,
         ["public `run` returns an untyped error (`Result<(), Box<dyn std::error::Error>>`)"],
-        "a Rust function is judged by its return type alone"
+        "only the resolved untyped channel is flagged; the payload text alone triggers nothing"
     );
 }

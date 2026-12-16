@@ -50,7 +50,7 @@ pub(crate) fn inside_fn(cx: &Cx<'_, '_>, _n: Node<'_>) -> bool {
 
 fn method_vis<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Visibility {
     let hidden = any_named_child(n, |c| {
-        c.kind() == "visibility_modifier" && text(cx, c) == "private"
+        c.kind() == "visibility_modifier" && text(cx, c).eq_ignore_ascii_case("private")
     });
     if hidden {
         Visibility::Private
@@ -67,7 +67,7 @@ fn signature_forced(cx: &Cx<'_, '_>, name: &str) -> bool {
         matches!(
             parent.kind(),
             "class_declaration"
-                | "anonymous_class_declaration"
+                | "anonymous_class"
                 | "enum_declaration"
                 | "interface_declaration"
                 | "trait_declaration"
@@ -156,24 +156,30 @@ fn push_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>, missing: &mut Vec<&'s str>) -> 
     out
 }
 
+fn invocation_id(node: Node<'_>) -> Option<usize> {
+    if !super::calls::is_call_kind(node.kind()) && node.kind() != "object_creation_expression" {
+        return None;
+    }
+    if child_by_field(node, "arguments")
+        .is_some_and(|args| any_named_child(args, |arg| arg.kind() == "variadic_placeholder"))
+    {
+        return None;
+    }
+    Some(node.id())
+}
+
 pub(crate) fn sole_call(n: Node<'_>) -> Option<usize> {
     let body = child_by_field(n, "body")?;
     if body.kind() != "compound_statement" {
         return None;
     }
     let stmt = only_named_child_matching(body, |c| c.kind() != "comment")?;
-    let inner = if stmt.kind() == "expression_statement" || stmt.kind() == "return_statement" {
+    let inner = if matches!(stmt.kind(), "expression_statement" | "return_statement") {
         first_named_child(stmt)?
     } else {
         stmt
     };
-    let kind = inner.kind();
-    (kind == "function_call_expression"
-        || kind == "member_call_expression"
-        || kind == "scoped_call_expression"
-        || kind == "nullsafe_member_call_expression"
-        || kind == "object_creation_expression")
-        .then(|| inner.id())
+    invocation_id(inner)
 }
 
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
@@ -267,15 +273,7 @@ fn closure_sole_call(n: Node<'_>) -> Option<usize> {
     if body.kind() == "compound_statement" {
         return sole_call(n);
     }
-    matches!(
-        body.kind(),
-        "function_call_expression"
-            | "member_call_expression"
-            | "scoped_call_expression"
-            | "nullsafe_member_call_expression"
-            | "object_creation_expression"
-    )
-    .then(|| body.id())
+    invocation_id(body)
 }
 pub(crate) fn closure_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
     if n.kind() != "anonymous_function" && n.kind() != "arrow_function" {

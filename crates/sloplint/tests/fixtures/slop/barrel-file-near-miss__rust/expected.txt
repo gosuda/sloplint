@@ -1,1 +1,6 @@
-# Near-miss: rust body-less mod re-exports are not barrels.
+# Near-miss: src/ is a syntax control whose `crate::` re-exports and
+# `mod`-declaring files name no provable target.
+# direct/ mounts direct.rs, a definition, as `bridge`; rustc never loads the
+# pure relay.rs beside it. inactive/ disables the parent with `#[cfg(any())]`.
+# multi/ mounts front.rs under two active parents with different `bridge`s.
+# ambiguous/ holds bridge.rs and bridge/mod.rs, which rustc rejects (E0761).

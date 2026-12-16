@@ -1,13 +1,15 @@
 //! Go bindings, writes, handlers, literals, and ambient facts.
 
-use sloplint_core::facts::{AmbientKind, CallKind, FieldCopy, Handler, Pos, Stmt};
+use sloplint_core::facts::{AmbientKind, CallKind, ClosureScope, FieldCopy, Handler, Pos, Stmt};
 use tree_sitter::Node;
 
 use super::calls::go_callee;
 use crate::hooks::{
-    Cx, FileSetKind, child_by_field, first_named_child, first_named_child_matching, named_children,
-    pos_of, slice, text,
+    Cx, FileSetKind, child_by_field, first_named_child, first_named_child_matching, first_of_kind,
+    has_child_kind, named_children, narrow, pos_of, text,
 };
+
+mod cleanup;
 
 pub(crate) fn go_decl_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
     if n.kind() == "var_spec" {
@@ -45,27 +47,57 @@ fn push_go_decl_list_names<'s>(cx: &Cx<'_, 's>, list: Node<'_>, out: &mut Vec<&'
     }
 }
 
-pub(crate) fn go_shadow_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
+fn go_shadow_binders(n: Node<'_>) -> Option<Node<'_>> {
     match n.kind() {
-        "range_clause" | "receive_statement" => {
-            let Some(left) = child_by_field(n, "left") else {
-                return;
-            };
-            let Some(right) = child_by_field(n, "right") else {
-                return;
-            };
-            if !slice(cx.src, left.end_byte(), right.start_byte()).contains(":=") {
-                return;
-            }
-            push_go_decl_list_names(cx, left, out);
+        "range_clause" | "receive_statement" if has_child_kind(n, ":=") => {
+            child_by_field(n, "left")
         }
-        "type_switch_statement" => {
-            let Some(alias) = child_by_field(n, "alias") else {
-                return;
-            };
-            push_go_decl_list_names(cx, alias, out);
+        "type_switch_statement" => child_by_field(n, "alias"),
+        _ => None,
+    }
+}
+
+pub(crate) fn go_shadow_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
+    if let Some(list) = go_shadow_binders(n) {
+        push_go_decl_list_names(cx, list, out);
+    }
+}
+
+/// Go scopes these binders to the `for` body, the receive clause, and each
+/// type-switch clause body, so operands, initializers, and case labels stay outside.
+pub(crate) fn go_shadow_scopes<'s>(
+    n: Node<'_>,
+    owner: Option<Node<'_>>,
+    names: Vec<&'s str>,
+    out: &mut Vec<ClosureScope<'s>>,
+) {
+    if n.kind() != "type_switch_statement" {
+        if let Some(owner) = owner {
+            out.push(scope_after(n, owner, names));
         }
-        _ => {}
+        return;
+    }
+    for clause in named_children(n) {
+        if matches!(clause.kind(), "type_case" | "default_case")
+            && let Some(colon) = first_of_kind(clause, &[":"])
+        {
+            out.push(scope_after(colon, clause, names.clone()));
+        }
+    }
+}
+
+fn scope_after<'s>(head: Node<'_>, owner: Node<'_>, names: Vec<&'s str>) -> ClosureScope<'s> {
+    ClosureScope {
+        start: end_pos(head),
+        end: end_pos(owner),
+        names,
+    }
+}
+
+fn end_pos(n: Node<'_>) -> Pos {
+    Pos {
+        line: narrow(n.end_position().row) + 1,
+        byte: narrow(n.end_byte()),
     }
 }
 
@@ -244,57 +276,6 @@ fn go_bound_is_error_result(cx: &Cx<'_, '_>, bound: &str) -> bool {
     false
 }
 
-fn go_in_deferred_closure(cx: &Cx<'_, '_>) -> bool {
-    for ancestor in cx.ancestors() {
-        match ancestor.kind() {
-            // A lambda is its own function boundary: a saved callback must not
-            // inherit cleanup status from an enclosing deferred closure. Only a
-            // lambda that is itself the deferred call counts as cleanup, by the
-            // same direct-invocation rule as a function literal.
-            "func_literal" | "lambda_expression" => {
-                let mut invoked = ancestor;
-                if ancestor.kind() == "lambda_expression" {
-                    while let Some(next) = cx.parent_of(invoked)
-                        && next.kind() == "parenthesized_expression"
-                    {
-                        invoked = next;
-                    }
-                    if child_by_field(cx.parent_of(invoked).unwrap_or(invoked), "function")
-                        .is_some_and(|f| f.id() != invoked.id())
-                    {
-                        return false;
-                    }
-                }
-                let Some(call) = cx.parent_of(invoked) else {
-                    return false;
-                };
-                if call.kind() != "call_expression" {
-                    return false;
-                }
-                let defer = match cx.parent_of(call) {
-                    Some(next)
-                        if next.kind() == "try_expression"
-                            && child_by_field(next, "operand")
-                                .is_some_and(|o| o.id() == call.id()) =>
-                    {
-                        cx.parent_of(next)
-                    }
-                    next => next,
-                };
-                return defer.is_some_and(|d| {
-                    matches!(
-                        d.kind(),
-                        "defer_statement" | "scope_defer_statement" | "errdefer_statement"
-                    )
-                });
-            }
-            "function_declaration" | "method_declaration" => return false,
-            _ => {}
-        }
-    }
-    false
-}
-
 fn go_error_guarded(cx: &Cx<'_, '_>, n: Node<'_>, bound: &str) -> bool {
     if go_bound_is_error_param(cx, bound) || go_bound_is_error_result(cx, bound) {
         return true;
@@ -369,7 +350,7 @@ pub(crate) fn go_handler<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Handler<'s>
         stmts,
         has_else: child_by_field(n, "alternative").is_some(),
         try_imports_only: false,
-        in_cleanup: go_in_deferred_closure(cx),
+        in_cleanup: cleanup::go_in_deferred_closure(cx),
     })
 }
 
@@ -447,7 +428,7 @@ fn is_sentinel(cx: &Cx<'_, '_>, spec: Node<'_>) -> bool {
     })
 }
 
-fn go_var_specs(n: Node<'_>) -> Vec<Node<'_>> {
+pub(crate) fn go_var_specs(n: Node<'_>) -> Vec<Node<'_>> {
     let mut specs = Vec::new();
     for child in named_children(n) {
         if child.kind() == "var_spec" {

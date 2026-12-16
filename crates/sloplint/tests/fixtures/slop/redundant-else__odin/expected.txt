@@ -1,0 +1,6 @@
+# Positive: each `else` follows a branch that already exits, and the else body keeps scope.
+# Findings at the `else` tokens.
+a.odin:6 info slop/redundant-else
+a.odin:15 info slop/redundant-else
+# The explicit block inside `when` retains its own cleanup. Reading context is safe.
+a.odin:29 info slop/redundant-else

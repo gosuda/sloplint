@@ -1,0 +1,9 @@
+src/flush.c:9 info slop/zombie-catch
+src/flush.c:17 info slop/zombie-catch
+src/flush.c:23 info slop/zombie-catch
+src/flush.c:24 info slop/zombie-catch
+src/flush.c:25 info slop/zombie-catch
+src/flush.c:26 info slop/zombie-catch
+src/flush.c:27 info slop/zombie-catch
+src/flush.c:28 info slop/zombie-catch
+src/flush.c:29 info slop/zombie-catch

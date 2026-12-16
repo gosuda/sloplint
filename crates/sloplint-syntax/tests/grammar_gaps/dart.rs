@@ -64,6 +64,63 @@ fn type_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
 fn function_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
     analysis.facts.functions.iter().map(|f| f.name).collect()
 }
+#[test]
+fn nested_functions_record_each_signature_once() {
+    let analysis = run_clean(
+        "void show() {\n\
+           void inner<T>(int first, {required T item, int count = 1}) {}\n\
+           var run = (int cb(int nested), [render = 1]) => render;\n\
+         }\n",
+    );
+    assert_eq!(function_names(&analysis), ["show", "inner", ""]);
+    let local = &analysis.facts.functions[1];
+    assert_eq!(
+        local
+            .params
+            .iter()
+            .map(|p| (p.name, p.keyword_only, p.has_default))
+            .collect::<Vec<_>>(),
+        [
+            ("first", false, false),
+            ("item", true, false),
+            ("count", true, true)
+        ]
+    );
+    let closure = &analysis.facts.functions[2];
+    assert!(closure.shadow_params.contains(&"cb"));
+    assert!(closure.shadow_params.contains(&"render"));
+    assert!(!closure.shadow_params.contains(&"nested"));
+}
+
+#[test]
+fn only_a_free_tear_off_suppresses_the_forwarding_wrapper() {
+    let mut config = sloplint_core::Config::default();
+    config.project.strictness = sloplint_core::Strictness::Strict;
+    let rules = sloplint_core::RuleSet::new(&config, &sloplint_core::RuleFilter::default())
+        .expect("strict rules resolve");
+    for nested in [
+        "void inner(int render) { display(render); }",
+        "void inner({required int render}) => display(render);",
+        "void inner([render = 1]) => display(render);",
+        "void inner(int render(int other)) { display(render); }",
+        "var run = (int render) { display(render); };",
+        "var run = ({required int render}) => display(render);",
+        "var run = ([render = 1]) => display(render);",
+        "var run = (int render(int other)) => display(render);",
+    ] {
+        for (outside, report) in [("", true), ("display(render);", false)] {
+            let source = format!(
+                "int render(int s) => format(s);\nint format(int s) => s;\n\
+                 void display(Object? o) {{}}\nvoid show() {{ {nested} {outside} }}\n"
+            );
+            let analysis = run_clean(&source);
+            let reported = rules.check_file(&analysis.facts).iter().any(|finding| {
+                finding.rule.as_ref() == "slop/passthrough-wrapper" && finding.line == 1
+            });
+            assert_eq!(reported, report, "{source}");
+        }
+    }
+}
 
 #[test]
 fn a_primary_constructor_class_header_parses() {

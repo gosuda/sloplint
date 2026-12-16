@@ -26,14 +26,11 @@ reproduced on real code. Every repro below was first accepted by
 
 ## Regenerating src/
 
-- Tool: tree-sitter-cli 0.24.7 (`cargo install tree-sitter-cli --version
-  0.24.7 --locked`). 0.24.7 emits `LANGUAGE_VERSION` 14 and OLD-style
-  `TSFieldMapSlice` headers; a newer CLI (0.27.x) emits ABI 15 and
-  `TSMapSlice` headers — the generated `src/parser.c` and
-  `src/tree_sitter/*.h` must come from the SAME CLI version or the crate
-  fails to compile (`unknown type name 'TSFieldMapSlice'`). After
-  regenerating, purge `$XDG_CACHE_HOME/tree-sitter` — a stale cached
-  parser gives false greens.
+- Use tree-sitter-cli 0.27.1 with `--abi 15`, as pinned by
+  `vendor/grammars.toml`. Generate `src/parser.c` and `src/tree_sitter/*.h`
+  together: the original 0.24.7/ABI 14 headers use `TSFieldMapSlice`
+  instead of `TSMapSlice`. Set `TREE_SITTER_LIBDIR` and `XDG_CACHE_HOME`
+  to fresh directories so tests load this parser.
 - The C++ `grammar.js` starts with `require('tree-sitter-c/grammar')`. For
   regeneration it resolves to a clone of
   https://github.com/tree-sitter/tree-sitter-c at tag v0.23.1 (commit
@@ -53,18 +50,19 @@ reproduced on real code. Every repro below was first accepted by
   grammar's own `conflicts:` because the generator reads only the child's
   conflict list.
 - Commands, run in this directory with that symlink in place:
-  `tree-sitter generate`, then `tree-sitter test`.
+  `tree-sitter generate --abi 15`, then `tree-sitter test`.
 - It rewrites `src/parser.c`, `src/grammar.json` and `src/node-types.json`.
   `src/scanner.c` is not generated and is untouched.
-- Regenerating the unpatched grammar with 0.27.x moves the parser from
-  ABI 14 to ABI 15; we stay on 0.24.7/ABI 14 for consistency. No node
-  kind and no field is added or removed by
-  the patch. `node-types.json` gains the `guarded_linkage` node kind
-  (`name` and `value` fields, same as `linkage_specification`) and the
-  `macro_attribute` node kind, and keeps every other type and field.
+- The generated `node-types.json` includes `guarded_linkage` (the same
+  `name` and `value` fields as `linkage_specification`) and `macro_attribute`.
 
 ## Changes to grammar.js
 
+- A macro can supply both the type and the name at file, namespace or block
+  scope, as in `static TABLE(entry, first) = { .key = 1 };`. The storage
+  class distinguishes the declaration from a call. The initializer or
+  function body stays separate from the macro arguments. Normal declarations
+  take priority.
 - Preprocessor operands: `preproc_argument_list` also accepts
   `string_literal`, `system_lib_string` and a scoped name
   (`#if __has_include(<endian.h>)`, `__has_include("x")`, `__has_embed`,
@@ -302,6 +300,11 @@ reproduced on real code. Every repro below was first accepted by
   `operator<` idiom. `preprocIf`/`preprocessor` are inlined at the
   bottom of this file because the node_modules C base exports no
   helpers.
+  A return-type-free arm must use a qualified name, as in `W::W(bool)`
+  or `W::~W()`. It reuses the function parameter and suffix rules and
+  produces a `function_declarator` without a `type` field on the arm.
+  Requiring qualification leaves bare `MACRO()` arms as macro invocations
+  when a block follows `#endif`.
 - `guarded_class` does the same for a `#if`/`#else`-split class head
   (`_guarded_class_head`: class/struct/union keyword, attributes, macro
   qualifiers, name, optional `final`, optional `base_class_clause`,
@@ -312,6 +315,19 @@ reproduced on real code. Every repro below was first accepted by
   It is registered in both `_top_level_item` and `_block_item` so the
   form works inside namespace bodies (`declaration_list` items are
   `_block_item`s) as well as at translation-unit level.
+- Guarded case labels: `case_statement`'s post-colon repeat accepts
+  `preproc_if`/`preproc_ifdef` beside `_non_case_statement`, `declaration`
+  and `type_definition`, so the next `case:` label may sit inside a
+  `#ifdef` arm or inside each arm of a `#if`/`#else` group, with braced or
+  unbraced statements, and labels after `#endif` (including `default:`)
+  stay in the same switch (`case 0:` / `#ifdef X` / `case 1: return
+  enabled();` / `#endif` / `default: return miss();`). Calls in guarded
+  arms stay attributed to the enclosing function. The guarded label still
+  needs its `:`, and the group its matching `#endif`; missing either is a
+  parse error.
+  A guard can also select the value between `case` and `:`.
+  Each arm must supply one expression. The last arm must use `#else`.
+  The statements after the colon belong to the shared case.
 - New conflicts for the Qt rules and the generic fallbacks:
   `argument_list`/`sized_type_specifier`/`expression`/
   `concatenated_string`/`_string`/`template_type`/`template_function`
@@ -334,6 +350,19 @@ reproduced on real code. Every repro below was first accepted by
   keyword, the `_in_declaration_specifiers` preprocIf suite (MiG
   `#ifdef mig_external`/`extern` arms), and bare `NAME` marker arms via
   `_macro_declaration_top` with an optional tail.
+
+- Braced-init-list template arguments: `_template_argument` gained
+  `initializer_list`, so a class-type non-type template argument written
+  as a braced list parses: `Timer<{.scale = 2.5e-08, .offset = 5.5e-08}>`,
+  `Timer<{0.5, 1.0}>`, `Timer<{}>`, `Charge<{.scale = 3.0e-07}>(n)`.
+  `template-argument: braced-init-list` is C++26 grammar from P2308R1;
+  g++ 16 and clang++ 23 accept it with
+  `-std=c++20 -pedantic-errors` and `-std=c++26`, and reject it below
+  C++20 because class-type non-type parameters are C++20. No conflict or
+  precedence was needed: after a template-opening `<`, `{` starts no other
+  argument form, and a relational `<` never takes a braced right operand.
+  No upstream tree-sitter-cpp source was consulted for this change. Real
+  witness: the or-tools `DeterministicTimer<{.scale = ...}>` cluster.
 
 ## Constructs verified fixed
 
@@ -458,15 +487,19 @@ parens steers it to an initialized declaration.
   and 4 controls. The published parser fails those 32 repros and passes
   the 4 controls.
 - This vendor dir ships only the `sloplint_*.txt` corpus files (upstream
-  corpus is not vendored): 19 files, 92 cases, all passing with the patch
-  (`tree-sitter test` reports 92/92). The latest additions cover the
+  corpus is not vendored): 24 files, 121 cases, all passing with the patch
+  (`tree-sitter test` reports 121/121). The latest additions cover the
   Win32 SDK cluster (typedef qualifier macros, function-pointer typedefs
   with SAL-annotated parameters, MIDL brackets, declaratorless typedefs
   inside `#if`, `#ifdef`-guarded constructs), bare macro sentinels before
   preproc blocks, `NS_BEGIN`/`NS_END` namespace-macro pairs, parenthesized
   declarator parameters, `decltype` comma expressions, member-pointer
-  function types `T (C::*)(Args...)`, named member-pointer typedefs, and
-  `#if`/`#else`-split class heads (`guarded_class`).
+  function types `T (C::*)(Args...)`, named member-pointer typedefs,
+  `#if`/`#else`-split class heads (`guarded_class`), and guarded
+  qualified constructor and destructor signatures.
+  `sloplint_braced_template_arg.txt` adds designated and positional braced
+  template-argument cases and a `:error` control with a missing
+  designated value.
 
 ## Sweep result
 
@@ -483,8 +516,8 @@ those 5 files gain the now-visible calls and bindings and lose nothing.
 
 ## Size
 
-`src/parser.c`: 204,223,165 bytes (published: 17,299,078). States: 30277
-(published: 8637). Language version: 14 (published: 14). The literal
+`src/parser.c`: 205,385,757 bytes (published: 17,299,078). States: 30275
+(published: 8637). Language version: 15 (published: 14). The literal
 enumeration of `macro_attribute` costs most of the size growth.
 
 - **MSVC `__asm {}` / `_asm {}` blocks** inherit from the patched C base:
@@ -800,3 +833,28 @@ first with `rm -f src/parser.c`.
   loose alias, so a guarded `WIDGET() { int bits: 3; };` parses at
   file, namespace, and statement scope. Member position stays strict
   (a guarded `S() { ... }` in a class is still a constructor).
+- `'CV_STDCALL'` added to `macro_attribute`, so OpenCV/IPP
+  calling-convention function-pointer typedefs (`typedef IppStatus
+  (CV_STDCALL* ippiGeneralFunc)(...)`), abstract function-pointer types
+  (`using Fn = IppStatus (CV_STDCALL*)(int);`), and `CV_STDCALL`
+  declarations parse cleanly through the existing literal-only
+  `macro_attribute` slots without widening declarators to arbitrary
+  identifiers.
+- `CUDAAPI` and `LLVM_ATTRIBUTE_USED` are recognized attributes,
+  `_stdcall` and `STDMETHODCALLTYPE` mark calling conventions, and
+  `_In_reads_(n)`, `_COM_Outptr_` and `__RPC_FAR` decorate
+  parameters.
+- A calling convention can precede a function typedef. `WINAPI` and
+  `CALLBACK` can also be declarator names. Nested SAL read and write
+  bounds are annotation tokens, not runtime calls. Their argument
+  lists stay separate from consecutive declaration macros.
+- A run of statement macros such as `STEP(Type)` stays separate from
+  the next statement. A trailing semicolon still identifies a real call.
+- A type alias can name a data member pointer, as in
+  `using Field = int A::B::*;`. The class scope is mandatory and
+  the alias target cannot declare a variable. `delete [] p` remains
+  a delete expression.
+- A parenthesized comma expression such as `(x = 2, check(x))` keeps
+  its assignment and call, including after an `if` init-statement.
+- `typeid` accepts a type or an expression, including comma expressions.
+  It is not a call. Calls inside the operand retain their own nodes.

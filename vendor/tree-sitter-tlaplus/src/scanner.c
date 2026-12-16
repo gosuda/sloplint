@@ -67,6 +67,12 @@
     PCAL_START,         // Notifies scanner of start of PlusCal block.
     PCAL_END,           // Notifies scanner of end of PlusCal block.
     DOUBLE_EXCL,        // The !! infix op; lexical conflict with subexpr!
+    PCAL_BEFORE_ELSE,
+    PCAL_BEFORE_OR,
+    LAYOUT_SPACE,
+    STRING_TAB,
+    COMMENT_BORDER,
+    IMMEDIATE_SENTINEL,
     ERROR_SENTINEL      // Only valid if in error recovery mode.
   };
 
@@ -74,7 +80,7 @@
   typedef int16_t nest_address;
 
   // Datatype used to record column index of jlists.
-  typedef int16_t column_index;
+  typedef int64_t column_index;
 
   // Datatype used to record proof levels.
   typedef int32_t proof_level;
@@ -165,6 +171,15 @@
     return true;
   }
 
+  static void advance_layout(TSLexer* const lexer, unsigned* const tab_offset) {
+    if (lexer->lookahead == '\n') {
+      *tab_offset = 0;
+    } else if (lexer->lookahead == '\t') {
+      *tab_offset += 7 - ((lexer->get_column(lexer) + *tab_offset) % 8);
+    }
+    advance(lexer);
+  }
+
   // Possible states for the extramodular text lexer to enter.
   enum EMTLexState {
     EMTLexState_CONSUME,
@@ -192,7 +207,11 @@
    * @param valid_symbols Tokens possibly expected in this spot.
    * @return Whether any extramodular text was detected.
    */
-  static bool scan_extramodular_text(TSLexer* const lexer, const bool* const valid_symbols) {
+  static bool scan_extramodular_text(
+    TSLexer* const lexer,
+    unsigned* const tab_offset,
+    const bool* const valid_symbols
+  ) {
     bool has_consumed_any = false;
     enum EMTLexState state = EMTLexState_CONSUME;
     START_LEXER();
@@ -200,8 +219,10 @@
     switch (state) {
       case EMTLexState_CONSUME:
         if (eof) ADVANCE(EMTLexState_END_OF_FILE);
-        if (iswspace(lookahead) && !has_consumed_any) SKIP(EMTLexState_CONSUME);
-        if (iswspace(lookahead) && has_consumed_any) ADVANCE(EMTLexState_CONSUME);
+        if (iswspace(lookahead)) {
+          advance_layout(lexer, tab_offset);
+          GO_TO_STATE(EMTLexState_CONSUME);
+        }
         lexer->mark_end(lexer);
         if ('-' == lookahead) ADVANCE(EMTLexState_DASH);
         has_consumed_any = true;
@@ -341,7 +362,7 @@
 
   // Possible states for the lexer to enter.
   enum LexState {
-    LexState_CONSUME_LEADING_SPACE,
+    LexState_START,
     LexState_FORWARD_SLASH,
     LexState_BACKWARD_SLASH,
     LexState_LT,
@@ -392,28 +413,22 @@
   };
 
   /**
-   * Looks ahead to identify the next lexeme. Consumes all leading
-   * whitespace. Out parameters include column of first non-whitespace
-   * codepoint and the level of the proof step ID lexeme if encountered.
+   * Identifies the next lexeme and records the level of a proof step ID.
    *
    * @param lexer The tree-sitter lexing control structure.
-   * @param lexeme_start_col The starting column of the first lexeme.
    * @param proof_step_id_level The level of the proof step ID.
    * @return The lexeme encountered.
    */
   static enum Lexeme lex_lookahead(
     TSLexer* const lexer,
-    column_index* lexeme_start_col,
     CharArray* proof_step_id_level
   ) {
-    enum LexState state = LexState_CONSUME_LEADING_SPACE;
+    enum LexState state = LexState_START;
     enum Lexeme result_lexeme = Lexeme_OTHER;
     START_LEXER();
     eof = !has_next(lexer);
     switch (state) {
-      case LexState_CONSUME_LEADING_SPACE:
-        if (iswspace(lookahead)) SKIP(LexState_CONSUME_LEADING_SPACE);
-        *lexeme_start_col = lexer->get_column(lexer);
+      case LexState_START:
         lexer->mark_end(lexer);
         if (eof) ADVANCE(LexState_END_OF_FILE);
         if ('/' == lookahead) ADVANCE(LexState_FORWARD_SLASH);
@@ -889,36 +904,28 @@
     }
 
     static unsigned jlist_serialize(struct JunctList* this, char* const buffer, bool const is_dry_run) {
+      uint64_t value = (uint64_t)this->alignment_column * 2 + this->type;
       unsigned offset = 0;
-      unsigned copied = 0;
-
-      // Serialize junction type
-      copied = sizeof(uint8_t);
-      if (!is_dry_run) { buffer[offset] = (uint8_t)(this->type); }
-      offset += copied;
-
-      // Serialize alignment column
-      copied = sizeof(column_index);
-      if (!is_dry_run) { memcpy(&buffer[offset], &this->alignment_column, copied); }
-      offset += copied;
-
+      do {
+        uint8_t byte = value & 0x7f;
+        value >>= 7;
+        if (!is_dry_run) buffer[offset] = (char)(byte | (value ? 0x80 : 0));
+        ++offset;
+      } while (value);
       return offset;
     }
 
     static unsigned jlist_deserialize(struct JunctList* this, const char* const buffer) {
+      uint64_t value = 0;
       unsigned offset = 0;
-      unsigned copied = 0;
-
-      // Deserialize junction type
-      copied = sizeof(uint8_t);
-      this->type = (enum JunctType)buffer[offset];
-      offset += copied;
-
-      // Deserialize alignment column
-      copied = sizeof(column_index);
-      memcpy(&this->alignment_column, &buffer[offset], copied);
-      offset += copied;
-
+      uint8_t byte;
+      do {
+        byte = (uint8_t)buffer[offset];
+        value |= (uint64_t)(byte & 0x7f) << (7 * offset);
+        ++offset;
+      } while (byte & 0x80);
+      this->type = (enum JunctType)(value & 1);
+      this->alignment_column = (column_index)(value >> 1);
       return offset;
     }
 
@@ -1742,6 +1749,71 @@
       }
     }
 
+    static bool skip_pcal_block_comment(TSLexer* const lexer) {
+      advance(lexer);
+      if (lexer->lookahead != '*') return false;
+      advance(lexer);
+      unsigned depth = 1;
+      while (depth && has_next(lexer)) {
+        int32_t const ch = lexer->lookahead;
+        advance(lexer);
+        if (ch == '(' && lexer->lookahead == '*') {
+          advance(lexer);
+          ++depth;
+        } else if (ch == '*' && lexer->lookahead == ')') {
+          advance(lexer);
+          --depth;
+        }
+      }
+      return depth == 0;
+    }
+
+    static bool scan_pcal_separator(TSLexer* const lexer, const bool* const valid_symbols) {
+      lexer->mark_end(lexer);
+      for (;;) {
+        while (iswspace(lexer->lookahead)) advance(lexer);
+        if (lexer->lookahead == '(') {
+          if (!skip_pcal_block_comment(lexer)) return false;
+        } else if (lexer->lookahead == '\\') {
+          advance(lexer);
+          if (lexer->lookahead != '*') return false;
+          while (has_next(lexer) && lexer->lookahead != '\n') advance(lexer);
+        } else {
+          break;
+        }
+      }
+      const bool before_else = lexer->lookahead == 'e';
+      const enum TokenType separator = before_else ? PCAL_BEFORE_ELSE : PCAL_BEFORE_OR;
+      if (!valid_symbols[separator] || !is_next_codepoint_sequence(lexer, before_else ? "else" : "or")) {
+        return false;
+      }
+      advance(lexer);
+      if (is_identifier_char(lexer->lookahead)) return false;
+      lexer->result_symbol = separator;
+      return true;
+    }
+
+    static bool scan_comment_border(TSLexer* const lexer, unsigned* const tab_offset) {
+      advance(lexer);
+      if (lexer->lookahead != ')') return false;
+      advance(lexer);
+      while (lexer->lookahead == ' ' || lexer->lookahead == '\t') advance_layout(lexer, tab_offset);
+      if (lexer->lookahead == '\r') {
+        advance(lexer);
+        if (lexer->lookahead != '\n') return false;
+      }
+      if (lexer->lookahead == '\n') {
+        advance_layout(lexer, tab_offset);
+        while (lexer->lookahead == ' ' || lexer->lookahead == '\t') advance_layout(lexer, tab_offset);
+      }
+      if (lexer->lookahead != '(') return false;
+      advance(lexer);
+      if (lexer->lookahead != '*') return false;
+      advance(lexer);
+      lexer->result_symbol = COMMENT_BORDER;
+      return true;
+    }
+
     /**
      * Scans for various possible external tokens.
      *
@@ -1753,28 +1825,50 @@
     static bool scan(
       struct Scanner* const this,
       TSLexer* const lexer,
+      unsigned* const tab_offset,
       const bool* const valid_symbols
     ) {
-      // All symbols are marked as valid during error recovery.
-      // We can check for this by looking at the validity of the final
-      // (unused) external symbol, ERROR_SENTINEL.
-      const bool is_error_recovery = valid_symbols[ERROR_SENTINEL];
-
-      // TODO: actually function during error recovery
-      // https://github.com/tlaplus-community/tree-sitter-tlaplus/issues/19
-      if (is_error_recovery) {
-        return false;
+      if (valid_symbols[IMMEDIATE_SENTINEL]) return false;
+      if (valid_symbols[STRING_TAB]) {
+        if (lexer->lookahead != '\t') return false;
+        advance_layout(lexer, tab_offset);
+        lexer->result_symbol = STRING_TAB;
+        return true;
       }
 
-      if(valid_symbols[LEADING_EXTRAMODULAR_TEXT] || valid_symbols[TRAILING_EXTRAMODULAR_TEXT]) {
-        return scan_extramodular_text(lexer, valid_symbols);
+      while (iswspace(lexer->lookahead)) {
+        if (lexer->lookahead == '\t' || (lexer->lookahead == '\n' && *tab_offset)) {
+          do {
+            advance_layout(lexer, tab_offset);
+          } while (iswspace(lexer->lookahead));
+          lexer->result_symbol = LAYOUT_SPACE;
+          lexer->mark_end(lexer);
+          return true;
+        }
+        lexer->advance(lexer, true);
+      }
+
+      if (valid_symbols[COMMENT_BORDER] && lexer->lookahead == '*') {
+        return scan_comment_border(lexer, tab_offset);
+      }
+
+      unsigned symbol = 0;
+      while (symbol < LAYOUT_SPACE && !valid_symbols[symbol]) ++symbol;
+      if (symbol == LAYOUT_SPACE) return false;
+
+      if (valid_symbols[LEADING_EXTRAMODULAR_TEXT] || valid_symbols[TRAILING_EXTRAMODULAR_TEXT]) {
+        return scan_extramodular_text(lexer, tab_offset, valid_symbols);
       } else {
-        column_index col = -1;
+        const column_index col = (column_index)lexer->get_column(lexer) + *tab_offset;
         CharArray proof_step_id_level = array_new();
-        enum Token token = tokenize_lexeme(lex_lookahead(lexer, &col, &proof_step_id_level));
+        enum Lexeme const lexeme = lex_lookahead(lexer, &proof_step_id_level);
         struct ProofStepId proof_step_id_token = parse_proof_step_id(&proof_step_id_level);
         array_delete(&proof_step_id_level);
-        switch (token) {
+        if (lexeme == Lexeme_SEMICOLON && !is_in_jlist(this) &&
+            (valid_symbols[PCAL_BEFORE_ELSE] || valid_symbols[PCAL_BEFORE_OR])) {
+          return scan_pcal_separator(lexer, valid_symbols);
+        }
+        switch (tokenize_lexeme(lexeme)) {
           case Token_LAND:
             return handle_junct_token(this, lexer, valid_symbols, JunctType_CONJUNCTION, col);
           case Token_LOR:
@@ -1824,6 +1918,7 @@
 
     // The currently-active context.
     struct Scanner current_context;
+    unsigned tab_offset;
 
   };
 
@@ -1839,9 +1934,9 @@
       char* const buffer
     ) {
       // The buffer is fixed at TREE_SITTER_SERIALIZATION_BUFFER_SIZE bytes;
-      // deep PlusCal nesting could overflow it. The wire layout is
-      // unchanged: the depth count, one size slot per context (0 when that
-      // context's contents do not fit), then the contents. Every context
+      // deep PlusCal nesting could overflow it. The final size slot holds
+      // the line's tab offset; the current context takes the remaining
+      // bytes. Each enclosing context (0 when its contents do not fit)
       // keeps its slot, so a dropped context still restores as an empty
       // context at the right nesting depth, and the deserializer never
       // reads past `length`. Only an absurdly deep context stack (more
@@ -1877,10 +1972,8 @@
 
       const unsigned current_size =
         scanner_serialized_size(&this->current_context);
-      const unsigned stored_current =
-        current_size <= remaining ? current_size : 0;
-      memcpy(&buffer[sizes_offset], &stored_current, sizeof(unsigned));
-      if (stored_current > 0) {
+      memcpy(&buffer[sizes_offset], &this->tab_offset, sizeof(unsigned));
+      if (current_size <= remaining) {
         content_offset +=
           scanner_serialize(&this->current_context, &buffer[content_offset]);
       }
@@ -1905,6 +1998,7 @@
       }
       array_delete(&this->enclosing_contexts);
       scanner_deserialize(&this->current_context, NULL, 0);
+      this->tab_offset = 0;
 
       if (length > 0) {
         unsigned offset = 0;
@@ -1918,28 +2012,21 @@
         array_grow_by(&this->enclosing_contexts, context_depth - 1);
         offset += copied;
 
-        // Next N items: size of all contexts
-        Array(unsigned) context_sizes = array_new();
-        array_grow_by(&context_sizes, context_depth);
-        copied = context_depth * sizeof(unsigned);
-        if (copied > 0 && context_sizes.contents != NULL) memcpy(context_sizes.contents, &buffer[offset], copied);
-        offset += copied;
+        unsigned slot = offset;
+        offset += context_depth * sizeof(unsigned);
 
         // Deserialize N-1 contexts as enclosing contexts
         for (int i = 0; i < context_depth - 1; i++) {
-          copied = *array_get(&context_sizes, i);
+          memcpy(&copied, &buffer[slot], sizeof(unsigned));
+          slot += sizeof(unsigned);
           array_grow_by(array_get(&this->enclosing_contexts, i), copied);
           if (copied > 0) memcpy(array_get(&this->enclosing_contexts, i)->contents, &buffer[offset], copied);
           offset += copied;
         }
 
-        // Final context is deserialized as current context
-        copied = *array_back(&context_sizes);
-        scanner_deserialize(&this->current_context, &buffer[offset], copied);
-        offset += copied;
-
-        array_delete(&context_sizes);
-        assert(offset == length);
+        memcpy(&this->tab_offset, &buffer[slot], sizeof(unsigned));
+        assert(offset <= length);
+        scanner_deserialize(&this->current_context, &buffer[offset], length - offset);
       }
     }
 
@@ -1950,6 +2037,7 @@
      */
     static void nested_scanner_init(struct NestedScanner* const this) {
       array_init(&this->enclosing_contexts);
+      this->tab_offset = 0;
       this->current_context = scanner_create();
     }
 
@@ -1996,7 +2084,7 @@
         lexer->result_symbol = PCAL_END;
         return true;
       } else {
-        return scan(&this->current_context, lexer, valid_symbols);
+        return scan(&this->current_context, lexer, &this->tab_offset, valid_symbols);
       }
     }
 

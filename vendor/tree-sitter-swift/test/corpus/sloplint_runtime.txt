@@ -64,3 +64,222 @@ let x = 1
       (simple_identifier))
     (integer_literal))
   (directive))
+
+================================================================================
+hasFeature configuration in type body
+================================================================================
+
+struct S {
+#if !hasFeature(Embedded)
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (directive
+        (simple_identifier))
+      (property_declaration
+        (value_binding_pattern)
+        (pattern
+          (simple_identifier))
+        (integer_literal))
+      (directive))))
+
+================================================================================
+hasFeature configuration in compound condition
+================================================================================
+
+#if FOUNDATION_FRAMEWORK || (os(macOS) && !hasFeature(Embedded))
+let x = 1
+#endif
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (directive
+    (simple_identifier)
+    (simple_identifier)
+    (simple_identifier))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (integer_literal))
+  (directive))
+
+================================================================================
+_pointerBitWidth configuration in type body
+================================================================================
+
+struct S {
+#if _pointerBitWidth(_64)
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (directive
+        (simple_identifier))
+      (property_declaration
+        (value_binding_pattern)
+        (pattern
+          (simple_identifier))
+        (integer_literal))
+      (directive))))
+
+================================================================================
+hasFeature and _pointerBitWidth combined condition
+================================================================================
+
+struct S {
+#if !hasFeature(Embedded) && _pointerBitWidth(_64)
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (directive
+        (simple_identifier)
+        (simple_identifier))
+      (property_declaration
+        (value_binding_pattern)
+        (pattern
+          (simple_identifier))
+        (integer_literal))
+      (directive))))
+
+================================================================================
+hasFeature and _pointerBitWidth remain usable as ordinary identifiers
+================================================================================
+
+let hasFeature = 1
+let _pointerBitWidth = 64
+func check(_ hasFeature: Int, _pointerBitWidth: Int) -> Int {
+  hasFeature + _pointerBitWidth
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (integer_literal))
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (integer_literal))
+  (function_declaration
+    (simple_identifier)
+    (parameter
+      (simple_identifier)
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (parameter
+      (simple_identifier)
+      (user_type
+        (type_identifier)))
+    (user_type
+      (type_identifier))
+    (function_body
+      (statements
+        (additive_expression
+          (simple_identifier)
+          (simple_identifier))))))
+
+================================================================================
+Malformed unclosed hasFeature condition
+:error
+================================================================================
+
+struct S {
+#if !hasFeature(Embedded
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Malformed trailing conjunction after hasFeature
+:error
+================================================================================
+
+struct S {
+#if !hasFeature(Embedded) &&
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Malformed unclosed _pointerBitWidth condition
+:error
+================================================================================
+
+struct S {
+#if _pointerBitWidth(_64
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Arbitrary call in compilation condition stays rejected
+:error
+================================================================================
+
+struct S {
+#if customCheck(Foo)
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Empty hasFeature condition stays rejected
+:error
+================================================================================
+
+struct S {
+#if hasFeature()
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Numeric _pointerBitWidth argument stays rejected
+:error
+================================================================================
+
+struct S {
+#if _pointerBitWidth(64)
+  var x = 1
+#endif
+}
+
+--------------------------------------------------------------------------------
+

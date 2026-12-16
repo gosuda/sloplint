@@ -16,8 +16,18 @@ const Python = require('tree-sitter-python/grammar');
 module.exports = grammar(Python, {
   name: 'starlark',
 
+  externals: ($, original) => original.concat([
+    $._alias_identifier,
+    $._alias_string_start,
+    $._alias_equals,
+    $._alias_pipe,
+    $._alias_end,
+  ]),
+
   conflicts: ($, original) => original.filter((e) =>
-    !(e.length == 2 && e[0].name == 'match_statement' && e[1].name == 'primary_expression'),
+    !(e.length == 2 &&
+      ['match_statement', 'type_alias_statement'].includes(e[0].name) &&
+      e[1].name == 'primary_expression'),
   ).concat([
     [$.assert_statement, $.primary_expression],
   ]),
@@ -69,7 +79,114 @@ module.exports = grammar(Python, {
       $.break_statement,
       $.continue_statement,
       $.exec_statement,
+      $.type_alias_statement,
     ),
+
+    // Bazel typed Starlark declares `type Name = T` or `type Name[A, B] = T`.
+    // T is the typed parser's subset of expressions: names, applications
+    // `Name[args]` and unions. Arguments also take plain or raw strings with
+    // Bazel escapes, `...`, `()`, lists, and dicts with string keys. The
+    // external scanner supplies names without keywords, an `=` or top-level
+    // `|` that keeps its operand on the same line, and the statement end, so
+    // a missing operand stays an error instead of a recovered newline. Node
+    // shapes follow the Python `type_alias_statement` and annotations.
+    type_alias_statement: $ => seq(
+      'type',
+      field('left', alias($._alias_left, $.type)),
+      alias($._alias_equals, '='),
+      field('right', alias($._alias_type, $.type)),
+      $._alias_end,
+    ),
+
+    _alias_left: $ => choice(
+      $._alias_name,
+      alias($._alias_generic_left, $.generic_type),
+    ),
+
+    _alias_generic_left: $ => seq(
+      $._alias_name,
+      alias($._alias_parameters, $.type_parameter),
+    ),
+
+    _alias_parameters: $ => seq(
+      '[',
+      commaSep1(alias($._alias_name, $.type)),
+      optional(','),
+      ']',
+    ),
+
+    _alias_name: $ => alias($._alias_identifier, $.identifier),
+
+    _alias_type: $ => choice(
+      $._alias_name,
+      $.none,
+      $.true,
+      $.false,
+      alias($._alias_generic, $.generic_type),
+      alias($._alias_union, $.union_type),
+    ),
+
+    _alias_generic: $ => seq(
+      $._alias_name,
+      alias($._alias_arguments, $.type_parameter),
+    ),
+
+    _alias_arguments: $ => seq(
+      '[',
+      commaSep1(alias($._alias_argument, $.type)),
+      ']',
+    ),
+
+    _alias_union: $ => prec.left(seq(
+      alias($._alias_type, $.type),
+      alias($._alias_pipe, '|'),
+      alias($._alias_type, $.type),
+    )),
+
+    _alias_argument: $ => choice(
+      $._alias_type,
+      alias($._alias_string, $.string),
+      $.ellipsis,
+      alias($._alias_tuple, $.tuple),
+      alias($._alias_list, $.list),
+      alias($._alias_dictionary, $.dictionary),
+    ),
+
+    _alias_tuple: _ => seq('(', ')'),
+
+    _alias_list: $ => seq(
+      '[',
+      optional(seq(commaSep1(alias($._alias_argument, $.type)), optional(','))),
+      ']',
+    ),
+
+    _alias_dictionary: $ => seq(
+      '{',
+      optional(seq(commaSep1(alias($._alias_pair, $.pair)), optional(','))),
+      '}',
+    ),
+
+    _alias_pair: $ => seq(
+      field('key', alias($._alias_string, $.string)),
+      ':',
+      field('value', alias($._alias_argument, $.type)),
+    ),
+
+    _alias_string: $ => seq(
+      alias($._alias_string_start, $.string_start),
+      repeat(alias($._alias_string_content, $.string_content)),
+      $.string_end,
+    ),
+
+    _alias_string_content: $ => prec.right(repeat1(choice(
+      alias($._alias_escape_sequence, $.escape_sequence),
+      $._string_content,
+    ))),
+
+    _alias_escape_sequence: _ => token.immediate(prec(1, seq(
+      '\\',
+      choice(/[0-7]{1,3}/, /\r?\n/, /['"abfnrtv\\]/),
+    ))),
 
     // Starlark has no exceptions and no classes
     // Google's implementation of Starlark supports while statements

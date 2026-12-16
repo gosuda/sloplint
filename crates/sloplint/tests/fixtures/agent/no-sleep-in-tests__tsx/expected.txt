@@ -1,0 +1,2 @@
+tests/view.test.tsx:8 info agent/no-sleep-in-tests
+tests/view.test.tsx:9 info agent/no-sleep-in-tests

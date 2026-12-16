@@ -1,0 +1,2 @@
+# defs.bzl loads the lib/rules.bzl barrel but defines build_all instead of re-exporting a binding,
+# and lib/rules.bzl forwards straight to the defining lib/private/build.bzl.

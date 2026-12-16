@@ -1,0 +1,2 @@
+relay/swapped.lgo:1 minor slop/barrel-file
+stock/public.lgo:1 minor slop/barrel-file

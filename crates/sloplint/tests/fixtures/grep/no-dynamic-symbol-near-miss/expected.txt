@@ -1,1 +1,1 @@
-# Near-miss: ordinary macro is not name-building; getattr with a literal name is static.
+# An ordinary macro does not construct a name.

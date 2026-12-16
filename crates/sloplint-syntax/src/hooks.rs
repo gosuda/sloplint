@@ -1,6 +1,8 @@
+mod source_text;
+
 use sloplint_core::facts::{
-    AmbientKind, Arg, Assertion, Barrel, CallKind, FieldCopy, Handler, ImplRef, Import, Param, Pos,
-    TypeDef, Visibility, WildcardArm,
+    AmbientKind, Arg, Assertion, Barrel, CallKind, ClosureScope, FieldCopy, Handler, ImplRef,
+    Import, Param, Pos, TypeDef, Visibility, WildcardArm,
 };
 use sloplint_core::role::{CodeRole, RoleRegion};
 use sloplint_core::suppress::CommentText;
@@ -11,7 +13,8 @@ pub(crate) use crate::cx::{
 };
 pub(crate) use crate::emit::{attributed_region, region_of};
 pub(crate) use crate::header_comments::{is_directive_segment, preceding_comments};
-pub(crate) use crate::shapes::{binary_concat, string_arg_shape};
+pub(crate) use crate::shapes::{binary_concat, binary_operands, string_arg_shape};
+pub(crate) use source_text::{last_segment, slice, strip_quotes, text, trimmed};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShadowKind {
@@ -59,6 +62,11 @@ pub(crate) struct CallHead<'s> {
     pub args: Vec<Arg<'s>>,
 }
 
+pub(crate) enum Callable<'s> {
+    Named(sloplint_core::facts::FunctionReference<'s>),
+    Indirect,
+}
+
 pub(crate) struct TypeHead<'s> {
     pub def: Option<TypeDef<'s>>,
     pub impls: Vec<ImplRef<'s>>,
@@ -66,21 +74,37 @@ pub(crate) struct TypeHead<'s> {
 }
 
 pub(crate) trait LangHooks: Sync {
+    fn callable<'s>(&self, _n: Node<'_>, _cx: &Cx<'_, 's>) -> Option<Callable<'s>> {
+        None
+    }
+    /// Function identity facts built once after the walk from the named references
+    /// `callable` classified.
+    fn function_symbols<'s>(
+        &self,
+        _root: Node<'_>,
+        _cx: &Cx<'_, 's>,
+        _functions: &[sloplint_core::facts::Function<'s>],
+        _references: Vec<sloplint_core::facts::FunctionReference<'s>>,
+    ) -> sloplint_core::facts::FunctionSymbols<'s> {
+        sloplint_core::facts::FunctionSymbols::Lexical
+    }
+    fn function_role(&self, _n: Node<'_>, _cx: &Cx<'_, '_>) -> crate::spec::Role {
+        crate::spec::Role::Function
+    }
+
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>>;
 
-    /// `parent` is the walker-tracked parent, not `n.parent()`.
+    /// `_parent` is the walker-tracked parent, not `n.parent()`.
     fn closure_as_function<'s>(
         &self,
-        n: Node<'_>,
-        parent: Option<Node<'_>>,
-        cx: &Cx<'_, 's>,
+        _n: Node<'_>,
+        _parent: Option<Node<'_>>,
+        _cx: &Cx<'_, 's>,
     ) -> Option<FunctionHead<'s>> {
-        let _ = (n, parent, cx);
         None
     }
 
-    fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
-        let _ = (n, cx);
+    fn untyped_throws(&self, _n: Node<'_>, _cx: &Cx<'_, '_>) -> bool {
         false
     }
 
@@ -88,8 +112,7 @@ pub(crate) trait LangHooks: Sync {
         parent.is_some_and(|p| p.kind() == "else_clause")
     }
 
-    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
-        let _ = (n, cx);
+    fn redundant_else(&self, _n: Node<'_>, _cx: &Cx<'_, '_>) -> Option<Pos> {
         None
     }
 
@@ -186,6 +209,17 @@ pub(crate) trait LangHooks: Sync {
         let _ = (n, cx, out);
     }
 
+    /// Regions where the `shadow_names` of a `shadow_decl_kind` node are in
+    /// scope, for header binders that cover only part of their node.
+    fn shadow_scopes<'s>(
+        &self,
+        _: Node<'_>,
+        _: Option<Node<'_>>,
+        _: Vec<&'s str>,
+        _: &mut Vec<ClosureScope<'s>>,
+    ) {
+    }
+
     fn ambient_bind(&self) -> bool {
         false
     }
@@ -231,27 +265,29 @@ pub(crate) trait LangHooks: Sync {
     /// whose expressions constrain proofs rather than runtime behavior.
     /// The node itself is still entered and exited; only its children
     /// are skipped.
-    fn skip_subtree(&self, node: Node<'_>, cx: &Cx<'_, '_>) -> bool {
-        let _ = (node, cx);
+    fn skip_subtree(&self, _node: Node<'_>, _cx: &Cx<'_, '_>) -> bool {
         false
     }
 
-    fn dynamic(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
-        let _ = (n, cx);
+    fn dynamic(&self, _n: Node<'_>, _cx: &Cx<'_, '_>) -> Option<&'static str> {
         None
     }
 
-    fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
-        let _ = (n, cx);
+    fn assertion(&self, _n: Node<'_>, _cx: &Cx<'_, '_>) -> Option<Assertion> {
         None
     }
 
-    fn exported_names<'s>(&self, root: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&'s str>) {
-        let _ = (root, cx, out);
+    fn exported_names<'s>(&self, _root: Node<'_>, _cx: &Cx<'_, 's>, _out: &mut Vec<&'s str>) {}
+
+    fn type_module(
+        &self,
+        _root: Node<'_>,
+        _cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        None
     }
 
-    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
-        let _ = (root, cx);
+    fn barrel(&self, _root: Node<'_>, _cx: &Cx<'_, '_>) -> Option<Barrel> {
         None
     }
 
@@ -262,9 +298,15 @@ pub(crate) trait LangHooks: Sync {
     /// inside the code does not mark the whole comment; the code's own
     /// comment nodes still register theirs.
     fn comment_texts<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Vec<CommentText<'s>> {
+        let start = n.start_position();
+        let end = n.end_position();
         vec![CommentText {
-            start_line: pos_of(n).line,
-            end_line: narrow(n.end_position().row) + 1,
+            start_line: narrow(start.row) + 1,
+            end_line: if end.column == 0 && end.row > start.row {
+                narrow(end.row)
+            } else {
+                narrow(end.row) + 1
+            },
             text: text(cx, n),
             enclosing: None,
         }]
@@ -313,14 +355,6 @@ pub(crate) fn pos_of(n: Node<'_>) -> Pos {
         line: narrow(n.start_position().row) + 1,
         byte: narrow(n.start_byte()),
     }
-}
-
-pub(crate) fn text<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
-    slice(cx.src, n.start_byte(), n.end_byte())
-}
-
-pub(crate) fn trimmed<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
-    text(cx, n).trim()
 }
 
 pub(crate) fn named_children(n: Node<'_>) -> Vec<Node<'_>> {
@@ -501,35 +535,6 @@ pub(crate) fn has_child_kind(n: Node<'_>, kind: &str) -> bool {
     n.children(&mut cursor).any(|child| child.kind() == kind)
 }
 
-pub(crate) fn last_segment<'a>(text: &'a str, seps: &[&str]) -> &'a str {
-    let mut best: Option<(usize, usize)> = None;
-    for sep in seps {
-        if let Some(at) = text.rfind(sep)
-            && best.is_none_or(|(pos, _)| at > pos)
-        {
-            best = Some((at, sep.len()));
-        }
-    }
-    match best {
-        Some((at, len)) => &text[at + len..],
-        None => text,
-    }
-}
-
-pub(crate) fn strip_quotes(text: &str) -> &str {
-    let bytes = text.as_bytes();
-    let Some(&first) = bytes.first() else {
-        return text;
-    };
-    let Some(&last) = bytes.last() else {
-        return text;
-    };
-    if bytes.len() < 2 || !matches!(first, b'"' | b'\'' | b'`') || last != first {
-        return text;
-    }
-    &text[1..text.len() - 1]
-}
-
 pub(crate) fn ident_root<'s>(
     cx: &Cx<'_, 's>,
     n: Node<'_>,
@@ -581,14 +586,4 @@ pub(crate) fn sole_call_id(
         return None;
     }
     stmt_call(block_stmt(body)?)
-}
-
-pub(crate) fn slice(src: &str, start: usize, end: usize) -> &str {
-    let end = end.min(src.len());
-    let start = start.min(end);
-    if src.is_char_boundary(start) && src.is_char_boundary(end) {
-        &src[start..end]
-    } else {
-        ""
-    }
 }

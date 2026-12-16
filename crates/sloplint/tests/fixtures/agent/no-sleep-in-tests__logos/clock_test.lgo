@@ -1,0 +1,11 @@
+package clocks
+
+import (
+	"testing"
+	clock "time"
+)
+
+func TestWait(t *testing.T) {
+	clock.Sleep(clock.Millisecond)
+	clock.Sleep(0)
+}

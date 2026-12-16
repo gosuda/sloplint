@@ -1,0 +1,2 @@
+# Positive: rackunit check-true on a bare name without its optional message.
+src/a.rkt:7 info agent/informative-assertions

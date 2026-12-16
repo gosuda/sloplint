@@ -1,12 +1,16 @@
-use sloplint_core::facts::{AmbientKind, Assertion, FieldCopy, Import, Pos, WildcardArm};
+use sloplint_core::facts::{AmbientKind, Assertion, FieldCopy, Handler, Import, Pos, WildcardArm};
 use tree_sitter::Node;
 
 use crate::hooks::{CallHead, Container, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, text};
 use crate::spec::Role;
 
+mod barrel;
 mod calls;
+mod error_types;
+pub(crate) mod flow;
 mod funcs;
 mod items;
+mod sleeps;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("procedure", Role::Closure),
@@ -50,6 +54,18 @@ pub(crate) fn is_test_ident(cx: &Cx<'_, '_>, c: Node<'_>) -> bool {
     c.kind() == "identifier" && text(cx, c) == "test"
 }
 
+pub(crate) fn executable(n: Node<'_>) -> bool {
+    !matches!(n.kind(), "comment" | "block_comment")
+}
+
+pub(crate) fn is_annotation_comment(comment: &str) -> bool {
+    comment
+        .trim_start_matches(['/', '*'])
+        .trim_start()
+        .strip_prefix('+')
+        .is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_alphabetic()))
+}
+
 impl LangHooks for OdinHooks {
     fn shadow_filter(&self) -> ShadowKind {
         ShadowKind::DeclsAndBinds
@@ -75,6 +91,10 @@ impl LangHooks for OdinHooks {
 
     fn is_else_if(&self, _n: Node<'_>, _parent: Option<Node<'_>>) -> bool {
         false
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
     }
 
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
@@ -113,8 +133,20 @@ impl LangHooks for OdinHooks {
         calls::call_head(n, cx)
     }
 
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
+    }
+
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
         items::imports_head(n, cx, out);
+    }
+
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        barrel::type_module(cx, root)
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
@@ -127,6 +159,10 @@ impl LangHooks for OdinHooks {
 
     fn match_arm(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<WildcardArm> {
         items::match_arm_head(n, cx)
+    }
+
+    fn handler<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<Handler<'s>> {
+        flow::handler(n, cx)
     }
 
     fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {

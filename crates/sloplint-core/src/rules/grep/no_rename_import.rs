@@ -69,6 +69,9 @@ impl FileRule for NoRenameImport {
         let mut everywhere: HashMap<&str, u32> = HashMap::new();
         let mut production: HashMap<&str, u32> = HashMap::new();
         for import in &facts.imports {
+            if is_synthetic_nim_reexport(facts.lang, import) {
+                continue;
+            }
             *everywhere.entry(import.name).or_insert(0) += 1;
             if !import.in_test {
                 *production.entry(import.name).or_insert(0) += 1;
@@ -76,6 +79,9 @@ impl FileRule for NoRenameImport {
         }
         let bound = bound_names(facts);
         for import in &facts.imports {
+            if is_synthetic_nim_reexport(facts.lang, import) {
+                continue;
+            }
             let Some(alias) = import.alias else { continue };
             let visible = if import.in_test {
                 &everywhere
@@ -87,9 +93,8 @@ impl FileRule for NoRenameImport {
             }
             if alias == import.name
                 || alias == "_"
-                || !valid_ident(import.name)
-                || alias.contains(import.name)
-                || import.name.contains(alias)
+                || !valid_ident(facts.lang, import.name)
+                || keeps_searchable(import.name, alias)
                 || bound.contains(import.name)
                 || visible.get(import.name).is_some_and(|count| *count > 1)
                 || self.allowed(import, alias)
@@ -111,6 +116,23 @@ impl FileRule for NoRenameImport {
     }
 }
 
+/// Containment keeps the original name searchable only when the contained
+/// name is long enough that a text search for it stays specific: `json`
+/// inside `simplejson` survives, but `js` inside `json` and `r` inside
+/// `requests` match unrelated text and hide the import.
+fn keeps_searchable(name: &str, alias: &str) -> bool {
+    const MIN_SEARCHABLE_LEN: usize = 3;
+    (name.contains(alias) && alias.chars().nth(MIN_SEARCHABLE_LEN - 1).is_some())
+        || (alias.contains(name) && name.chars().nth(MIN_SEARCHABLE_LEN - 1).is_some())
+}
+
+/// Nim `export` facts are cloned from the visible import, alias included,
+/// so the synthetic reexport neither counts as a collision nor emits a
+/// second diagnostic beside the genuine import.
+fn is_synthetic_nim_reexport(lang: Lang, import: &Import<'_>) -> bool {
+    lang == Lang::Nim && import.is_reexport
+}
+
 fn bound_names<'s>(facts: &FileFacts<'s>) -> HashSet<&'s str> {
     let mut bound: HashSet<&'s str> = facts.bindings.iter().map(|binding| binding.name).collect();
     bound.extend(facts.types.iter().map(|ty| ty.name));
@@ -122,11 +144,18 @@ fn bound_names<'s>(facts: &FileFacts<'s>) -> HashSet<&'s str> {
     bound
 }
 
-fn valid_ident(name: &str) -> bool {
+fn valid_ident(lang: Lang, name: &str) -> bool {
+    if lang == Lang::Racket {
+        return !name.is_empty() && !name.chars().any(char::is_whitespace);
+    }
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
         return false;
     };
+    if lang == Lang::R {
+        return (first == '.' || first.is_alphabetic())
+            && chars.all(|ch| matches!(ch, '.' | '_') || ch.is_alphanumeric());
+    }
     if first != '_' && !first.is_alphabetic() {
         return false;
     }
@@ -194,12 +223,15 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         }
@@ -235,6 +267,21 @@ mod tests {
         import
     }
 
+    fn nim_facts(imports: Vec<Import<'static>>) -> FileFacts<'static> {
+        let mut file = facts(imports);
+        file.lang = Lang::Nim;
+        file
+    }
+
+    fn reexport_clone() -> Import<'static> {
+        Import {
+            pos: Pos { line: 2, byte: 0 },
+            kind: ImportKind::Wildcard,
+            is_reexport: true,
+            ..import("helpers", "helpers", Some("h"))
+        }
+    }
+
     fn run(facts: &FileFacts<'_>) -> Vec<Finding> {
         let mut out = Vec::new();
         rule().check(facts, &mut out);
@@ -250,6 +297,7 @@ mod tests {
             first_write_line: 4,
             write_lines: 0,
             loop_depth: 0,
+            visibility_bytes: None,
         }
     }
 
@@ -287,6 +335,9 @@ mod tests {
             missing_annotations: Vec::new(),
             cognitive: 0,
             max_depth: 0,
+            body_start_byte: 0,
+            end_byte: u32::MAX,
+            shadow_params: Vec::new(),
             deepest_line: 0,
             end_line: 5,
             has_value_return: false,
@@ -404,6 +455,50 @@ mod tests {
     }
 
     #[test]
+    fn racket_keeps_literal_symbol_spelling_in_diagnostics_and_exceptions() {
+        let mut file = facts(vec![import("format.rkt", "render-header", Some("paint"))]);
+        file.lang = Lang::Racket;
+        let found = run(&file);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].message.contains("`render-header`"));
+        let mut allowed = rule();
+        allowed.allow.push("render-header as paint".into());
+        let mut out = Vec::new();
+        allowed.check(&file, &mut out);
+        assert!(out.is_empty());
+        file.imports[0].alias = Some("render-header-again");
+        assert!(run(&file).is_empty());
+        file.imports[0].alias = Some("paint");
+        file.bindings.push(binding("render-header"));
+        assert!(run(&file).is_empty());
+    }
+
+    #[test]
+    fn short_substring_aliases_flag() {
+        for (module, name, alias) in [
+            ("json", "json", "js"),
+            ("requests", "requests", "r"),
+            ("numpy", "numpy", "n"),
+            ("palette", "étoile", "ét"),
+            ("script", "計算機", "計"),
+        ] {
+            let out = check(&rule(), vec![import(module, name, Some(alias))]);
+            assert_eq!(out.len(), 1, "`{alias}` hides `{name}`: {out:?}");
+        }
+    }
+
+    #[test]
+    fn long_substring_aliases_stay_silent() {
+        for (module, name, alias) in [
+            ("os", "path", "module_path"),
+            ("gettext", "gettext", "translation_gettext"),
+        ] {
+            let out = check(&rule(), vec![import(module, name, Some(alias))]);
+            assert!(out.is_empty(), "`{name}` stays searchable: {out:?}");
+        }
+    }
+
+    #[test]
     fn underscore_alias_stays_silent() {
         let out = check(&rule(), vec![import("gettext", "gettext", Some("_"))]);
         assert!(out.is_empty(), "underscore aliases stay silent: {out:?}");
@@ -454,5 +549,47 @@ mod tests {
         assert_eq!(INFO.confidence, Confidence::Low, "confidence stays low");
         let out = check(&rule(), vec![import("numpy", "numpy", Some("np"))]);
         assert_eq!(out.len(), 1, "strict flags a true rename once: {out:?}");
+    }
+
+    #[test]
+    fn nim_export_of_an_aliased_from_import_keeps_the_original_diagnostic() {
+        let alone = run(&nim_facts(vec![import("helpers", "helpers", Some("h"))]));
+        let with_reexport = run(&nim_facts(vec![
+            import("helpers", "helpers", Some("h")),
+            reexport_clone(),
+        ]));
+        assert_eq!(
+            alone.len(),
+            1,
+            "the genuine aliased import flags once: {alone:?}"
+        );
+        assert_eq!(alone[0].line, 1, "the diagnostic stays at line 1");
+        assert!(
+            alone[0].message.contains("`h` hides `helpers`"),
+            "the finding names `h` hiding `helpers`: {}",
+            alone[0].message
+        );
+        assert_eq!(
+            alone, with_reexport,
+            "the synthetic Nim reexport keeps the original diagnostic exactly"
+        );
+    }
+
+    #[test]
+    fn non_nim_reexport_alias_still_flags() {
+        let alone = run(&facts(vec![reexport_clone()]));
+        assert_eq!(
+            alone.len(),
+            1,
+            "a Python reexport alias still flags once: {alone:?}"
+        );
+        let collided = run(&facts(vec![
+            import("helpers", "helpers", Some("h")),
+            reexport_clone(),
+        ]));
+        assert!(
+            collided.is_empty(),
+            "a Python genuine import plus its reexport clone still collide to silence: {collided:?}"
+        );
     }
 }

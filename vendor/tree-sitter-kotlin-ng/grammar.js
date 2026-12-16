@@ -50,6 +50,7 @@ module.exports = grammar({
     [$.user_type],
     [$._simple_user_type, $.primary_expression],
     [$.type, $._receiver_type],
+    [$._dynamic_type, $._reserved_identifier],
 
     [$.modifiers, $.annotated_expression],
 
@@ -136,6 +137,13 @@ module.exports = grammar({
     // break (`class D : Base\n() {}`) without the plain `_semi` competing
     // with the declaration-ending read (`class T : M<Int>` at EOF).
     $._delegation_semi,
+    'where',
+    $._template_width,
+    $._template_text,
+    $._raw_template_text,
+    $._template_dollars,
+    $._template_end,
+    $._raw_template_end,
   ],
 
   inline: $ => [
@@ -206,8 +214,7 @@ module.exports = grammar({
     ),
 
     class_declaration: $ => prec.right(seq(
-      optional($.context_parameters),
-      optional($.modifiers),
+      optional(choice($.modifiers, seq(optional($.modifiers), $.context_parameters, optional($.modifiers)))),
       choice('class', seq(optional('fun'), 'interface')),
       field('name', $.identifier),
       optional($.type_parameters),
@@ -239,8 +246,7 @@ module.exports = grammar({
     )),
 
     _property_declaration_head: $ => seq(
-      optional($.context_parameters),
-      optional($.modifiers),
+      optional(choice($.modifiers, seq(optional($.modifiers), $.context_parameters, optional($.modifiers)))),
       choice('val', 'var'),
       optional($.type_parameters),
       optional(seq($._receiver_type, optional('.'))),
@@ -369,8 +375,7 @@ module.exports = grammar({
     constructor_invocation: $ => seq($.type, $.value_arguments),
 
     function_declaration: $ => prec.right(1, seq(
-      optional($.context_parameters),
-      optional($.modifiers),
+      optional(choice($.modifiers, seq(optional($.modifiers), $.context_parameters, optional($.modifiers)))),
       'fun',
       optional($.type_parameters),
       optional(seq($._receiver_type, optional('.'))),
@@ -699,8 +704,10 @@ module.exports = grammar({
       $.function_type,
       $.non_nullable_type,
       $.parenthesized_type,
-      'dynamic',
+      $._dynamic_type,
     ),
+
+    _dynamic_type: _ => prec.dynamic(1, 'dynamic'),
 
     user_type: $ => seq(
       optional($.type_modifiers),
@@ -730,7 +737,7 @@ module.exports = grammar({
       optional($.type_modifiers),
       choice(
         $.user_type,
-        'dynamic',
+        $._dynamic_type,
         $.parenthesized_type,
         $.nullable_type,
       ),
@@ -1129,34 +1136,66 @@ module.exports = grammar({
       $.class_body,
     ),
 
-    string_literal: $ => seq(
-      optional($._dollar_prefix),
-      '"',
-      repeat(choice(
-        alias(choice(
-          token.immediate(prec(2, seq('\\', /[^bnrt'\"\\\$]/))),
-          token.immediate(prec(1, /[^"\\\$]+/)),
-          '$',
-        ),
-        $.string_content,
-        ),
-        $.escape_sequence,
-        $.interpolation,
-      )),
-      '"',
+    string_literal: $ => choice(
+      seq(
+        '"',
+        repeat(choice(
+          alias(choice(
+            token.immediate(prec(2, seq('\\', /[^bnrt'\"\\\$]/))),
+            token.immediate(prec(1, /[^"\\\$]+/)),
+            '$',
+          ), $.string_content),
+          $.escape_sequence,
+          $.interpolation,
+        )),
+        '"',
+      ),
+      seq(
+        $._dollar_prefix,
+        '"',
+        repeat(choice(
+          alias($._template_text, $.string_content),
+          $.escape_sequence,
+          $._template_run,
+        )),
+        alias($._template_end, '"'),
+      ),
     ),
 
-    multiline_string_literal: $ => seq(
-      optional($._dollar_prefix),
-      '"""',
-      repeat(choice(
-        alias($._multiline_string_content, $.string_content),
-        $.interpolation,
-      )),
-      token(seq('"""', repeat('"'))),
+    multiline_string_literal: $ => choice(
+      seq(
+        '"""',
+        repeat(choice(
+          alias($._multiline_string_content, $.string_content),
+          $.interpolation,
+        )),
+        token(seq('"""', repeat('"'))),
+      ),
+      seq(
+        $._dollar_prefix,
+        '"""',
+        repeat(choice(
+          alias($._raw_template_text, $.string_content),
+          $._template_run,
+        )),
+        alias($._raw_template_end, '"""'),
+      ),
     ),
 
-    _dollar_prefix: _ => token(/\$\$+/),
+    _dollar_prefix: $ => seq(token(/\$/), $._template_width),
+
+    _template_run: $ => choice(
+      alias($._prefixed_interpolation, $.interpolation),
+      seq(
+        alias($._template_dollars, $.string_content),
+        alias(token.immediate(/[^\x00-\x7f\p{L}]/u), $.string_content),
+      ),
+    ),
+
+    _prefixed_interpolation: $ => seq(
+      $._template_dollars,
+      choice($._identifier, seq('{', $.expression, '}')),
+    ),
 
     interpolation: $ => choice(
       seq('$', $._identifier),
@@ -1246,6 +1285,7 @@ module.exports = grammar({
         'constructor',
         'const',
         'data',
+        'dynamic',
         'enum',
         'expect',
         'inner',

@@ -1,0 +1,124 @@
+==============
+Sloplint: a name between do levels starts an outer statement
+==============
+
+def h : IO Unit := do
+  let x ← do
+            pure 1
+          IO.println x
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      type: (app fn: (identifier) arg: (identifier))
+      body: (do_block
+        stmt: (let
+          name: (identifier)
+          value: (do_block
+            stmt: (app fn: (identifier) arg: (num_lit))))
+        stmt: (app fn: (identifier) arg: (identifier))))))
+
+==============
+Sloplint: a continuation stays inside the innermost do before two dedents
+==============
+
+def f := do
+  do
+    do
+      pure
+        x
+   catchment y
+  z
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      body: (do_block
+        stmt: (do_block
+          stmt: (do_block
+            stmt: (app fn: (identifier) arg: (identifier))))
+        stmt: (app fn: (identifier) arg: (identifier))
+        stmt: (identifier)))))
+
+==============
+Sloplint: intermediate catch and finally remain clauses of try
+==============
+
+def f := do
+  try
+    x
+   catch e =>
+     f e
+  finally
+    g
+
+def g := do
+  try
+    a
+   finally
+     b
+  c
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      body: (do_block
+        stmt: (do_try
+          stmt: (identifier)
+          name: (identifier)
+          body: (app fn: (identifier) arg: (identifier))
+          stmt: (identifier)))))
+  (declaration
+    (def
+      name: (identifier)
+      body: (do_block
+        stmt: (do_try
+          stmt: (identifier)
+          stmt: (identifier))
+        stmt: (identifier)))))
+
+==============
+Sloplint: from and by can continue a proof after an indented type
+==============
+
+example : True := by
+  have h : by
+    exact True
+   from trivial
+  exact h
+
+example : True := by
+  show by
+    exact True
+   by trivial
+
+---
+
+(module
+  (declaration
+    (example
+      type: (true_const)
+      body: (by
+        stmt: (have
+          name: (identifier)
+          type: (by
+            stmt: (app fn: (identifier) arg: (true_const)))
+          value: (identifier))
+        stmt: (app fn: (identifier) arg: (identifier)))))
+  (declaration
+    (example
+      type: (true_const)
+      body: (by
+        stmt: (show
+          type: (by
+            stmt: (app fn: (identifier) arg: (true_const)))
+          (by inline: (identifier)))))))

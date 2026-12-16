@@ -1,0 +1,3 @@
+# near-miss: `switch` with a trailing default is R's lookup-with-fallback
+# idiom; its branches are arbitrary values, never enum-like variants, so the
+# rule correctly records no wildcard arm for R.

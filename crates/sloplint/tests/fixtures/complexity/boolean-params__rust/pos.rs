@@ -51,3 +51,9 @@ mod tests {
         left || right
     }
 }
+
+pub type Toggle = bool;
+pub type Enabled = Toggle;
+pub fn active(pinned: Enabled, visible: Toggle) -> bool {
+    pinned && visible
+}

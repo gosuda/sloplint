@@ -7,6 +7,7 @@ use crate::hooks::{
 };
 use crate::spec::Role;
 
+pub(super) mod builtins;
 mod dynamic;
 mod flow;
 mod imports;

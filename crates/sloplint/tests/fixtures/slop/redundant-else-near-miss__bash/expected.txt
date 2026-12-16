@@ -1,0 +1,2 @@
+# Near-miss: nested exit, elif chain, non-exiting call, empty else, and
+# conditional `false || return` never end the then-branch unconditionally.

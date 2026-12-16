@@ -1,0 +1,7 @@
+package parcels
+
+type Parcel struct : measured {
+	Width, Height int
+}
+
+var _ measured = Parcel{Width: 2, Height: 3}

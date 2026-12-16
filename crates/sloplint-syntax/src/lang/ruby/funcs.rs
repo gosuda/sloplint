@@ -8,11 +8,12 @@ use crate::hooks::{
     text, trimmed,
 };
 
+mod sorbet;
+
 pub(crate) fn node_id(n: Node<'_>) -> usize {
     n.id()
 }
-pub(crate) fn bare_marker_call<'s>(cx: &Cx<'_, 's>, sib: Node<'_>) -> Option<bool> {
-    let method = field_text(cx, sib, "method")?;
+fn bare_call_method<'s>(cx: &Cx<'_, 's>, sib: Node<'_>) -> Option<&'s str> {
     if child_by_field(sib, "receiver").is_some() {
         return None;
     }
@@ -21,13 +22,9 @@ pub(crate) fn bare_marker_call<'s>(cx: &Cx<'_, 's>, sib: Node<'_>) -> Option<boo
     {
         return None;
     }
-    match method {
-        "private" | "module_function" => Some(false),
-        "protected" | "public" => Some(true),
-        _ => None,
-    }
+    field_text(cx, sib, "method")
 }
-pub(crate) fn wrapped_by_marker<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
+pub(crate) fn wrapped_by_marker<'s>(cx: &Cx<'_, 's>, n: Node<'_>, markers: &[&str]) -> bool {
     let Some(parent) = cx.parent_of(n) else {
         return false;
     };
@@ -40,30 +37,30 @@ pub(crate) fn wrapped_by_marker<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
     if grand.kind() != "call" {
         return false;
     }
-    field_text(cx, grand, "method").is_some_and(|m| matches!(m, "private" | "module_function"))
+    field_text(cx, grand, "method").is_some_and(|m| markers.contains(&m))
 }
+/// Whether a later `def` is reachable from outside; `module_function` gives each
+/// later method a public singleton copy.
 pub(crate) fn ruby_visibility_marker(cx: &Cx<'_, '_>, sib: Node<'_>) -> Option<bool> {
-    if sib.kind() == "identifier" {
-        return match text(cx, sib) {
-            "private" => Some(false),
-            "protected" | "public" => Some(true),
-            _ => None,
-        };
+    let method = match sib.kind() {
+        "identifier" => text(cx, sib),
+        "call" => bare_call_method(cx, sib)?,
+        _ => return None,
+    };
+    match method {
+        "private" => Some(false),
+        "protected" | "public" | "module_function" => Some(true),
+        _ => None,
     }
-    if sib.kind() == "call" {
-        return bare_marker_call(cx, sib);
-    }
-    None
 }
-pub(crate) fn ruby_public<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
+pub(crate) fn ruby_public(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
+    if let Some(visible) = named_visibility(cx, n) {
+        return visible;
+    }
     if n.kind() == "singleton_method" {
-        return true;
+        return !wrapped_by_marker(cx, n, &["private_class_method"]);
     }
-    if wrapped_by_marker(cx, n) {
-        return false;
-    }
-    let name = child_by_field(n, "name").map(|v| text(cx, v)).unwrap_or("");
-    if explicit_private_names(cx).contains(&name) {
+    if wrapped_by_marker(cx, n, &["private"]) {
         return false;
     }
     let Some(container) = cx.parent_of(n) else {
@@ -73,19 +70,76 @@ pub(crate) fn ruby_public<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
         .state_before(container, n, |sib| ruby_visibility_marker(cx, sib))
         .unwrap_or(true)
 }
-pub(crate) fn explicit_private_names<'x, 's>(cx: &'x Cx<'_, 's>) -> &'x [&'s str] {
+/// Nodes that give `self` a new owner, so a visibility call inside one never
+/// reaches a method defined outside it.
+const SELF_SCOPES: &[&str] = &[
+    "program",
+    "class",
+    "module",
+    "singleton_class",
+    "method",
+    "singleton_method",
+    "block",
+    "do_block",
+];
+/// `marker :name` changes the method that `self` already holds under `name`,
+/// so only a call that runs after the definition, under the same `self`, applies.
+fn named_visibility(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<bool> {
+    let name = field_text(cx, n, "name")?;
+    let names = visibility_names(cx);
+    let first = names.partition_point(|&listed| listed < name);
+    if names.get(first) != Some(&name) {
+        return None;
+    }
+    let scope = cx
+        .ancestors()
+        .find(|node| SELF_SCOPES.contains(&node.kind()))?;
+    let singleton = n.kind() == "singleton_method";
+    names[first..]
+        .iter()
+        .take_while(|&&listed| listed == name)
+        .find_map(|listed| {
+            let at = cx.src.substr_range(listed)?.start;
+            if at < n.end_byte() {
+                return None;
+            }
+            match (singleton, marker_at(cx, scope, at)?) {
+                (true, "private_class_method") | (false, "private") => Some(false),
+                (true, "public_class_method") | (false, "public" | "protected") => Some(true),
+                _ => None,
+            }
+        })
+}
+/// The method of the innermost call around byte `at` that shares `scope`'s `self`.
+fn marker_at<'s>(cx: &Cx<'_, 's>, scope: Node<'_>, at: usize) -> Option<&'s str> {
+    let mut cursor = scope.walk();
+    let mut marker = None;
+    while cursor.goto_first_child_for_byte(at).is_some() {
+        let node = cursor.node();
+        if SELF_SCOPES.contains(&node.kind()) {
+            return None;
+        }
+        if node.kind() == "call" {
+            marker = field_text(cx, node, "method");
+        } else if node.kind() == "assignment" {
+            marker = node
+                .next_named_sibling()
+                .and_then(|call| field_text(cx, call, "method"));
+        }
+    }
+    marker
+}
+fn visibility_names<'x, 's>(cx: &'x Cx<'_, 's>) -> &'x [&'s str] {
     cx.file_names(FileSetKind::Member, || {
         let mut out = Vec::new();
-        let Some(root) = cx.root() else {
-            return out;
-        };
-        let mut stack = vec![root];
+        let mut stack = Vec::from_iter(cx.root());
         while let Some(node) = stack.pop() {
             if node.kind() == "call" {
                 collect_marker_names(cx, node, &mut out);
             }
             stack.extend(named_children(node));
         }
+        out.sort();
         out
     })
 }
@@ -93,23 +147,43 @@ fn collect_marker_names<'s>(cx: &Cx<'_, 's>, node: Node<'_>, out: &mut Vec<&'s s
     if child_by_field(node, "receiver").is_some() {
         return;
     }
-    if field_text(cx, node, "method") != Some("private") {
+    if !matches!(
+        field_text(cx, node, "method"),
+        Some("private" | "public" | "protected" | "private_class_method" | "public_class_method")
+    ) {
         return;
     }
     let Some(list) = first_of_kind(node, &["argument_list"]) else {
         return;
     };
+    if let Some(symbol) = assigned_symbol(cx, node, list) {
+        out.push(symbol);
+        return;
+    }
     for arg in named_children(list) {
         let name = match arg.kind() {
             "simple_symbol" => text(cx, arg).strip_prefix(':').unwrap_or(""),
             "string" => strip_quotes(text(cx, arg)),
-            "identifier" | "constant" => text(cx, arg),
             _ => continue,
         };
-        if !name.is_empty() && !out.contains(&name) {
+        if !name.is_empty() {
             out.push(name);
         }
     }
+}
+fn assigned_symbol<'s>(cx: &Cx<'_, 's>, call: Node<'_>, list: Node<'_>) -> Option<&'s str> {
+    let variable =
+        only_named_child_matching(list, |_| true).filter(|arg| arg.kind() == "identifier")?;
+    let assignment = call
+        .prev_named_sibling()
+        .filter(|a| a.kind() == "assignment")?;
+    let left = child_by_field(assignment, "left")?;
+    if left.kind() != "identifier" || text(cx, left) != text(cx, variable) {
+        return None;
+    }
+    let symbol =
+        child_by_field(assignment, "right").filter(|value| value.kind() == "simple_symbol")?;
+    text(cx, symbol).strip_prefix(':')
 }
 pub(crate) fn is_protocol_method(name: &str) -> bool {
     matches!(
@@ -189,8 +263,10 @@ pub(crate) fn ruby_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Param<'s>> {
     let Some(params) = params else {
         return out;
     };
-    for child in named_children(params) {
+    let mut cursor = params.walk();
+    for child in params.named_children(&mut cursor) {
         match child.kind() {
+            "comment" => continue,
             "optional_parameter" => {
                 push_optional_param(cx, child, &mut out);
             }
@@ -212,6 +288,7 @@ pub(crate) fn ruby_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Param<'s>> {
             _ => push_plain_param(cx, child, &mut out),
         }
     }
+    sorbet::annotate(cx, n, params, &mut out);
     out
 }
 pub(crate) fn ruby_sole_call(n: Node<'_>) -> Option<usize> {

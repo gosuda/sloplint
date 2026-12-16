@@ -1,9 +1,14 @@
 mod arms;
 mod calls;
+mod exports;
 mod funcs;
+mod imports;
+mod sleep;
 mod stmts;
 
-use sloplint_core::facts::{AmbientKind, Assertion, FieldCopy, Handler, Pos, WildcardArm};
+use sloplint_core::facts::{
+    AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Pos, WildcardArm,
+};
 use tree_sitter::Node;
 
 use crate::hooks::{CallHead, Cx, FunctionHead, LangHooks, TypeHead};
@@ -22,6 +27,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("for_statement", Role::Loop),
     ("foreach_statement", Role::Loop),
     ("catch_clause", Role::Catch),
+    ("using_statement", Role::Import),
     ("command", Role::Call),
     ("invokation_expression", Role::Call),
     ("assignment_expression", Role::Bind),
@@ -59,6 +65,12 @@ impl LangHooks for PowerShellHooks {
     fn is_else_if(&self, _n: Node<'_>, _parent: Option<Node<'_>>) -> bool {
         false
     }
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        stmts::ps_redundant_else(cx, n)
+    }
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleep::ps_blocking_sleep(cx, n)
+    }
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         stmts::ps_decl_names(n, cx, out);
     }
@@ -67,6 +79,12 @@ impl LangHooks for PowerShellHooks {
     }
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
         calls::ps_call(cx, n)
+    }
+    fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
+        imports::push_imports(cx, n, out);
+    }
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        imports::barrel(cx, root)
     }
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
         funcs::ps_typedef(cx, n)

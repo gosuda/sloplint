@@ -341,6 +341,88 @@ fn interpolated_reflection_is_dynamic_but_literals_are_not() {
 }
 
 #[test]
+fn dollar_width_templates_expose_only_exact_width_calls() {
+    for source in [
+        r#"fun f(): String { return $$"a ${Thread.sleep(1)} b $${Thread.sleep(2)} c" }"#,
+        r#"fun f(): String { return $$$"a $${Thread.sleep(1)} b $$${Thread.sleep(2)} c" }"#,
+        r#"fun f(): String { return $$"""a ${Thread.sleep(1)} b $${Thread.sleep(2)} c""" }"#,
+        r#"fun f(): String { return $$$"""a $${Thread.sleep(1)} b $$${Thread.sleep(2)} c""" }"#,
+    ] {
+        with_facts(source, "case.kt", |facts| {
+            let sleeps: Vec<_> = facts
+                .calls
+                .iter()
+                .filter(|c| c.callee == "Thread.sleep")
+                .collect();
+            assert_eq!(sleeps.len(), 1, "below-width text is not a call");
+            assert_eq!(
+                sleeps[0].pos.byte,
+                u32::try_from(source.find("Thread.sleep(2)").expect("exact-width sleep"))
+                    .expect("byte position fits u32"),
+                "exact-width call keeps its byte position"
+            );
+        });
+    }
+}
+
+#[test]
+fn dollar_width_reflection_is_dynamic_only_at_exact_width() {
+    for (source, dynamic) in [
+        (
+            r#"fun load(kind: String): Class<*> { return Class.forName($$"com.app.$kind") }"#,
+            false,
+        ),
+        (
+            r#"fun load(kind: String): Class<*> { return Class.forName($$"com.app.${kind}") }"#,
+            false,
+        ),
+        (
+            r#"fun load(kind: String): Class<*> { return Class.forName($$"com.app.$$kind") }"#,
+            true,
+        ),
+        (
+            r#"fun load(kind: String): Class<*> { return Class.forName($$"com.app.$${kind}") }"#,
+            true,
+        ),
+        (
+            r#"fun load(kind: String): Class<*> { return Class.forName($$$"""com.app.$$kind""") }"#,
+            false,
+        ),
+        (
+            r#"fun load(kind: String): Class<*> { return Class.forName($$$"""com.app.$${kind}""") }"#,
+            false,
+        ),
+        (
+            r#"fun load(kind: String): Class<*> { return Class.forName($$$"""com.app.$$$kind""") }"#,
+            true,
+        ),
+        (
+            r#"fun load(kind: String): Class<*> { return Class.forName($$$"""com.app.$$${kind}""") }"#,
+            true,
+        ),
+        (r#"fun load(π: String) = Class.forName($$"pkg.$$π")"#, true),
+        (
+            r#"fun load(이름: String) = Class.forName($$$"""pkg.$$$이름""")"#,
+            true,
+        ),
+        (r#"fun load() = Class.forName($$"pkg.$$¥")"#, false),
+        (r#"fun load() = Class.forName($$$"""pkg.$$$٣""")"#, false),
+    ] {
+        with_facts(source, "case.kt", |facts| {
+            assert_eq!(
+                facts
+                    .dynamic_symbols
+                    .iter()
+                    .filter(|d| d.what == "reflection by name")
+                    .count(),
+                usize::from(dynamic),
+                "only exact-width interpolation is dynamic: {source}"
+            );
+        });
+    }
+}
+
+#[test]
 fn when_arms_count_conditions_and_subjectless_is_not_enum_like() {
     with_facts(
         "fun handle(s: State): Int {\nreturn when (s) {\nState.ACTIVE, State.IDLE -> 1\nelse -> 0\n}\n}\nfun decide2(verbose: Boolean, debug: Boolean): Int {\nreturn when {\nverbose -> 1\ndebug -> 2\nelse -> 0\n}\n}\n",

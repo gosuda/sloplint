@@ -1,0 +1,49 @@
+package sample
+
+const traceBuild = true
+
+func Classify(code int) string {
+	if code == 0 {
+		return "zero"
+	} else {
+		return nameOf(code)
+	}
+}
+
+func FirstNegative(values []int) int {
+	for _, value := range values {
+		if value < 0 {
+			break
+		} else {
+			count(value)
+		}
+	}
+	return -1
+}
+
+func SkipOdd(values []int) {
+	for _, value := range values {
+		if value%2 == 1 {
+			continue
+		} else {
+			count(value)
+		}
+	}
+}
+
+func Trace() {
+	const if traceBuild {
+		note("trace")
+		return
+	} else {
+		note("quiet")
+	}
+}
+
+var clamp func(int) int = x => {
+	if x < 0 {
+		return 0
+	} else {
+		return x
+	}
+}

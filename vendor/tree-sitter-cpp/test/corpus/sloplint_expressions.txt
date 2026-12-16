@@ -226,3 +226,113 @@ template <class S> void h() { auto x = typename S::First{}; }
                   (namespace_identifier)
                   (type_identifier)))
               (initializer_list))))))))
+
+==========================================
+Explicit conversion operator calls
+==========================================
+
+void f(Wrapper w, Wrapper *p) {
+  w.operator bool();
+  p->operator int();
+  w.operator Target *();
+  p->Base::operator int const * const&();
+  w.operator int&&();
+  w.operator Callable()(42);
+}
+
+---
+
+(translation_unit
+  (function_definition
+    type: (primitive_type)
+    declarator: (function_declarator
+      declarator: (identifier)
+      parameters: (parameter_list
+        (parameter_declaration
+          type: (type_identifier)
+          declarator: (identifier))
+        (parameter_declaration
+          type: (type_identifier)
+          declarator: (pointer_declarator
+            declarator: (identifier)))))
+    body: (compound_statement
+      (expression_statement
+        (call_expression
+          function: (field_expression
+            argument: (identifier)
+            field: (operator_cast_name
+              type: (primitive_type)))
+          arguments: (argument_list)))
+      (expression_statement
+        (call_expression
+          function: (field_expression
+            argument: (identifier)
+            field: (operator_cast_name
+              type: (primitive_type)))
+          arguments: (argument_list)))
+      (expression_statement
+        (call_expression
+          function: (field_expression
+            argument: (identifier)
+            field: (operator_cast_name
+              type: (type_identifier)
+              declarator: (abstract_pointer_declarator)))
+          arguments: (argument_list)))
+      (expression_statement
+        (call_expression
+          function: (field_expression
+            argument: (identifier)
+            field: (qualified_identifier
+              scope: (namespace_identifier)
+              name: (operator_cast_name
+                type: (primitive_type)
+                (type_qualifier)
+                declarator: (abstract_pointer_declarator
+                  (type_qualifier)
+                  declarator: (abstract_reference_declarator)))))
+          arguments: (argument_list)))
+      (expression_statement
+        (call_expression
+          function: (field_expression
+            argument: (identifier)
+            field: (operator_cast_name
+              type: (primitive_type)
+              declarator: (abstract_reference_declarator)))
+          arguments: (argument_list)))
+      (expression_statement
+        (call_expression
+          function: (call_expression
+            function: (field_expression
+              argument: (identifier)
+              field: (operator_cast_name
+                type: (type_identifier)))
+            arguments: (argument_list))
+          arguments: (argument_list
+            (number_literal)))))))
+
+==========================================
+Conversion name excludes storage classes
+:error
+==========================================
+
+void f(Wrapper w) { w.operator static int(); }
+
+---
+
+==========================================
+Conversion name excludes pointers to references
+:error
+==========================================
+
+void f(Wrapper *p) { p->Base::operator int &*(); }
+
+---
+
+==========================================
+Conversion name excludes control keywords
+:error
+==========================================
+
+void f(Wrapper w) { w.operator if(); }
+
+---

@@ -511,3 +511,389 @@ fn constructor_calls_stay_other_and_blocks_are_code_body() {
         );
     });
 }
+
+const BOX_USE_MIXED: &str = r#"box :: use(dplyr[pick = select, ...], ./helpers[...], stats[...])
+"#;
+
+const BOX_USE_REPEATED: &str = r#"box::use(pkg[select], pkg[filter], other[select])
+"#;
+
+const BOX_USE_QUOTED: &str = r#"quote(box::use(dplyr[...]))
+"#;
+
+const BOX_USE_NESTED: &str = r#"f <- function() box::use(stats[...])
+"#;
+
+const BOX_USE_FOREIGN: &str = r#"other::use(pkg[...])
+"#;
+
+const BOX_USE_ALIASED_SELECTIVE: &str = r#"box::use(dp = dplyr[pick = select, ...])
+"#;
+
+const BOX_USE_BARE_SELECTIVE: &str = r#"box::use(dplyr[select])
+"#;
+
+#[test]
+fn r_box_use_mixed_specs_report_named_and_wildcard_imports() {
+    with_facts(BOX_USE_MIXED, |analysis| {
+        assert!(analysis.parse_error.is_none(), "parses box use specs");
+        assert_eq!(analysis.facts.imports.len(), 4, "finds every box use spec");
+        let named: Vec<_> = analysis
+            .facts
+            .imports
+            .iter()
+            .filter(|import| import.kind == ImportKind::Named)
+            .collect();
+        assert_eq!(named.len(), 1, "only the selective spec is named");
+        let named = named[0];
+        assert_eq!(&*named.module, "dplyr", "named import keeps its module");
+        assert_eq!(named.name, "select", "named import keeps its name");
+        assert_eq!(
+            named.alias,
+            Some("pick"),
+            "renamed selective import keeps its alias"
+        );
+        assert_eq!(
+            named.scope,
+            ImportScope::Module,
+            "top-level box use has module scope"
+        );
+        assert_eq!(
+            named.external_root,
+            Some("dplyr"),
+            "third-party named import names its root"
+        );
+        assert!(!named.in_test, "r test scope stays false");
+        assert!(!named.is_reexport, "r reexport stays false");
+        let wildcards: Vec<_> = analysis
+            .facts
+            .imports
+            .iter()
+            .filter(|import| import.kind == ImportKind::Wildcard)
+            .collect();
+        assert_eq!(wildcards.len(), 3, "wildcard specs stay wildcard");
+        let mut modules: Vec<&str> = wildcards.iter().map(|import| &*import.module).collect();
+        modules.sort_unstable();
+        assert_eq!(
+            modules,
+            vec!["./helpers", "dplyr", "stats"],
+            "wildcard imports keep every module"
+        );
+        for import in &wildcards {
+            assert!(import.alias.is_none(), "wildcard import has no alias");
+            assert_eq!(
+                import.scope,
+                ImportScope::Module,
+                "top-level wildcard import has module scope"
+            );
+            assert!(!import.in_test, "r test scope stays false");
+            assert!(!import.is_reexport, "r reexport stays false");
+            if &*import.module == "dplyr" {
+                assert_eq!(
+                    import.external_root,
+                    Some("dplyr"),
+                    "third-party wildcard import names its root"
+                );
+            } else {
+                assert!(
+                    import.external_root.is_none(),
+                    "{} names no external root",
+                    &*import.module
+                );
+            }
+        }
+        for module in ["./helpers", "stats"] {
+            let import = wildcards
+                .iter()
+                .find(|import| &*import.module == module)
+                .unwrap_or_else(|| panic!("has the {module} wildcard"));
+            assert!(
+                import.external_root.is_none(),
+                "{module} names no external root"
+            );
+        }
+        for import in &analysis.facts.imports {
+            if import.external_root.is_some() {
+                assert_eq!(
+                    &*import.module, "dplyr",
+                    "only dplyr carries an external root"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn r_box_use_repeated_selective_names_keep_identity() {
+    with_facts(BOX_USE_REPEATED, |analysis| {
+        assert!(
+            analysis.parse_error.is_none(),
+            "parses repeated box use specs"
+        );
+        assert_eq!(
+            analysis.facts.imports.len(),
+            3,
+            "finds every selective spec"
+        );
+        for import in &analysis.facts.imports {
+            assert_eq!(import.kind, ImportKind::Named, "selective spec stays named");
+            assert!(import.alias.is_none(), "unrenamed import has no alias");
+            assert_eq!(
+                import.external_root,
+                Some(&*import.module),
+                "external root equals its module"
+            );
+        }
+        let mut pairs: Vec<(&str, &str)> = analysis
+            .facts
+            .imports
+            .iter()
+            .map(|import| (&*import.module, import.name))
+            .collect();
+        pairs.sort_unstable();
+        assert_eq!(
+            pairs,
+            vec![("other", "select"), ("pkg", "filter"), ("pkg", "select")],
+            "repeated modules keep each selective name"
+        );
+    });
+}
+
+#[test]
+fn r_box_use_quoted_nested_and_foreign_calls_emit_no_imports() {
+    with_facts(BOX_USE_QUOTED, |analysis| {
+        assert!(analysis.parse_error.is_none(), "parses quoted box use");
+        assert!(
+            analysis.facts.imports.is_empty(),
+            "quoted box use emits no import"
+        );
+    });
+    with_facts(BOX_USE_NESTED, |analysis| {
+        assert!(analysis.parse_error.is_none(), "parses nested box use");
+        assert!(
+            analysis.facts.imports.is_empty(),
+            "box use nested in a function emits no import"
+        );
+    });
+    with_facts(BOX_USE_FOREIGN, |analysis| {
+        assert!(analysis.parse_error.is_none(), "parses foreign use call");
+        assert!(
+            analysis.facts.imports.is_empty(),
+            "foreign use call emits no import"
+        );
+    });
+}
+
+#[test]
+fn r_box_use_aliased_selective_specs_open_namespace_named_and_wildcard() {
+    with_facts(BOX_USE_ALIASED_SELECTIVE, |analysis| {
+        assert!(
+            analysis.parse_error.is_none(),
+            "parses aliased selective box use"
+        );
+        assert_eq!(
+            analysis.facts.imports.len(),
+            3,
+            "aliased selective spec opens namespace, named, and wildcard imports"
+        );
+        let namespace = analysis
+            .facts
+            .imports
+            .iter()
+            .find(|import| import.kind == ImportKind::Namespace)
+            .unwrap_or_else(|| panic!("has namespace import"));
+        assert_eq!(
+            &*namespace.module, "dplyr",
+            "namespace import keeps its module"
+        );
+        assert_eq!(namespace.name, "dplyr", "namespace import keeps its name");
+        assert_eq!(
+            namespace.alias,
+            Some("dp"),
+            "aliased namespace import keeps its alias"
+        );
+        let named = analysis
+            .facts
+            .imports
+            .iter()
+            .find(|import| import.kind == ImportKind::Named)
+            .unwrap_or_else(|| panic!("has named import"));
+        assert_eq!(&*named.module, "dplyr", "named import keeps its module");
+        assert_eq!(named.name, "select", "named import keeps its name");
+        assert_eq!(
+            named.alias,
+            Some("pick"),
+            "renamed selective import keeps its alias"
+        );
+        let wildcard = analysis
+            .facts
+            .imports
+            .iter()
+            .find(|import| import.kind == ImportKind::Wildcard)
+            .unwrap_or_else(|| panic!("has wildcard import"));
+        assert_eq!(
+            &*wildcard.module, "dplyr",
+            "wildcard import keeps its module"
+        );
+        assert_eq!(wildcard.name, "*", "wildcard import keeps its name");
+        assert!(wildcard.alias.is_none(), "wildcard import has no alias");
+        for import in &analysis.facts.imports {
+            assert_eq!(
+                import.scope,
+                ImportScope::Module,
+                "top-level aliased box use has module scope"
+            );
+            assert_eq!(
+                import.external_root,
+                Some("dplyr"),
+                "third-party aliased box use import names its root"
+            );
+            assert!(!import.in_test, "r test scope stays false");
+            assert!(!import.is_reexport, "r reexport stays false");
+        }
+    });
+    with_facts(BOX_USE_BARE_SELECTIVE, |analysis| {
+        assert!(
+            analysis.parse_error.is_none(),
+            "parses bare selective box use"
+        );
+        assert_eq!(
+            analysis.facts.imports.len(),
+            1,
+            "bare selective spec opens no namespace"
+        );
+        let import = &analysis.facts.imports[0];
+        assert_eq!(
+            import.kind,
+            ImportKind::Named,
+            "bare selective spec stays named"
+        );
+        assert_eq!(
+            &*import.module, "dplyr",
+            "bare selective import keeps its module"
+        );
+        assert_eq!(
+            import.name, "select",
+            "bare selective import keeps its name"
+        );
+        assert!(import.alias.is_none(), "bare selective import has no alias");
+    });
+    with_facts(
+        r#"quote(box::use(dp = dplyr[pick = select, ...]))"#,
+        |analysis| {
+            assert!(
+                analysis.parse_error.is_none(),
+                "parses quoted aliased box use"
+            );
+            assert!(
+                analysis.facts.imports.is_empty(),
+                "aliased namespace does not leak through quote"
+            );
+        },
+    );
+    with_facts(
+        r#"f <- function() box::use(dp = dplyr[pick = select, ...])"#,
+        |analysis| {
+            assert!(
+                analysis.parse_error.is_none(),
+                "parses nested aliased box use"
+            );
+            assert!(
+                analysis.facts.imports.is_empty(),
+                "aliased namespace does not leak through function nesting"
+            );
+        },
+    );
+}
+
+const BOX_USE_QUOTED_IDENTITIES: &str = r#"box::use(magrittr[`%>%`], `fast-lib`[...], dplyr[`my-pick` = `select`])
+"#;
+
+const BOX_USE_QUOTED_IDENTITIES_QUOTED: &str = r#"quote(box::use(magrittr[`%>%`], `fast-lib`[...], dplyr[`my-pick` = `select`]))
+"#;
+
+#[test]
+fn r_box_use_quoted_operator_and_hyphenated_names_keep_identity() {
+    with_facts(BOX_USE_QUOTED_IDENTITIES, |analysis| {
+        assert!(
+            analysis.parse_error.is_none(),
+            "parses quoted identities box use"
+        );
+        assert_eq!(
+            analysis.facts.imports.len(),
+            3,
+            "finds every quoted identities spec"
+        );
+        let magrittr = analysis
+            .facts
+            .imports
+            .iter()
+            .find(|import| import.kind == ImportKind::Named && &*import.module == "magrittr")
+            .unwrap_or_else(|| panic!("has the magrittr named import"));
+        assert_eq!(
+            &*magrittr.module, "magrittr",
+            "named import keeps its module"
+        );
+        assert_eq!(magrittr.name, "%>%", "named import keeps its operator name");
+        assert!(magrittr.alias.is_none(), "operator import has no alias");
+        assert_eq!(
+            magrittr.external_root,
+            Some("magrittr"),
+            "third-party operator import names its root"
+        );
+        let fast_lib = analysis
+            .facts
+            .imports
+            .iter()
+            .find(|import| import.kind == ImportKind::Wildcard && &*import.module == "fast-lib")
+            .unwrap_or_else(|| panic!("has the fast-lib wildcard import"));
+        assert_eq!(
+            &*fast_lib.module, "fast-lib",
+            "wildcard import keeps its module"
+        );
+        assert_eq!(fast_lib.name, "*", "wildcard import keeps its name");
+        assert!(fast_lib.alias.is_none(), "wildcard import has no alias");
+        assert_eq!(
+            fast_lib.external_root,
+            Some("fast-lib"),
+            "third-party wildcard import names its root"
+        );
+        let dplyr = analysis
+            .facts
+            .imports
+            .iter()
+            .find(|import| import.kind == ImportKind::Named && &*import.module == "dplyr")
+            .unwrap_or_else(|| panic!("has the dplyr named import"));
+        assert_eq!(&*dplyr.module, "dplyr", "named import keeps its module");
+        assert_eq!(dplyr.name, "select", "named import keeps its name");
+        assert_eq!(
+            dplyr.alias,
+            Some("my-pick"),
+            "hyphenated renamed import keeps its alias"
+        );
+        assert_eq!(
+            dplyr.external_root,
+            Some("dplyr"),
+            "third-party named import names its root"
+        );
+        for import in &analysis.facts.imports {
+            assert_eq!(
+                import.scope,
+                ImportScope::Module,
+                "top-level quoted identities box use has module scope"
+            );
+            assert!(!import.in_test, "r test scope stays false");
+            assert!(!import.is_reexport, "r reexport stays false");
+        }
+    });
+    with_facts(BOX_USE_QUOTED_IDENTITIES_QUOTED, |analysis| {
+        assert!(
+            analysis.parse_error.is_none(),
+            "parses quoted quoted identities box use"
+        );
+        assert!(
+            analysis.facts.imports.is_empty(),
+            "quoted identities do not leak through quote"
+        );
+    });
+}

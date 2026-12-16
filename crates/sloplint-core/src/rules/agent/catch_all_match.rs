@@ -51,7 +51,7 @@ impl FileRule for CatchAllMatch {
         // Lean's equation compiler checks exhaustiveness, and wildcards over
         // infinite or open types (Nat, List, Expr, ...) are mandatory: the
         // facts carry no type information, so every Lean firing is a guess.
-        if matches!(facts.lang, Lang::Go | Lang::Logos | Lang::Lean) {
+        if matches!(facts.lang, Lang::Go | Lang::Lean) {
             return;
         }
         for arm in &facts.wildcard_arms {
@@ -101,12 +101,15 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: arms,
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         }
@@ -145,26 +148,15 @@ mod tests {
     }
 
     #[test]
-    fn non_shape_scrutinee_and_go_switches_stay_silent() {
+    fn only_logos_accepts_closed_union_defaults_among_go_shaped_switches() {
         let rule = CatchAllMatch;
-        let source = "fn f() {}\n";
-        let mut out = Vec::new();
-        rule.check(
-            &facts(
-                Lang::Rust,
-                source,
-                vec![arm(ScrutineeKind::Other, 3, false)],
-            ),
-            &mut out,
-        );
-        assert!(out.is_empty());
-        let mut out = Vec::new();
-        rule.check(
-            &facts(Lang::Go, source, vec![arm(ScrutineeKind::Ident, 3, false)]),
-            &mut out,
-        );
-        assert!(out.is_empty());
+        let typed = arm(ScrutineeKind::Ident, 3, false);
+        assert_eq!(lines(&rule, Lang::Logos, vec![typed]), [4]);
+        assert!(lines(&rule, Lang::Go, vec![typed]).is_empty());
+        assert!(lines(&rule, Lang::Lean, vec![typed]).is_empty());
+        assert!(lines(&rule, Lang::Rust, vec![arm(ScrutineeKind::Other, 3, false)]).is_empty());
     }
+
     #[test]
     fn preset_pins_off_at_standard_and_info_at_strict() {
         assert_eq!(

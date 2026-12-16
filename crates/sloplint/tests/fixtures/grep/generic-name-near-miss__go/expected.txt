@@ -1,1 +1,2 @@
 # Qualified name and private run never fire.
+# contract.go: a package-level var asserts each receiver type implements a package-level interface of the file, so every method its method set names, through embedding or an alias, is forced.

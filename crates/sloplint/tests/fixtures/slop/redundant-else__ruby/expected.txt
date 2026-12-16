@@ -1,0 +1,8 @@
+a.rb:4 info slop/redundant-else
+a.rb:12 info slop/redundant-else
+a.rb:20 info slop/redundant-else
+a.rb:29 info slop/redundant-else
+a.rb:38 info slop/redundant-else
+a.rb:46 info slop/redundant-else
+a.rb:57 info slop/redundant-else
+a.rb:65 info slop/redundant-else

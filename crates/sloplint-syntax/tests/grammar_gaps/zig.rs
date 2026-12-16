@@ -27,13 +27,17 @@ fn run(source: &str) -> Analysis<'_> {
     analyze(&mut Parsers::new(), &input, &NO_CUSTOM)
 }
 
-/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
-/// `parse_error` alone could false-green; the raw tree must be healthy too.
-fn assert_raw_clean(source: &str) {
+fn parse_raw(source: &str) -> tree_sitter::Tree {
     let language: tree_sitter::Language = tree_sitter_zig::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).expect("zig language loads");
-    let tree = parser.parse(source, None).expect("parser returns a tree");
+    parser.parse(source, None).expect("parser returns a tree")
+}
+
+/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
+/// `parse_error` alone could false-green; the raw tree must be healthy too.
+fn assert_raw_clean(source: &str) {
+    let tree = parse_raw(source);
     let root = tree.root_node();
     assert!(
         !root.has_error() && !root.to_sexp().contains("MISSING"),
@@ -55,6 +59,11 @@ fn run_clean(source: &str) -> Analysis<'_> {
 
 fn run_error(source: &str) {
     let analysis = run(source);
+    assert!(!analysis.timed_out, "Zig parse timed out:\n{source}");
+    assert!(
+        parse_raw(source).root_node().has_error(),
+        "invalid Zig must leave an error on the raw tree:\n{source}"
+    );
     assert!(
         analysis.parse_error.is_some(),
         "invalid Zig must still report a parse error:\n{source}"
@@ -63,6 +72,57 @@ fn run_error(source: &str) {
 
 fn function_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
     analysis.facts.functions.iter().map(|f| f.name).collect()
+}
+
+#[test]
+fn empty_containers_leave_following_functions_analyzable() {
+    let analysis = run_clean(concat!(
+        "pub const App = struct {};\n",
+        "pub const Feature = enum {};\n",
+        "pub const Handle = opaque {};\n",
+        "pub const EmptyUnion = union {};\n",
+        "pub const OnlyComments = struct { // Later\n",
+        "};\n",
+        "pub fn make() App { return .{}; }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["make"]);
+}
+
+#[test]
+fn labeled_slice_endpoints_preserve_the_sentinel() {
+    for (endpoint, kind) in [
+        ("blk: { break :blk n; }", "labeled_type_expression"),
+        (
+            "blk: switch (n) { else => break :blk 1 }",
+            "switch_expression",
+        ),
+        ("n", "identifier"),
+    ] {
+        let source =
+            format!("pub fn read(a: [*:0]u8, n: usize) void {{ _ = a[0..{endpoint} :0]; }}\n");
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["read"]);
+        let tree = parse_raw(&source);
+        let bracket = source.find("a[").expect("slice");
+        let end = source.find("];").expect("closing bracket") + 1;
+        let slice = tree
+            .root_node()
+            .named_descendant_for_byte_range(bracket, end)
+            .expect("index expression");
+        let range = slice.child_by_field_name("index").expect("range");
+        let right = range.child_by_field_name("right").expect("endpoint");
+        assert_eq!(right.kind(), kind);
+        assert_eq!(&source[right.byte_range()], endpoint);
+        let sentinel = slice.child_by_field_name("sentinel").expect("sentinel");
+        assert_eq!(&source[sentinel.byte_range()], "0");
+    }
+    run_error("fn read(a: [*:0]u8) void { _ = a[0..blk: { break :blk 1; } :0 :0]; }\n");
+}
+
+#[test]
+fn incomplete_container_members_still_error() {
+    run_error("const T = struct { field: };\n");
+    run_error("const T = enum { , };\n");
 }
 
 // --- Bare error set as a container field (Zig 0.14 accepts) -------------------
@@ -89,6 +149,16 @@ fn bare_error_set_field_in_a_comptime_call_parses() {
 #[test]
 fn bare_error_set_field_before_a_named_field_parses() {
     run_clean("const T = struct { error{foo, bar}, x: u8 };\n");
+}
+
+#[test]
+fn typed_error_set_fields_leave_following_functions_analyzable() {
+    let analysis = run_clean(concat!(
+        "const T = struct { x: error{bar}, y: u8 };\n",
+        "pub fn enabled(t: T) bool { return t.y != 0; }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["enabled"]);
+    run_error("const T = struct { x: error{foo bar}, y: u8 };\n");
 }
 
 // --- Struct-literal asm clobbers (master Zig accepts) -------------------------
@@ -223,6 +293,30 @@ fn custom_call_query_uses_the_arguments_wrapper() {
         "the pre-rebase direct-child shape still compiles but matches nothing"
     );
 }
+
+#[test]
+fn negation_preserves_the_callee_but_not_direct_initialization() {
+    let source = concat!(
+        "fn f(a: bool) bool { return a; }\n",
+        "const y = false;\n",
+        "const x = !y;\n",
+        "const z = !f(y);\n",
+        "const plain = f(y);\n",
+        "fn inferred() !bool { return z; }\n",
+        "fn explicit() error{Bad}!bool { return x; }\n",
+    );
+    let analysis = run_clean(source);
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| (call.callee, call.is_simple_path, call.initializes_binding))
+        .collect();
+    assert_eq!(calls, [("f", true, false), ("f", true, true)]);
+    let negations = custom_call_rules("(unary_expression) @match");
+    assert_eq!(run_with_custom(source, &negations).custom_hits.len(), 2);
+}
+
 // --- Controls that already parsed and must keep parsing -----------------------
 
 #[test]

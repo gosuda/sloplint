@@ -1,0 +1,3 @@
+# Positive: rename-in and only-in bind helper under the unrelated name aid.
+src/pick.rkt:3 info grep/no-rename-import
+src/sync.rkt:3 info grep/no-rename-import

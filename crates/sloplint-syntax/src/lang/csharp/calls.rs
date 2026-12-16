@@ -18,7 +18,11 @@ fn strip_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
 }
 
 fn member_final_name<'s>(cx: &Cx<'_, 's>, func: Node<'_>) -> Option<&'s str> {
-    if func.kind() != "member_access_expression" && func.kind() != "qualified_name" {
+    // A guarded chain's member binding names the call, but does not own its receiver.
+    if !matches!(
+        func.kind(),
+        "member_access_expression" | "member_binding_expression" | "qualified_name"
+    ) {
         return None;
     }
     child_by_field(func, "name").map(|m| strip_name(cx, m))

@@ -103,7 +103,7 @@ abi = 15
 patch = "vendor/tree-sitter-cpp/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-cpp/commit/4910efca8d2767be9c27436c942aec126736cc6c"
-notes = "SLOPLINT.md names CLI 0.24.7, but the vendored src/parser.c.zst unpacks to LANGUAGE_VERSION 15, so the tree was regenerated with 0.27.x; manifest records the real generator. Tag commit matches the crate vcs_info. Upstream head has 17 grammar.js commits past the tag (ABI 15 at head). The operator_name field arm and field_expression/template_method conflict are textually identical to upstream commit 4910efc (closes #252); PR #375 covers standard-syntax gaps only, not the Qt/macro/Win32 machinery, which has no upstream source. tree-sitter test passes; 104-input corpus sweep: no clean shape regresses."
+notes = "CLI 0.27.1 generates the compressed ABI 15 parser. Guarded signatures accept qualified constructors and destructors without treating bare macro calls as methods. Tag commit matches the crate vcs_info. Upstream head has 17 grammar.js commits past the tag (ABI 15 at head). The operator_name field arm and field_expression/template_method conflict are textually identical to upstream commit 4910efc (closes #252); PR #375 covers standard-syntax gaps only, not the Qt/macro/Win32 machinery, which has no upstream source. The guard corpus includes typed, typeless and macro arms."
 
 [[grammar]]
 name = "tree-sitter-dafny"
@@ -119,7 +119,7 @@ abi = 15
 patch = "vendor/tree-sitter-dafny/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "No tags or releases; pin is HEAD main 2026-06-30 and matches the crate vcs_info. Latest crate equals vendored. Patch tolerates stray semicolons; no upstream PR or issue overlaps."
+notes = "No tags or releases; pin is HEAD main 2026-06-30 and matches the crate vcs_info. Local grammar changes cover stray semicolons, qualified array allocations and nested block comments. The scanner keeps comment delimiters inside string literals inert."
 
 [[grammar]]
 name = "tree-sitter-dart"
@@ -167,7 +167,7 @@ abi = 15
 patch = "vendor/tree-sitter-java/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-java/pull/206"
-notes = "Tag commit matches the crate vcs_info. Master has zero grammar.js commits past the tag. Pre-ellipsis annotation repeat is upstream PR #206 commit ef003b2 (open, unmerged; PR head 6018d68), cherry-picked with upstream authorship in a scratch clone; post-ellipsis repeat intentionally retained (upstream dropped it; removal would newly error files that parse today)."
+notes = "Tag commit matches the crate vcs_info. Master has zero grammar.js commits past the tag. Pre-ellipsis annotation repeat is upstream PR #206 commit ef003b2 (open, unmerged; PR head 6018d68), cherry-picked with upstream authorship in a scratch clone; post-ellipsis repeat intentionally retained (upstream dropped it; removal would newly error files that parse today). Local changes support qualified record patterns, grouped case patterns without named bindings, and statements before the explicit constructor invocation in Java 25."
 
 [[grammar]]
 name = "tree-sitter-javascript"
@@ -236,18 +236,18 @@ notes = "Only grammar with no upstream. Base is vendor/tree-sitter-go (upstream 
 [[grammar]]
 name = "tree-sitter-nim"
 language = "nim"
-kind = "vendored-pristine"
+kind = "vendored-patched"
 upstream = "https://github.com/alaviss/tree-sitter-nim"
 commit = "ac72ba30d16edf0be021588a9301ede4accd6cf4"
 tag = ""
 crate = ""
 crate_version = ""
-generator = "0.25.6"
+generator = "0.27.1"
 abi = 14
-patch = ""
-patch_status = "none"
+patch = "vendor/tree-sitter-nim/sloplint-grammar.patch"
+patch_status = "local"
 patch_upstream = ""
-notes = "Pin is upstream HEAD main (2026-07-03), nine commits past the latest tag 0.6.2 (2024-07-11); it carries the char_content node and the do-block tail rule. No crates.io crate: crates.io tree-sitter-nim 0.1.0 is a different project. grammar.js, src/, queries/, test/corpus/ and the license files are byte-identical to the pin; src/parser.c is the upstream artifact generated with --abi=14 (package.json build script). Cargo.toml and bindings/rust/lib.rs are local packaging: the upstream binding exposes language() against tree-sitter ~0.25, so lib.rs is rewritten to the LANGUAGE: LanguageFn form of the sibling crates. bindings/rust/build.rs is upstream."
+notes = "Pin is upstream HEAD main (2026-07-03), nine commits past the latest tag 0.6.2 (2024-07-11); it carries the char_content node and the do-block tail rule. No crates.io crate: crates.io tree-sitter-nim 0.1.0 is a different project. sloplint-grammar.patch lets an object case section omit its discriminator (the Nim sum type form: case, then of None: discard), as the Nim 2.4.2 parser accepts, and adds test/corpus/sloplint_sum_type_case.txt; not yet offered upstream. src/parser.c, src/grammar.json, src/node-types.json and src/tree_sitter/array.h are regenerated with CLI 0.27.1 --abi 14 (upstream used 0.25.6). queries/, the seven upstream test/corpus/ files, src/scanner.c and the license files are byte-identical to the pin. Cargo.toml and bindings/rust/lib.rs are local packaging: the upstream binding exposes language() against tree-sitter ~0.25, so lib.rs is rewritten to the LANGUAGE: LanguageFn form of the sibling crates. bindings/rust/build.rs is upstream."
 
 [[grammar]]
 name = "tree-sitter-objc"
@@ -263,7 +263,7 @@ abi = 15
 patch = "vendor/tree-sitter-objc/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "Regenerate against the vendored C base via NODE_PATH. Restore v3.0.2 preproc_call argument ranges; src/scanner.c handles trailing blanks after a bare directive name or a block comment in preproc_call, including unguarded member includes and imports. It does not cover #define or preproc_include. Includes and imports use preproc_include at top level, in function and method bodies and in member #ifdef/#ifndef blocks, including their #else and #elif arms. In those member guards, trailing blanks can leave a hidden missing newline where sloplint main parsed a clean preproc_call. Member #ifdef/#ifndef blocks use the generic preproc_ifdef with the v3.0.2 items, including @synthesize and @dynamic. The scoped rules from withdrawn tree-sitter-grammars/tree-sitter-objc#30 rejected valid declarations and protocol requirements. Guarded properties, method definitions and multi-part method declarations need preprocessing or #if defined(...). In function and method bodies a guarded __attribute__ declaration nests the attribute in the declaration, as in sloplint main and the unguarded tree; v3.0.2 makes them siblings."
+notes = "Regenerate against the vendored C base via NODE_PATH. Restore v3.0.2 preproc_call argument ranges; src/scanner.c handles trailing blanks after a bare directive name or a block comment in preproc_call, including unguarded member includes and imports. It does not cover #define or preproc_include. Includes and imports use preproc_include at top level, in function and method bodies and in member #ifdef/#ifndef blocks, including their #else and #elif arms. In those member guards, trailing blanks can leave a hidden missing newline where sloplint main parsed a clean preproc_call. Member #ifdef/#ifndef blocks retain the v3.0.2 items, including @synthesize and @dynamic. Direct guards inside @implementation also accept method definitions. The scoped rules from withdrawn tree-sitter-grammars/tree-sitter-objc#30 rejected valid declarations and protocol requirements. Property-only #ifdef and #ifndef guards parse in interfaces, class extensions and protocols. Nested guards around method definitions and guarded multi-part method declarations still need preprocessing or #if defined(...). In function and method bodies a guarded __attribute__ declaration nests the attribute in the declaration, as in sloplint main and the unguarded tree; v3.0.2 makes them siblings."
 
 [[grammar]]
 name = "tree-sitter-ocaml"
@@ -354,12 +354,12 @@ commit = "f3b26e68c4f9a9b1153f7198c23c628c57b6dece"
 tag = "v0.33.0"
 crate = ""
 crate_version = ""
-generator = "0.27.0"
+generator = "0.27.1"
 abi = 15
 patch = "vendor/tree-sitter-quint/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "Not on crates.io; consumed from the GitHub tree (release channel is npm dist-tags, latest 0.33.0). grammar.js and grammar/definition-boundaries.js are vendored verbatim. src/ is the upstream 0.27.0 artifact (ABI 15). The one local deviation (max_align_t replaced for MSVC in src/quint_boundaries.h) is recorded in the patch; re-apply on refresh. The pin is upstream HEAD; nothing newer exists upstream."
+notes = "Local CLI 0.27.1 reproduced the upstream ABI 15 generated files before regeneration. The patch preserves the MSVC alignment fix and accepts module-level invariant and observation declarations, including their definition boundaries."
 
 [[grammar]]
 name = "tree-sitter-racket"
@@ -439,7 +439,7 @@ abi = 15
 patch = "vendor/tree-sitter-starlark/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "Tag is also HEAD; latest release equals vendored. Published src/ was ABI 14 (CLI 0.24.4); vendored regen with 0.27.1 is ABI 15 with identical states and trees on the 377-file sweep. Assert-statement rework has no upstream PR or issue."
+notes = "The published v1.3.0 source used ABI 14. The local ABI 15 grammar distinguishes ordinary uses of assert and recognizes Bazel typed aliases, including generic parameters and union types."
 
 [[grammar]]
 name = "tree-sitter-swift"
@@ -471,7 +471,7 @@ abi = 14
 patch = "vendor/tree-sitter-tlaplus/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "No crates.io record for version 0.0.0; it is a local stand-in (registry max is 1.5.0, no v prefix; SLOPLINT.md misspells it v1.5.0). Pin is HEAD main, 9 commits past release 1.5.0 for two scanner correctness fixes. One local change (empty files parse clean)."
+notes = "No crates.io record for version 0.0.0; it is a local stand-in (registry max is 1.5.0, no v prefix; SLOPLINT.md misspells it v1.5.0). Pin is HEAD main, 9 commits past release 1.5.0 for two scanner correctness fixes. Local changes allow empty files and PlusCal declaration lists, procedure locals, quoted jump targets and semicolons before 'else' and 'or' in C syntax."
 
 [[grammar]]
 name = "tree-sitter-typescript"
@@ -503,7 +503,7 @@ abi = 15
 patch = "vendor/tree-sitter-zig/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter-grammars/tree-sitter-zig/pull/43"
-notes = "Base moved from tag v1.1.2 to master 6479aa1 (2025-09-10; no release since v1.1.2), which adds the arguments node the adapter reads. Z-D declaration lines cherry-picked from open PR #43 commit a940925 (PR head 5ce23f05), queries commit 5ce23f05 included; Z-A/Z-B/Z-C/bitpack-identifier hunks stay self-authored. Upstream test/corpus is absent at master too, so only the sloplint corpus runs."
+notes = "Base moved from tag v1.1.2 to master 6479aa1 (2025-09-10; no release since v1.1.2), which adds the arguments node the adapter reads. Z-D declaration lines cherry-picked from open PR #43 commit a940925 (PR head 5ce23f05), queries commit 5ce23f05 included; Z-A through Z-C, Z-E through Z-I and the bitpack identifier are local changes. Upstream test/corpus is absent at master too, so only the sloplint corpus runs."
 
 [[grammar]]
 name = "tree-sitter-r"

@@ -45,9 +45,44 @@ pub(crate) fn member_public(cx: &Cx<'_, '_>, n: Node<'_>, name_kind: &str) -> bo
     class_member(cx, n) && cx.nearest_class_exported().unwrap_or(false)
 }
 
+fn root_namespace_public(cx: &Cx<'_, '_>, namespace: Node<'_>, root: Node<'_>) -> bool {
+    let Some(mut name) = child_by_field(namespace, "name") else {
+        return false;
+    };
+    while let Some(object) = child_by_field(name, "object") {
+        name = object;
+    }
+    cx.is_exported(text(cx, name))
+        || find_named_child(root, |n| {
+            matches!(n.kind(), "import_statement" | "export_statement")
+        })
+        .is_none()
+}
+
+fn namespace_path_public(cx: &Cx<'_, '_>) -> bool {
+    let mut ancestors = cx.ancestors();
+    while let Some(namespace) = ancestors.find(|n| n.kind() == "internal_module") {
+        let Some(parent) =
+            ancestors.find(|n| !matches!(n.kind(), "expression_statement" | "ambient_declaration"))
+        else {
+            return false;
+        };
+        match parent.kind() {
+            "export_statement" => {}
+            "program" => return root_namespace_public(cx, namespace, parent),
+            _ if cx
+                .ancestors()
+                .skip_while(|n| n.id() != parent.id())
+                .any(|n| n.kind() == "ambient_declaration") => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
 pub(crate) fn exported(cx: &Cx<'_, '_>, decl: Node<'_>, name: &str) -> bool {
     match cx.parent_of(decl).map(|p| p.kind()) {
-        Some("export_statement") => true,
+        Some("export_statement") => namespace_path_public(cx),
         Some("program") => cx.is_exported(name),
         _ => false,
     }
@@ -125,12 +160,20 @@ fn push_pat<'s>(cx: &Cx<'_, 's>, child: Node<'_>, out: &mut Vec<Param<'s>>) {
         return;
     }
     let (name, variadic) = pattern_name(cx, pat);
-    let ty = child_by_field(child, "type").map(|t| strip_ty(text(cx, t)));
+    let annotation = child_by_field(child, "type");
+    let ty = annotation.map(|t| strip_ty(text(cx, t)));
     let (valued, bool_default) = default_of(child);
     out.push(Param {
         name,
         ty,
-        primitive_kind: primitive_of(ty),
+        primitive_kind: match primitive_of(ty) {
+            PrimitiveKind::Other
+                if annotation.is_some_and(|node| super::booleans::is_boolean(cx, node)) =>
+            {
+                PrimitiveKind::Bool
+            }
+            other => other,
+        },
         has_default: valued,
         bool_default,
         keyword_only: false,

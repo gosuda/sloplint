@@ -1,0 +1,197 @@
+package probe
+
+type Circle struct{ R float64 }
+type Square struct{ S float64 }
+type Triangle struct{ B, H float64 }
+
+type Shape interface {
+	Circle | Square | Triangle
+}
+
+func Area(s Shape) float64 {
+	switch v := s.(type) {
+	case Circle:
+		return 3 * v.R * v.R
+	case Square:
+		return v.S * v.S
+	case Triangle:
+		return v.B * v.H / 2
+	case nil:
+		return 0
+	}
+	return 0
+}
+
+func IsCircle(s Shape) bool {
+	switch s.(type) {
+	case Circle:
+		return true
+	default:
+		return false
+	}
+}
+
+func Label(n int) string {
+	return switch n {
+	case 1 => "one"
+	case 2 => "two"
+	default => "other"
+	}
+}
+
+type Object interface{}
+
+func Open(s Object, unused Shape) int {
+	switch s.(type) {
+	case Circle:
+		return 1
+	case Square:
+		return 2
+	default:
+		return 0
+	}
+}
+
+func Rebound(s Shape, other any) int {
+	if s != nil {
+		s := other
+		switch s.(type) {
+		case Circle:
+			return 1
+		case Square:
+			return 2
+		default:
+			return 3
+		}
+	}
+	return 0
+}
+
+func Initialized(s Shape, other any) int {
+	switch s := other; s.(type) {
+	case Circle:
+		return 1
+	case Square:
+		return 2
+	default:
+		return 0
+	}
+}
+
+func Classifier(s Shape) func(any) int {
+	return func(s any) int {
+		switch s.(type) {
+		case Circle:
+			return 1
+		case Square:
+			return 2
+		default:
+			return 0
+		}
+	}
+}
+
+func Grouped(s Shape, other any) int {
+	if s != nil {
+		var (
+			s any = other
+		)
+		switch s.(type) {
+		case Circle, Square:
+			return 1
+		default:
+			return 0
+		}
+	}
+	return -1
+}
+
+func Ranged(s Shape, others []any) int {
+	for _, s := range others {
+		switch s.(type) {
+		case Circle, Square:
+			return 1
+		default:
+			return 0
+		}
+	}
+	return -1
+}
+
+func OuterAlias(s Shape, other any) int {
+	switch s := other.(type) {
+	case nil:
+		return -1
+	default:
+		switch s.(type) {
+		case Circle, Square:
+			return 1
+		default:
+			return 0
+		}
+	}
+}
+
+type OpenShape interface {
+	Circle | Square | Object
+}
+
+func Unbounded(s OpenShape) int {
+	switch s.(type) {
+	case Circle, Square:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func OneVariant(s Shape) int {
+	return switch s.(type) {
+	case Circle => 1
+	case nil => -1
+	default => 0
+	}
+}
+
+func ByValue(s Shape) int {
+	return switch s {
+	case Circle{} => 1
+	case Square{} => 2
+	default => 0
+	}
+}
+
+func ByOther(s Shape, other any) int {
+	return switch s := other; s.(type) {
+	case Circle => 1
+	case Square => 2
+	default => 0
+	}
+}
+
+func Scoped(s Shape, next func() any) int {
+	if s := next(); s != nil {
+		switch s.(type) {
+		case Circle, Square:
+			return 1
+		default:
+			return 0
+		}
+	}
+	for s := next(); s != nil; s = next() {
+		return switch s.(type) {
+		case Circle, Square => 2
+		default => 0
+		}
+	}
+	return -1
+}
+
+func SelectShape(value any, fallback Shape) (s Shape) {
+	switch s := value; s.(type) {
+	case Circle, Square:
+		return s.(Shape)
+	default:
+		return fallback
+	}
+}

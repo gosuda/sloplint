@@ -5,10 +5,13 @@ use crate::hooks::{CallHead, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead};
 use crate::spec::Role;
 
 mod calls;
+mod flow;
 mod funcs;
 mod imports;
 mod items;
+mod sdk;
 mod shadow;
+mod sleeps;
 mod syntax;
 
 pub(crate) static TABLE: crate::lang::Table = &[
@@ -116,6 +119,10 @@ impl LangHooks for DartHooks {
         funcs::is_else_if(n, parent)
     }
 
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         items::decl_names(cx, n, out);
     }
@@ -126,6 +133,10 @@ impl LangHooks for DartHooks {
 
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
         calls::call_head(cx, n)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {

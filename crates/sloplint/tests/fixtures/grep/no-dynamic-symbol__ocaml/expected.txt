@@ -1,0 +1,16 @@
+opened.ml:3 info grep/no-dynamic-symbol
+plugins.ml:1 info grep/no-dynamic-symbol
+plugins.ml:2 info grep/no-dynamic-symbol
+plugins.ml:3 info grep/no-dynamic-symbol
+plugins.ml:5 info grep/no-dynamic-symbol
+plugins.ml:6 info grep/no-dynamic-symbol
+plugins.ml:7 info grep/no-dynamic-symbol
+plugins.ml:8 info grep/no-dynamic-symbol
+plugins.ml:9 info grep/no-dynamic-symbol
+plugins.ml:10 info grep/no-dynamic-symbol
+plugins.ml:11 info grep/no-dynamic-symbol
+plugins.ml:12 info grep/no-dynamic-symbol
+plugins.ml:13 info grep/no-dynamic-symbol
+plugins.ml:14 info grep/no-dynamic-symbol
+plugins.ml:15 info grep/no-dynamic-symbol
+plugins.ml:18 info grep/no-dynamic-symbol

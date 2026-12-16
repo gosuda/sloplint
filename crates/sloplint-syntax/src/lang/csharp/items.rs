@@ -7,6 +7,7 @@ use sloplint_core::facts::{
 use tree_sitter::Node;
 
 use super::calls::{arg_expr, callee_text, first_arg};
+use super::partials::{declared_access, partial_access};
 use super::{attr_hit, has_mod, seg_last};
 use crate::hooks::{
     Container, Cx, FileSetKind, TypeHead, child_by_field, find_map_named_child, first_named_child,
@@ -45,6 +46,15 @@ pub(crate) fn write_roots<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s s
     }
 }
 
+fn push_namespace_first<'s>(cx: &Cx<'_, 's>, name: Node<'_>, out: &mut Vec<&'s str>) {
+    let Some(first) = text(cx, name).split('.').next() else {
+        return;
+    };
+    if !first.is_empty() && !out.contains(&first) {
+        out.push(first);
+    }
+}
+
 fn collect_namespace<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     if n.kind() != "namespace_declaration" && n.kind() != "file_scoped_namespace_declaration" {
         return;
@@ -52,12 +62,17 @@ fn collect_namespace<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     let Some(nm) = child_by_field(n, "name") else {
         return;
     };
-    let Some(first) = text(cx, nm).split('.').next() else {
+    if nm.kind() == "preproc_if" {
+        let mut arm = Some(nm);
+        while let Some(current) = arm {
+            if let Some(name) = child_by_field(current, "name") {
+                push_namespace_first(cx, name, out);
+            }
+            arm = child_by_field(current, "alternative");
+        }
         return;
-    };
-    if !first.is_empty() && !out.contains(&first) {
-        out.push(first);
     }
+    push_namespace_first(cx, nm, out);
 }
 
 fn file_namespace_firsts<'s>(cx: &Cx<'_, 's>) -> Vec<&'s str> {
@@ -147,13 +162,12 @@ fn is_typedef_kind(kind: &str) -> bool {
 }
 
 fn head_visibility(cx: &Cx<'_, '_>, n: Node<'_>, enclosed: bool) -> Visibility {
-    if !enclosed || has_mod(cx, n, "private") {
-        Visibility::Private
-    } else if has_mod(cx, n, "public") || has_mod(cx, n, "protected") {
-        Visibility::Exported
-    } else {
-        Visibility::Restricted
+    if !enclosed {
+        return Visibility::Private;
     }
+    declared_access(cx, n)
+        .or_else(|| partial_access(cx, n))
+        .unwrap_or(Visibility::Restricted)
 }
 
 fn push_base_impl<'s>(

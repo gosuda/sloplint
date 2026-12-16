@@ -16,7 +16,9 @@ use crate::lang::javascript::test_call_marker;
 use crate::lang::javascript::{calls as js_calls, is_test_path, items as js_items, js_table};
 use crate::spec::Role;
 pub(crate) mod ambient;
+pub(crate) mod booleans;
 pub(crate) mod calls;
+mod errors;
 pub(crate) mod funcs;
 pub(crate) mod imports;
 use ambient::{
@@ -42,6 +44,28 @@ pub(crate) static TABLE: crate::lang::Table = js_table!(
 pub(crate) struct TypeScriptHooks;
 
 pub(crate) static HOOKS: TypeScriptHooks = TypeScriptHooks;
+
+fn unwrapped_type(mut ty: Node<'_>) -> Option<Node<'_>> {
+    while matches!(ty.kind(), "type_annotation" | "parenthesized_type") {
+        ty = crate::hooks::only_named_child_matching(ty, |child| !child.is_extra())?;
+    }
+    Some(ty)
+}
+
+fn type_shadowed(cx: &Cx<'_, '_>, name: &str) -> bool {
+    cx.levels
+        .iter()
+        .rev()
+        .filter_map(|level| level.last())
+        .any(|&scope| {
+            matches!(scope.kind(), "internal_module" | "statement_block")
+                || child_by_field(scope, "type_parameters").is_some_and(|params| {
+                    crate::hooks::any_named_child(params, |param| {
+                        child_by_field(param, "name").is_some_and(|id| text(cx, id) == name)
+                    })
+                })
+        })
+}
 
 fn file_enums<'c, 's>(cx: &'c Cx<'_, 's>) -> &'c [&'s str] {
     cx.file_names(FileSetKind::Type, || {
@@ -106,12 +130,19 @@ impl LangHooks for TypeScriptHooks {
         crate::lang::javascript::flow::redundant_else(n, cx)
     }
 
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        crate::lang::javascript::sleeps::blocking_sleep(n, cx)
+    }
+
     fn shadow_filter(&self) -> ShadowKind {
         ShadowKind::DeclsAndBinds
     }
 
     fn call_marker(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<CodeRole> {
         test_call_marker(cx, n)
+    }
+    fn untyped_throws(&self, node: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        errors::untyped(cx, node)
     }
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
         function_head(n, cx)
@@ -120,10 +151,31 @@ impl LangHooks for TypeScriptHooks {
     fn closure_as_function<'s>(
         &self,
         n: Node<'_>,
-        parent: Option<Node<'_>>,
+        _parent: Option<Node<'_>>,
         cx: &Cx<'_, 's>,
     ) -> Option<FunctionHead<'s>> {
-        closure_from_parent(n, parent, cx)
+        let mut value_id = n.id();
+        for parent in cx.ancestors() {
+            match parent.kind() {
+                "parenthesized_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression" => value_id = parent.id(),
+                "export_statement" => return exported_closure(n, cx),
+                "variable_declarator" | "public_field_definition" => {
+                    if child_by_field(parent, "value").is_none_or(|v| v.id() != value_id) {
+                        break;
+                    }
+                    return if parent.kind() == "variable_declarator" {
+                        declarator_closure(n, parent, cx)
+                    } else {
+                        field_closure(n, parent, cx)
+                    };
+                }
+                _ => break,
+            }
+        }
+        anonymous_closure(n, cx)
     }
 
     fn is_ternary_alternate(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
@@ -332,32 +384,11 @@ fn closure_head<'s>(
     })
 }
 
-fn closure_from_parent<'s>(
-    n: Node<'_>,
-    parent: Option<Node<'_>>,
-    cx: &Cx<'_, 's>,
-) -> Option<FunctionHead<'s>> {
-    let parent = parent?;
-    if parent.kind() == "variable_declarator" {
-        return declarator_closure(n, parent, cx);
-    }
-    if parent.kind() == "public_field_definition" {
-        return field_closure(n, parent, cx);
-    }
-    if parent.kind() == "export_statement" {
-        return exported_closure(n, cx);
-    }
-    anonymous_closure(n, cx)
-}
-
 fn declarator_closure<'s>(
     n: Node<'_>,
     parent: Node<'_>,
     cx: &Cx<'_, 's>,
 ) -> Option<FunctionHead<'s>> {
-    if child_by_field(parent, "value").is_some_and(|v| v.id() != n.id()) {
-        return anonymous_closure(n, cx);
-    }
     let Some(decl) = cx.parent_of(parent) else {
         return anonymous_closure(n, cx);
     };
@@ -394,9 +425,6 @@ fn closure_header<'t>(cx: &Cx<'t, '_>, decl: Node<'t>) -> Node<'t> {
 }
 
 fn field_closure<'s>(n: Node<'_>, parent: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
-    if child_by_field(parent, "value").is_some_and(|v| v.id() != n.id()) {
-        return None;
-    }
     let name_node = child_by_field(parent, "name")?;
     let mut params = Vec::new();
     closure_params(cx, n, &mut params);

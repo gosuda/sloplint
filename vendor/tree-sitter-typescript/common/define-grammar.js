@@ -4,6 +4,18 @@
 // with `--js-runtime native` (no Node); both give byte-identical parser.c files.
 import JavaScript from '../../tree-sitter-javascript/grammar.js';
 
+function classDeclaration($, body) {
+  return prec.left('declaration', seq(
+    repeat(field('decorator', $.decorator)),
+    'class',
+    field('name', $._type_identifier),
+    field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
+    optional($.class_heritage),
+    field('body', body),
+    optional($._automatic_semicolon),
+  ));
+}
+
 function conditionalType($, left) {
   return prec.right(seq(
     field('left', left),
@@ -16,6 +28,31 @@ function conditionalType($, left) {
   ));
 }
 
+function propertySignatureName($) {
+  return seq(
+    optional($.accessibility_modifier),
+    optional('static'),
+    optional($.override_modifier),
+    optional('readonly'),
+    field('name', $._property_name),
+    optional('?'),
+  );
+}
+
+function assertedAssignmentList(ordinary, asserted, rest, tail = rest) {
+  return seq(
+    optional(seq(commaSep1(ordinary), ',')),
+    choice(
+      rest,
+      seq(
+        asserted,
+        repeat(seq(',', choice(ordinary, asserted))),
+        optional(seq(',', tail)),
+      ),
+    ),
+  );
+}
+
 export default function defineGrammar(dialect) {
   return grammar(JavaScript, {
     name: dialect,
@@ -26,6 +63,7 @@ export default function defineGrammar(dialect) {
 
     externals: ($, previous) => previous.concat([
       $._function_signature_automatic_semicolon,
+      $._type_member_automatic_semicolon,
       $.__error_recovery,
     ]),
 
@@ -85,8 +123,6 @@ export default function defineGrammar(dialect) {
       [$.type_query, $.unary_expression],
       [$.override_modifier, $.primary_expression],
       [$.decorator_call_expression, $.decorator],
-      [$.literal_type, $.pattern],
-      [$.predefined_type, $.pattern],
       [$.call_expression, $._type_query_call_expression],
       [$.call_expression, $._type_query_call_expression_in_type_annotation],
       [$.new_expression, $.primary_expression],
@@ -95,6 +131,11 @@ export default function defineGrammar(dialect) {
     ]),
 
     conflicts: ($, previous) => previous.concat([
+      [$.optional_tuple_parameter, $.predefined_type],
+      [$.literal_type, $.pattern],
+      [$.primary_expression, $.pattern, $.literal_type],
+      [$.predefined_type, $.pattern],
+      [$.primary_expression, $.pattern, $.predefined_type],
       [$.call_expression, $.instantiation_expression, $.binary_expression],
       [$.call_expression, $.instantiation_expression, $.binary_expression, $.unary_expression],
       [$.call_expression, $._type_query_import_call_expression],
@@ -112,6 +153,15 @@ export default function defineGrammar(dialect) {
       [$._call_signature, $.function_type],
       [$._call_signature, $.constructor_type],
 
+      [$.primary_expression, $._asserted_assignment_target],
+      [$.assignment_expression, $._asserted_assignment_lhs],
+      [$.assignment_expression, $._ordinary_assignment_default],
+      [$.assignment_expression, $.pattern, $._ordinary_assignment_default],
+      [$.pattern, $._asserted_array_assignment_pattern],
+      [$.primary_expression, $.pattern, $._asserted_array_assignment_pattern],
+      [$.primary_expression, $.pattern, $._asserted_array_assignment_pattern, $.primary_type],
+      [$.primary_expression, $.pattern, $._asserted_array_assignment_pattern, $.literal_type],
+      [$.primary_expression, $.pattern, $._asserted_array_assignment_pattern, $.predefined_type],
       [$.primary_expression, $._parameter_name],
       [$.primary_expression, $._parameter_name, $.primary_type],
       [$.primary_expression, $.literal_type],
@@ -130,11 +180,14 @@ export default function defineGrammar(dialect) {
       [$.object, $.object_type],
       [$.object, $.object_pattern, $.object_type],
       [$.object, $.object_pattern, $._property_name],
-      [$.object_pattern, $.object_type],
+      [$.object, $.object_pattern, $._asserted_object_assignment_pattern],
+      [$.object, $.object_pattern, $._asserted_object_assignment_pattern, $._property_name],
+      [$.object_pattern, $._asserted_object_assignment_pattern],
       [$.object_pattern, $.object_type],
 
       [$.array, $.tuple_type],
       [$.array, $.array_pattern, $.tuple_type],
+      [$.array, $.array_pattern, $._asserted_array_assignment_pattern],
       [$.array_pattern, $.tuple_type],
 
       [$.template_literal_type, $.template_string],
@@ -165,11 +218,10 @@ export default function defineGrammar(dialect) {
           seq($.accessibility_modifier, optional('declare')),
         )),
         choice(
-          seq(optional('static'), optional($.override_modifier), optional('readonly')),
-          seq(optional('abstract'), optional('readonly')),
-          seq(optional('readonly'), optional('abstract')),
-          optional('accessor'),
+          seq(optional(choice('static', 'abstract')), optional($.override_modifier), optional('readonly')),
+          seq('readonly', 'abstract'),
         ),
+        optional('accessor'),
         field('name', $._property_name),
         optional(choice('?', '!')),
         field('type', optional($.type_annotation)),
@@ -228,10 +280,106 @@ export default function defineGrammar(dialect) {
       )),
 
       assignment_expression: $ => prec.right('assign', seq(
-        field('left', choice($.parenthesized_expression, $._lhs_expression)),
+        field('left', choice(
+          $.parenthesized_expression,
+          $._lhs_expression,
+          $._asserted_destructuring_pattern,
+        )),
         '=',
         field('right', $.expression),
       )),
+
+      _for_header: ($, previous) => choice(
+        previous,
+        seq(
+          '(',
+          field('left', $._asserted_assignment_lhs),
+          field('operator', choice('in', 'of')),
+          field('right', $._expressions),
+          ')',
+        ),
+      ),
+
+      _asserted_destructuring_pattern: $ => choice(
+        alias($._asserted_array_assignment_pattern, $.array_pattern),
+        alias($._asserted_object_assignment_pattern, $.object_pattern),
+      ),
+
+      _asserted_array_assignment_pattern: $ => {
+        const ordinary = optional(choice(
+          prec.dynamic(-1, $._lhs_expression),
+          alias($._ordinary_assignment_default, $.assignment_pattern),
+        ));
+        const assertedRest = alias($._asserted_rest_pattern, $.rest_pattern);
+        return seq(
+          '[',
+          assertedAssignmentList(
+            ordinary,
+            $._asserted_assignment_element,
+            assertedRest,
+            choice($.rest_pattern, assertedRest),
+          ),
+          ']',
+        );
+      },
+
+      _asserted_object_assignment_pattern: $ => {
+        const property = choice(
+          $.pair_pattern,
+          $.object_assignment_pattern,
+          alias(choice($.identifier, $._reserved_identifier), $.shorthand_property_identifier_pattern),
+        );
+        const rest = alias($._asserted_rest_pattern, $.rest_pattern);
+        return prec('object', seq(
+          '{',
+          assertedAssignmentList(
+            property,
+            alias($._asserted_pair_pattern, $.pair_pattern),
+            rest,
+            optional(choice($.rest_pattern, rest)),
+          ),
+          '}',
+        ));
+      },
+
+      _asserted_pair_pattern: $ => seq(
+        field('key', $._property_name),
+        ':',
+        field('value', $._asserted_assignment_element),
+      ),
+
+      _asserted_rest_pattern: $ => seq(
+        '...',
+        alias($._asserted_assignment_target, $.as_expression),
+      ),
+
+      _asserted_assignment_element: $ => choice(
+        $._asserted_assignment_lhs,
+        alias($._asserted_assignment_default, $.assignment_pattern),
+      ),
+
+      _ordinary_assignment_default: $ => seq(
+        field('left', $._lhs_expression),
+        '=',
+        field('right', $.expression),
+      ),
+
+      _asserted_assignment_default: $ => seq(
+        field('left', $._asserted_assignment_lhs),
+        '=',
+        field('right', $.expression),
+      ),
+
+      _asserted_assignment_lhs: $ => choice(
+        alias($._asserted_assignment_target, $.as_expression),
+        $._asserted_destructuring_pattern,
+      ),
+
+      _asserted_assignment_target: $ => seq(
+        choice($.identifier, $.member_expression, $.subscript_expression),
+        'as',
+        $.type,
+      ),
 
       _augmented_assignment_lhs: ($, previous) => choice(previous, $.non_null_expression),
 
@@ -319,7 +467,7 @@ export default function defineGrammar(dialect) {
         ),
       ),
 
-      import_attribute: $ => seq(choice('with', 'assert'), $.object),
+      _import_assertion: $ => seq('assert', $.object),
 
       import_clause: $ => choice(
         $.namespace_import,
@@ -344,22 +492,13 @@ export default function defineGrammar(dialect) {
           $.import_require_clause,
           field('source', $.string),
         ),
-        optional($.import_attribute),
-        $._semicolon,
+        optional(choice($.import_attribute, alias($._import_assertion, $.import_attribute))),
+        $._module_semicolon,
       ),
 
       export_statement: ($, previous) => choice(
         previous,
-        seq(
-          'export',
-          'type',
-          choice(
-            seq('*', $._from_clause),
-            seq($.namespace_export, $._from_clause),
-            seq($.export_clause, optional($._from_clause)),
-          ),
-          $._semicolon,
-        ),
+        seq('export', 'type', $._export_clause, $._module_semicolon),
         seq('export', '=', $.expression, $._semicolon),
         seq('export', 'as', 'namespace', $.identifier, $._semicolon),
       ),
@@ -456,36 +595,46 @@ export default function defineGrammar(dialect) {
         ')',
       ),
 
-      class_body: $ => seq(
+      class_body: $ => seq('{', repeat($._class_member), '}'),
+
+      _ambient_class_body: $ => seq(
         '{',
-        repeat(choice(
-          seq(
-            repeat(field('decorator', $.decorator)),
-            $.method_definition,
-            optional($._semicolon),
-          ),
-          // As it happens for functions, the semicolon insertion should not
-          // happen if a block follows the closing paren, because then it's a
-          // *definition*, not a declaration. Example:
-          //     public foo()
-          //     { <--- this brace made the method signature become a definition
-          //     }
-          // The same rule applies for functions and that's why we use
-          // "_function_signature_automatic_semicolon".
-          seq($.method_signature, choice($._function_signature_automatic_semicolon, ',')),
-          $.class_static_block,
-          seq(
-            choice(
-              $.abstract_method_signature,
-              $.index_signature,
-              $.method_signature,
-              $.public_field_definition,
-            ),
-            choice($._semicolon, ','),
-          ),
-          ';',
-        )),
+        repeat($._class_member),
+        $._ambient_comma_member,
+        repeat(choice($._ambient_comma_member, $._class_member)),
         '}',
+      ),
+
+      _ambient_comma_member: $ => seq(
+        choice($.method_signature, $.abstract_method_signature, $.public_field_definition),
+        ',',
+      ),
+
+      _class_member: $ => choice(
+        seq(
+          repeat(field('decorator', $.decorator)),
+          $.method_definition,
+        ),
+        // As it happens for functions, the semicolon insertion should not
+        // happen if a block follows the closing paren, because then it's a
+        // *definition*, not a declaration. Example:
+        //     public foo()
+        //     { <--- this brace made the method signature become a definition
+        //     }
+        // The same rule applies for functions and that's why we use
+        // "_function_signature_automatic_semicolon".
+        seq($.method_signature, $._function_signature_automatic_semicolon),
+        seq($.index_signature, choice($._semicolon, ',')),
+        $.class_static_block,
+        seq(
+          choice(
+            $.abstract_method_signature,
+            $.method_signature,
+            $.public_field_definition,
+          ),
+          $._semicolon,
+        ),
+        ';',
       ),
 
       method_definition: $ => prec.left(seq(
@@ -569,6 +718,7 @@ export default function defineGrammar(dialect) {
         'declare',
         choice(
           $.declaration,
+          alias($._ambient_class, $.class_declaration),
           seq('global', $.statement_block),
           seq('module', '.', alias($.identifier, $.property_identifier), ':', $.type, $._semicolon),
         ),
@@ -578,7 +728,7 @@ export default function defineGrammar(dialect) {
         repeat(field('decorator', $.decorator)),
         'class',
         field('name', optional($._type_identifier)),
-        field('type_parameters', optional($.type_parameters)),
+        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
         optional($.class_heritage),
         field('body', $.class_body),
       )),
@@ -588,20 +738,13 @@ export default function defineGrammar(dialect) {
         'abstract',
         'class',
         field('name', $._type_identifier),
-        field('type_parameters', optional($.type_parameters)),
+        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
         optional($.class_heritage),
         field('body', $.class_body),
       )),
 
-      class_declaration: $ => prec.left('declaration', seq(
-        repeat(field('decorator', $.decorator)),
-        'class',
-        field('name', $._type_identifier),
-        field('type_parameters', optional($.type_parameters)),
-        optional($.class_heritage),
-        field('body', $.class_body),
-        optional($._automatic_semicolon),
-      )),
+      class_declaration: $ => classDeclaration($, $.class_body),
+      _ambient_class: $ => classDeclaration($, alias($._ambient_class_body, $.class_body)),
 
       module: $ => seq(
         'module',
@@ -637,7 +780,7 @@ export default function defineGrammar(dialect) {
       interface_declaration: $ => seq(
         'interface',
         field('name', $._type_identifier),
-        field('type_parameters', optional($.type_parameters)),
+        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
         optional($.extends_type_clause),
         field('body', alias($.object_type, $.interface_body)),
       ),
@@ -678,7 +821,7 @@ export default function defineGrammar(dialect) {
       type_alias_declaration: $ => seq(
         'type',
         field('name', $._type_identifier),
-        field('type_parameters', optional($.type_parameters)),
+        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
         '=',
         field('value', $.type),
         $._semicolon,
@@ -768,18 +911,17 @@ export default function defineGrammar(dialect) {
         $.readonly_type,
         $.constructor_type,
         $.infer_type,
-        prec(-1, alias($._type_query_member_expression_in_type_annotation, $.member_expression)),
         prec(-1, alias($._type_query_call_expression_in_type_annotation, $.call_expression)),
         prec(-1, alias($._type_query_import_call_expression_in_type_annotation, $.call_expression)),
       ),
 
       tuple_parameter: $ => seq(
-        field('name', choice($.identifier, $.rest_pattern)),
+        field('name', choice($.identifier, alias(choice($._reserved_identifier, 'function', 'default'), $.identifier), $.rest_pattern)),
         field('type', $.type_annotation),
       ),
 
       optional_tuple_parameter: $ => seq(
-        field('name', $.identifier),
+        field('name', choice($.identifier, alias(choice($._reserved_identifier, 'function', 'default'), $.identifier))),
         '?',
         field('type', $.type_annotation),
       ),
@@ -809,6 +951,7 @@ export default function defineGrammar(dialect) {
         $.predefined_type,
         $._type_identifier,
         $.nested_type_identifier,
+        prec(-1, alias($._type_query_member_expression_in_type_annotation, $.member_expression)),
         $.generic_type,
         $.object_type,
         $.array_type,
@@ -853,6 +996,7 @@ export default function defineGrammar(dialect) {
         field('name', choice(
           $._type_identifier,
           $.nested_type_identifier,
+          alias($._type_query_member_expression_in_type_annotation, $.member_expression),
         )),
         field('type_arguments', $.type_arguments),
       )),
@@ -946,12 +1090,7 @@ export default function defineGrammar(dialect) {
       ),
 
       lookup_type: $ => seq(
-        choice(
-          $.primary_type,
-          // sloplint: `import('x').T[K]` — same in-annotation member-chain gap
-          // as `array_type` (upstream v0.23.2 bug).
-          alias($._type_query_member_expression_in_type_annotation, $.member_expression),
-        ),
+        $.primary_type,
         '[',
         $.type,
         ']',
@@ -1056,36 +1195,42 @@ export default function defineGrammar(dialect) {
         '>',
       ),
 
-      object_type: $ => seq(
-        choice('{', '{|'),
-        optional(seq(
-          optional(choice(',', ';')),
-          sepBy1(
-            choice(',', $._semicolon),
-            choice(
-              $.export_statement,
-              $.property_signature,
-              $.call_signature,
-              $.construct_signature,
-              $.index_signature,
-              $.method_signature,
-            ),
-          ),
-          optional(choice(',', $._semicolon)),
-        )),
-        choice('}', '|}'),
-      ),
+      object_type: $ => {
+        const signature = choice(
+          $.property_signature,
+          $.call_signature,
+          $.construct_signature,
+          $.index_signature,
+          $.method_signature,
+        );
+        const member = choice(
+          signature,
+          alias($._untyped_property_signature, $.property_signature),
+          $.export_statement,
+        );
+        const separator = choice(',', $._semicolon);
+        return seq(
+          choice('{', '{|'),
+          optional(seq(
+            optional(choice(',', ';')),
+            repeat(choice(
+              seq(member, separator),
+              seq(signature, $._type_member_automatic_semicolon),
+            )),
+            member,
+            optional(separator),
+          )),
+          choice('}', '|}'),
+        );
+      },
 
       call_signature: $ => $._call_signature,
 
+      _untyped_property_signature: propertySignatureName,
+
       property_signature: $ => seq(
-        optional($.accessibility_modifier),
-        optional('static'),
-        optional($.override_modifier),
-        optional('readonly'),
-        field('name', $._property_name),
-        optional('?'),
-        field('type', optional($.type_annotation)),
+        propertySignatureName($),
+        field('type', $.type_annotation),
       ),
 
       _call_signature: $ => seq(
@@ -1094,6 +1239,18 @@ export default function defineGrammar(dialect) {
         field('return_type', optional(
           choice($.type_annotation, $.asserts_annotation, $.type_predicate_annotation),
         )),
+      ),
+
+      _declaration_type_parameters: $ => seq(
+        '<', commaSep1(alias($._declaration_type_parameter, $.type_parameter)), optional(','), '>',
+      ),
+
+      _declaration_type_parameter: $ => seq(
+        choice(
+          seq(optional(choice('const', 'in', 'out', seq('in', 'out'))), field('name', $._type_identifier), field('constraint', optional($.constraint))),
+          seq(optional('in'), field('name', alias('out', $.type_identifier))),
+        ),
+        field('value', optional($.default_type)),
       ),
 
       type_parameters: $ => seq(
@@ -1154,13 +1311,7 @@ export default function defineGrammar(dialect) {
       ),
 
       array_type: $ => seq(
-        choice(
-          $.primary_type,
-          // sloplint: `import('x').T[]` — the in-annotation member alias is a
-          // `type` member, not `primary_type`, so the plain rule could not
-          // take the `[]` suffix (upstream v0.23.2 bug).
-          alias($._type_query_member_expression_in_type_annotation, $.member_expression),
-        ),
+        $.primary_type,
         '[', ']',
       ),
       tuple_type: $ => seq(
@@ -1181,6 +1332,7 @@ export default function defineGrammar(dialect) {
       _type_identifier: $ => alias($.identifier, $.type_identifier),
 
       _reserved_identifier: (_, previous) => choice(
+        'accessor',
         'declare',
         'namespace',
         'type',
@@ -1197,8 +1349,10 @@ export default function defineGrammar(dialect) {
         'symbol',
         'export',
         'object',
+        'never',
+        'unknown',
         'new',
-        'readonly',
+        'abstract',
         previous,
       ),
     },

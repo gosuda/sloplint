@@ -1,1 +1,6 @@
 a.ps1:1 minor grep/generic-name
+scope.ps1:1 minor grep/generic-name
+scope.ps1:2 minor grep/generic-name
+scope.ps1:3 minor grep/generic-name
+scope.ps1:5 minor grep/generic-name
+scope.ps1:8 minor grep/generic-name

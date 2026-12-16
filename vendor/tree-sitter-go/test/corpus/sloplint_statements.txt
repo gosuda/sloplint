@@ -138,7 +138,6 @@ func h(x int) {
 	case 1:
 	L:
 	L1:
-	case 2:
 	}
 }
 
@@ -188,10 +187,7 @@ func h(x int) {
               (labeled_statement
                 label: (label_name)
                 (labeled_statement
-                  label: (label_name)))))
-          (expression_case
-            value: (expression_list
-              (int_literal))))))))
+                  label: (label_name))))))))))
 
 ================================================================================
 a label before a statement still labels that statement

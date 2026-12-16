@@ -1,0 +1,41 @@
+==================
+Labeled block before slice sentinel
+==================
+pub fn f(ptr: [*:null]const ?[*:0]const u8) [:null]const ?[*:0]const u8 {
+    return ptr[0..blk: {
+        break :blk 1;
+    } :null];
+}
+---
+(source_file
+  (function_declaration
+    name: (identifier)
+    (parameters
+      (parameter
+        name: (identifier)
+        type: (pointer_type
+          (nullable_type
+            (pointer_type
+              (integer)
+              (builtin_type))))))
+    type: (slice_type
+      (nullable_type
+        (pointer_type
+          (integer)
+          (builtin_type))))
+    body: (block
+      (expression_statement
+        (return_expression
+          (index_expression
+            object: (identifier)
+            index: (range_expression
+              left: (integer)
+              right: (labeled_type_expression
+                (block_label
+                  (identifier))
+                (block
+                  (expression_statement
+                    (break_expression
+                      (break_label
+                        (identifier))
+                      (integer))))))))))))

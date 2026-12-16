@@ -1,0 +1,5 @@
+# Positive: every `else` follows a branch that already exits.
+a.sh:4 info slop/redundant-else
+a.sh:12 info slop/redundant-else
+a.sh:21 info slop/redundant-else
+a.sh:33 info slop/redundant-else

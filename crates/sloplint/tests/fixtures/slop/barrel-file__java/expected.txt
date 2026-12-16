@@ -1,0 +1,4 @@
+# Each listed module requires transitive an aggregator that adds no content of its own.
+app.api/module-info.java:1 minor slop/barrel-file
+app.full/module-info.java:1 minor slop/barrel-file
+kit/kit.front/src/main/java/module-info.java:1 minor slop/barrel-file

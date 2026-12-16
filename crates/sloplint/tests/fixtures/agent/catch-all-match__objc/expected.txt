@@ -1,0 +1,2 @@
+# Positive: default arm over two enum-like cases reports at the default line.
+src/a.m:12 info agent/catch-all-match

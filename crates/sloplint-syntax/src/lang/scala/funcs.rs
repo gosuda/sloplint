@@ -2,7 +2,7 @@ use sloplint_core::facts::{Param, PrimitiveKind, Visibility};
 use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
-use super::items::unquote;
+use super::items::{type_vis, unquote};
 use crate::hooks::{
     Container, Cx, FunctionHead, child_by_field, first_named_child, first_named_child_matching,
     has_child_kind, named_children, pos_of, preceding_comments, text, trimmed,
@@ -79,11 +79,16 @@ fn modifiers_vis<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Visibility> {
 }
 
 fn outer_vis(cx: &Cx<'_, '_>) -> Option<Visibility> {
-    match cx.innermost_container() {
-        Some(Container::Class { exported, .. }) if !exported => Some(Visibility::Private),
-        Some(Container::Trait { public }) if !public => Some(Visibility::Private),
-        _ => None,
-    }
+    let hidden = match cx.innermost_container() {
+        Some(Container::Class { exported, .. }) => !exported,
+        Some(Container::Trait { public }) => !public,
+        _ => false,
+    };
+    let hidden = hidden
+        || cx
+            .ancestors()
+            .any(|a| a.kind() == "given_definition" && type_vis(cx, a) != Visibility::Exported);
+    hidden.then_some(Visibility::Private)
 }
 
 pub(crate) fn is_nested_fn(cx: &Cx<'_, '_>, _n: Node<'_>) -> bool {

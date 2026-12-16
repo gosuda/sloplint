@@ -1,0 +1,2 @@
+# Near-miss: Lwt_unix.sleep yields to the scheduler instead of blocking,
+# a zero duration returns immediately, and library-role sleeps stay silent.

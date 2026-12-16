@@ -1,0 +1,3 @@
+# Near-miss: else-if chains attach to else_clause parents, Guarded has no
+# else, NamedCall never exits, and Shadowed declares inside the else body,
+# so dedenting it would collide with the outer binding.

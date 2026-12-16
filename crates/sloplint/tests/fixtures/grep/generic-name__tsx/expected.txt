@@ -1,2 +1,4 @@
 src/names.tsx:1 minor grep/generic-name
 src/names.tsx:3 minor grep/generic-name
+src/names.tsx:5 minor grep/generic-name
+src/names.tsx:6 minor grep/generic-name

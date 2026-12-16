@@ -37,7 +37,6 @@ fn limits_above_the_ceiling_are_rejected_naming_the_key_and_ceiling() {
         "4294967296",
         "5000000000",
         "9223372036854775807",
-        "-1",
     ] {
         let message = refused_message(limit);
         assert!(
@@ -49,6 +48,17 @@ fn limits_above_the_ceiling_are_rejected_naming_the_key_and_ceiling() {
             "max_file_bytes = {limit}: `{message}` lacks the ceiling {ceiling}"
         );
     }
+}
+
+#[test]
+fn negative_limits_report_the_lower_bound() {
+    let message = refused_message("-1");
+    assert!(
+        message.contains("max_file_bytes")
+            && message.contains("-1")
+            && message.contains("non-negative"),
+        "{message}"
+    );
 }
 
 #[test]

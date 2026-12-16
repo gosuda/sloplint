@@ -3,7 +3,7 @@
 use sloplint_core::facts::{AmbientKind, Pos};
 use tree_sitter::Node;
 
-use super::calls::{ts_declared, ts_pat, ts_root};
+use super::calls::{ts_declared, ts_pat, ts_write_targets};
 use super::funcs::{closure_shadow_params, top_level};
 
 use crate::hooks::{
@@ -171,10 +171,7 @@ pub(crate) fn shadow_names_for<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&
 }
 
 fn shadow_for_in_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
-    if !child_by_field(n, "kind").is_some_and(|kind| {
-        let keyword = text(cx, kind);
-        keyword == "let" || keyword == "const"
-    }) {
+    if child_by_field(n, "kind").is_none_or(|kind| text(cx, kind) == "var") {
         return;
     }
     if let Some(left) = child_by_field(n, "left") {
@@ -185,26 +182,15 @@ fn shadow_for_in_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>)
 }
 
 pub(crate) fn write_roots_for<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
-    let target = if n.kind() == "update_expression" {
-        child_by_field(n, "argument")
-    } else {
-        child_by_field(n, "left")
+    let target = match n.kind() {
+        "assignment_expression" | "augmented_assignment_expression" => child_by_field(n, "left"),
+        "for_in_statement" if child_by_field(n, "kind").is_none() => child_by_field(n, "left"),
+        "update_expression" => child_by_field(n, "argument"),
+        _ => None,
     };
-    let Some(mut current) = target else {
-        return;
-    };
-    while current.kind() == "parenthesized_expression" {
-        let Some(inner) = find_named_child(current, |child| child.kind() != "comment") else {
-            return;
-        };
-        current = inner;
+    if let Some(target) = target {
+        ts_write_targets(cx, target, out);
     }
-    let mut names = Vec::new();
-    ts_pat(cx, current, &mut names);
-    if names.is_empty() {
-        names.extend(ts_root(cx, current));
-    }
-    out.extend(names);
 }
 
 pub(crate) fn ambient_sites<'s>(
@@ -218,7 +204,10 @@ pub(crate) fn ambient_sites<'s>(
             push_declaration_global(cx, n, in_function, out);
         }
         "member_expression" | "subscript_expression" => push_env_or_store(cx, n, out),
-        "assignment_expression" | "augmented_assignment_expression" | "update_expression"
+        "assignment_expression"
+        | "augmented_assignment_expression"
+        | "for_in_statement"
+        | "update_expression"
             if in_function =>
         {
             push_global_write(cx, n, out);
@@ -228,25 +217,8 @@ pub(crate) fn ambient_sites<'s>(
 }
 
 fn push_global_write<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(AmbientKind, &'s str, Pos)>) {
-    let target = match n.kind() {
-        "assignment_expression" | "augmented_assignment_expression" => child_by_field(n, "left"),
-        "update_expression" => child_by_field(n, "argument"),
-        _ => None,
-    };
-    let Some(mut current) = target else {
-        return;
-    };
-    while current.kind() == "parenthesized_expression" {
-        let Some(inner) = find_named_child(current, |child| child.kind() != "comment") else {
-            return;
-        };
-        current = inner;
-    }
     let mut names = Vec::new();
-    ts_pat(cx, current, &mut names);
-    if names.is_empty() {
-        names.extend(ts_root(cx, current));
-    }
+    write_roots_for(n, cx, &mut names);
     for (name, pos) in names {
         if is_file_mutable(cx, name) {
             out.push((AmbientKind::GlobalWrite, name, pos));

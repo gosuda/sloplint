@@ -47,6 +47,7 @@ pub struct RunOptions {
     pub cwd: PathBuf,
     pub root: Option<PathBuf>,
     pub config: Option<PathBuf>,
+    /// Paths whose findings are reported; a baseline write (`write_baseline`) records the whole root regardless of paths, which are still validated.
     pub paths: Vec<PathBuf>,
     pub strictness: Option<Strictness>,
     pub mode: Option<Mode>,
@@ -134,6 +135,11 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     let rules = RuleSet::new(&config, &opts.rule_filter)?;
     let custom = CustomRules::compile(&config.custom_rules)?;
     let scopes = scopes(&root, &opts.cwd, &opts.paths)?;
+    let scopes = if opts.write_baseline {
+        Scopes::default()
+    } else {
+        scopes
+    };
     let workers = jobs(opts.jobs);
     let pool = Arc::new(
         rayon::ThreadPoolBuilder::new()
@@ -170,17 +176,24 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
         active_rules: OnceLock::new(),
     };
     let (analyzed, pipe_skipped) = pipeline::run(&discovery.entries, &pipe, &pool)?;
-    let skipped_entries = if opts.write_baseline {
-        skips::collect(pipe_skipped, &discovery.skipped, None)
-    } else {
-        skips::collect(pipe_skipped, &discovery.skipped, Some(&scopes))
-    };
-    let skipped = count(skipped_entries.len());
     let files = pipeline::count_in_scope(&analyzed, &scopes);
     if let Some(cache) = &cache {
         pool.install(|| pipeline::store_if_touched(cache, &analyzed, &loaded));
     }
-    let mut all = pipeline::merge(&pipe, analyzed, &pool)?;
+    let unexamined = pipe_skipped
+        .iter()
+        .filter(|(_, reason)| *reason != "xml")
+        .map(|(rel, _)| Path::new(rel))
+        .chain(
+            discovery
+                .skipped
+                .iter()
+                .filter(|(_, reason)| *reason != "data")
+                .map(|(rel, _)| rel.as_path()),
+        );
+    let mut all = pipeline::merge(&pipe, analyzed, &pool, unexamined)?;
+    let skipped_entries = skips::collect(pipe_skipped, &discovery.skipped, &scopes);
+    let skipped = count(skipped_entries.len());
     all.retain(|finding| scopes.contains(Path::new(&*finding.path)));
     let (reported, baselined, stale, baseline) = if opts.write_baseline {
         (all, 0, 0, Baseline::empty())

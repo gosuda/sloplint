@@ -1,0 +1,20 @@
+load("@r0//pkg:file.bzl", "sym0")
+load("@r1//pkg:file.bzl", "sym1")
+load("@r2//pkg:file.bzl", "sym2")
+load("@r3//pkg:file.bzl", "sym3")
+load("@r4//pkg:file.bzl", "sym4")
+load("@r5//pkg:file.bzl", "sym5")
+load("@r6//pkg:file.bzl", "sym6")
+load("@r7//pkg:file.bzl", "sym7")
+load("@r8//pkg:file.bzl", "sym8")
+load("@r9//pkg:file.bzl", "sym9")
+load("@r10//pkg:file.bzl", "sym10")
+load("@r11//pkg:file.bzl", "sym11")
+load("@r12//pkg:file.bzl", "sym12")
+load("@r13//pkg:file.bzl", "sym13")
+load("@r14//pkg:file.bzl", "sym14")
+load("@r15//pkg:file.bzl", "sym15")
+load("@r16//pkg:file.bzl", "sym16")
+
+def f():
+    return 1

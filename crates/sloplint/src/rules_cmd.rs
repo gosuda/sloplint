@@ -6,6 +6,7 @@ use sloplint_core::finding::{Confidence, Level};
 use sloplint_core::role::{RolePolicy, Shift};
 use sloplint_core::rules::custom::custom_level;
 use sloplint_core::{Config, ConfigError, Preset, RuleFilter, RuleSet, Strictness};
+use sloplint_syntax::CustomRules;
 
 use crate::cli::Format;
 use crate::error::RunError;
@@ -102,6 +103,7 @@ pub fn render(request: &RulesRequest) -> Result<String, RunError> {
         },
     )?;
     let rules = RuleSet::new(&loaded.config, &RuleFilter::default())?;
+    CustomRules::compile(&loaded.config.custom_rules)?;
     let mut listed = builtin_entries(&rules);
     listed.extend(custom_entries(&loaded.config));
     let shown = select(&listed, request.id.as_deref())?;

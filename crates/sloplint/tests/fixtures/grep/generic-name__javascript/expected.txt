@@ -1,1 +1,9 @@
 src/app.js:1 minor grep/generic-name
+src/exports.cjs:2 minor grep/generic-name
+src/exports.cjs:3 minor grep/generic-name
+src/exports.cjs:5 minor grep/generic-name
+src/grouped.js:1 minor grep/generic-name
+src/grouped.js:2 minor grep/generic-name
+src/keys.cjs:1 minor grep/generic-name
+src/keys.cjs:2 minor grep/generic-name
+src/keys.cjs:3 minor grep/generic-name

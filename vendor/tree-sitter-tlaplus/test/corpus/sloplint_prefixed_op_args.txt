@@ -1,0 +1,84 @@
+==================|||
+Instance-prefixed operators as arguments
+==================|||
+---- MODULE Test ----
+UseInfix(x) == Apply(I!\oplus, x)
+UsePost(x) == Post(A!B!^+, x)
+UsePre == Neg(I!-.)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (operator_definition name: (identifier) parameter: (identifier) (def_eq)
+      definition: (bound_op name: (identifier_ref)
+        parameter: (prefixed_op
+          prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
+          op: (infix_op_symbol (oplus)))
+        parameter: (identifier_ref)))
+    (operator_definition name: (identifier) parameter: (identifier) (def_eq)
+      definition: (bound_op name: (identifier_ref)
+        parameter: (prefixed_op
+          prefix: (subexpr_prefix
+            (subexpr_component (identifier_ref))
+            (subexpr_component (identifier_ref)))
+          op: (postfix_op_symbol (sup_plus)))
+        parameter: (identifier_ref)))
+    (operator_definition name: (identifier) (def_eq)
+      definition: (bound_op name: (identifier_ref)
+        parameter: (prefixed_op
+          prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
+          op: (prefix_op_symbol (negative)))))
+    (double_line)))
+
+==================|||
+Instance-prefixed operators in substitutions and DEF lists
+==================|||
+---- MODULE Test ----
+J == INSTANCE Holder WITH Plus <- I!\oplus
+USE DEF I!\oplus, Op
+HIDE DEFS A!B!^+, I!-.
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (module_definition name: (identifier) (def_eq)
+      definition: (instance (identifier_ref)
+        (substitution (identifier_ref) (gets)
+          (prefixed_op
+            prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
+            op: (infix_op_symbol (oplus))))))
+    (use_or_hide (use_body (use_body_def
+      (prefixed_op
+        prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
+        op: (infix_op_symbol (oplus)))
+      (identifier_ref))))
+    (use_or_hide (use_body (use_body_def
+      (prefixed_op
+        prefix: (subexpr_prefix
+          (subexpr_component (identifier_ref))
+          (subexpr_component (identifier_ref)))
+        op: (postfix_op_symbol (sup_plus)))
+      (prefixed_op
+        prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
+        op: (prefix_op_symbol (negative))))))
+    (double_line)))
+
+==================|||
+Instance prefix argument needs an operator
+:error
+==================|||
+---- MODULE Test ----
+UseInfix(x) == Apply(I!, x)
+====
+-------------|||
+
+==================|||
+Instance prefix in a DEF list needs an operator
+:error
+==================|||
+---- MODULE Test ----
+USE DEF I!
+====
+-------------|||

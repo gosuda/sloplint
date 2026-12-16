@@ -1,1 +1,2 @@
 # Near-miss: barrel targets are non-barrel modules.
+# A barrel under tests/ is test code, which the rule does not analyze, so it ends the chain.

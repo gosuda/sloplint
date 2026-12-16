@@ -1,0 +1,2 @@
+# Positive: `pub usingnamespace @import("foo")` is a module-scope wildcard import.
+src/wild.zig:1 info grep/no-wildcard-import

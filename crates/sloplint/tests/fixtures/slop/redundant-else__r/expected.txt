@@ -1,0 +1,11 @@
+# Bare exits still terminate before rebinding or behind a non-function value. Base-qualified exits bypass local masks.
+src/check.R:4 info slop/redundant-else
+src/check.R:10 info slop/redundant-else
+src/check.R:18 info slop/redundant-else
+src/check.R:21 info slop/redundant-else
+src/check.R:28 info slop/redundant-else
+src/check.R:37 info slop/redundant-else
+src/check.R:44 info slop/redundant-else
+src/check.R:51 info slop/redundant-else
+src/check.R:58 info slop/redundant-else
+src/check.R:65 info slop/redundant-else

@@ -1,1 +1,2 @@
 # Near-miss: wildcard over integer literals, not enum-like patterns.
+# Nullable constructors (Some/None) and a lone variant stay silent too.

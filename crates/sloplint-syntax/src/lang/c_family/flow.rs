@@ -8,7 +8,7 @@ use crate::hooks::{
 
 pub(crate) fn redundant_else(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
     let block = match cx.lang {
-        Lang::C | Lang::Cpp => "compound_statement",
+        Lang::C | Lang::Cpp | Lang::ObjC => "compound_statement",
         Lang::Java | Lang::CSharp => "block",
         _ => return None,
     };
@@ -122,6 +122,7 @@ fn scope_neutral(root: Node<'_>, lang: Lang) -> bool {
                 kind,
                 "compound_statement"
                     | "block"
+                    | "block_literal"
                     | "lambda_expression"
                     | "anonymous_method_expression"
                     | "class_body"

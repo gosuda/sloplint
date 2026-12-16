@@ -7,6 +7,9 @@ load("//m5:file.bzl", "sym5")
 load("//m6:file.bzl", "sym6")
 load("//m7:file.bzl", "sym7")
 load("//m8:file.bzl", "sym8")
+load("@r0//pkg:file.bzl", "symr0")
+load("@r1//pkg:file.bzl", "symr1")
+load("@r2//pkg:file.bzl", "symr2")
 
 def f():
     return 1

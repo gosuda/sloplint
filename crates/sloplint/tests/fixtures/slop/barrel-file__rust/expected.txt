@@ -1,0 +1,8 @@
+# Each crate compiles with rustc 1.100.1, whose dep-info loads every flagged
+# file and the relay it re-exports from. src/shell.rs mounts relay.rs as
+# `bridge`, so src/facade.rs reaches `leaf::Item` through two re-exports.
+# active/ mounts front.rs under one parent; second.rs stays unloaded.
+# conventional/ mounts bridge.rs beside lib.rs without `#[path]`.
+active/src/front.rs:1 minor slop/barrel-file
+conventional/src/front.rs:1 minor slop/barrel-file
+src/facade.rs:1 minor slop/barrel-file

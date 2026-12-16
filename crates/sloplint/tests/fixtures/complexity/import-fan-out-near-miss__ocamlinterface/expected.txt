@@ -1,0 +1,2 @@
+# Near-miss: stdlib opens carry no external root and 2 external
+# opens stay below strict minor_at 15.

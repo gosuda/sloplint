@@ -10,7 +10,7 @@ use crate::hooks::{
 };
 
 mod imports;
-mod scopes;
+pub(in crate::lang) mod scopes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ImportForm {
@@ -77,34 +77,20 @@ fn dot_receiver<'tree>(cx: &Cx<'_, '_>, callee: Node<'tree>, member: &str) -> Op
     (dot.kind() == "."
         && !dot.is_missing()
         && name.kind() == "identifier"
-        && text(cx, name) == member
+        && text(cx, name).trim_matches('`') == member
         && parts.next().is_none())
     .then_some(receiver)
 }
 
-// Kotlin and Scala import `java.lang` by default.
-pub(crate) fn thread_sleep<'tree>(
-    cx: &Cx<'_, '_>,
-    call: Node<'tree>,
-    callee: Node<'tree>,
-    mut args: impl Iterator<Item = Node<'tree>>,
-    import_kind: &str,
-) -> Option<Pos> {
+pub(in crate::lang) fn thread_receiver(cx: &Cx<'_, '_>, callee: Node<'_>) -> Option<&'static str> {
     let thread = dot_receiver(cx, callee, "sleep")?;
-    let (root, receiver) = if thread.kind() == "identifier" {
-        (thread, "Thread")
-    } else {
-        let lang = dot_receiver(cx, thread, "Thread")?;
-        (dot_receiver(cx, lang, "lang")?, "java")
-    };
-    if root.kind() != "identifier"
-        || text(cx, root) != receiver
-        || args.all(|arg| matches!(text(cx, arg), "0" | "0L"))
-        || scopes::shadowed(cx, call, receiver, import_kind)
-    {
-        return None;
+    if thread.kind() == "identifier" {
+        return (text(cx, thread).trim_matches('`') == "Thread").then_some("Thread");
     }
-    Some(pos_of(call))
+    let lang = dot_receiver(cx, thread, "Thread")?;
+    let root = dot_receiver(cx, lang, "lang")?;
+    (root.kind() == "identifier" && text(cx, root).trim_matches('`') == "java")
+        .then_some("java.lang.Thread")
 }
 
 fn imported_names<'s>(cx: &Cx<'_, 's>, wanted: ImportForm) -> Vec<&'s str> {
@@ -118,6 +104,7 @@ fn imported_names<'s>(cx: &Cx<'_, 's>, wanted: ImportForm) -> Vec<&'s str> {
     let mut wildcard_static = false;
     let mut inherited = false;
     let mut thread_type = false;
+    let mut java_lang_package = false;
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
         if matches!(
@@ -156,12 +143,22 @@ fn imported_names<'s>(cx: &Cx<'_, 's>, wanted: ImportForm) -> Vec<&'s str> {
         );
         thread_type |= is_type_declaration(node.kind())
             && child_by_field(node, "name").is_some_and(|name| text(cx, name) == "Thread");
+        java_lang_package |= node.kind() == "package_declaration"
+            && first_of_kind(node, &["scoped_identifier", "identifier"])
+                .is_some_and(|path| path_is(path, cx, &["java", "lang"]));
         bound_names(node, cx, &mut rebound);
         stack.extend(named_children(node));
     }
+    let top_level_thread_type = named_children(root).into_iter().any(|node| {
+        is_type_declaration(node.kind())
+            && child_by_field(node, "name").is_some_and(|name| text(cx, name) == "Thread")
+    });
     let mut names = Vec::new();
     if wanted == ImportForm::Type {
-        if !rebound.contains("java") && !thread_type {
+        if !rebound.contains("java")
+            && !(java_lang_package && top_level_thread_type)
+            && !(inherited && thread_type)
+        {
             names.push("java.lang.Thread");
         }
         if !rebound.contains("Thread")
@@ -183,7 +180,7 @@ fn imported_names<'s>(cx: &Cx<'_, 's>, wanted: ImportForm) -> Vec<&'s str> {
     names
 }
 
-fn is_type_declaration(kind: &str) -> bool {
+pub(super) fn is_type_declaration(kind: &str) -> bool {
     matches!(
         kind,
         "class_declaration"
@@ -194,7 +191,7 @@ fn is_type_declaration(kind: &str) -> bool {
     )
 }
 
-fn bound_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut HashSet<&'s str>) {
+pub(super) fn bound_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut HashSet<&'s str>) {
     if (n.kind().ends_with("_declaration")
         || matches!(
             n.kind(),

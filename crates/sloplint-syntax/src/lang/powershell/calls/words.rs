@@ -95,6 +95,17 @@ fn ps_unicode_escape_len(raw: &str) -> Option<usize> {
     None
 }
 
+pub(super) fn ps_expandable_run(mut body: &str) -> u32 {
+    let mut best = 0;
+    while let Some((literal, escaped)) = body.split_once('`') {
+        best = best.max(literal.chars().count());
+        let width = ps_unicode_escape_len(escaped)
+            .unwrap_or_else(|| escaped.chars().next().map_or(0, char::len_utf8));
+        body = &escaped[width..];
+    }
+    narrow(best.max(body.chars().count()))
+}
+
 // PowerShell's ScanSubExpression balances raw parentheses before parsing the
 // body. The computed expression's source never contributes literal text.
 //

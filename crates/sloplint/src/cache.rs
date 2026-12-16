@@ -17,7 +17,7 @@ use crate::terminal::TerminalText;
 mod dirs;
 use dirs::{create_private, unsafe_dir, vet_existing};
 
-const VERSION: u32 = 9;
+const VERSION: u32 = 15;
 const NAMESPACE: &str = "sloplint";
 const SHARD_DIR: &str = "cache-v2";
 
@@ -37,6 +37,8 @@ pub struct FileOutput {
     pub findings: Vec<Finding>,
     pub suppressions: Vec<Suppression>,
     pub world: WorldFacts,
+    pub swift_scopes: sloplint_syntax::SwiftScopes,
+    pub properties: Option<Box<sloplint_core::facts::logos::PropertyFile>>,
 }
 
 #[derive(Deserialize)]

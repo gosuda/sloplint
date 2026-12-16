@@ -59,7 +59,12 @@ module.exports = grammar({
     [$.while_expression],
 
     [$.expression, $._function_prototype],
+    [$.expression, $._error_union_payload],
     [$.expression, $.if_type_expression],
+    [$.primary_type_expression, $.block_label],
+    [$.block_label, $.boolean],
+    [$.container_field, $.block_label],
+    [$.parameter, $.block_label],
 
     [$.comptime_type_expression, $.expression],
     [$.comptime_type_expression, $.parameter],
@@ -126,7 +131,7 @@ module.exports = grammar({
         seq(
           field('name', choice($.identifier, $._reserved_identifier, alias($.builtin_type, $.identifier))),
           ':',
-          field('type', choice($.primary_type_expression, $.if_type_expression, $.comptime_type_expression)),
+          field('type', choice($.primary_type_expression, $.if_type_expression, $.comptime_type_expression, $.error_set_declaration)),
         ),
         field('name', choice($.primary_type_expression, $.if_type_expression, $.comptime_type_expression, $.error_set_declaration)),
       ),
@@ -210,7 +215,13 @@ module.exports = grammar({
       optional($.address_space),
       optional($.link_section),
       optional($.calling_convention),
-      field('type', choice($.type_expression, $.if_type_expression, $.comptime_type_expression)),
+      field('type', choice(
+        $.type_expression,
+        $.if_type_expression,
+        $.comptime_type_expression,
+        prec(1, $.error_union_type),
+        alias($._error_union_payload, $.error_union_type),
+      )),
     ),
 
     parameters: $ => seq('(', optionalCommaSep($.parameter), ')'),
@@ -245,7 +256,7 @@ module.exports = grammar({
       'struct',
       optional(seq('(', $.expression, ')')),
       '{',
-      $._container_members,
+      optional($._container_members),
       '}',
     ),
 
@@ -253,7 +264,7 @@ module.exports = grammar({
       optional(choice('extern', 'packed', 'bitpack')),
       'opaque',
       '{',
-      $._container_members,
+      optional($._container_members),
       '}',
     ),
 
@@ -262,7 +273,7 @@ module.exports = grammar({
       'enum',
       optional(seq('(', $.expression, ')')),
       '{',
-      $._container_members,
+      optional($._container_members),
       '}',
     ),
 
@@ -278,7 +289,7 @@ module.exports = grammar({
         ')',
       )),
       '{',
-      $._container_members,
+      optional($._container_members),
       '}',
     ),
 
@@ -665,7 +676,7 @@ module.exports = grammar({
         'volatile',
         'allowzero',
       )),
-      $.type_expression,
+      choice($.type_expression, $.if_type_expression),
     )),
 
     pointer_type: $ => prec.right(1, seq(
@@ -691,7 +702,7 @@ module.exports = grammar({
         'volatile',
         'allowzero',
       )),
-      $.type_expression,
+      choice($.type_expression, $.if_type_expression),
     )),
 
     array_type: $ => prec(1, seq(
@@ -699,11 +710,15 @@ module.exports = grammar({
       $.expression,
       optional(seq(':', $.expression)),
       ']',
-      $.type_expression,
+      choice($.type_expression, $.if_type_expression),
     )),
 
     error_union_type: $ => prec.right(2, seq(
-      optional(field('error', $.type_expression)),
+      field('error', $.type_expression),
+      $._error_union_payload,
+    )),
+
+    _error_union_payload: $ => prec.right(seq(
       '!',
       field('ok', $.type_expression),
     )),
@@ -769,8 +784,8 @@ module.exports = grammar({
 
     parenthesized_expression: $ => seq('(', $.expression, ')'),
 
-    block_label: $ => prec(-1, seq(
-      choice($.identifier, alias($.builtin_type, $.identifier)),
+    block_label: $ => prec.dynamic(1, seq(
+      choice($.identifier, alias($.builtin_type, $.identifier), alias($._reserved_identifier, $.identifier)),
       ':',
     )),
     break_label: $ => seq(':', $.identifier),

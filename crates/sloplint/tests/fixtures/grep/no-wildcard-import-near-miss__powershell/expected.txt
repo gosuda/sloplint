@@ -1,0 +1,2 @@
+# Near-miss: ordinary imports stay namespace imports and named selections list their members.
+# Near-miss: the explicit wildcard inside a function is a function-local import.

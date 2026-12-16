@@ -1,2 +1,3 @@
 src/names.php:2 minor grep/generic-name
 src/names.php:5 minor grep/generic-name
+src/spelling.php:8 minor grep/generic-name

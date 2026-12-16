@@ -1,1 +1,2 @@
-# Near-miss: 9 distinct modules, below strict minor_at 10.
+# Near-miss: stdlib opens carry no external root and 5 external
+# opens stay below strict minor_at 15.

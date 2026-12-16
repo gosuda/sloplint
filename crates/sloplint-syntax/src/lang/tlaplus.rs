@@ -8,18 +8,21 @@
 //! deliberately unmapped so idiomatic specification structure never counts
 //! as code nesting or branches.
 
-use std::borrow::Cow;
-
 use crate::hooks::{
-    CallHead, Cx, FunctionHead, LangHooks, child_by_field, first_named_child_matching,
-    named_children, narrow, pos_of, preceding_comments, slice, text, trimmed,
+    CallHead, Cx, FunctionHead, LangHooks, ShadowKind, child_by_field, find_named_child,
+    first_named_child_matching, named_children, narrow, pos_of, slice, text, trimmed,
 };
 use crate::spec::Role;
 use sloplint_core::facts::{
-    Arg, ArgShape, CallKind, Import, ImportKind, ImportScope, Param, Pos, PrimitiveKind, Visibility,
+    AmbientKind, Arg, ArgShape, AssertShape, Assertion, Barrel, CallKind, FieldCopy, Import, Pos,
+    Visibility,
 };
 use sloplint_core::suppress::CommentText;
 use tree_sitter::Node;
+
+mod flow;
+mod functions;
+mod imports;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("operator_definition", Role::Function),
@@ -45,6 +48,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("bound_op", Role::Call),
     ("prefixed_op", Role::Call),
     ("function_evaluation", Role::Call),
+    ("record_literal", Role::StructLit),
     ("pcal_macro_call", Role::Call),
     ("pcal_proc_call", Role::Call),
     ("extends", Role::Import),
@@ -55,6 +59,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("pcal_var_decl", Role::Decl),
     ("pcal_proc_var_decl", Role::Decl),
     ("pcal_assign", Role::Write),
+    ("pcal_assert", Role::Assert),
     ("comment", Role::Comment),
     ("block_comment", Role::Comment),
 ];
@@ -83,6 +88,7 @@ fn call_arg<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Arg<'s>> {
             }
         }
         "identifier" | "identifier_ref" => ArgShape::Ident(trimmed(cx, n)),
+        "finite_set_literal" | "tuple_literal" | "record_literal" => ArgShape::Collection,
         _ => ArgShape::Other,
     };
     Some(Arg {
@@ -90,6 +96,32 @@ fn call_arg<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Arg<'s>> {
         start_line: narrow(n.start_position().row) + 1,
         end_line: narrow(n.end_position().row) + 1,
     })
+}
+
+fn call_args<'s>(cx: &Cx<'_, 's>, call: Node<'_>, head: Node<'_>) -> Vec<Arg<'s>> {
+    let mut cursor = call.walk();
+    call.named_children(&mut cursor)
+        .filter(|child| child.id() != head.id())
+        .filter_map(|child| call_arg(cx, child))
+        .collect()
+}
+
+fn initializes_binding(cx: &Cx<'_, '_>) -> bool {
+    cx.ancestors()
+        .find(|parent| parent.kind() != "parentheses")
+        .is_some_and(|parent| {
+            matches!(
+                parent.kind(),
+                "pcal_var_decl" | "pcal_proc_var_decl" | "pcal_with"
+            )
+        })
+}
+
+fn assignment_root(lhs: Node<'_>) -> Option<Node<'_>> {
+    if lhs.kind() != "pcal_lhs" {
+        return None;
+    }
+    first_named_child_matching(lhs, &["identifier_ref", "identifier"])
 }
 
 fn is_test_path(path: &str) -> bool {
@@ -145,153 +177,61 @@ fn name_of<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, Pos)> {
     Some((trimmed(cx, name), pos_of(name)))
 }
 
-fn operator_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Param<'s>> {
-    let name_id = child_by_field(n, "name").map(|name| name.id());
-    let mut params = Vec::new();
-    for child in named_children(n) {
-        if Some(child.id()) == name_id {
-            continue;
-        }
-        match child.kind() {
-            "identifier" => params.push(plain_param(cx, child)),
-            "operator_declaration" => {
-                if let Some(name) = child_by_field(child, "name") {
-                    params.push(plain_param(cx, name));
-                }
-            }
-            "operator_args" => {
-                for arg in named_children(child) {
-                    if arg.kind() == "identifier" {
-                        params.push(plain_param(cx, arg));
-                    }
-                }
-            }
-            "quantifier_bound" => {
-                for bound in named_children(child) {
-                    if bound.kind() == "identifier" {
-                        params.push(plain_param(cx, bound));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    params
-}
-
-fn plain_param<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Param<'s> {
-    Param {
-        name: trimmed(cx, n),
-        ty: None,
-        primitive_kind: PrimitiveKind::Other,
-        has_default: false,
-        bool_default: false,
-        keyword_only: false,
-        is_variadic: false,
-    }
-}
-
-fn function_head<'s>(
-    cx: &Cx<'_, 's>,
-    n: Node<'_>,
-    name: (&'s str, Pos),
-    params: Vec<Param<'s>>,
-) -> FunctionHead<'s> {
-    let (doc, doc_pos) = preceding_comments(cx, n, COMMENT_KINDS, &[]);
-    FunctionHead {
-        shadow_params: Vec::new(),
-        name: name.0,
-        name_pos: name.1,
-        visibility: tlaplus_visibility(cx),
-        signature_forced: false,
-        entry_point: false,
-        in_test: is_test_path(cx.path),
-        is_overload: false,
-        is_deprecated: false,
-        is_decorated: false,
-        is_trait_item: false,
-        region: None,
-        params,
-        receiver: None,
-        return_type: None,
-        missing_annotations: Vec::new(),
-        doc,
-        doc_pos,
-        sole_call: None,
-    }
-}
-
-fn proc_params<'s>(cx: &Cx<'_, 's>, decl: Node<'_>) -> Vec<Param<'s>> {
-    let mut params = Vec::new();
-    for child in named_children(decl) {
-        if child.kind() == "pcal_proc_var_decl"
-            && let Some(name) = first_named_child_matching(child, &["identifier"])
-        {
-            params.push(plain_param(cx, name));
-        }
-    }
-    params
-}
-
 impl LangHooks for TlaplusHooks {
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
-        match n.kind() {
-            "operator_definition" => {
-                let name = name_of(cx, n)?;
-                let params = operator_params(cx, n);
-                Some(function_head(cx, n, name, params))
-            }
-            "function_definition" => {
-                let name = name_of(cx, n)?;
-                let params = operator_params(cx, n);
-                Some(function_head(cx, n, name, params))
-            }
-            "theorem" => {
-                let name = name_of(cx, n)?;
-                Some(function_head(cx, n, name, Vec::new()))
-            }
-            "pcal_macro" => {
-                // `pcal_macro` wraps the `pcal_macro_decl` head plus the
-                // macro body, so the Function role must sit on the wrapper
-                // for the body to land inside the function scope.
-                let decl = first_named_child_matching(n, &["pcal_macro_decl"])?;
-                let name = name_of(cx, decl)?;
-                let name_id = child_by_field(decl, "name").map(|named| named.id());
-                let mut params = Vec::new();
-                for child in named_children(decl) {
-                    if child.kind() == "identifier" && Some(child.id()) != name_id {
-                        params.push(plain_param(cx, child));
-                    }
-                }
-                Some(function_head(cx, n, name, params))
-            }
-            "pcal_procedure" => {
-                let decl = first_named_child_matching(n, &["pcal_proc_decl"])?;
-                let name = name_of(cx, decl)?;
-                let params = proc_params(cx, decl);
-                Some(function_head(cx, n, name, params))
-            }
-            "pcal_process" => {
-                let name = name_of(cx, n)?;
-                Some(function_head(cx, n, name, Vec::new()))
-            }
-            _ => None,
+        functions::function(n, cx)
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
+    fn assertion(&self, n: Node<'_>, _cx: &Cx<'_, '_>) -> Option<Assertion> {
+        if n.kind() != "pcal_assert" {
+            return None;
         }
+        let mut condition = find_named_child(n, |child| !child.is_extra())?;
+        while condition.kind() == "parentheses" {
+            condition = find_named_child(condition, |child| !child.is_extra())?;
+        }
+        let shape = match condition.kind() {
+            "identifier_ref" => AssertShape::BareName,
+            "bound_infix_op"
+                if matches!(child_by_field(condition, "symbol")?.kind(), "eq" | "neq") =>
+            {
+                AssertShape::TopEqNe
+            }
+            _ => AssertShape::Other,
+        };
+        Some(Assertion {
+            pos: pos_of(n),
+            has_message: false,
+            comparison: shape == AssertShape::TopEqNe,
+            shape,
+            in_typecheck: false,
+            value_is_bool_literal: condition.kind() == "boolean",
+        })
     }
 
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
         match n.kind() {
             "bound_infix_op" | "bound_prefix_op" | "bound_postfix_op" | "bound_nonfix_op" => {
                 let symbol = child_by_field(n, "symbol")?;
+                let nonfix = n.kind() == "bound_nonfix_op";
                 Some(CallHead {
                     callee: trimmed(cx, symbol),
                     kind: CallKind::Plain,
                     callee_root: None,
                     is_simple_path: false,
-                    initializes_binding: false,
-                    args: Vec::new(),
+                    initializes_binding: nonfix && initializes_binding(cx),
+                    args: if nonfix {
+                        call_args(cx, n, symbol)
+                    } else {
+                        Vec::new()
+                    },
                 })
             }
+            "bound_op" if cx.parent().is_some_and(|p| p.kind() == "prefixed_op") => None,
             "bound_op" | "prefixed_op" => {
                 // prefixed_op(prefix: M!, op: bound_op(name, parameter...))
                 // — the qualified call's arguments live inside the bound_op.
@@ -306,56 +246,90 @@ impl LangHooks for TlaplusHooks {
                     .or_else(|| (op.named_child_count() == 0).then_some(op))?;
                 let leaf = first_named_child_matching(name, &["identifier_ref", "identifier"])
                     .unwrap_or(name);
-                // `PrintT("x", 1)` parses as bound_op(name, parameter...):
-                // every named child other than the head is an argument.
-                let args = named_children(op)
-                    .into_iter()
-                    .filter(|child| child.id() != name.id())
-                    .filter_map(|child| call_arg(cx, child))
-                    .collect();
+                // A plain application `Target(a, b)` is a simple path from
+                // its head; qualified (`M!Target(a, b)`) and operator-symbol
+                // applications keep the non-simple shape the passthrough
+                // rule ignores.
+                let callee = trimmed(cx, leaf);
+                let plain = n.kind() == "bound_op"
+                    && matches!(leaf.kind(), "identifier" | "identifier_ref");
                 Some(CallHead {
-                    callee: trimmed(cx, leaf),
+                    callee,
                     kind: CallKind::Plain,
-                    callee_root: None,
-                    is_simple_path: false,
-                    initializes_binding: false,
-                    args,
+                    callee_root: plain.then_some(callee),
+                    is_simple_path: plain,
+                    initializes_binding: initializes_binding(cx),
+                    args: call_args(cx, op, name),
                 })
             }
             "function_evaluation" => {
-                let head = named_children(n).into_iter().next()?;
-                let args = named_children(n)
-                    .into_iter()
-                    .skip(1)
-                    .filter_map(|child| call_arg(cx, child))
-                    .collect();
+                let head = find_named_child(n, |child| !child.is_extra())?;
+                // `G[S]` applies a plain head; anything else (a record
+                // selection, a parenthesized chain) is not a simple path.
+                let callee = trimmed(cx, head);
+                let plain = matches!(head.kind(), "identifier" | "identifier_ref");
                 Some(CallHead {
-                    callee: trimmed(cx, head),
+                    callee,
                     kind: CallKind::Plain,
-                    callee_root: None,
-                    is_simple_path: false,
-                    initializes_binding: false,
-                    args,
+                    callee_root: plain.then_some(callee),
+                    is_simple_path: plain,
+                    initializes_binding: initializes_binding(cx),
+                    args: call_args(cx, n, head),
                 })
             }
             "pcal_macro_call" | "pcal_proc_call" => {
                 let name = child_by_field(n, "name")?;
-                let args = named_children(n)
-                    .into_iter()
-                    .filter(|child| child.id() != name.id())
-                    .filter_map(|child| call_arg(cx, child))
-                    .collect();
                 Some(CallHead {
                     callee: trimmed(cx, name),
                     kind: CallKind::Plain,
                     callee_root: None,
                     is_simple_path: true,
                     initializes_binding: false,
-                    args,
+                    args: call_args(cx, n, name),
                 })
             }
             _ => None,
         }
+    }
+
+    fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
+        if n.kind() != "record_literal" {
+            return None;
+        }
+        let mut fields = 0;
+        let mut source = None;
+        let mut cursor = n.walk();
+        let mut parts = n
+            .named_children(&mut cursor)
+            .filter(|part| !part.is_extra());
+        while let Some(field) = parts.next() {
+            if parts.next()?.kind() != "all_map_to" {
+                return None;
+            }
+            let value = parts.next()?;
+            if value.kind() != "record_value" {
+                return None;
+            }
+            let mut cursor = value.walk();
+            let mut access = value
+                .named_children(&mut cursor)
+                .filter(|part| !part.is_extra());
+            let object = access.next()?;
+            if object.kind() != "identifier_ref" || text(cx, access.next()?) != text(cx, field) {
+                return None;
+            }
+            let copied = text(cx, object);
+            if source.is_some_and(|known| known != copied) {
+                return None;
+            }
+            source = Some(copied);
+            fields += 1;
+        }
+        Some(FieldCopy {
+            pos: pos_of(n),
+            fields,
+            source,
+        })
     }
 
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
@@ -393,15 +367,75 @@ impl LangHooks for TlaplusHooks {
         // `x := a || y := b` carries one `pcal_lhs` per `||` leg; every leg
         // is a write target, not just the first.
         if n.kind() == "pcal_assign" {
-            for lhs in named_children(n) {
-                if lhs.kind() != "pcal_lhs" {
-                    continue;
-                }
-                if let Some(target) =
-                    first_named_child_matching(lhs, &["identifier_ref", "identifier"])
-                {
-                    out.push((trimmed(cx, target), pos_of(target)));
-                }
+            let mut cursor = n.walk();
+            for target in n.named_children(&mut cursor).filter_map(assignment_root) {
+                out.push((trimmed(cx, target), pos_of(target)));
+            }
+        }
+    }
+
+    fn ambient<'s>(
+        &self,
+        n: Node<'_>,
+        cx: &Cx<'_, 's>,
+        in_function: bool,
+        out: &mut Vec<(AmbientKind, &'s str, Pos)>,
+    ) {
+        if n.kind() == "pcal_var_decl"
+            && !in_function
+            && cx
+                .ancestors()
+                .nth(1)
+                .is_some_and(|p| p.kind() == "pcal_algorithm")
+            && let Some(name) = first_named_child_matching(n, &["identifier"])
+        {
+            out.push((AmbientKind::GlobalMutable, trimmed(cx, name), pos_of(name)));
+        }
+        if n.kind() != "pcal_assign" || !in_function {
+            return;
+        }
+        let mut scope = cx.ancestors().take_while(|p| p.kind() != "pcal_algorithm");
+        if !scope.any(|p| p.kind() == "pcal_procedure") {
+            return;
+        }
+        let mut cursor = n.walk();
+        for target in n.named_children(&mut cursor).filter_map(assignment_root) {
+            out.push((
+                AmbientKind::GlobalWrite,
+                trimmed(cx, target),
+                pos_of(target),
+            ));
+        }
+    }
+
+    fn shadow_filter(&self) -> ShadowKind {
+        ShadowKind::Decls
+    }
+
+    fn decl_scope_parent(&self, depth: usize, node: Node<'_>, cx: &Cx<'_, '_>) -> usize {
+        if node.kind() == "pcal_with" {
+            return depth;
+        }
+        if node.kind() == "pcal_proc_var_decl"
+            && let Some(offset) = cx.ancestors().position(|p| p.kind() == "pcal_procedure")
+        {
+            return depth - offset - 1;
+        }
+        depth.saturating_sub(1)
+    }
+
+    fn shadow_decl_kind(&self, kind: &str) -> bool {
+        kind == "pcal_with"
+    }
+
+    fn shadow_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&'s str>) {
+        let mut cursor = n.walk();
+        for part in n
+            .children(&mut cursor)
+            .take_while(|child| !matches!(child.kind(), "do" | ")"))
+        {
+            if part.kind() == "identifier" {
+                out.push(trimmed(cx, part));
             }
         }
     }
@@ -411,44 +445,11 @@ impl LangHooks for TlaplusHooks {
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
-        let pos = pos_of(n);
-        match n.kind() {
-            "extends" => {
-                for child in named_children(n) {
-                    if child.kind() == "identifier_ref" {
-                        let module = trimmed(cx, child);
-                        out.push(Import {
-                            pos,
-                            module: Cow::Borrowed(module),
-                            name: module,
-                            alias: None,
-                            kind: ImportKind::Namespace,
-                            scope: ImportScope::Module,
-                            in_test: is_test_path(cx.path),
-                            is_reexport: false,
-                            external_root: None,
-                        });
-                    }
-                }
-            }
-            "instance" => {
-                if let Some(module) = first_named_child_matching(n, &["identifier_ref"]) {
-                    let name = trimmed(cx, module);
-                    out.push(Import {
-                        pos,
-                        module: Cow::Borrowed(name),
-                        name,
-                        alias: None,
-                        kind: ImportKind::Namespace,
-                        scope: ImportScope::Module,
-                        in_test: is_test_path(cx.path),
-                        is_reexport: false,
-                        external_root: None,
-                    });
-                }
-            }
-            _ => {}
-        }
+        imports::imports(n, cx, out);
+    }
+
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        imports::barrel(root, cx)
     }
 
     /// A `(* ... *)` comment embeds a parsed PlusCal algorithm. A directive

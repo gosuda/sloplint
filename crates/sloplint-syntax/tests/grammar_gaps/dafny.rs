@@ -1,13 +1,9 @@
 //! Dafny source exercising the shapes the sloplint adapter reads.
 //!
-//! The vendored grammar is the published tree-sitter-dafny 0.1.0 crate at
-//! `8085572` plus the `sloplint-grammar.patch` deviation: stray `;` after a
-//! top-level declaration parses (upstream errors on it — see
-//! `stray_semicolons_between_top_level_decls_parse`). The remaining valid
-//! cases parse against the published grammar too. The tests pin the
-//! adapter-visible shapes (a grammar change that renames or restructures
-//! them shows up here) and the documented upstream gaps that must still
-//! error.
+//! The vendored grammar is tree-sitter-dafny 0.1.0 at `8085572` with
+//! local fixes for stray declaration semicolons and array allocation
+//! with qualified element types. These tests pin adapter-visible shapes
+//! and the documented upstream gaps that must still error.
 
 use std::sync::LazyLock;
 
@@ -28,15 +24,19 @@ pub(crate) fn run(source: &str) -> Analysis<'_> {
     analyze(&mut Parsers::new(), &input, &NO_CUSTOM)
 }
 
-/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
-/// `parse_error` alone could false-green; the raw tree must be healthy too.
-pub(crate) fn assert_raw_clean(source: &str) {
+fn parse_raw(source: &str) -> tree_sitter::Tree {
     let language: tree_sitter::Language = tree_sitter_dafny::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&language)
         .expect("dafny language loads");
-    let tree = parser.parse(source, None).expect("parser returns a tree");
+    parser.parse(source, None).expect("parser returns a tree")
+}
+
+/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
+/// `parse_error` alone could false-green; the raw tree must be healthy too.
+pub(crate) fn assert_raw_clean(source: &str) {
+    let tree = parse_raw(source);
     let root = tree.root_node();
     assert!(
         !root.has_error() && !root.to_sexp().contains("MISSING"),
@@ -58,6 +58,11 @@ pub(crate) fn run_clean(source: &str) -> Analysis<'_> {
 
 fn run_error(source: &str) {
     let analysis = run(source);
+    assert!(!analysis.timed_out, "Dafny parse timed out:\n{source}");
+    assert!(
+        parse_raw(source).root_node().has_error(),
+        "invalid Dafny must leave an error on the raw tree:\n{source}"
+    );
     assert!(
         analysis.parse_error.is_some(),
         "invalid Dafny must still report a parse error:\n{source}"
@@ -362,6 +367,77 @@ fn spec_clause_calls_are_not_linted() {
 }
 
 #[test]
+fn statement_expressions_in_specs_stay_out_of_runtime_calls() {
+    for source in [
+        "opaque predicate P() { true }\nlemma L()\n  ensures reveal P(); P()\n{}\n",
+        "predicate P(x: int) { x >= 0 }\nlemma L(x: int)\n  requires x >= 0 && assert P(x) by {} P(x)\n{}\n",
+    ] {
+        let analysis = run_clean(source);
+        assert!(function_names(&analysis).contains(&"L"));
+        assert!(!analysis.facts.calls.iter().any(|call| call.callee == "P"));
+    }
+    for broken in ["reveal P() P()", "reveal ; P()"] {
+        run_error(&format!(
+            "opaque predicate P() {{ true }}\nlemma L() ensures {broken}\n{{}}\n"
+        ));
+    }
+}
+
+#[test]
+fn proof_operands_keep_the_guard_and_result() {
+    let source = concat!(
+        "ghost predicate Verified(a: bool, b: bool) { a ==> assert b; b }\n",
+        "lemma Use(a: bool, b: bool) { if Verified(a,b) { assert a ==> b; } }\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["Verified", "Use"]);
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| call.callee)
+        .collect();
+    assert_eq!(calls, ["Verified"]);
+    let lines: Vec<_> = analysis
+        .facts
+        .assertions
+        .iter()
+        .map(|assertion| assertion.pos.line)
+        .collect();
+    assert_eq!(lines, [1, 2]);
+    for expression in [
+        "a ==> b ==> assert a; b",
+        "a && assert a; b",
+        "a <==> assert a; b",
+        "a ==> assert a by { } b",
+        "!assert a; b",
+        "a ==> calc { true; true; } b",
+    ] {
+        run_clean(&format!(
+            "ghost predicate P(a: bool, b: bool) {{ {expression} }}"
+        ));
+    }
+    run_clean("ghost function Sum(x:int): int { x + assert x == x; 1 }");
+}
+
+#[test]
+fn proof_operands_require_a_trailing_expression() {
+    for expression in [
+        "a ==> assert b;",
+        "a && assert a;",
+        "a ==> assert b b",
+        "a ==> assume a;",
+        "a ==> expect a;",
+        "a ==> reveal *;",
+        "a ==> calc { true; true; }",
+    ] {
+        run_error(&format!(
+            "ghost predicate P(a: bool, b: bool) {{ {expression} }}"
+        ));
+    }
+}
+
+#[test]
 fn returns_clause_and_type_colon_report_output_types() {
     let analysis = run_clean(concat!(
         "method M(x: int) returns (r: int) {\n",
@@ -515,6 +591,35 @@ fn plain_witness_expressions_are_lintable() {
         1,
         "only the compiled witness's call is a lint fact: {calls:?}"
     );
+}
+
+#[test]
+fn qualified_array_allocations_keep_dimension_calls() {
+    let analysis = run_clean(concat!(
+        "module Types {\n",
+        "  type Item = int\n",
+        "  type Box<T> = seq<T>\n",
+        "}\n",
+        "function Width(): int { 4 }\n",
+        "method Fill() {\n",
+        "  var xs := new Types.Item[Width()];\n",
+        "  var grid := new Types.Box<int>[2, 3]((i, j) => [i, j]);\n",
+        "  xs := new Types.Item[0 as Types.Item];\n",
+        "}\n",
+    ));
+    assert!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .any(|call| call.callee == "Width")
+    );
+}
+
+#[test]
+fn qualified_array_element_types_require_a_named_path() {
+    run_error("method M() { var xs := new Types.[5]; }\n");
+    run_error("method Allocate() { var xs := new int.T[1]; }\n");
 }
 
 #[test]

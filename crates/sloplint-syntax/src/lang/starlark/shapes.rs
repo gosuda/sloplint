@@ -199,9 +199,18 @@ pub(crate) fn is_static_name(n: Node<'_>) -> bool {
     }
 }
 
+fn deferred(scope: Node<'_>, site: Node<'_>) -> bool {
+    child_by_field(scope, "body").is_some_and(|body| {
+        body.start_byte() <= site.start_byte() && site.end_byte() <= body.end_byte()
+    })
+}
+
 pub(crate) fn name_from_literal_loop(cx: &Cx<'_, '_>, name: Node<'_>) -> bool {
     let wanted = text(cx, name);
-    let Some(func) = cx.ancestors().find(|a| a.kind() == "function_definition") else {
+    let Some(func) = cx
+        .ancestors()
+        .find(|a| a.kind() == "function_definition" && deferred(*a, name))
+    else {
         return false;
     };
     if !cx.literal_targets(
@@ -222,7 +231,7 @@ pub(crate) fn name_from_literal_loop(cx: &Cx<'_, '_>, name: Node<'_>) -> bool {
 
 fn binder_verdict(cx: &Cx<'_, '_>, a: Node<'_>, name: Node<'_>, wanted: &str) -> Option<bool> {
     match a.kind() {
-        "function_definition" | "lambda" => Some(false),
+        "function_definition" | "lambda" if deferred(a, name) => Some(false),
         "for_statement" => {
             let left = child_by_field(a, "left")?;
             if left.kind() != "identifier" || text(cx, left) != wanted {

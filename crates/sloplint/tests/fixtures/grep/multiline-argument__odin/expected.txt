@@ -1,0 +1,4 @@
+# Positive: the statement call at line 12 passes a 19-line positional array literal; finding at the call.
+# Controls in the same file stay silent: the single-line literal initializes a binding (bind_ok),
+# and the keyed struct literal initializes a binding (start_server).
+a.odin:12 info grep/multiline-argument

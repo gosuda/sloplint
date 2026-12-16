@@ -1,0 +1,112 @@
+================================================================================
+Array and slice method expressions keep their receiver and field
+================================================================================
+
+package p
+
+var a = (*[3]int).f
+var b = ([]int).f(x)
+var c = (*[]pkg.T).f
+var d = ([3][]int).f
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause
+    (package_identifier))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (selector_expression
+          operand: (parenthesized_type
+            (pointer_type
+              (array_type
+                length: (int_literal)
+                element: (type_identifier))))
+          field: (field_identifier)))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (call_expression
+          function: (selector_expression
+            operand: (parenthesized_type
+              (slice_type
+                element: (type_identifier)))
+            field: (field_identifier))
+          arguments: (argument_list
+            (identifier))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (selector_expression
+          operand: (parenthesized_type
+            (pointer_type
+              (slice_type
+                element: (qualified_type
+                  package: (package_identifier)
+                  name: (type_identifier)))))
+          field: (field_identifier)))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (selector_expression
+          operand: (parenthesized_type
+            (array_type
+              length: (int_literal)
+              element: (slice_type
+                element: (type_identifier))))
+          field: (field_identifier))))))
+
+================================================================================
+Qualified elements remain inside conversions and composite literals
+================================================================================
+
+package p
+
+var a = []pkg.T(x)
+var b = [3]pkg.T{}.f
+var c = (*[3]int)(p)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause
+    (package_identifier))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (type_conversion_expression
+          type: (slice_type
+            element: (qualified_type
+              package: (package_identifier)
+              name: (type_identifier)))
+          operand: (identifier)))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (selector_expression
+          operand: (composite_literal
+            type: (array_type
+              length: (int_literal)
+              element: (qualified_type
+                package: (package_identifier)
+                name: (type_identifier)))
+            body: (literal_value))
+          field: (field_identifier)))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (type_conversion_expression
+          type: (parenthesized_type
+            (pointer_type
+              (array_type
+                length: (int_literal)
+                element: (type_identifier))))
+          operand: (identifier))))))

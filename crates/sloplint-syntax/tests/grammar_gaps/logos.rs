@@ -2,10 +2,13 @@
 //! walk because a hidden MISSING recovery node sets `has_error` without producing
 //! a cursor-visible error position.
 //!
-//! `run_corpus_parses_clean` parses every `.lgo` file under the LoGOs toolchain
-//! worktree's `test/logos/run/` directory (override with `LOGOS_RUN_DIR`); those
-//! files are the compiler's own accepted-program corpus, so the vendored grammar
-//! in `vendor/tree-sitter-logos` must parse all of them. The test prints the count
+//! `run_corpus_parses_clean` parses every `.lgo` file under the LoGOs toolchain's
+//! `test/logos/run/` corpus. It is `#[ignore]`d because it needs that corpus,
+//! which is not in this tree; run it with
+//! `LOGOS_RUN_DIR=<dir> cargo test -- --ignored`, and without `LOGOS_RUN_DIR`
+//! it panics rather than passing silently. Those files are the compiler's own
+//! accepted-program corpus, so the vendored grammar in
+//! `vendor/tree-sitter-logos` must parse all of them. The test prints the count
 //! of files with an ERROR node and names each, then fails if the count is nonzero.
 //!
 //! The controls pin the facts the LoGOs adapter reads, so a shape regression in
@@ -32,6 +35,9 @@ fn run<'s>(path: &'s str, source: &'s str) -> Analysis<'s> {
 }
 
 fn run_clean<'s>(path: &'s str, source: &'s str) -> Analysis<'s> {
+    if let Some(problem) = first_problem(&parse_raw(source)) {
+        panic!("{path}: {problem}");
+    }
     let analysis = run(path, source);
     assert!(
         analysis.parse_error.is_none(),
@@ -39,6 +45,22 @@ fn run_clean<'s>(path: &'s str, source: &'s str) -> Analysis<'s> {
         analysis.parse_error
     );
     analysis
+}
+
+fn run_error(path: &str, source: &str) {
+    let analysis = run(path, source);
+    assert!(
+        !analysis.timed_out,
+        "{path}: LoGOs parse timed out:\n{source}"
+    );
+    assert!(
+        first_problem(&parse_raw(source)).is_some(),
+        "{path}: invalid LoGOs must leave an error on the raw tree:\n{source}"
+    );
+    assert!(
+        analysis.parse_error.is_some(),
+        "{path}: invalid LoGOs must still report a parse error:\n{source}"
+    );
 }
 
 fn parse_raw(source: &str) -> tree_sitter::Tree {
@@ -73,53 +95,69 @@ fn first_problem(tree: &tree_sitter::Tree) -> Option<String> {
         }
     }
 }
-/// Reads the corpus directory for `run_corpus_parses_clean`. An unreadable
-/// default checkout is a skip (`None`); an unreadable directory the developer
-/// explicitly requested through `LOGOS_RUN_DIR` is a setup failure and panics.
-fn corpus_paths(dir: &str, explicit: bool) -> Option<Vec<std::path::PathBuf>> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if !explicit => {
-            eprintln!("skipping run_corpus_parses_clean: LOGOS_RUN_DIR {dir} is not readable: {e}");
-            return None;
-        }
-        Err(e) => panic!("LOGOS_RUN_DIR {dir} must be readable: {e}"),
-    };
-    let mut paths: Vec<std::path::PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "lgo"))
-        .collect();
-    paths.sort();
-    Some(paths)
-}
 
-#[test]
-fn corpus_paths_skips_unreadable_default() {
-    assert!(
-        corpus_paths("/nonexistent-sloplint-corpus-dir", false).is_none(),
-        "an unreadable default checkout must skip, not fail"
-    );
+/// An unreadable path or symlink makes a complete corpus check impossible.
+fn corpus_paths(dir: &str) -> Vec<std::path::PathBuf> {
+    let mut root = std::path::PathBuf::new();
+    for component in std::path::Path::new(dir).components() {
+        root.push(component);
+        assert!(
+            !root.is_symlink(),
+            "symlink in LOGOS_RUN_DIR: {}",
+            root.display()
+        );
+    }
+    let mut pending = vec![root];
+    let mut paths = Vec::new();
+    while let Some(folder) = pending.pop() {
+        let entries = std::fs::read_dir(&folder)
+            .unwrap_or_else(|e| panic!("LOGOS_RUN_DIR {} must be readable: {e}", folder.display()));
+        for entry in entries {
+            let entry = entry.expect("read LoGOs corpus entry");
+            let kind = entry.file_type().expect("read LoGOs corpus entry type");
+            let path = entry.path();
+            assert!(
+                !kind.is_symlink(),
+                "symlink in LoGOs run corpus: {}",
+                path.display()
+            );
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "lgo") {
+                paths.push(path);
+            }
+        }
+    }
+    paths.sort();
+    paths
 }
 
 #[test]
 #[should_panic(expected = "must be readable")]
 fn corpus_paths_fails_explicit_unreadable() {
-    corpus_paths("/nonexistent-sloplint-corpus-dir", true);
+    corpus_paths("/nonexistent-sloplint-corpus-dir");
 }
 
+#[cfg(unix)]
+#[test]
+#[should_panic(expected = "symlink in")]
+fn corpus_paths_rejects_links_instead_of_silently_omitting_them() {
+    let dir = std::env::temp_dir().join(format!("sloplint-logos-corpus-{}", std::process::id()));
+    std::fs::create_dir(&dir).expect("create isolated corpus");
+    std::os::unix::fs::symlink("missing", dir.join("hidden.lgo")).expect("create dangling link");
+    let result = std::panic::catch_unwind(|| corpus_paths(dir.to_str().expect("UTF-8 path")));
+    std::fs::remove_dir_all(dir).expect("remove isolated corpus");
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[ignore = "external LoGOs run corpus: set LOGOS_RUN_DIR and run with --ignored"]
 #[test]
 fn run_corpus_parses_clean() {
-    let (dir, explicit) = match std::env::var("LOGOS_RUN_DIR") {
-        Ok(dir) => (dir, true),
-        Err(_) => (
-            "/home/alpha/repos-devtool/LoGOs/.outline/worktree/spira-upstream-plain/test/logos/run"
-                .to_string(),
-            false,
-        ),
-    };
-    let Some(paths) = corpus_paths(&dir, explicit) else {
-        return;
-    };
+    let dir = std::env::var("LOGOS_RUN_DIR")
+        .expect("LOGOS_RUN_DIR must name the LoGOs test/logos/run checkout");
+    let paths = corpus_paths(&dir);
     assert!(
         paths.len() >= 100,
         "run corpus must be present, got {}",
@@ -158,11 +196,7 @@ fn run_corpus_parses_clean() {
 
 #[test]
 fn invalid_logos_still_reports_a_parse_error() {
-    let analysis = run("src/bad.lgo", "func f( {");
-    assert!(
-        analysis.parse_error.is_some(),
-        "a truncated parameter list must not parse cleanly"
-    );
+    run_error("src/bad.lgo", "func f( {");
 }
 
 // The LoGOs forms the grammar adds must keep their node shapes.
@@ -241,10 +275,64 @@ fn tuple_rejects_empty_elements() {
         "package p\n\nfunc f() {\n\tt := (1,,)\n\t_ = t\n}\n",
         "package p\n\nvar t (int,,)\n",
     ] {
-        assert!(
-            run("src/tuple.lgo", source).parse_error.is_some(),
-            "empty tuple element must be a parse error for {source:?}"
-        );
+        run_error("src/tuple.lgo", source);
+    }
+}
+
+#[test]
+fn const_switch_keeps_each_type_and_the_default_body() {
+    let source = "package p
+
+func classify[T any]() int {
+    const switch T {
+    case int?, ~[]byte, ~map[string]bool:
+        return 1
+    default:
+        return 2
+    }
+    return 0
+}
+";
+    run_clean("src/const_switch.lgo", source);
+    let tree = parse_raw(source);
+    let root = tree.root_node();
+    let case = root
+        .descendant_for_byte_range(
+            source.find("case ").expect("case keyword"),
+            source.find("return 1").expect("case body"),
+        )
+        .expect("case clause");
+    assert_eq!(case.kind(), "const_case");
+    let mut cursor = case.walk();
+    let types: Vec<_> = case
+        .children_by_field_name("type", &mut cursor)
+        .map(|node| (node.kind(), &source[node.byte_range()]))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("option_type", "int?"),
+            ("negated_type", "~[]byte"),
+            ("negated_type", "~map[string]bool"),
+        ]
+    );
+    let fallback = case.next_named_sibling().expect("default clause");
+    assert_eq!(fallback.kind(), "default_case");
+    let body = fallback.named_child(0).expect("default body");
+    assert_eq!(body.kind(), "statement_list");
+    assert_eq!(source[body.byte_range()].trim(), "return 2");
+}
+
+#[test]
+fn const_switch_rejects_incomplete_clauses() {
+    let source =
+        |clause: &str| format!("package p\nfunc f[T any]() {{ const switch T {{ {clause} }} }}\n");
+    run_clean(
+        "src/const_switch_line.lgo",
+        &source("case int, ~string: default:"),
+    );
+    for clause in ["case int,:", "case int,,string:", "case ~:", "default int:"] {
+        run_error("src/bad_const_switch.lgo", &source(clause));
     }
 }
 
@@ -416,10 +504,7 @@ fn nested_interp_depth_is_bounded() {
         deep.push_str("\"}");
     }
     deep.push_str("\"\n}\n");
-    assert!(
-        run("src/deep.lgo", &deep).parse_error.is_some(),
-        "40 nested interpolations must exceed the scanner depth limit"
-    );
+    run_error("src/deep.lgo", &deep);
     run_clean(
         "src/shallow.lgo",
         "package p\n\nfunc f() string {\n\treturn $\"a{\"b\", $\"c\"}\"\n}\n",
@@ -534,15 +619,7 @@ fn interp_prefix_in_concat_keeps_its_static_run() {
 
 #[test]
 fn var_group_without_separator_is_a_parse_error() {
-    let analysis = run("src/varsep.lgo", "var ( x int y int )\n");
-    assert!(
-        first_problem(&parse_raw("var ( x int y int )\n")).is_some(),
-        "adjacent declarations without a separator must not parse cleanly"
-    );
-    assert!(
-        analysis.parse_error.is_some(),
-        "adjacent declarations without a separator must not parse cleanly"
-    );
+    run_error("src/varsep.lgo", "var ( x int y int )\n");
 }
 
 #[test]
@@ -599,13 +676,9 @@ fn var_group_with_newline_comment_separator_parses() {
 fn single_line_block_comment_is_no_separator() {
     // A block comment without a newline is whitespace: with no other
     // separator the group must still fail, as the Go compiler rejects it.
-    let analysis = run(
+    run_error(
         "src/varcommentnosep.lgo",
         "package p\n\nvar (\n\tfirst int /* note */ second int\n)\n",
-    );
-    assert!(
-        analysis.parse_error.is_some(),
-        "a single-line block comment must not separate declarations"
     );
 }
 

@@ -4,6 +4,7 @@ use sloplint_core::facts::{Param, PrimitiveKind, TypeDef, Visibility};
 use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
+use super::implements::implements_local_interface;
 use crate::hooks::{
     Cx, FunctionHead, TypeHead, child_by_field, code_children, first_named_child,
     first_named_child_matching, named_children, pos_of, preceding_comments, region_of, text,
@@ -242,7 +243,8 @@ pub(crate) fn go_function_head<'s>(
         name,
         name_pos: pos_of(name_node),
         visibility: go_visibility(name),
-        signature_forced: false,
+        signature_forced: n.kind() == "method_declaration"
+            && implements_local_interface(cx, name_node),
         entry_point: n.kind() == "function_declaration"
             && name == "main"
             && go_package_is_main(cx, n),

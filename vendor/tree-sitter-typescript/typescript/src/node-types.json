@@ -312,6 +312,10 @@
         "named": true
       },
       {
+        "type": "member_expression",
+        "named": true
+      },
+      {
         "type": "nested_type_identifier",
         "named": true
       },
@@ -457,10 +461,6 @@
       },
       {
         "type": "infer_type",
-        "named": true
-      },
-      {
-        "type": "member_expression",
         "named": true
       },
       {
@@ -707,6 +707,10 @@
       "required": false,
       "types": [
         {
+          "type": "as_expression",
+          "named": true
+        },
+        {
           "type": "assignment_pattern",
           "named": true
         },
@@ -725,10 +729,6 @@
       "multiple": false,
       "required": true,
       "types": [
-        {
-          "type": "member_expression",
-          "named": true
-        },
         {
           "type": "primary_type",
           "named": true
@@ -814,6 +814,18 @@
       "types": [
         {
           "type": "expression",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "member_expression",
+          "named": true
+        },
+        {
+          "type": "subscript_expression",
           "named": true
         },
         {
@@ -923,6 +935,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "as_expression",
+            "named": true
+          },
           {
             "type": "pattern",
             "named": true
@@ -2040,7 +2056,7 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
         {
@@ -2053,6 +2069,10 @@
         },
         {
           "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "import_attribute",
           "named": true
         },
         {
@@ -2208,6 +2228,10 @@
         "types": [
           {
             "type": "array_pattern",
+            "named": true
+          },
+          {
+            "type": "as_expression",
             "named": true
           },
           {
@@ -2743,6 +2767,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "member_expression",
+            "named": true
+          },
           {
             "type": "nested_type_identifier",
             "named": true
@@ -4136,6 +4164,10 @@
           {
             "type": "expression",
             "named": true
+          },
+          {
+            "type": "string",
+            "named": true
           }
         ]
       }
@@ -4175,6 +4207,10 @@
         "multiple": false,
         "required": true,
         "types": [
+          {
+            "type": "as_expression",
+            "named": true
+          },
           {
             "type": "assignment_pattern",
             "named": true
@@ -4542,6 +4578,10 @@
       "types": [
         {
           "type": "array_pattern",
+          "named": true
+        },
+        {
+          "type": "as_expression",
           "named": true
         },
         {
@@ -5985,6 +6025,10 @@
   {
     "type": "optional_chain",
     "named": true
+  },
+  {
+    "type": "out",
+    "named": false
   },
   {
     "type": "override",

@@ -147,3 +147,185 @@ fn warm_unfiltered_matches_cold_after_filtered_warmup() {
         "a filtered warmup changed the later unfiltered run"
     );
 }
+
+#[test]
+fn cached_aliases_follow_the_current_declaring_package() {
+    let (_tmp, root) = tempdir();
+    write(&root, "sloplint.toml", "");
+    write(
+        &root,
+        "Front.kt",
+        "package front\ntypealias Product = bridge.Item\n",
+    );
+    write(
+        &root,
+        "Bridge.kt",
+        "package bridge\ntypealias Item = catalog.Item\n",
+    );
+    let home = CacheHome::new();
+    let rules = ["--rule", "slop/barrel-file", "--rule", "meta/parse-error"];
+    let catalog = "package catalog\nclass Item\n";
+    write(&root, "Stock.kt", catalog);
+    let cold = home.check(&root, &rules);
+    assert!(
+        cold.contains("Front.kt:1")
+            && cold.contains("[slop/barrel-file]")
+            && cold.contains("Bridge.kt"),
+        "{cold}"
+    );
+    assert!(!home.cache_files().is_empty());
+    assert_eq!(home.check(&root, &rules), cold);
+    for changed in [
+        "package another\nclass Item\n",
+        "package catalog\nclass Item\nfun broken( {\n",
+    ] {
+        write(&root, "Stock.kt", changed);
+        let updated = home.check(&root, &rules);
+        assert_eq!(updated, CacheHome::new().check(&root, &rules));
+        assert!(!updated.contains("[slop/barrel-file]"), "{updated}");
+        assert_eq!(
+            updated.contains("[meta/parse-error]"),
+            changed.contains("broken"),
+            "{updated}"
+        );
+        write(&root, "Stock.kt", catalog);
+        assert_eq!(home.check(&root, &rules), cold);
+    }
+    for name in ["Bridge.kt", "Stock.kt"] {
+        let production = root.join(name);
+        let test = root.join("tests").join(name);
+        std::fs::create_dir_all(root.join("tests")).expect("create test sources");
+        std::fs::rename(&production, &test).expect("move declaration to tests");
+        let moved = home.check(&root, &rules);
+        assert_eq!(moved, CacheHome::new().check(&root, &rules));
+        assert!(!moved.contains("[slop/barrel-file]"), "{moved}");
+        std::fs::rename(&test, &production).expect("restore production source");
+        assert_eq!(home.check(&root, &rules), cold);
+    }
+}
+
+#[test]
+fn cached_swift_exports_follow_the_selected_source() {
+    let (_tmp, root) = tempdir();
+    write(&root, "sloplint.toml", "");
+    write(
+        &root,
+        "Sources/Front/API.swift",
+        "@_exported import Bridge\n",
+    );
+    write(
+        &root,
+        "Sources/Bridge/Pass.swift",
+        "@_exported import Leaf\n",
+    );
+    write(
+        &root,
+        "Sources/Bridge/Direct.swift",
+        "public struct Direct {}\n",
+    );
+    write(
+        &root,
+        "Sources/Leaf/Payload.swift",
+        "public struct Payload {}\n",
+    );
+    let home = CacheHome::new();
+    let rules = ["--rule", "slop/barrel-file", "--rule", "meta/parse-error"];
+    let manifest = include_str!("../fixtures/slop/barrel-file__swift/Package.swift");
+    for (source, chain) in [
+        (manifest.to_owned(), true),
+        (manifest.replace("Pass.swift", "Direct.swift"), false),
+        (format!("\n{manifest}"), true),
+    ] {
+        write(&root, "Package.swift", &source);
+        let warm = home.check(&root, &rules);
+        assert_eq!(warm, CacheHome::new().check(&root, &rules));
+        assert!(!warm.contains("[meta/parse-error]"), "{warm}");
+        assert_eq!(warm.contains("[slop/barrel-file]"), chain, "{warm}");
+        if chain {
+            assert!(
+                warm.contains("Sources/Front/API.swift:1")
+                    && warm.contains("Sources/Bridge/Pass.swift"),
+                "{warm}"
+            );
+        }
+    }
+    write(
+        &root,
+        "Sources/Leaf/Payload.swift",
+        "public struct Payload {\n",
+    );
+    let broken = home.check(&root, &rules);
+    assert_eq!(broken, CacheHome::new().check(&root, &rules));
+    assert!(
+        broken.contains("[meta/parse-error]") && broken.contains("Sources/Leaf/Payload.swift:"),
+        "{broken}"
+    );
+    assert!(!broken.contains("[slop/barrel-file]"), "{broken}");
+    assert!(!home.cache_files().is_empty());
+}
+
+#[test]
+fn cached_dart_exports_follow_the_nearest_pubspec() {
+    let (_tmp, root) = tempdir();
+    write(&root, "sloplint.toml", "");
+    write(&root, "pubspec.yaml", "name: other\n");
+    write(
+        &root,
+        "pkg/lib/front.dart",
+        "export 'package:other/bridge.dart';\n",
+    );
+    write(&root, "pkg/lib/bridge.dart", "export 'leaf.dart';\n");
+    write(
+        &root,
+        "pkg/lib/reverse.dart",
+        "export 'bridge.dart' if (dart.library.io) 'package:other/leaf.dart';\n",
+    );
+    write(
+        &root,
+        "pkg/lib/conditional.dart",
+        "export 'leaf.dart' if (dart.library.io) 'package:other/leaf.dart';\n",
+    );
+    write(
+        &root,
+        "pkg/lib/through.dart",
+        "export 'conditional.dart';\n",
+    );
+    write(
+        &root,
+        "pkg/lib/same.dart",
+        "export 'bridge.dart' if (dart.library.io) 'package:other/bridge.dart';\n",
+    );
+    write(&root, "pkg/lib/leaf.dart", "class Leaf {}\n");
+    let home = CacheHome::new();
+    let rules = ["--rule", "slop/barrel-file", "--rule", "meta/parse-error"];
+    for (manifest, local) in [
+        ("name: local_app\n", false),
+        ("name: 'other' # package\n", true),
+        ("dependencies:\n  name: other\n", false),
+        ("name: other\nname: local_app\n", false),
+        ("name: other\n", true),
+    ] {
+        write(&root, "pkg/pubspec.yaml", manifest);
+        let warm = home.check(&root, &rules);
+        assert_eq!(warm, CacheHome::new().check(&root, &rules));
+        assert!(!warm.contains("[meta/parse-error]"), "{warm}");
+        assert_eq!(
+            warm.contains("[slop/barrel-file]"),
+            local,
+            "{manifest}: {warm}"
+        );
+        for path in ["pkg/lib/through.dart:1", "pkg/lib/same.dart:1"] {
+            assert_eq!(warm.contains(path), local, "{manifest}: {warm}");
+        }
+        assert!(
+            !warm.contains("pkg/lib/reverse.dart:1"),
+            "{manifest}: {warm}"
+        );
+        if local {
+            assert!(
+                warm.contains("pkg/lib/front.dart:1") && warm.contains("pkg/lib/bridge.dart"),
+                "{warm}"
+            );
+        }
+    }
+}

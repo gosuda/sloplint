@@ -68,9 +68,27 @@ enum MyEnum
         (simple_name))
       (enum_member
         (simple_name)
-        (integer_literal
-          (decimal_integer_literal)))
+        (logical_expression
+          (bitwise_expression
+            (comparison_expression
+              (additive_expression
+                (multiplicative_expression
+                  (format_expression
+                    (range_expression
+                      (array_literal_expression
+                        (unary_expression
+                          (integer_literal
+                            (decimal_integer_literal))))))))))))
       (enum_member
         (simple_name)
-        (integer_literal
-          (decimal_integer_literal))))))
+        (logical_expression
+          (bitwise_expression
+            (comparison_expression
+              (additive_expression
+                (multiplicative_expression
+                  (format_expression
+                    (range_expression
+                      (array_literal_expression
+                        (unary_expression
+                          (integer_literal
+                            (decimal_integer_literal)))))))))))))))

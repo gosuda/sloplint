@@ -1,0 +1,5 @@
+a.lgo:8 info slop/redundant-else
+a.lgo:17 info slop/redundant-else
+a.lgo:28 info slop/redundant-else
+a.lgo:38 info slop/redundant-else
+a.lgo:46 info slop/redundant-else

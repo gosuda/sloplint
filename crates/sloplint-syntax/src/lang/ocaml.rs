@@ -8,10 +8,14 @@ use crate::hooks::{CallHead, Container, Cx, FunctionHead, LangHooks, ShadowKind,
 use crate::spec::Role;
 
 mod ambient;
+mod boundary;
 mod calls;
+mod dynamic;
+mod flow;
 mod funcs;
 mod items;
 mod params;
+mod sleeps;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("let_binding", Role::Function),
@@ -27,10 +31,13 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("try_expression", Role::Catch),
     ("application_expression", Role::Call),
     ("new_expression", Role::NewCall),
+    ("value_path", Role::Member),
     ("value_definition", Role::Decl),
     ("infix_expression", Role::Write),
     ("open_module", Role::Import),
+    ("open_module_signature", Role::Import),
     ("include_module", Role::Import),
+    ("include_module_type", Role::Import),
     ("module_binding", Role::Import),
     ("type_binding", Role::TypeDef),
     ("module_type_definition", Role::TypeDef),
@@ -45,6 +52,8 @@ pub(crate) static HOOKS: OcamlHooks = OcamlHooks { shadowed: false };
 
 pub(crate) static SHADOWED_HOOKS: OcamlHooks = OcamlHooks { shadowed: true };
 
+pub(crate) const LOCAL_SCOPES: [&str; 2] = ["let_expression", "package_expression"];
+
 pub(crate) struct OcamlHooks {
     shadowed: bool,
 }
@@ -54,19 +63,16 @@ impl OcamlHooks {
         if cx.lang != Lang::Ocaml || self.shadowed {
             return Visibility::Private;
         }
-        let Some(parent) = cx.parent_of(n) else {
-            return Visibility::Private;
-        };
-        if parent.kind() == "compilation_unit" || parent.kind() == "structure" {
-            return Visibility::Exported;
+        let mut ancestors = cx.ancestors().skip_while(|parent| parent.id() == n.id());
+        let at_module_scope = ancestors
+            .by_ref()
+            .take(2)
+            .any(|parent| matches!(parent.kind(), "compilation_unit" | "structure"));
+        if at_module_scope && !ancestors.any(|parent| LOCAL_SCOPES.contains(&parent.kind())) {
+            Visibility::Exported
+        } else {
+            Visibility::Private
         }
-        if cx
-            .parent_of(parent)
-            .is_some_and(|g| g.kind() == "compilation_unit" || g.kind() == "structure")
-        {
-            return Visibility::Exported;
-        }
-        Visibility::Private
     }
 }
 
@@ -108,8 +114,20 @@ impl LangHooks for OcamlHooks {
         funcs::closure_head(self, n, cx)
     }
 
+    fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        boundary::untyped_throws(n, cx)
+    }
+
     fn is_else_if(&self, _n: Node<'_>, parent: Option<Node<'_>>) -> bool {
         parent.is_some_and(|p| p.kind() == "else_clause")
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
     }
 
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
@@ -122,6 +140,10 @@ impl LangHooks for OcamlHooks {
 
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
         calls::call_head(n, cx)
+    }
+
+    fn dynamic(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
+        dynamic::loader(n, cx)
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {

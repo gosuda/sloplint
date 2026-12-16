@@ -11,3 +11,5 @@
 int entry(void) {
     return 0;
 }
+#include "internal/config.h"
+#include "internal/io.h"

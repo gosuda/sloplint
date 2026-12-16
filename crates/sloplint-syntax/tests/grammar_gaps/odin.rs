@@ -216,6 +216,121 @@ fn directive_tag_in_binary_parses() {
     ));
 }
 
+#[test]
+fn value_directives_stay_inside_their_argument() {
+    for (source, arity) in [
+        ("trace(#procedure + \" expr\", name)", 2),
+        ("trace((#procedure + \" suffix\"))", 1),
+        ("trace(#file + \"a\" + \"b\")", 1),
+        ("trace(#line + 2 * #line)", 1),
+        ("log.trace(#procedure + \" suffix\")", 1),
+    ] {
+        let input = format!("package p\nf :: proc(name: string) {{ {source} }}\n");
+        let analysis = run_clean(&input);
+        let calls = &analysis.facts.calls;
+        assert_eq!(calls.len(), 1, "{source}");
+        assert_eq!(calls[0].args.len(), arity, "{source}");
+    }
+}
+
+#[test]
+fn procedure_tag_binary_missing_operand_still_errors() {
+    run_error(concat!(
+        "f :: proc(name: string) {\n",
+        "    trace(#procedure + )\n",
+        "}\n",
+    ));
+}
+
+// --- Typed bit_set literals --------------------------------------------------
+
+#[test]
+fn bit_set_literals_allow_an_optional_trailing_comma() {
+    let analysis = run_clean(concat!(
+        "package p\n",
+        "Mode :: enum { A, B }\n",
+        "values := bit_set[Mode]{\n",
+        "    .A,\n",
+        "    .B,\n",
+        "}\n",
+        "single := bit_set[Mode]{.A,}\n",
+        "both := bit_set[Mode]{.A, .B}\n",
+        "typed := bit_set[Mode; u8]{Mode.A, /* tail */}\n",
+        "empty := bit_set[Mode]{}\n",
+    ));
+    assert!(analysis.facts.functions.is_empty());
+}
+
+#[test]
+fn trailing_comma_in_bit_set_preserves_element_calls_without_phantom_functions() {
+    let analysis = run_clean(concat!(
+        "package p\n",
+        "Mode :: enum { A, B }\n",
+        "collect :: proc(first, last: proc() -> Mode) {\n",
+        "    _ = bit_set[Mode; u8]{first(), last(),}\n",
+        "}\n",
+    ));
+    assert_eq!(function_names(&analysis), ["collect"]);
+    let calls = &analysis.facts.calls;
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().any(|call| call.callee == "first"));
+    assert!(calls.iter().any(|call| call.callee == "last"));
+}
+
+#[test]
+fn bit_set_literals_reject_missing_elements() {
+    run_error("package p\nMode :: enum { A, B }\nvalues := bit_set[Mode]{,}\n");
+    run_error("package p\nMode :: enum { A, B }\nvalues := bit_set[Mode]{.A,, .B}\n");
+    run_error("package p\nMode :: enum { A, B }\nvalues := bit_set[Mode]{.A,,}\n");
+    run_error(concat!(
+        "package p\n",
+        "Mode :: enum { A, B }\n",
+        "typed := bit_set[Mode; u8]{Mode.A, /* tail */ ,}\n",
+    ));
+}
+
+#[test]
+fn bit_set_type_is_one_size_of_argument() {
+    let analysis = run_clean(concat!(
+        "package q\n",
+        "Mode :: enum { A, B }\n",
+        "n :: size_of(bit_set[Mode; u8])\n",
+        "a :: align_of(Mode)\n",
+    ));
+    let calls = &analysis.facts.calls;
+    assert_eq!(calls.len(), 2);
+    for callee in ["size_of", "align_of"] {
+        let call = calls.iter().find(|call| call.callee == callee).unwrap();
+        assert_eq!(call.args.len(), 1, "{callee}");
+    }
+}
+
+#[test]
+fn bit_set_type_and_literal_preserve_outer_arguments_and_following_call() {
+    let analysis = run_clean(concat!(
+        "package q\n",
+        "Mode :: enum { A, B }\n",
+        "measure :: proc($T: typeid, x: int) -> int { return int(size_of(T)) + x }\n",
+        "f :: proc(x: bit_set[Mode], i: int) {}\n",
+        "finish :: proc(x: int) -> int { return x }\n",
+        "run :: proc() -> int {\n",
+        "    x := measure(bit_set[Mode; u8], 2)\n",
+        "    f(bit_set[Mode]{.A,}, 2)\n",
+        "    return finish(x)\n",
+        "}\n",
+    ));
+    let calls = &analysis.facts.calls;
+    for (callee, arity) in [("measure", 2), ("f", 2), ("finish", 1)] {
+        let call = calls.iter().find(|call| call.callee == callee).unwrap();
+        assert_eq!(call.args.len(), arity, "{callee}");
+    }
+}
+
+#[test]
+fn bit_set_type_argument_requires_a_type_after_the_semicolon() {
+    run_error("package q\nMode :: enum { A, B }\nn :: size_of(bit_set[Mode;])\n");
+}
+
 // --- Matrix literal with keyed elements (odinfmt) ------------------------------
 
 #[test]
@@ -246,6 +361,78 @@ fn bare_identifier_result_types_still_parse() {
         "    cb: proc(x: int) -> int,\n",
         "}\n",
     ));
+}
+
+#[test]
+fn procedure_fields_require_a_type_after_variadic_dots() {
+    let analysis = run_clean("package p\nf :: proc(xs: ..int) {}\n");
+    assert_eq!(function_names(&analysis), ["f"]);
+    let params = &analysis.facts.functions[0].params;
+    assert_eq!(params.len(), 1);
+    let xs = &params[0];
+    assert_eq!(
+        (xs.name, xs.ty, xs.is_variadic),
+        ("xs", Some("..int"), true)
+    );
+    run_error("package p\nf :: proc(..) {}\n");
+    run_error("package p\nf :: proc(x: int, ..) {}\n");
+    run_error("package p\nS :: struct {\n    cb: proc() -> (int, ..),\n}\n");
+}
+
+#[test]
+fn only_the_typed_variadic_parameter_is_marked_variadic() {
+    let analysis = run_clean("package p\ncheck :: proc(enabled: bool, flags: ..bool) {}\n");
+    assert_eq!(function_names(&analysis), ["check"]);
+    let params = &analysis.facts.functions[0].params;
+    assert_eq!(params.len(), 2);
+    let enabled = &params[0];
+    let flags = &params[1];
+    assert_eq!(
+        (enabled.name, enabled.ty, enabled.is_variadic),
+        ("enabled", Some("bool"), false)
+    );
+    assert_eq!(
+        (flags.name, flags.ty, flags.is_variadic),
+        ("flags", Some("..bool"), true)
+    );
+}
+
+#[test]
+fn binding_annotation_is_not_doc_comment() {
+    let analysis = run_clean(concat!(
+        "package example\n",
+        "// +method(ExampleClass) do_thing\n",
+        "example_class_do_thing :: proc() {}\n",
+    ));
+    let function = &analysis.facts.functions[0];
+    assert_eq!(function.name, "example_class_do_thing");
+    assert!(function.doc.is_empty(), "{:?}", function.doc);
+    assert_eq!(function.doc_pos, None);
+}
+
+#[test]
+fn prose_above_binding_annotation_stays_doc() {
+    let analysis = run_clean(concat!(
+        "package example\n",
+        "/* +export */\n",
+        "// Runs the thing.\n",
+        "// +method(Owner) run_thing\n",
+        "run_thing :: proc() {}\n",
+    ));
+    let function = &analysis.facts.functions[0];
+    assert_eq!(function.doc, ["// Runs the thing."]);
+    assert_eq!(function.doc_pos.map(|pos| pos.line), Some(3));
+}
+
+#[test]
+fn prose_with_plus_after_first_word_stays_doc() {
+    let analysis = run_clean(concat!(
+        "package example\n",
+        "// one + two\n",
+        "one_two :: proc() {}\n",
+    ));
+    let function = &analysis.facts.functions[0];
+    assert_eq!(function.doc, ["// one + two"]);
 }
 
 // --- Controls: still invalid ---------------------------------------------------

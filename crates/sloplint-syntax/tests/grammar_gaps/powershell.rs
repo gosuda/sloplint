@@ -7,7 +7,7 @@
 
 use std::sync::LazyLock;
 
-use sloplint_core::facts::{ArgShape, Call};
+use sloplint_core::facts::{ArgShape, Call, Visibility};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
@@ -25,9 +25,7 @@ pub(super) fn run<'s>(source: &'s str) -> Analysis<'s> {
     analyze(&mut Parsers::new(), &input, &NO_CUSTOM)
 }
 
-/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
-/// `parse_error` alone could false-green; the raw tree must be healthy too.
-fn assert_raw_clean(source: &str) {
+fn assert_raw_clean(source: &str) -> tree_sitter::Tree {
     let language: tree_sitter::Language = tree_sitter_powershell::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     parser
@@ -40,6 +38,7 @@ fn assert_raw_clean(source: &str) {
         "raw tree must be error-free, sexp: {}",
         root.to_sexp()
     );
+    tree
 }
 
 pub(super) fn run_clean<'s>(source: &'s str) -> Analysis<'s> {
@@ -209,6 +208,83 @@ fn a_script_of_only_a_param_block_or_only_a_comment_is_valid() {
 }
 
 #[test]
+fn param_blocks_follow_leading_using_statements() {
+    let source = "using namespace System.IO\nparam([string]$A=\"x\", [Alias(\"y\")] [string]$B)\nfunction Get-Thing { Write-Output $B }\n";
+    let analysis = run_clean(source);
+    assert_eq!(analysis.facts.functions[0].name, "Get-Thing");
+    assert_eq!(call(&analysis, "Write-Output").args.len(), 1);
+    assert!(analysis.facts.imports.is_empty());
+    let source = "using module .\\Example.psm1\nusing module 'Az.Storage'\nusing module Az.Accounts\n[CmdletBinding(PositionalBinding=$false)]\nparam\n([string]$A = \"x\", [Alias(\"Name\")][string]$B)\nWrite-Output $A\n";
+    let analysis = run_clean(source);
+    let imports: Vec<_> = analysis
+        .facts
+        .imports
+        .iter()
+        .map(|import| (import.module.as_ref(), import.external_root))
+        .collect();
+    assert_eq!(
+        imports,
+        [
+            (".\\Example.psm1", None),
+            ("Az.Storage", Some("Az.Storage")),
+            ("Az.Accounts", Some("Az.Accounts"))
+        ]
+    );
+    let calls: Vec<_> = analysis.facts.calls.iter().map(|c| c.callee).collect();
+    assert_eq!(calls, ["Write-Output"]);
+}
+
+#[test]
+fn using_paths_preserve_literal_dollars_and_continued_names() {
+    let source = "using module '$PSScriptRoot\\Lib.psm1'\nusing module `\n  Az.Storage\nusing namespace <# dotnet #> System.IO\nparam($Name)\nUsing-Tools $Name";
+    let analysis = run_clean(source);
+    let imports: Vec<_> = analysis
+        .facts
+        .imports
+        .iter()
+        .map(|import| (import.module.as_ref(), import.external_root))
+        .collect();
+    assert_eq!(
+        imports,
+        [
+            ("$PSScriptRoot\\Lib.psm1", None),
+            ("Az.Storage", Some("Az.Storage"))
+        ]
+    );
+    assert_eq!(call(&analysis, "Using-Tools").args.len(), 1);
+}
+
+#[test]
+fn versioned_using_modules_only_count_the_module_name() {
+    let analysis = run_clean(
+        "using module @{RequiredVersion='1.0'; modulename='Tools.Pack'}\nusing module @{ModuleName='Az.Storage';ModuleVersion='2.0'}\nparam($n)\nWrite-Output $n",
+    );
+    let roots: Vec<_> = analysis
+        .facts
+        .imports
+        .iter()
+        .filter_map(|import| import.external_root)
+        .collect();
+    assert_eq!(roots, ["Tools.Pack", "Az.Storage"]);
+    assert_eq!(call(&analysis, "Write-Output").args.len(), 1);
+}
+
+#[test]
+fn using_directives_cannot_take_a_parameter_as_their_target() {
+    for source in [
+        "using namespace\nparam($x)",
+        "using namespace System.IO\nparam([string]$A=\"x\", [Alias(\"y\") [string]$B)\n",
+        "using module Tools | Get-Item\nparam($x)",
+        "Write-Output first\nusing module .\\Something.psm1",
+        "using module $choice\nparam($x)",
+        "using module \n@{ModuleName='Skipped';ModuleVersion='1.0'}\nWrite-Output $x",
+        "using module @{}\nparam($x)",
+    ] {
+        assert_rejected(source);
+    }
+}
+
+#[test]
 fn an_argument_may_start_with_a_variable_and_continue_as_a_path() {
     let analysis = run_clean(CILIUM_SETUP);
     let web = call(&analysis, "Invoke-WebRequest");
@@ -232,6 +308,307 @@ fn an_argument_may_start_with_a_variable_and_continue_as_a_path() {
         "the root variable does not count toward the literal suffix: {:?}",
         item.args
     );
+}
+
+#[test]
+fn attached_variable_segments_form_one_word_and_stop_at_whitespace() {
+    for (source, longest) in [
+        ("x $a/${b}:$c", "/"),
+        ("x a/$b/${c}.d", "a/"),
+        (r"Invoke-X $base\dir-${ver}-win64", "-win64"),
+    ] {
+        let analysis = run_clean(source);
+        let (callee, _) = source.split_once(' ').expect("command and argument");
+        let args = &call(&analysis, callee).args;
+        assert_eq!(args.len(), 1, "{source}");
+        assert_eq!(
+            args[0].shape,
+            ArgShape::Concat {
+                longest_static: len(longest),
+            },
+            "{source}"
+        );
+    }
+
+    let copy = run_clean("Copy-File $identifier-sbom.spdx.json $stage");
+    let args = &call(&copy, "Copy-File").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(
+        args[0].shape,
+        ArgShape::Concat {
+            longest_static: len("-sbom.spdx.json"),
+        }
+    );
+    assert_eq!(args[1].shape, ArgShape::Ident("stage"));
+
+    let send = run_clean("Send-Name $ -Continue");
+    let args = &call(&send, "Send-Name").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(str_len(&args[0]), Some(len("$")));
+
+    for source in ["x $a/${b", "x a/$b/${c", r"Invoke-X $base\dir-${ver"] {
+        assert_rejected(source);
+    }
+}
+
+#[test]
+fn indexing_and_member_lists_do_not_split_command_or_method_arguments() {
+    let indexed = run_clean(r#"Invoke-Thing -Match $s.Split("-")[0]"#);
+    assert_eq!(call(&indexed, "Invoke-Thing").args.len(), 2);
+    let split = call(&indexed, "$s.Split");
+    assert_eq!(split.args.len(), 1);
+    assert_eq!(str_len(&split.args[0]), Some(len("-")));
+
+    let list = run_clean("Foo -Bar $x.M().Name, $y");
+    assert_eq!(call(&list, "Foo").args.len(), 2);
+    assert!(call(&list, "$x.M").args.is_empty());
+
+    for source in [
+        r#"Invoke-Thing -Match $s.Split("-")[0"#,
+        "Foo -Bar $x.M().Name,",
+    ] {
+        assert_rejected(source);
+    }
+}
+
+#[test]
+fn generic_method_type_arguments_are_not_call_arguments() {
+    let analysis = run_clean("[System.Linq.Enumerable]::Empty[int]()");
+    let [empty] = analysis.facts.calls.as_slice() else {
+        panic!(
+            "expected one generic method call: {:?}",
+            analysis.facts.calls
+        );
+    };
+    assert!(empty.args.is_empty());
+    assert_rejected("[System.Linq.Enumerable]::Empty[int](");
+}
+
+#[test]
+fn a_variable_glob_is_one_expandable_argument_only_when_attached() {
+    let analysis = run_clean("Get-LocalUser $basename*\n");
+    let args = &call(&analysis, "Get-LocalUser").args;
+    assert_eq!(args.len(), 1);
+    assert_eq!(args[0].shape, ArgShape::Concat { longest_static: 1 });
+
+    let separated = run_clean(
+        "Get-LocalUser ${basename}*.txt\t$basename|Select-Object Name; Write-Output $basename *\n",
+    );
+    let args = &call(&separated, "Get-LocalUser").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(args[0].shape, ArgShape::Concat { longest_static: 5 });
+    assert_eq!(args[1].shape, ArgShape::Ident("basename"));
+    assert_eq!(call(&separated, "Select-Object").args.len(), 1);
+    let args = &call(&separated, "Write-Output").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(args[0].shape, ArgShape::Ident("basename"));
+    assert_eq!(str_len(&args[1]), Some(1));
+}
+
+#[test]
+fn coalescing_keeps_the_fallback_call_and_method_argument_boundaries() {
+    let analysis = run_clean("$cultureUsed = $culture ?? (Get-Culture)\n");
+    let fallback = call(&analysis, "Get-Culture");
+    assert!(fallback.args.is_empty());
+    assert!(!fallback.initializes_binding);
+
+    let conditional = run_clean("if ($a ?? $b) { [Math]::Max($x ?? $y ?? 0, $limit) }\n");
+    let args = &call(&conditional, "[Math]::Max").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(args[1].shape, ArgShape::Ident("limit"));
+}
+
+#[test]
+fn a_parenthesized_unary_comma_is_a_separate_argument_even_without_a_gap() {
+    for source in [
+        "$sanitizedReleaseContent = New-Object System.Collections.ArrayList(,$releaseContent)",
+        "$sanitizedReleaseContent = New-Object System.Collections.ArrayList (,$releaseContent)",
+    ] {
+        let analysis = run_clean(source);
+        let args = &call(&analysis, "New-Object").args;
+        assert_eq!(args.len(), 2, "{source}");
+        assert_eq!(
+            str_len(&args[0]),
+            Some(len("System.Collections.ArrayList")),
+            "{source}"
+        );
+    }
+
+    for source in [
+        "Use-Value prefix(,$entries) $tail",
+        "Use-Value prefix (,$entries) $tail",
+    ] {
+        let analysis = run_clean(source);
+        let args = &call(&analysis, "Use-Value").args;
+        assert_eq!(args.len(), 3, "{source}");
+        assert_eq!(str_len(&args[0]), Some(len("prefix")), "{source}");
+        assert_eq!(args[2].shape, ArgShape::Ident("tail"), "{source}");
+    }
+}
+
+#[test]
+fn a_unary_comma_in_a_method_argument_requires_its_own_parentheses() {
+    for (callee, invalid, valid) in [
+        ("[C]::M", "[C]::M(,$entries)", "[C]::M((,$entries))"),
+        ("$obj.M", "$obj.M(,$entries)", "$obj.M((,$entries))"),
+    ] {
+        assert_rejected(invalid);
+        let analysis = run_clean(valid);
+        assert_eq!(call(&analysis, callee).args.len(), 1, "{valid}");
+    }
+}
+
+#[test]
+fn parentheses_allow_unary_comma_inside_a_coalescing_method_argument() {
+    let analysis = run_clean("[Math]::Max($x ?? (,$item), $limit)\n");
+    let args = &call(&analysis, "[Math]::Max").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(args[1].shape, ArgShape::Ident("limit"));
+}
+
+#[test]
+fn a_ternary_method_argument_ends_after_its_coalescing_fallback() {
+    let source = "[Math]::Max($ready ? $x : $y ?? 0, $limit)\n";
+    let tree = assert_raw_clean(source);
+    assert_eq!(
+        operation(&tree, source, "$y ?? 0").kind(),
+        "null_coalescing_argument_expression"
+    );
+    let analysis = run(source);
+    let args = &call(&analysis, "[Math]::Max").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(args[1].shape, ArgShape::Ident("limit"));
+}
+
+#[test]
+fn nested_prefix_operators_cannot_consume_a_method_argument_separator() {
+    run_clean("[Math]::Max($x ?? -not !(,$item), $limit)\n");
+    assert_rejected("[Math]::Max($x ?? -not !, $item, $limit)\n");
+}
+
+#[test]
+fn dynamic_member_names_cannot_consume_a_method_argument_separator() {
+    assert_rejected("[C]::M($a.,$b, $c)");
+    assert_rejected("[C]::M($a.-not ,$b, $c)");
+
+    run_clean("$a.,$b");
+    run_clean("$a.-not ,$b");
+    for source in [
+        "[C]::M($a.$b, $c)",
+        "[C]::M($a.-not $b, $c)",
+        "[C]::M($a.(,$b), $c)",
+        "[C]::M($a.$b[0,1], $c)",
+    ] {
+        let analysis = run_clean(source);
+        let args = &call(&analysis, "[C]::M").args;
+        assert_eq!(args.len(), 2, "{source}");
+        assert_eq!(args[1].shape, ArgShape::Ident("c"), "{source}");
+    }
+}
+
+fn operation<'tree>(
+    tree: &'tree tree_sitter::Tree,
+    source: &str,
+    text: &str,
+) -> tree_sitter::Node<'tree> {
+    let start = source.find(text).expect("expression in source");
+    let innermost = tree
+        .root_node()
+        .named_descendant_for_byte_range(start, start + text.len());
+    let node = std::iter::successors(innermost, |node| node.parent())
+        .find(|node| node.child_count() > 1)
+        .expect("operator with operands");
+    assert_eq!(&source[node.byte_range()], text, "{source}");
+    node
+}
+
+#[test]
+fn coalescing_is_left_associative_between_addition_and_comparison() {
+    let expression = "$a + $b ?? $c ?? $d + $e -eq $f ?? $g -and $h ?? $i";
+    let method = format!("[C]::M({expression}, $other)");
+    for (source, logical, comparison, coalescing, additive) in [
+        (
+            expression,
+            "logical_expression",
+            "comparison_expression",
+            "null_coalescing_expression",
+            "additive_expression",
+        ),
+        (
+            method.as_str(),
+            "logical_argument_expression",
+            "comparison_argument_expression",
+            "null_coalescing_argument_expression",
+            "additive_argument_expression",
+        ),
+    ] {
+        let tree = assert_raw_clean(source);
+        for (text, kind) in [
+            (expression, logical),
+            ("$a + $b ?? $c ?? $d + $e -eq $f ?? $g", comparison),
+            ("$a + $b ?? $c ?? $d + $e", coalescing),
+            ("$a + $b ?? $c", coalescing),
+            ("$a + $b", additive),
+            ("$d + $e", additive),
+            ("$f ?? $g", coalescing),
+            ("$h ?? $i", coalescing),
+        ] {
+            assert_eq!(operation(&tree, source, text).kind(), kind, "{text}");
+        }
+    }
+}
+
+#[test]
+fn coalescing_binds_inside_ternary_conditions_and_both_branches() {
+    let source = "$a ?? $b ? $c ?? $d : $e ? $n*2 : $f ?? 0";
+    let tree = assert_raw_clean(source);
+    for (text, kind) in [
+        (source, "ternary_expression"),
+        ("$a ?? $b", "null_coalescing_expression"),
+        ("$c ?? $d", "null_coalescing_expression"),
+        ("$e ? $n*2 : $f ?? 0", "ternary_expression"),
+        ("$n*2", "multiplicative_expression"),
+        ("$f ?? 0", "null_coalescing_expression"),
+    ] {
+        assert_eq!(operation(&tree, source, text).kind(), kind, "{text}");
+    }
+}
+
+#[test]
+fn coalescing_assignment_keeps_the_entire_fallback_as_its_value() {
+    let source = "$cached ??= $candidate ?? $default";
+    let tree = assert_raw_clean(source);
+    let assignment = operation(&tree, source, source);
+    assert_eq!(assignment.kind(), "assignment_expression");
+    let operator = assignment.named_child(1).expect("assignment operator");
+    assert_eq!(operator.kind(), "assignement_operator");
+    assert_eq!(&source[operator.byte_range()], "??=");
+    let value = assignment
+        .child_by_field_name("value")
+        .expect("assignment value");
+    assert_eq!(&source[value.byte_range()], "$candidate ?? $default");
+    assert_eq!(
+        operation(&tree, source, "$candidate ?? $default").kind(),
+        "null_coalescing_expression"
+    );
+}
+
+#[test]
+fn expression_operators_still_require_their_operands() {
+    for source in [
+        "$product = $basename*\n",
+        "Write-Output ($basename*)\n",
+        "$used = $culture ??\n",
+        "$used ??=\n",
+        "[Math]::Max($x ??, $limit)\n",
+        "[Math]::Max($limit, $x ??)\n",
+        "if ($culture ?? ) { 1 }\n",
+        "$used = $culture ? ? $fallback\n",
+        "$used = $culture ?? $fallback ? 1 :\n",
+        "Get-LocalUser $basename*,\n",
+    ] {
+        assert_rejected(source);
+    }
 }
 
 #[test]
@@ -319,6 +696,63 @@ fn bare_word_lists_are_one_array_argument() {
 }
 
 #[test]
+fn gaps_before_the_comma_keep_the_list_one_argument() {
+    for (source, shape) in [
+        ("Select-Object Name ,Length\n", ArgShape::Other),
+        ("Select-Object Name , Length , Id\n", ArgShape::Other),
+        (
+            "Select-Object Name <# by default #> , Length\n",
+            ArgShape::Other,
+        ),
+        (
+            "Select-Object Name , <# ascending #> Length\n",
+            ArgShape::Other,
+        ),
+        (
+            "Select-Object Name <# a #> , Length , <# b #> Id\n",
+            ArgShape::Other,
+        ),
+        ("Write-Host Name , Length\n", ArgShape::Other),
+        ("Copy-Item a.txt , b.txt\n", ArgShape::Other),
+        ("foo a , \"b\"\n", ArgShape::Other),
+        ("foo (1) , 2\n", ArgShape::Collection),
+        ("foo $a , $b.c\n", ArgShape::Collection),
+        ("Write-Output $a , $b\n", ArgShape::Collection),
+    ] {
+        let analysis = run_clean(source);
+        let callee = source.split(' ').next().expect("a command name");
+        let command = call(&analysis, callee);
+        assert_eq!(
+            command.args.len(),
+            1,
+            "expected one list argument: {source:?}"
+        );
+        assert_eq!(
+            command.args[0].shape, shape,
+            "expected an array: {source:?}"
+        );
+    }
+}
+
+#[test]
+fn a_gap_does_not_excuse_a_missing_list_element_or_a_newline() {
+    for source in [
+        "Select-Object Name , , Length\n",
+        "Select-Object Name ,\n",
+        "Select-Object , Name\n",
+        "Select-Object Name ,\n, Length\n",
+        "Select-Object Name # line comment\n, Length\n",
+        "Select-Object Name <# unclosed , Length\n",
+    ] {
+        let analysis = run(source);
+        assert!(
+            !analysis.timed_out && analysis.parse_error.is_some(),
+            "must recover with a syntax error: {source:?}"
+        );
+    }
+}
+
+#[test]
 fn an_option_value_may_be_a_comma_list() {
     let analysis = run_clean(NVIDIA_SMI);
     let smi = call(&analysis, "nvidia-smi");
@@ -330,6 +764,28 @@ fn an_option_value_may_be_a_comma_list() {
         "a native command gets each option, commas included, as one string (about_Parsing): {:?}",
         smi.args
     );
+}
+
+#[test]
+fn attached_redirects_are_not_string_arguments() {
+    for stream in ["", "1", "2", "3", "4", "5", "6", "*"] {
+        for op in [">", ">>"] {
+            for target in ["$null", "output.log", "\"file name\""] {
+                let source = format!("cmd keep {stream}{op}{target}\n");
+                let analysis = run_clean(&source);
+                let args = &call(&analysis, "cmd").args;
+                let words: Vec<_> =
+                    args.iter()
+                        .filter_map(|arg| match arg.shape {
+                            ArgShape::Str { longest_static }
+                            | ArgShape::Concat { longest_static } => Some(longest_static),
+                            _ => None,
+                        })
+                        .collect();
+                assert_eq!(words, [len("keep")], "{source:?}: {args:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -390,6 +846,167 @@ fn a_constructor_may_chain_to_the_base_class() {
 }
 
 #[test]
+fn class_method_types_survive_either_modifier_order() {
+    let analysis = run_clean("class C { [void] static First() {} static [void] Last() {} }");
+    let methods: Vec<_> = analysis
+        .facts
+        .functions
+        .iter()
+        .map(|f| (f.name, f.missing_annotations.is_empty()))
+        .collect();
+    assert_eq!(methods, [("First", true), ("Last", true)]);
+    let broken = run("class C { [int] [ValidateNotNull()] $x [string] $y }");
+    assert!(!broken.timed_out && broken.parse_error.is_some());
+}
+
+fn sole_method(source: &str) -> (&str, Visibility, Option<&str>) {
+    let analysis = run_clean(source);
+    match analysis.facts.functions.as_slice() {
+        [method] => (method.name, method.visibility, method.return_type),
+        other => panic!("one method expected in {source}, got {other:?}"),
+    }
+}
+
+fn assert_rejected(source: &str) {
+    let analysis = run(source);
+    assert!(
+        !analysis.timed_out && analysis.parse_error.is_some(),
+        "pwsh rejects {source}"
+    );
+}
+
+#[test]
+fn a_method_name_may_start_with_a_modifier_keyword() {
+    // Names, IsHidden and ReturnType from the pwsh 7.7.1 FunctionMemberAst.
+    for (source, want) in [
+        (
+            "class C { hidden [int] StaticCount() { return 1 } }",
+            ("StaticCount", Visibility::Private, Some("[int]")),
+        ),
+        (
+            "class C { static [string] hiddenText() { return '' } }",
+            ("hiddenText", Visibility::Exported, Some("[string]")),
+        ),
+        (
+            "class C { [int] StaticCount() { return 1 } }",
+            ("StaticCount", Visibility::Exported, Some("[int]")),
+        ),
+        (
+            "class C { [void] hiDDen2() {} }",
+            ("hiDDen2", Visibility::Exported, Some("[void]")),
+        ),
+        (
+            "class C { hiddenhidden() {} }",
+            ("hiddenhidden", Visibility::Exported, None),
+        ),
+        (
+            "class C { [void] static hidden staticCount() {} }",
+            ("staticCount", Visibility::Private, Some("[void]")),
+        ),
+    ] {
+        assert_eq!(sole_method(source), want, "{source}");
+    }
+    for source in [
+        "class C { [void] Static() {} }",
+        "class C { Hidden() {} }",
+        "class C { static static [int] $x }",
+        "class C { [int] static [string] $x }",
+        "class C { [A] static [int] $x }",
+    ] {
+        assert_rejected(source);
+    }
+}
+
+#[test]
+fn a_hidden_modifier_hides_a_method_in_any_letter_case() {
+    for (source, want) in [
+        (
+            "class C { Hidden [string] M() { return '' } }",
+            Visibility::Private,
+        ),
+        (
+            "class C { HIDDEN static [void] M() {} }",
+            Visibility::Private,
+        ),
+        (
+            "class C { [void] hiDDen static M() {} }",
+            Visibility::Private,
+        ),
+        ("class C { STATIC [void] M() {} }", Visibility::Exported),
+        (
+            "class C { [string] M() { return '' } }",
+            Visibility::Exported,
+        ),
+    ] {
+        assert_eq!(sole_method(source).1, want, "{source}");
+    }
+}
+
+#[test]
+fn a_constructor_matches_its_class_name_in_any_letter_case() {
+    // pwsh 7.7.1 sets IsConstructor on widget and WIDGET, not on Widgetry.
+    let analysis = run_clean("class Widget { widget() {} Widgetry() {} WIDGET([int]$n) {} }");
+    let missing: Vec<_> = analysis
+        .facts
+        .functions
+        .iter()
+        .map(|f| (f.name, f.missing_annotations.clone()))
+        .collect();
+    assert_eq!(
+        missing,
+        [
+            ("widget", vec![]),
+            ("Widgetry", vec!["return"]),
+            ("WIDGET", vec![])
+        ]
+    );
+}
+
+#[test]
+fn unicode_class_names_keep_constructor_and_modifier_boundaries() {
+    for (source, name) in [
+        ("class Äpfel { äpfel() {} }", "äpfel"),
+        ("class Ω { ω() {} }", "ω"),
+    ] {
+        let analysis = run_clean(source);
+        let method = &analysis.facts.functions[0];
+        assert_eq!(method.name, name);
+        assert!(method.missing_annotations.is_empty(), "{source}");
+    }
+    for name in ["HiddenÉté", "Staticδ", "变量", "Hidden١", "Ābc", "Hidden中"] {
+        let source = format!("class C {{ [void] {name}() {{}} }}");
+        assert_eq!(
+            sole_method(&source),
+            (name, Visibility::Exported, Some("[void]"))
+        );
+    }
+    for source in [
+        "class C { static Static() {} }",
+        "class C { hidden [void] Hidden() {} }",
+        "class C { [void] Hidden𐐷() {} }",
+    ] {
+        assert_rejected(source);
+    }
+}
+
+#[test]
+fn constructor_defaults_and_enum_initializers_require_complete_values() {
+    assert_eq!(
+        sole_method(r#"class C { C([string]$x = "") {} }"#),
+        ("C", Visibility::Exported, None)
+    );
+    let enumeration = run_clean("enum E { Item = [int]::MaxValue }");
+    assert!(enumeration.facts.calls.is_empty());
+
+    for source in [
+        "class C { C([string]$x = ) {} }",
+        "enum E { Item = [int]:: }",
+    ] {
+        assert_rejected(source);
+    }
+}
+
+#[test]
 fn a_parameter_default_may_be_a_type_literal() {
     run_clean(
         "param(\n    [Type]\n    $ExceptionType = [Exception],\n\n    [Parameter(ParameterSetName = 'Default')]\n    [string]\n    $ExceptionMessage\n)\n",
@@ -433,13 +1050,287 @@ fn a_variable_word_may_trail_non_member_dots() {
         !sexp.contains("generic_token"),
         "argument $v.foo must not flatten into a word, sexp: {sexp}"
     );
+    let trailing_dot = run_clean("Write-Output $(Get-Item).\n");
+    let args = &call(&trailing_dot, "Write-Output").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(str_len(&args[1]), Some(1));
+    assert_rejected("Write-Output $(Get-Item)./x\n");
 }
 
 #[test]
-fn an_argument_word_may_start_with_a_quoted_segment() {
-    // "a"`n"b" is one expandable argument word in command position.
-    run_clean(
+fn escaped_quotes_delimit_strings_in_interpolated_subexpressions() {
+    let source = r##"$name = "x/$((Get-Date).ToString(`"yyMMddHHmmss`", `"# $tag`")) # `"text`"""##;
+    let tree = assert_raw_clean(source);
+    let root = tree.root_node();
+    for (text, kind) in [
+        ("Get-Date", "command_name"),
+        (
+            r##"(Get-Date).ToString(`"yyMMddHHmmss`", `"# $tag`")"##,
+            "invokation_expression",
+        ),
+        (r#"`"yyMMddHHmmss`""#, "expandable_string_literal"),
+        ("$tag", "variable"),
+    ] {
+        let start = source.find(text).expect("fragment in source");
+        let node = root
+            .named_descendant_for_byte_range(start, start + text.len())
+            .expect("fragment in syntax tree");
+        assert_eq!(node.kind(), kind, "{text}");
+        assert_eq!(&source[node.byte_range()], text);
+    }
+    assert!(!root.to_sexp().contains("(comment"));
+
+    for valid in [
+        r#""$($date.ToString(`"a"))""#,
+        r#"$name = "x/$((Get-Date).ToString(`"yyMMddHHmmss`"))""#,
+        "\"$($date.ToString(\r\n `\"a\r\nb`\",\r\n `\"c`\"))\"",
+        r#""$($date.ToString(`"abc$($x.Test())`"))""#,
+        r#"$v=`"abc`""#,
+    ] {
+        run_clean(valid);
+    }
+    for invalid in [
+        r#""$($date.ToString(`"abc))""#,
+        r#"$date.ToString(`"A`")"#,
+        r#"$v=$($date.ToString(`"x`"))"#,
+        r#""$(Get-Date)"; $date.ToString(`"A`")"#,
+    ] {
+        assert_rejected(invalid);
+    }
+}
+
+#[test]
+fn a_leading_quoted_argument_ends_before_the_next_escape() {
+    let progress = run_clean(
         "Write-Progress -Activity \"`n text $CurrentEnd..\"`n\" count: $ProcessedAuditCount\"\n",
     );
-    run_clean("Write-Output \"a\"`n\"b\"\n");
+    assert_eq!(call(&progress, "Write-Progress").args.len(), 3);
+    let output = run_clean("Write-Output \"a\"`n\"b\"\n");
+    assert_eq!(call(&output, "Write-Output").args.len(), 2);
+}
+
+#[test]
+fn adjacent_subexpression_segments_are_separate_command_arguments() {
+    let prefixed = run_clean("Write-Output $(Get-Location)/dir/file.txt -Next value\n");
+    let args = &call(&prefixed, "Write-Output").args;
+    assert_eq!(
+        args.len(),
+        4,
+        "adjacent segments are separate arguments: {args:?}"
+    );
+    assert_eq!(args[0].shape, ArgShape::Other);
+    assert_eq!(str_len(&args[1]), Some(len("/dir/file.txt")));
+    assert_eq!(args[2].shape, ArgShape::Other);
+    assert_eq!(args[3].shape, ArgShape::Other);
+    assert!(call(&prefixed, "Get-Location").args.is_empty());
+
+    let quoted = run_clean("Write-Output \"A \"B.$($n)\" C\" end\n");
+    let args = &call(&quoted, "Write-Output").args;
+    assert_eq!(
+        args.len(),
+        3,
+        "adjacent segments are separate arguments: {args:?}"
+    );
+    assert_eq!(str_len(&args[0]), Some(len("A ")));
+    assert_eq!(
+        args[1].shape,
+        ArgShape::Concat {
+            longest_static: len("B."),
+        }
+    );
+    assert_eq!(str_len(&args[2]), Some(len("end")));
+
+    let joined = run_clean("Write-Output \"a\"$($n)\"b\" -Verbose\n");
+    let args = &call(&joined, "Write-Output").args;
+    assert_eq!(
+        args.len(),
+        4,
+        "adjacent segments are separate arguments: {args:?}"
+    );
+    assert_eq!(str_len(&args[0]), Some(1));
+    assert_eq!(args[1].shape, ArgShape::Other);
+    assert_eq!(str_len(&args[2]), Some(1));
+    assert_eq!(args[3].shape, ArgShape::Other);
+
+    let nested = run_clean("Write-Output $(Get-Thing $(Get-Location)/inner.txt)/outer tail\n");
+    let args = &call(&nested, "Write-Output").args;
+    assert_eq!(
+        args.len(),
+        3,
+        "adjacent segments are separate arguments: {args:?}"
+    );
+    assert_eq!(args[0].shape, ArgShape::Other);
+    assert_eq!(str_len(&args[1]), Some(len("/outer")));
+    assert_eq!(str_len(&args[2]), Some(len("tail")));
+    let thing = &call(&nested, "Get-Thing").args;
+    assert_eq!(
+        thing.len(),
+        2,
+        "the inner segments are separate arguments: {thing:?}"
+    );
+    assert_eq!(thing[0].shape, ArgShape::Other);
+    assert_eq!(str_len(&thing[1]), Some(len("/inner.txt")));
+    assert!(call(&nested, "Get-Location").args.is_empty());
+
+    let separated = run_clean("Write-Output $(Get-Location) $(Get-Date)\n");
+    assert_eq!(call(&separated, "Write-Output").args.len(), 2);
+    assert!(call(&separated, "Get-Location").args.is_empty());
+    assert!(call(&separated, "Get-Date").args.is_empty());
+
+    for source in [
+        "Write-Output $s.foo$(Get-Value)",
+        "Write-Output $(Get-Value)$s.foo",
+        "Write-Output \"lit\"$s.foo",
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(call(&analysis, "Write-Output").args.len(), 2, "{source:?}");
+    }
+
+    let expression = run_clean("Write-Output (\"a\" + $($n) + \"b\")\n");
+    let args = &call(&expression, "Write-Output").args;
+    assert_eq!(
+        args.len(),
+        1,
+        "the parenthesized expression is one argument: {args:?}"
+    );
+    assert_eq!(args[0].shape, ArgShape::Concat { longest_static: 1 });
+
+    let member = run_clean("$s.Replace(\"a$($n)b\", \"c\")\n");
+    let args = &call(&member, "$s.Replace").args;
+    assert_eq!(
+        args.len(),
+        2,
+        "the member call keeps both arguments: {args:?}"
+    );
+    assert_eq!(args[0].shape, ArgShape::Concat { longest_static: 1 });
+    assert_eq!(str_len(&args[1]), Some(len("c")));
+
+    for source in [
+        "Write-Output $(Get-Location/dir/file.txt -Next value\n",
+        "Write-Output \"A \"B.$($n\" C\" end\n",
+        "Write-Output \"a\"$($n\"b\" -Verbose\n",
+        "Write-Output $(Get-Thing $(Get-Location)/inner.txt/outer tail\n",
+    ] {
+        assert_rejected(source);
+    }
+}
+
+#[test]
+fn a_script_block_can_directly_follow_a_quoted_command_argument() {
+    for source in [
+        "It \"case {name}\"{ Write-Output $ok }\n",
+        "It 'case {name}'{ Write-Output $ok }\n",
+    ] {
+        let analysis = run_clean(source);
+        let outer = call(&analysis, "It");
+        assert_eq!(outer.args.len(), 2, "{source}");
+        assert_eq!(str_len(&outer.args[0]), Some(len("case {name}")));
+        assert_eq!(call(&analysis, "Write-Output").args.len(), 1);
+    }
+    for (source, shape) in [
+        (
+            "It \"case {0}\"{ Write-Output $ok }\n",
+            ArgShape::Str {
+                longest_static: len("case {0}"),
+            },
+        ),
+        (
+            "It \"case ${name}\"{ Write-Output $ok }\n",
+            ArgShape::Concat {
+                longest_static: len("case "),
+            },
+        ),
+        (
+            "It \"{prefix} $name\"{ Write-Output $ok }\n",
+            ArgShape::Concat {
+                longest_static: len("{prefix} "),
+            },
+        ),
+        (
+            "It \"case `u{000041}x\"{ Write-Output $ok }\n",
+            ArgShape::Str {
+                longest_static: len("case "),
+            },
+        ),
+    ] {
+        let analysis = run_clean(source);
+        let args = &call(&analysis, "It").args;
+        assert_eq!(args.len(), 2, "{source}");
+        assert_eq!(args[0].shape, shape, "{source}");
+        assert_eq!(call(&analysis, "Write-Output").args.len(), 1);
+    }
+    let formatted = run_clean("Write-Host (\"case {0}\" -f $name)\n");
+    assert_eq!(
+        call(&formatted, "Write-Host").args[0].shape,
+        ArgShape::Concat {
+            longest_static: len("case ")
+        },
+    );
+    let escaped = run_clean("It \"name\"`{literal`}\n");
+    assert_eq!(call(&escaped, "It").args.len(), 2);
+    assert_eq!(str_len(&call(&escaped, "It").args[0]), Some(len("name")));
+    let truncated = "It \"name\"{ Write-Output $x\n";
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_powershell::LANGUAGE.into())
+        .expect("powershell language loads");
+    let tree = parser
+        .parse(truncated, None)
+        .expect("parser returns a tree");
+    assert!(tree.root_node().has_error(), "{truncated:?}");
+    let analysis = run(truncated);
+    assert!(!analysis.timed_out, "{truncated:?}");
+    assert!(analysis.parse_error.is_some(), "{truncated:?}");
+}
+
+#[test]
+fn a_here_string_terminator_must_start_at_column_zero() {
+    for nl in ["\n", "\r\n"] {
+        for (open, close, quote) in [("@\"", "\"@", '"'), ("@'", "'@", '\'')] {
+            let bodies: Vec<Vec<String>> = vec![
+                vec![],
+                vec![String::new()],
+                vec![String::new(), format!("{quote}quoted")],
+                vec![quote.to_string()],
+                vec!["first".into(), quote.to_string(), "$v".into()],
+                vec![format!("  {quote}@")],
+            ];
+            for body in bodies {
+                let mut lines = vec![format!("$x = {open}")];
+                lines.extend(body);
+                lines.push(close.to_string());
+                lines.push("function handle($a) { $a }".to_string());
+                let source = format!("{}{nl}", lines.join(nl));
+                let analysis = run_clean(&source);
+                assert!(
+                    analysis
+                        .facts
+                        .functions
+                        .iter()
+                        .any(|function| function.name == "handle"),
+                    "trailing function must survive the here-string in {source:?}"
+                );
+            }
+            for header in ["\t", "\u{a0}"] {
+                let source = format!("$x = {open}{header}{nl}abc{nl}{close}{nl}handle $x{nl}");
+                let analysis = run_clean(&source);
+                assert_eq!(call(&analysis, "handle").args.len(), 1, "{source:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_here_string_headers_and_missing_terminators_are_rejected() {
+    for nl in ["\n", "\r\n"] {
+        for (open, close) in [("@\"", "\"@"), ("@'", "'@")] {
+            for source in [
+                format!("$x = {open} suffix{nl}abc{nl}{close}{nl}"),
+                format!("$x = {open}\u{200b}{nl}abc{nl}{close}{nl}"),
+                format!("$x = {open}{nl}abc{nl}"),
+            ] {
+                assert_rejected(&source);
+            }
+        }
+    }
 }

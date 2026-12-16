@@ -12,6 +12,7 @@ mod calls;
 mod decls;
 mod funcs;
 mod items;
+pub(crate) mod partials;
 mod shadow;
 mod sleeps;
 

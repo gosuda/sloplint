@@ -29,21 +29,37 @@ fn run(source: &str) -> Analysis<'_> {
     analyze(&mut Parsers::new(), &input, &NO_CUSTOM)
 }
 
-/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
-/// `parse_error` alone could false-green; the raw tree must be healthy too.
-fn assert_raw_clean(source: &str) {
+fn parse_raw(source: &str) -> tree_sitter::Tree {
     let language: tree_sitter::Language = tree_sitter_starlark::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&language)
         .expect("starlark language loads");
-    let tree = parser.parse(source, None).expect("parser returns a tree");
+    parser.parse(source, None).expect("parser returns a tree")
+}
+
+fn assert_raw_clean(source: &str) {
+    let tree = parse_raw(source);
     let root = tree.root_node();
     assert!(
         !root.has_error() && !root.to_sexp().contains("MISSING"),
         "raw tree must be error-free, sexp: {}",
         root.to_sexp()
     );
+}
+
+fn run_error(source: &str) -> Analysis<'_> {
+    let analysis = run(source);
+    assert!(!analysis.timed_out, "Starlark parse timed out:\n{source}");
+    assert!(
+        parse_raw(source).root_node().has_error(),
+        "expected a raw recovery node"
+    );
+    assert!(
+        analysis.parse_error.is_some(),
+        "expected a syntax error:\n{source}"
+    );
+    analysis
 }
 
 fn run_clean(source: &str) -> Analysis<'_> {
@@ -63,6 +79,34 @@ fn callees<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
 
 fn bindings<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
     analysis.facts.bindings.iter().map(|b| b.name).collect()
+}
+
+#[test]
+fn type_aliases_bind_only_the_declared_name() {
+    let analysis = run_clean(concat!(
+        "def configure():\n",
+        "    type Setting = dict[str, Any]\n",
+        "    type Options[T] = list[T] | None\n",
+        "    type = make()\n",
+    ));
+    assert_eq!(bindings(&analysis), ["Setting", "Options", "type"]);
+    assert_eq!(callees(&analysis), ["make"]);
+}
+
+#[test]
+fn module_type_aliases_are_not_function_locals() {
+    let analysis = run_clean(
+        "type Setting = dict[str, Any]\ntype Options[T] = list[T] | None\ntype = make()\ntype(1)\n",
+    );
+    assert!(analysis.facts.bindings.is_empty());
+    assert_eq!(callees(&analysis), ["make", "type"]);
+}
+
+#[test]
+fn a_missing_alias_rhs_reports_a_parse_error() {
+    let analysis = run_error("def configure():\n    type Options[T] =\n");
+    assert!(analysis.facts.bindings.is_empty());
+    assert!(analysis.facts.calls.is_empty());
 }
 
 #[test]
@@ -132,9 +176,5 @@ fn an_unambiguous_assert_statement_still_parses() {
 
 #[test]
 fn an_incomplete_assert_assignment_still_reports_a_parse_error() {
-    let analysis = run("assert =\n");
-    assert!(
-        analysis.parse_error.is_some(),
-        "an incomplete assignment must still be a parse error"
-    );
+    run_error("assert =\n");
 }

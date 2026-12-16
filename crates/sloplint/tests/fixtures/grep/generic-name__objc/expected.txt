@@ -1,1 +1,11 @@
 src/a.m:1 minor grep/generic-name
+src/conditional.m:36 minor grep/generic-name
+src/conditional.m:41 minor grep/generic-name
+src/conditional.m:42 minor grep/generic-name
+src/conditional.m:47 minor grep/generic-name
+src/conditional.m:52 minor grep/generic-name
+src/selectors.m:15 minor grep/generic-name
+src/selectors.m:16 minor grep/generic-name
+src/selectors.m:17 minor grep/generic-name
+src/selectors.m:18 minor grep/generic-name
+src/selectors.m:19 minor grep/generic-name

@@ -25,8 +25,35 @@ const comparativeOperators = ['==', '!=', '<', '<=', '>', '>='];
 const assignmentOperators = multiplicativeOperators.concat(additiveOperators).map(operator => operator + '=').concat('=');
 
 
-const newline = /\n/;
-const terminator = choice(newline, ';', '\0');
+const literalName = $ => choice($.nil, $.true, $.false, $.iota);
+const nameToken = $ => choice($.identifier, 'new', 'make', prec.dynamic(-3, literalName($)));
+
+const parameters = (ordinary, variadic) => seq(
+  repeat(seq(ordinary, ',')),
+  choice(ordinary, variadic),
+  optional(','),
+);
+
+const cases = ($, clause, finalClause) => seq(
+  repeat(choice(clause, $.default_case)),
+  optional(choice(alias(finalClause, clause), alias($._final_default_case, $.default_case))),
+);
+
+const clauseBody = $ => optional(alias($._terminated_statements, $.statement_list));
+const finalBody = $ => alias($._final_statements, $.statement_list);
+const expressionCase = ($, body) => seq('case', field('value', $.expression_list), ':', body);
+const typeCase = ($, body) => seq('case', field('type', commaSep1($._type)), ':', body);
+const communicationCase = ($, body) => seq(
+  'case',
+  field('communication', choice($.send_statement, $.receive_statement)),
+  ':', body,
+);
+
+const commentEnd = /[^*]*\*+([^/*][^*]*\*+)*\//;
+const commentNewline = token(prec(1, seq('/*', /([^*\n]|\*+[^*/\n])*\**\n/, commentEnd)));
+const semicolon = $ => choice(';', alias(commentNewline, $.comment));
+const terminator = $ => choice(token(prec(2, /\n/)), '\0', semicolon($));
+const headerSeparator = ($, name, rule) => choice(';', seq(field(name, rule), semicolon($)));
 
 const hexDigit = /[0-9a-fA-F]/;
 const octalDigit = /[0-7]/;
@@ -77,6 +104,7 @@ module.exports = grammar({
     $._type_identifier,
     $._field_identifier,
     $._package_identifier,
+    $._label_name,
     $._top_level_declaration,
     $._string_literal,
     $._interface_elem,
@@ -86,17 +114,21 @@ module.exports = grammar({
 
   conflicts: $ => [
     [$._simple_type, $._expression],
+    [$._simple_type, $._expression, $._parenthesized_builtin],
     [$._simple_type, $.generic_type, $._expression],
     [$.qualified_type, $._expression],
+    [$._expression, $.type_instantiation_expression],
     [$.generic_type, $._simple_type],
-    [$.parameter_declaration, $._simple_type],
-    [$.type_parameter_declaration, $._simple_type],
     // `(*struct{ J })(x)` is a conversion; `(*struct{ J }).M` is a method
     // expression.
     [$._simple_type, $._type_literal],
-    [$.type_parameter_declaration, $._simple_type, $._expression],
-    [$.type_parameter_declaration, $._expression],
-    [$.type_parameter_declaration, $._simple_type, $.generic_type, $._expression],
+    [$._declared_identifier, $._expression],
+    [$._declared_identifier, $._simple_type],
+    [$._declared_identifier, $._simple_type, $._expression],
+    [$._declared_identifier, $._simple_type, $.generic_type, $._expression],
+    [$._identifier_list, $._type_switch_header],
+    [$._identifier_list, $._range_or_receive_names],
+    [$.generic_type, $._declared_identifier],
   ],
 
   reserved: {
@@ -123,8 +155,8 @@ module.exports = grammar({
       repeat(choice(
         // Unlike a Go compiler, we accept statements at top-level to enable
         // parsing of partial code snippets in documentation (see #63).
-        seq($._statement, terminator),
-        seq($._top_level_declaration, terminator),
+        seq($._statement, terminator($)),
+        seq($._top_level_declaration, terminator($)),
       )),
       optional($._top_level_declaration),
     ),
@@ -164,8 +196,8 @@ module.exports = grammar({
       '(',
       optional(seq(
         $.import_spec,
-        repeat(seq(terminator, $.import_spec)),
-        optional(terminator),
+        repeat(seq(terminator($), $.import_spec)),
+        optional(terminator($)),
       )),
       ')',
     ),
@@ -183,7 +215,7 @@ module.exports = grammar({
         seq(
           '(',
           // The last spec may be followed directly by `)`: `const ( F = 1 )`.
-          optionalTrailingSep($.const_spec, terminator),
+          optionalTrailingSep($.const_spec, terminator($)),
           ')',
         ),
       ),
@@ -219,7 +251,7 @@ module.exports = grammar({
 
     var_spec_list: $ => seq(
       '(',
-      repeat(seq($.var_spec, terminator)),
+      repeat(seq($.var_spec, terminator($))),
       ')',
     ),
 
@@ -250,26 +282,36 @@ module.exports = grammar({
     ),
 
     type_parameter_declaration: $ => seq(
-      commaSep1(field('name', $.identifier)),
+      commaSep1(field('name', $._declared_identifier)),
       field('type', alias($.type_elem, $.type_constraint)),
     ),
 
     parameter_list: $ => seq(
       '(',
-      optional(seq(
-        commaSep(choice($.parameter_declaration, $.variadic_parameter_declaration)),
-        optional(','),
+      optional(choice(
+        parameters($.parameter_declaration, $.variadic_parameter_declaration),
+        parameters(
+          alias($._unnamed_parameter, $.parameter_declaration),
+          alias($._unnamed_variadic_parameter, $.variadic_parameter_declaration),
+        ),
       )),
       ')',
     ),
 
     parameter_declaration: $ => seq(
-      commaSep(field('name', $.identifier)),
+      commaSep1(field('name', $._declared_identifier)),
       field('type', $._type),
     ),
 
+    _unnamed_parameter: $ => field('type', $._type),
+
     variadic_parameter_declaration: $ => seq(
-      field('name', optional($.identifier)),
+      field('name', $._declared_identifier),
+      '...',
+      field('type', $._type),
+    ),
+
+    _unnamed_variadic_parameter: $ => seq(
       '...',
       field('type', $._type),
     ),
@@ -288,7 +330,7 @@ module.exports = grammar({
         $.type_alias,
         seq(
           '(',
-          optionalTrailingSep(choice($.type_spec, $.type_alias), terminator),
+          optionalTrailingSep(choice($.type_spec, $.type_alias), terminator($)),
           ')',
         ),
       ),
@@ -303,6 +345,18 @@ module.exports = grammar({
     field_name_list: $ => commaSep1($._field_identifier),
 
     expression_list: $ => commaSep1($._expression),
+
+    _identifier_list: $ => commaSep1($._declared_identifier),
+
+    _range_or_receive_left: $ => choice(
+      seq(field('left', $.expression_list), '='),
+      seq(field('left', alias($._range_or_receive_names, $.expression_list)), ':='),
+    ),
+
+    _range_or_receive_names: $ => seq(
+      $._declared_identifier,
+      optional(seq(',', $._declared_identifier)),
+    ),
 
     _type: $ => choice(
       $._simple_type,
@@ -323,17 +377,16 @@ module.exports = grammar({
       prec.dynamic(3, $.map_type),
       $.channel_type,
       $.function_type,
-      $.negated_type,
     ),
 
     generic_type: $ => prec.dynamic(1, seq(
-      field('type', choice($._type_identifier, $.qualified_type, $.negated_type)),
+      field('type', choice($._type_identifier, $.qualified_type)),
       field('type_arguments', $.type_arguments),
     )),
 
     type_arguments: $ => prec.dynamic(2, seq(
       '[',
-      commaSep1($.type_elem),
+      commaSep1(alias($._type_argument, $.type_elem)),
       optional(','),
       ']',
     )),
@@ -374,8 +427,8 @@ module.exports = grammar({
       '{',
       optional(seq(
         $.field_declaration,
-        repeat(seq(terminator, $.field_declaration)),
-        optional(terminator),
+        repeat(seq(terminator($), $.field_declaration)),
+        optional(terminator($)),
       )),
       '}',
     ),
@@ -403,8 +456,8 @@ module.exports = grammar({
       '{',
       optional(seq(
         $._interface_elem,
-        repeat(seq(terminator, $._interface_elem)),
-        optional(terminator),
+        repeat(seq(terminator($), $._interface_elem)),
+        optional(terminator($)),
       )),
       '}',
     ),
@@ -420,7 +473,9 @@ module.exports = grammar({
       field('result', optional(choice($.parameter_list, $._simple_type))),
     ),
 
-    type_elem: $ => sep1($._type, '|'),
+    _type_argument: $ => $._type,
+
+    type_elem: $ => sep1(choice($._type, $.negated_type), '|'),
 
     map_type: $ => prec.right(seq(
       'map',
@@ -450,16 +505,17 @@ module.exports = grammar({
 
     // An empty statement is its own terminator: it needs no further
     // terminator before the next statement (`{ ; f() }`, `f();; g()`).
-    statement_list: $ => choice(
-      seq(
-        repeat1(choice(
-          seq($._non_empty_statement, terminator),
-          $.empty_statement,
-        )),
-        optional($._last_statement),
-      ),
-      $._last_statement,
-    ),
+    // A label on an empty statement inherits that: `L:;f()`, `A:B:;;g()`.
+    statement_list: $ => choice($._terminated_statements, $._final_statements),
+
+    _terminated_statements: $ => repeat1(choice(
+      seq($._non_empty_statement, terminator($)),
+      $.empty_statement,
+      alias($.labeled_empty_statement, $.labeled_statement),
+    )),
+
+    _final_statements: $ => seq(optional($._terminated_statements), $._last_statement),
+
 
     _last_statement: $ => choice(
       $._non_empty_statement,
@@ -469,6 +525,7 @@ module.exports = grammar({
     _statement: $ => choice(
       $._non_empty_statement,
       $.empty_statement,
+      alias($.labeled_empty_statement, $.labeled_statement),
     ),
 
     _non_empty_statement: $ => choice(
@@ -510,10 +567,7 @@ module.exports = grammar({
     ),
 
     receive_statement: $ => seq(
-      optional(seq(
-        field('left', $.expression_list),
-        choice('=', ':='),
-      )),
+      optional($._range_or_receive_left),
       field('right', $._expression),
     ),
 
@@ -534,24 +588,28 @@ module.exports = grammar({
     ),
 
     short_var_declaration: $ => seq(
-      // TODO: this should really only allow identifier lists, but that causes
-      // conflicts between identifiers as expressions vs identifiers here.
-      field('left', $.expression_list),
+      field('left', alias($._identifier_list, $.expression_list)),
       ':=',
       field('right', $.expression_list),
     ),
 
     labeled_statement: $ => seq(
-      field('label', alias($.identifier, $.label_name)),
+      field('label', $._label_name),
       ':',
-      $._statement,
+      $._non_empty_statement,
     ),
 
     // Labels at the end of a block nest: `L:` newline `L1:` newline `}`.
     empty_labeled_statement: $ => seq(
-      field('label', alias($.identifier, $.label_name)),
+      field('label', $._label_name),
       ':',
       optional(alias($.empty_labeled_statement, $.labeled_statement)),
+    ),
+
+    labeled_empty_statement: $ => seq(
+      field('label', $._label_name),
+      ':',
+      choice($.empty_statement, alias($.labeled_empty_statement, $.labeled_statement)),
     ),
 
     // This is a hack to prevent `fallthrough_statement` from being parsed as
@@ -559,11 +617,11 @@ module.exports = grammar({
     // be parsed as a parent node that *contains* a `fallthrough` token.
     fallthrough_statement: _ => prec.left('fallthrough'),
 
-    break_statement: $ => seq('break', optional(alias($.identifier, $.label_name))),
+    break_statement: $ => seq('break', optional($._label_name)),
 
-    continue_statement: $ => seq('continue', optional(alias($.identifier, $.label_name))),
+    continue_statement: $ => seq('continue', optional($._label_name)),
 
-    goto_statement: $ => seq('goto', alias($.identifier, $.label_name)),
+    goto_statement: $ => seq('goto', $._label_name),
 
     return_statement: $ => seq('return', optional($.expression_list)),
 
@@ -573,11 +631,7 @@ module.exports = grammar({
 
     if_statement: $ => seq(
       'if',
-      optional(seq(
-        // The initializer may be empty: `if ; x {}`, `switch ; {}`.
-        field('initializer', optional($._simple_statement)),
-        ';',
-      )),
+      optional(headerSeparator($, 'initializer', $._simple_statement)),
       field('condition', $._expression),
       field('consequence', $.block),
       optional(seq(
@@ -593,61 +647,43 @@ module.exports = grammar({
     ),
 
     for_clause: $ => seq(
-      field('initializer', optional($._simple_statement)),
-      ';',
-      field('condition', optional($._expression)),
-      ';',
+      headerSeparator($, 'initializer', $._simple_statement),
+      headerSeparator($, 'condition', $._expression),
       field('update', optional($._simple_statement)),
     ),
 
     range_clause: $ => seq(
-      optional(seq(
-        field('left', $.expression_list),
-        choice('=', ':='),
-      )),
+      optional($._range_or_receive_left),
       'range',
       field('right', $._expression),
     ),
 
     expression_switch_statement: $ => seq(
       'switch',
-      optional(seq(
-        field('initializer', optional($._simple_statement)),
-        ';',
-      )),
+      optional(headerSeparator($, 'initializer', $._simple_statement)),
       field('value', optional($._expression)),
       '{',
-      repeat(choice($.expression_case, $.default_case)),
+      cases($, $.expression_case, $._final_expression_case),
       '}',
     ),
 
-    expression_case: $ => seq(
-      'case',
-      field('value', $.expression_list),
-      ':',
-      optional($.statement_list),
-    ),
+    expression_case: $ => expressionCase($, clauseBody($)),
+    _final_expression_case: $ => expressionCase($, finalBody($)),
 
-    default_case: $ => seq(
-      'default',
-      ':',
-      optional($.statement_list),
-    ),
+    default_case: $ => seq('default', ':', clauseBody($)),
+    _final_default_case: $ => seq('default', ':', finalBody($)),
 
     type_switch_statement: $ => seq(
       'switch',
       $._type_switch_header,
       '{',
-      repeat(choice($.type_case, $.default_case)),
+      cases($, $.type_case, $._final_type_case),
       '}',
     ),
 
     _type_switch_header: $ => seq(
-      optional(seq(
-        field('initializer', optional($._simple_statement)),
-        ';',
-      )),
-      optional(seq(field('alias', $.expression_list), ':=')),
+      optional(headerSeparator($, 'initializer', $._simple_statement)),
+      optional(seq(field('alias', alias($._declared_identifier, $.expression_list)), ':=')),
       field('value', $._expression),
       '.',
       '(',
@@ -655,26 +691,18 @@ module.exports = grammar({
       ')',
     ),
 
-    type_case: $ => seq(
-      'case',
-      field('type', commaSep1($._type)),
-      ':',
-      optional($.statement_list),
-    ),
+    type_case: $ => typeCase($, clauseBody($)),
+    _final_type_case: $ => typeCase($, finalBody($)),
 
     select_statement: $ => seq(
       'select',
       '{',
-      repeat(choice($.communication_case, $.default_case)),
+      cases($, $.communication_case, $._final_communication_case),
       '}',
     ),
 
-    communication_case: $ => seq(
-      'case',
-      field('communication', choice($.send_statement, $.receive_statement)),
-      ':',
-      optional($.statement_list),
-    ),
+    communication_case: $ => communicationCase($, clauseBody($)),
+    _final_communication_case: $ => communicationCase($, finalBody($)),
 
     _expression: $ => choice(
       $.unary_expression,
@@ -695,10 +723,7 @@ module.exports = grammar({
       $.float_literal,
       $.imaginary_literal,
       $.rune_literal,
-      $.nil,
-      $.true,
-      $.false,
-      $.iota,
+      literalName($),
       $.parenthesized_expression,
     ),
 
@@ -714,11 +739,31 @@ module.exports = grammar({
         field('arguments', alias($.special_argument_list, $.argument_list)),
       ),
       seq(
+        field('function', alias($._parenthesized_builtin, $.parenthesized_expression)),
+        field('arguments', alias($._builtin_literal_arguments, $.argument_list)),
+      ),
+      seq(
         field('function', $._expression),
         field('type_arguments', optional($.type_arguments)),
         field('arguments', $.argument_list),
       ),
     )),
+
+    _parenthesized_builtin: $ => seq(
+      '(',
+      choice(
+        alias(choice('new', 'make'), $.identifier),
+        alias($._parenthesized_builtin, $.parenthesized_expression),
+      ),
+      ')',
+    ),
+
+    _builtin_literal_arguments: $ => seq(
+      '(',
+      $._type_literal,
+      optional(seq(',', optional($._arguments))),
+      ')',
+    ),
 
     variadic_argument: $ => prec.right(seq(
       $._expression,
@@ -727,24 +772,28 @@ module.exports = grammar({
 
     special_argument_list: $ => seq(
       '(',
-      optional(seq(
+      optional(choice(
         // Go 1.26: `new` takes a value as well as a type. The type reading is
         // preferred (dynamic precedence) so `new(int)` / `new(T)` are unchanged.
-        choice(prec.dynamic(2, $._type), $._expression),
-        repeat(seq(',', $._expression)),
-        optional(','),
+        seq(prec.dynamic(2, $._type), optional(seq(',', optional($._arguments)))),
+        $._arguments,
       )),
       ')',
     ),
 
     argument_list: $ => seq(
       '(',
-      optional(seq(
-        choice($._expression, $.variadic_argument),
-        repeat(seq(',', choice($._expression, $.variadic_argument))),
-        optional(','),
-      )),
+      optional($._arguments),
       ')',
+    ),
+
+    // A spread argument is only allowed last, optionally followed by a comma.
+    _arguments: $ => choice(
+      seq(
+        commaSep1($._expression),
+        optional(seq(',', optional(seq($.variadic_argument, optional(','))))),
+      ),
+      seq($.variadic_argument, optional(',')),
     ),
 
     selector_expression: $ => prec(PREC.primary, seq(
@@ -765,6 +814,11 @@ module.exports = grammar({
     _parenthesized_type_literal: $ => seq('(', $._type_literal, ')'),
 
     _type_literal: $ => choice(
+      $.array_type,
+      $.slice_type,
+      $.map_type,
+      $.channel_type,
+      $.function_type,
       $.struct_type,
       $.interface_type,
       alias($._pointer_type_literal, $.pointer_type),
@@ -816,13 +870,15 @@ module.exports = grammar({
       ')',
     )),
 
-    type_instantiation_expression: $ => prec.dynamic(-1, seq(
-      field('type', $._type),
-      '[',
-      commaSep1($._type),
-      optional(','),
-      ']',
-    )),
+    // `F[A, B]` and `pkg.F[A, B]` keep the type reading; `x.y.F[A, B]` and
+    // `S[T]{}.M[A, B]` instantiate a generic function or method value.
+    type_instantiation_expression: $ => {
+      const typeArguments = seq('[', commaSep1($._type), optional(','), ']');
+      return choice(
+        prec.dynamic(-1, seq(field('type', $._type), typeArguments)),
+        prec.dynamic(-2, seq(field('operand', $.selector_expression), typeArguments)),
+      );
+    },
 
     composite_literal: $ => prec(PREC.composite_literal, seq(
       field('type', choice(
@@ -900,9 +956,11 @@ module.exports = grammar({
 
     identifier: _ => /[_\p{XID_Start}][_\p{XID_Continue}]*/,
 
-    _type_identifier: $ => alias($.identifier, $.type_identifier),
-    _field_identifier: $ => alias($.identifier, $.field_identifier),
-    _package_identifier: $ => alias($.identifier, $.package_identifier),
+    _declared_identifier: $ => alias(nameToken($), $.identifier),
+    _label_name: $ => alias(nameToken($), $.label_name),
+    _type_identifier: $ => alias(nameToken($), $.type_identifier),
+    _field_identifier: $ => alias(nameToken($), $.field_identifier),
+    _package_identifier: $ => alias(nameToken($), $.package_identifier),
 
     _string_literal: $ => choice(
       $.raw_string_literal,
@@ -967,11 +1025,7 @@ module.exports = grammar({
     // http://stackoverflow.com/questions/13014947/regex-to-match-a-c-style-multiline-comment/36328890#36328890
     comment: _ => token(choice(
       seq('//', /.*/),
-      seq(
-        '/*',
-        /[^*]*\*+([^/*][^*]*\*+)*/,
-        '/',
-      ),
+      seq('/*', commentEnd),
     )),
   },
 });

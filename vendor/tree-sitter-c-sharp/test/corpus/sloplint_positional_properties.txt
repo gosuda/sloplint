@@ -1,0 +1,125 @@
+================================================================================
+Single positional pattern before a nested list and extended properties
+================================================================================
+
+var match = x is (K.Get) { Body.Statements: [Return { Expression.RawKind: (int)K.Field }] };
+
+---
+
+(compilation_unit
+  (global_statement
+    (local_declaration_statement
+      (variable_declaration
+        type: (implicit_type)
+        (variable_declarator
+          name: (identifier)
+          (is_pattern_expression
+            expression: (identifier)
+            pattern: (recursive_pattern
+              (positional_pattern_clause
+                (subpattern
+                  (constant_pattern
+                    (member_access_expression
+                      expression: (identifier)
+                      name: (identifier)))))
+              (property_pattern_clause
+                (subpattern
+                  (member_access_expression
+                    expression: (identifier)
+                    name: (identifier))
+                  (list_pattern
+                    (recursive_pattern
+                      type: (identifier)
+                      (property_pattern_clause
+                        (subpattern
+                          (member_access_expression
+                            expression: (identifier)
+                            name: (identifier))
+                          (constant_pattern
+                            (cast_expression
+                              type: (predefined_type)
+                              value: (member_access_expression
+                                expression: (identifier)
+                                name: (identifier)))))))))))))))))
+
+================================================================================
+A positional disjunction and a property capture share one recursive pattern
+================================================================================
+
+var match = x is (K.Set or K.Init) { Body.Expression: var value };
+
+---
+
+(compilation_unit
+  (global_statement
+    (local_declaration_statement
+      (variable_declaration
+        type: (implicit_type)
+        (variable_declarator
+          name: (identifier)
+          (is_pattern_expression
+            expression: (identifier)
+            pattern: (recursive_pattern
+              (positional_pattern_clause
+                (subpattern
+                  (or_pattern
+                    left: (constant_pattern
+                      (member_access_expression
+                        expression: (identifier)
+                        name: (identifier)))
+                    right: (constant_pattern
+                      (member_access_expression
+                        expression: (identifier)
+                        name: (identifier))))))
+              (property_pattern_clause
+                (subpattern
+                  (member_access_expression
+                    expression: (identifier)
+                    name: (identifier))
+                  (declaration_pattern
+                    type: (implicit_type)
+                    name: (identifier)))))))))))
+
+================================================================================
+An empty property clause after a positional pattern is not a cast
+================================================================================
+
+var match = x is (K.Get) { };
+
+---
+
+(compilation_unit
+  (global_statement
+    (local_declaration_statement
+      (variable_declaration
+        type: (implicit_type)
+        (variable_declarator
+          name: (identifier)
+          (is_pattern_expression
+            expression: (identifier)
+            pattern: (recursive_pattern
+              (positional_pattern_clause
+                (subpattern
+                  (constant_pattern
+                    (member_access_expression
+                      expression: (identifier)
+                      name: (identifier)))))
+              (property_pattern_clause))))))))
+
+================================================================================
+A positional clause cannot end in a comma before a property clause
+:error
+================================================================================
+
+var match = x is (1,) { P: 2 };
+
+---
+
+================================================================================
+A dotted property needs a pattern after its colon
+:error
+================================================================================
+
+var match = x is (1) { Body.Statements: };
+
+---

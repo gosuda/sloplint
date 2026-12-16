@@ -60,10 +60,16 @@ in the patch: `call_expression` on master wraps call args in
 adapter reads; the `sloplint_bitpack_identifier.txt` expectation was updated
 for it.
 
-1. **Z-C, bare error set as a container field.** `container_field` accepts `error_set_declaration` as its name alternative, so `struct { error{foo} }` parses. Zig 0.14.1 accepts this.
+1. **Z-C, error sets as container fields.** Both the bare field in `struct { error{foo} }` and the named field in `struct { x: error{bar}, y: u8 }` accept `error_set_declaration`. Zig 0.14.1 accepts both. The named field previously recovered with a missing `..` after the error set.
 2. **Z-A, struct-literal asm clobbers.** `asm_clobbers` accepts `.{ .name = expr, ... }` as well as a string list, so `: .{ .memory = true }` parses. Only `.name = expr` items are accepted; `:: .{ foo }` still errors.
 3. **Z-B, `async` and `await` as identifiers.** `identifier` accepts the bare tokens `'async'` and `'await'`. Two conflicts are declared: `[$.async_expression, $.identifier]` and `[$.await_expression, $.identifier]`. The bare tokens keep the identifier node flat; an aliased form nested an extra `identifier` node and changed trees of valid code.
 4. **Z-D, `bitpack` container declarations (upstream PR #43).** `struct`, `union`, `enum`, and `opaque` declarations accept `'bitpack'` where they already accepted `'packed'`. Zig 0.18 renamed `packed` to `bitpack`; during the migration both spellings appear in real code (e.g. arocc `bitpack struct(u32)`), so the grammar accepts both. `identifier` also accepts the bare `'bitpack'` token (retained hunk, not in PR #43), so `bitpack` stays usable as a plain name in code written for older zig releases (same over-acceptance as Z-B).
+5. **Z-E, empty containers.** `struct`, `opaque`, `enum`, and `union` allow zero members between the required braces. For example, Ghostty uses `struct {}` for its browser app, the Zig standard library uses `*opaque {}` for FSEvents handles, and ZLS tests `[3:.{}]bitpack struct {}`. Requiring a member created a synthetic `container_field` with a hidden missing identifier. The raw root reported an error even when `tree-sitter parse -q` reported success, so sloplint flagged the end of the file. `sloplint_empty_containers.txt` checks that no field is invented.
+6. **Z-F, negation and inferred error unions.** Only a function return type can omit the error set before `!`. Both `fn f() !bool` and `fn g() E!bool` retain the `error_union_type` node. Member access and calls bind inside the `ok` field of both forms. Otherwise a private method such as Ghostty's `fn cursorPosToPixels(...) !apprt.CursorPos` can end its signature at `!apprt` and parse the body as an initializer on `.CursorPos`. In expressions, `!f(y)` negates the call result and leaves `f` as the callee.
+7. **Z-G, conditional element types.** Pointers, slices and arrays take `if_type_expression` as an element type. Ghostty's `src/Command.zig` declares `status: *if (builtin.link_libc) c_int else u32,`. Previously the pointer contained a range with a missing `..` before the comma. `sloplint_conditional_types.txt` checks the parameter boundary and rejects an `else` without a type.
+8. **Z-H, literal spellings as labels.** Zig tokenizes `true`, `false`, `null` and `undefined` as identifiers. In a block label, give them the same `identifier` node as the reference in `break :true`. Ghostty's `src/Surface.zig` uses `.true => true: { ... }`. `sloplint_literal_labels.txt` keeps ordinary booleans as values and rejects `true: false` as a labeled expression.
+9. **Z-I, labeled slice endpoints.** In `a[0..blk: { break :blk n; } :0]`, the first colon belongs to the block label. The second introduces the sentinel. A labeled switch follows the same rule. In `a[0..n :0]`, the only colon introduces the sentinel.
+
 Controls that already parsed and still parse: `(-> T)` asm outputs, `[_]` output names, multiline `\\` templates with string clobbers.
 
 ## Results
@@ -82,14 +88,14 @@ Per-class, by error site in the published parse:
 
 Zig 0.14.1 `ast-check` exit 0 on the two `zig-0.14-lib` zon files that the Z-C fix clears (`std/zon/parse.zig`, `std/zon/stringify.zig`), so that fix is version-matched.
 
-Corpus cases: `test/corpus/sloplint_*.txt`, 8 cases, all passing (`tree-sitter test`). Regression tests: `crates/sloplint-syntax/tests/grammar_gaps/zig.rs`, 14 tests. Against the vendored grammar all 14 pass. Against the published crate the 8 gap tests fail and the 6 control and invalid-input tests pass, which is the intended fail proof. (The table above was measured on the v1.1.2 base and is kept as history; the base move to master was not re-swept over the 1203 files.)
+Before Z-E, corpus cases: `test/corpus/sloplint_*.txt`, 8 cases, all passing (`tree-sitter test`). Regression tests: `crates/sloplint-syntax/tests/grammar_gaps/zig.rs`, 14 tests. Against the vendored grammar all 14 pass. Against the published crate the 8 gap tests fail and the 6 control and invalid-input tests pass, which is the intended fail proof. (The table above was measured on the v1.1.2 base and is kept as history; the base move to master was not re-swept over the 1203 files.)
 
 ## Validator evidence (zig 0.14.1 `ast-check`)
 
 | Input | zig 0.14.1 | Grammar |
 |---|---|---|
 | `struct { error{foo} }` | accepts | accepts (Z-C) |
-| `struct { x: error{bar}, y: u8 }` | accepts | rejects (residual, below) |
+| `struct { x: error{bar}, y: u8 }` | accepts | accepts (Z-C) |
 | `.async = async`, `async,` enum tag, `async: *const fn` | rejects | accepts (Z-B, over-acceptance) |
 | `.await = await` | rejects | accepts (Z-B, over-acceptance) |
 | `::: .{ .memory = true }` | rejects | accepts (Z-A, over-acceptance) |
@@ -98,6 +104,10 @@ Corpus cases: `test/corpus/sloplint_*.txt`, 8 cases, all passing (`tree-sitter t
 | `1e1f`, `1e1x`, `0b102`, `0o8`, `1__0`, `1.0e` | rejects | rejects |
 | `1e1`, `1.5e3` | accepts | accepts |
 | asm `(-> u64)` output, `[_]` output, multiline template with string clobber | accepts | accepts |
+
+## Validator evidence (Z-G and Z-H)
+
+Zig 0.17.1 `ast-check` accepts both Ghostty files at revision `74241405fe457d6a569a110cffe9d75a1c9a53b7` and the three positive examples in the two new corpus files. It rejects both malformed examples. The grammar before Z-G and Z-H fails all three positive examples. With these changes `tree-sitter test` passes all 20 cases.
 
 ## Over-acceptance (documented, accepted on purpose)
 
@@ -120,8 +130,6 @@ still compiles but matches nothing; write the argument under
 
 ## Residuals (not fixed)
 
-- Error set as a typed field, `struct { x: error{bar} }`. Zig 0.14.1 accepts it; the grammar rejects it. This is a different production from the bare field fixed by Z-C, so it was not in scope.
-- Prefix `!` on a value misparses silently: `const x = !y;` yields `(variable_declaration (identifier) (error_union_type ok: (identifier)))` with no ERROR node, and `const z = !f(a);` puts the `error_union_type` in the callee position. Verified on the new tree this lane (`tree-sitter parse` of the two lines). This matches upstream issues #7/#42; no upstream fix exists, so it stays documented.
 - Upstream corpus not run; see Origin.
 - The 5 shape changes listed under Regeneration.
 

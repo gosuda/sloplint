@@ -1,0 +1,2 @@
+# Positive: five nested if forms score 14 at strict minor 10.
+src/scale.rkt:2 info complexity/cognitive-depth

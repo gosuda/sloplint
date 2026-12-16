@@ -10,15 +10,17 @@
 //! silent shape for the same reason; only `expect`, which takes an optional
 //! message, feeds the message rule.
 
-use sloplint_core::facts::{Import, Pos};
+use sloplint_core::facts::{Barrel, FieldCopy, Handler, Import, Pos};
 use tree_sitter::Node;
 
 use crate::hooks::{CallHead, Cx, FunctionHead, LangHooks, TypeHead, trimmed};
 use crate::spec::Role;
 mod calls;
+mod datatypes;
 mod funcs;
 mod items;
 mod shapes;
+pub(crate) mod traits;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("method_decl", Role::Function),
@@ -60,6 +62,8 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("yield_statement", Role::Yield),
     ("assert_statement", Role::Assert),
     ("expect_statement", Role::Assert),
+    ("assert_expression", Role::Assert),
+    ("expect_expression", Role::Assert),
     ("fn_assert_expression", Role::Assert),
     ("fn_expect_expression", Role::Assert),
 ];
@@ -140,6 +144,10 @@ impl LangHooks for DafnyHooks {
         }
     }
 
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        shapes::redundant_else(n, cx)
+    }
+
     fn decl_scope_parent(&self, depth: usize, node: Node<'_>, cx: &Cx<'_, '_>) -> usize {
         // `local_var_decl` is a child of `var_decl_statement`, so the
         // declared name scopes to the block above the statement — the
@@ -202,12 +210,24 @@ impl LangHooks for DafnyHooks {
         items::imports_for(cx, n, out);
     }
 
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        items::barrel(cx, root)
+    }
+
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
         items::typedef_for(cx, n)
     }
 
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
         calls::call_head(cx, n)
+    }
+
+    fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
+        datatypes::field_copy(cx, n)
+    }
+
+    fn handler<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<Handler<'s>> {
+        datatypes::failure_arm(cx, n)
     }
 
     fn match_arm(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<sloplint_core::facts::WildcardArm> {

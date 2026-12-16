@@ -6,7 +6,7 @@ use crate::hooks::{Cx, child_by_field, named_children, pos_of, text};
 use super::field_text;
 
 pub(crate) fn block_shadow_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
-    if n.kind() != "block" && n.kind() != "do_block" {
+    if !matches!(n.kind(), "block" | "do_block" | "lambda") {
         return;
     }
     let Some(list) = child_by_field(n, "parameters") else {
@@ -30,7 +30,7 @@ pub(crate) fn block_shadow_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec
 pub(crate) fn is_block_shadowed(cx: &Cx<'_, '_>, name: &str) -> bool {
     for anc in cx.ancestors() {
         match anc.kind() {
-            "block" | "do_block" => {
+            "block" | "do_block" | "lambda" => {
                 let mut shadowed = Vec::new();
                 block_shadow_names(cx, anc, &mut shadowed);
                 if shadowed.contains(&name) {

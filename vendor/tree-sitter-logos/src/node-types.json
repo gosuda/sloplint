@@ -793,7 +793,7 @@
     "named": true,
     "fields": {
       "type": {
-        "multiple": false,
+        "multiple": true,
         "required": true,
         "types": [
           {
@@ -1001,6 +1001,10 @@
       "types": [
         {
           "type": "const_case",
+          "named": true
+        },
+        {
+          "type": "default_case",
           "named": true
         }
       ]

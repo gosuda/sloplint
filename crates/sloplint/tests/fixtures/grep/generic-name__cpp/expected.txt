@@ -3,7 +3,16 @@ src/a.cpp:2 minor grep/generic-name
 src/a.cpp:8 minor grep/generic-name
 src/a.cpp:15 minor grep/generic-name
 src/a.cpp:20 minor grep/generic-name
+src/linkage.cpp:5 minor grep/generic-name
+src/linkage.cpp:12 minor grep/generic-name
+src/linkage.cpp:16 minor grep/generic-name
+src/linkage.cpp:19 minor grep/generic-name
+src/linkage.cpp:25 minor grep/generic-name
+src/overloads.cpp:7 minor grep/generic-name
+src/overloads.cpp:15 minor grep/generic-name
 src/qt.cpp:4 minor grep/generic-name
 src/qt.cpp:11 minor grep/generic-name
 src/qt.cpp:19 minor grep/generic-name
 src/qt.cpp:27 minor grep/generic-name
+src/templates.cpp:10 minor grep/generic-name
+src/templates.cpp:20 minor grep/generic-name

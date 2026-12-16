@@ -1,0 +1,4 @@
+# app.mid forwards a module with content and app.jdk a module outside the scan. Every other
+# descriptor that reaches app.mid requires it without `transitive`, adds content of its own, is an
+# `open` module, or sits in a directory not named after its module, so no module-source-path
+# pattern places its target.

@@ -189,7 +189,7 @@ pub(crate) fn decl_value(holder: Node<'_>) -> Option<Node<'_>> {
             if child.kind() == "=" {
                 seen_eq = true;
             }
-        } else if seen_eq {
+        } else if seen_eq && child.kind() != "comment" {
             value = Some(child);
         }
     }

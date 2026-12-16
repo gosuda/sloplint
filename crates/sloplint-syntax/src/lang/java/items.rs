@@ -11,9 +11,10 @@ use tree_sitter::Node;
 use super::calls::method_callee;
 use super::{code_children, container_exports, first_code, has_keyword};
 use crate::hooks::{
-    Container, Cx, TypeHead, child_by_field, first_named_child_matching, first_of_kind,
-    has_child_kind, named_children, narrow, pos_of, rfind_named_child, text,
+    Container, Cx, FileSetKind, TypeHead, child_by_field, first_named_child_matching,
+    first_of_kind, has_child_kind, named_children, narrow, pos_of, rfind_named_child, text,
 };
+use crate::lang::jvm::package_root;
 
 fn type_name(n: Node<'_>) -> Option<Node<'_>> {
     let mut current = n;
@@ -124,39 +125,42 @@ pub(crate) fn typedef_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<
     })
 }
 
+fn external_root<'s>(cx: &Cx<'_, 's>, module: &'s str) -> Option<&'s str> {
+    let root = package_root(module)?;
+    let own = cx.file_names(FileSetKind::Module, || {
+        cx.root()
+            .and_then(|file| first_of_kind(file, &["package_declaration"]))
+            .and_then(|decl| first_of_kind(decl, &["scoped_identifier", "identifier"]))
+            .and_then(|path| package_root(text(cx, path)))
+            .into_iter()
+            .collect()
+    });
+    (!own.contains(&root)).then_some(root)
+}
+
 pub(crate) fn import_fact<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Import<'s>> {
     let path = first_of_kind(n, &["scoped_identifier", "identifier"])?;
-    let pos = pos_of(n);
-    if has_child_kind(n, "asterisk") {
-        return Some(Import {
-            pos,
-            module: Cow::Borrowed(text(cx, path)),
-            name: "*",
-            alias: None,
-            kind: ImportKind::Wildcard,
-            scope: ImportScope::Module,
-            in_test: false,
-            is_reexport: false,
-            external_root: None,
-        });
-    }
-    let (module, name) = match path.kind() {
-        "scoped_identifier" => (
+    let (module, name, kind) = if has_child_kind(n, "asterisk") {
+        (text(cx, path), "*", ImportKind::Wildcard)
+    } else if path.kind() == "scoped_identifier" {
+        (
             child_by_field(path, "scope").map_or("", |scope| text(cx, scope)),
             child_by_field(path, "name").map_or("", |leaf| text(cx, leaf)),
-        ),
-        _ => ("", text(cx, path)),
+            ImportKind::Named,
+        )
+    } else {
+        ("", text(cx, path), ImportKind::Named)
     };
     Some(Import {
-        pos,
+        pos: pos_of(n),
         module: Cow::Borrowed(module),
         name,
         alias: None,
-        kind: ImportKind::Named,
+        kind,
         scope: ImportScope::Module,
         in_test: false,
         is_reexport: false,
-        external_root: None,
+        external_root: external_root(cx, module),
     })
 }
 

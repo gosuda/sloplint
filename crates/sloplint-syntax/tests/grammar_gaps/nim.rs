@@ -28,6 +28,132 @@ fn run_clean(source: &str) -> FileFacts<'_> {
     analysis.facts
 }
 
+fn assert_rejected(source: &str) {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_nim::LANGUAGE.into())
+        .unwrap();
+    assert!(parser.parse(source, None).unwrap().root_node().has_error());
+    let input = FileInput {
+        lang: Lang::Nim,
+        path: "gap.nim",
+        source,
+        role: CodeRole::Library,
+    };
+    let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+    assert!(!analysis.timed_out);
+    assert!(analysis.parse_error.is_some());
+}
+
+#[test]
+fn truncated_parameter_list_is_not_a_declaration() {
+    assert_rejected("proc scale*(factor: int =\n");
+}
+
+#[test]
+fn field_pragmas_allow_adjacent_entries_on_one_or_several_lines() {
+    let facts = run_clean(
+        r#"template desc(s: string) {.pragma.}
+template label(s: string) {.pragma.}
+template defaultValue(s: string) {.pragma.}
+type T = object
+  f* {.desc: "a"
+       label: "b".}: int
+type Inline = object
+  f* {.desc: "a" label: "b".}: int
+type Conf* = object
+  output* {.
+    desc: "Output file"
+    label: "output",
+    defaultValue: "out.log"
+  .}: string
+  level* {.desc: "Log level", label: "level".}: int
+"#,
+    );
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["T", "Inline", "Conf"]
+    );
+}
+
+#[test]
+fn a_pragma_entry_requires_a_value_after_the_colon() {
+    assert_rejected("type T = object\n  f* {.desc: \"a\" label: .}: int\n");
+}
+
+#[test]
+fn newlines_do_not_replace_commas_in_named_tuples() {
+    run_clean("let pair = (desc: \"a\",\n            label: \"b\")\n");
+    assert_rejected("let pair = (desc: \"a\"\n            label: \"b\")\n");
+}
+
+#[test]
+fn adjacent_pragmas_do_not_make_commas_optional_inside_tuple_values() {
+    let facts = run_clean(
+        r#"template meta(info: tuple[name, help: string]) {.pragma.}
+template label(s: string) {.pragma.}
+type Options = object
+  file* {.meta: (name: "f", help: "file")
+          label: "output".}: string
+"#,
+    );
+    assert!(facts.types.iter().map(|ty| ty.name).eq(["Options"]));
+    assert_rejected(
+        r#"template meta(info: tuple[name, help: string]) {.pragma.}
+template label(s: string) {.pragma.}
+type Options = object
+  file* {.meta: (name: "f" help: "file")
+          label: "output".}: string
+"#,
+    );
+}
+
+#[test]
+fn pragma_separators_preserve_declarations_and_call_ownership() {
+    for source in [
+        r#"template desc(s:string) {.pragma.}
+template label(s:string) {.pragma.}
+type T = object
+  f* {.desc: "a", label: "b".}: int
+proc wrap*(x: int): int {.deprecated: "no",
+  raises: [].} =
+  helper(x)
+proc neighbour*(y: string) =
+  target(y)
+"#,
+        r#"template desc(s:string) {.pragma.}
+template label(s:string) {.pragma.}
+type T = object
+  f* {.desc: "a" label: "b".}: int
+proc wrap*(x: int): int {.deprecated: "no"
+  raises: [].} =
+  helper(x)
+proc neighbour*(y: string) =
+  target(y)
+"#,
+    ] {
+        let facts = run_clean(source);
+        assert!(
+            facts
+                .functions
+                .iter()
+                .filter(|f| f.exported())
+                .map(|f| (f.name, f.sole_call))
+                .eq([("wrap", Some(0)), ("neighbour", Some(1))]),
+            "{source}"
+        );
+        assert!(
+            facts
+                .calls
+                .iter()
+                .map(|c| c.callee)
+                .eq(["helper", "target"])
+        );
+        assert!(facts.types.iter().map(|ty| ty.name).eq(["T"]));
+        assert!(facts.imports.is_empty());
+    }
+}
+
 #[test]
 fn grouped_parameters_and_method_pragmas_survive_lowering() {
     let facts = run_clean(
@@ -161,7 +287,8 @@ fn grouped_imports_keep_paths_and_only_pkg_has_an_external_root() {
             "helpers",
             "math",
             "../common",
-            "ui/button"
+            "ui/button",
+            "helpers"
         ]
     );
     assert_eq!(
@@ -185,9 +312,48 @@ fn grouped_imports_keep_paths_and_only_pkg_has_an_external_root() {
         imports
             .iter()
             .filter(|i| i.is_reexport)
-            .map(|i| i.name)
+            .map(|i| (i.module.as_ref(), i.name))
             .collect::<Vec<_>>(),
-        ["button"]
+        [("ui/button", "button"), ("helpers", "helpers")]
+    );
+}
+
+#[test]
+fn equivalent_named_exports_keep_each_site_but_share_one_barrel_target() {
+    let facts =
+        run_clean("from bridge import renderPage\nexport render_page\nexport render_page\n");
+    assert_eq!(
+        facts
+            .imports
+            .iter()
+            .filter(|i| i.is_reexport)
+            .map(|i| (i.module.as_ref(), i.pos.line))
+            .collect::<Vec<_>>(),
+        [("bridge", 2), ("bridge", 3)]
+    );
+    assert_eq!(facts.barrel.unwrap().targets, [vec!["bridge.nim"]]);
+}
+
+#[test]
+fn equivalent_module_and_alias_lookups_keep_distinct_source_paths() {
+    let facts = run_clean(
+        "import ui/pageTools, ui/page_tools as otherTools\nexport page_tools, pageTools, other_tools\n",
+    );
+    assert_eq!(
+        facts
+            .imports
+            .iter()
+            .filter(|i| i.is_reexport)
+            .map(|i| (i.module.as_ref(), i.name, i.alias))
+            .collect::<Vec<_>>(),
+        [
+            ("ui/pageTools", "pageTools", None),
+            ("ui/page_tools", "page_tools", Some("otherTools"))
+        ]
+    );
+    assert_eq!(
+        facts.barrel.unwrap().targets,
+        [vec!["ui/pageTools.nim"], vec!["ui/page_tools.nim"]]
     );
 }
 
@@ -523,6 +689,20 @@ fn qualified_and_method_increments_write_their_target() {
 }
 
 #[test]
+fn instantiated_increments_write_their_target() {
+    let facts = run_clean(
+        "var a = 0\nvar b = 0\nvar c = 0\nproc bump() =\n  inc[int, int](a)\n  system.dec[int, int](b, 2)\n  c.inc[int]()\n",
+    );
+    let writes: Vec<_> = facts
+        .ambient
+        .iter()
+        .filter(|site| site.kind == AmbientKind::GlobalWrite)
+        .map(|site| (site.name, site.pos.line))
+        .collect();
+    assert_eq!(writes, [("a", 5), ("b", 6), ("c", 7)]);
+}
+
+#[test]
 fn named_assertions_classify_the_condition_independently_of_message_order() {
     let facts = run_clean(
         r#"doAssert(cond = ready)
@@ -596,4 +776,52 @@ fn generated_markers_must_be_inside_header_comments() {
     ] {
         assert!(!is_generated(code.as_bytes(), Lang::Nim), "{code}");
     }
+}
+
+#[test]
+fn multiline_let_final_semicolon_before_return_preserves_functions() {
+    let facts = run_clean(
+        "proc total(): int =\n  let\n    a = 1\n    b = 2;\n  var\n    c = 3\n    d = 4;\n  return a + b + c + d\nproc after*(): int = 3\n",
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["total", "after"]
+    );
+    assert!(facts.functions[1].exported());
+    assert_rejected("let\n  a = 1\n  b = ;");
+    assert_rejected("let\n  x = 1;\n  y = 2\necho x + y\n");
+    assert_rejected("proc f() =\n  let x =\n  4\n  discard x\n");
+}
+
+#[test]
+fn statement_expression_inside_call_parentheses_preserves_call_and_functions() {
+    let facts = run_clean(
+        "proc consume(n: int): int = n\nlet v = consume((\n  var n = 10\n  n = n + 2\n  n\n))\nlet w = consume((\n  # base value\n  let n = 10 # the seed\n  var m = n + 2\n  m\n))\nlet point = (x: 1, y: 2)\nlet variable = point.x\nlet letdown = variable + point.y\ndiscard letdown\nproc after*() = discard\n",
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["consume", "after"]
+    );
+    assert!(facts.functions[1].exported());
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["consume", "consume"]
+    );
+    assert_rejected("let v = consume((\n  var n = 10\n  n =\n))\n");
+    assert_rejected("let n = (\n  let i =\n  3\n  i + 1\n)\n");
+}
+
+#[test]
+fn parenthesized_loop_and_if_keep_the_final_value_separate() {
+    let facts = run_clean(
+        "var n = 0\nlet first = (\n  while n < 2:\n    inc n\n  n\n)\nlet next = (\n  if n < 3: inc n\n  n\n)\nproc after*() = discard\n",
+    );
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["inc", "inc"]
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["after"]
+    );
 }

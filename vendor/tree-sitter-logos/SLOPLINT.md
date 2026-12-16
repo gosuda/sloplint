@@ -10,9 +10,9 @@ Date: 2026-11-18.
 - This grammar renames the language to `logos` (`source.logos`, `.lgo`)
   and adds the LoGOs forms by extending the Go rules. Every Go rule the
   sloplint Go adapter reads is unchanged; see "Node compatibility".
-- Syntax authority: `/home/alpha/repos-devtool/LoGOs/.outline/worktree/spira-toolchain-tip/src/cmd/compile/internal/syntax/`
-  (files with `logos` in the name and the hooks in `parser.go`), then
-  `logos-doc/SPEC.md` in that tree.
+- Syntax authority: `/home/alpha/repos-devtool/LoGOs/src/cmd/compile/internal/syntax/`
+  (files with `logos` in the name and the hooks in `parser.go`; checked at
+  0d4fc7d7, 2026-12-13), then `logos-doc/SPEC.md` in that tree.
 - `sloplint-grammar.patch` is the unified diff from the base above
   (`vendor/tree-sitter-go/grammar.js`) to this directory's `grammar.js`.
   Reproduce it with `diff -u --label=a/grammar.js --label=b/grammar.js`
@@ -44,8 +44,10 @@ a type-switch guard `x.(type)`, `;`-separated arms, and `nil` or receive
 bodies; named call arguments (`limit = 4`); `..expr` spread in
 argument lists and composite literals; `errdefer`, `scope defer`,
 `yield`; `go group (ctx, limit = N) { go { ... } }` and bare `go { }`
-group children; `const if` / `const for` / `const switch`; `val.[f]`
-field projections; `const func` declarations; `$"..."` interpolation.
+group children; `const if` / `const for`; `const switch T` with
+comma-separated case types, each with its own optional `~`, and
+`default` arms; `val.[f]` field projections; `const func`
+declarations; `$"..."` interpolation.
 
 Contextual words: `errdefer`, `yield`, `scope`, `group` stay ordinary
 identifiers, so they also work as labels (`errdefer:`). The keyword
@@ -65,6 +67,9 @@ table: `lambda_expression` (closure), `switch_expression`,
 `const_switch_statement` (match), `const_if_statement` (if),
 `const_for_statement` (loop), `yield_statement` (yield). Go rules keyed
 on node names absent from LoGOs do not apply; see the LoGOs report.
+A `const switch` `default` arm reuses the Go `default_case` node, so it
+takes the table's existing match-arm role; `const_case` keeps its `type`
+field, which now repeats once per listed type.
 
 Go rules that cannot apply to LoGOs, and why:
 
@@ -78,12 +83,13 @@ Go rules that cannot apply to LoGOs, and why:
 
 ## Corpora (tree-sitter-cli 0.27.2, this directory)
 
-- `test/corpus`: 95 cases, 95 pass (the 80 vendored Go cases plus 15
-  LoGOs cases: 14 in `test/corpus/logos_forms.txt` and the comment
-  before an interpolated string in
-  `test/corpus/sloplint_interp_comment.txt`).
-- LoGOs run corpus
-  (`.../spira-toolchain-tip/test/logos/run/*.lgo`): 482 files, 482
+- `test/corpus`: 100 cases, 100 pass (the 80 vendored Go cases plus 20
+  LoGOs cases: 14 in `test/corpus/logos_forms.txt`, the comment before an
+  interpolated string in `test/corpus/sloplint_interp_comment.txt`, and
+  one valid plus four `:error` cases in
+  `test/corpus/sloplint_const_switch.txt`).
+- LoGOs run corpus (`/home/alpha/repos-devtool/LoGOs/test/logos/run/*.lgo`
+  at 0d4fc7d7): 593 files, 593 parse without an ERROR or MISSING node.
 - `var_spec_list` requires a separator between declarations (the final
   one stays optional), matching `import_spec_list`. A block comment on
   the same line that spans a newline also separates: the external

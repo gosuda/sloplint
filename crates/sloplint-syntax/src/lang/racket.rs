@@ -2,13 +2,11 @@
 //!
 //! The `tree-sitter-racket` grammar implements the default readtable
 //! only, so almost every form is a generic `list` node: definitions,
-//! branches, loops and calls share one node kind. One kind carries
-//! one walker role, so `list` maps to `Role::Function` and every
-//! other list-shaped construct is classified by the head table below
-//! but realized only where its role is available. See
-//! the documented gaps (branches, loops, calls, types). Relative-string
-//! `require` specs are recorded as import facts; bare module symbols and
-//! installed-collection `(lib ...)` specs are not resolvable and stay out.
+//! branches, loops, binding clauses, patterns and calls share one node
+//! kind. `context` selects each list's walker role from its head and
+//! from the operand position every enclosing form evaluates or binds.
+//! Relative-string `require` specs are file imports; bare collection
+//! symbols and `(lib ...)` specs are installed libraries.
 //!
 //! The grammar defines fields on no node kind, so every lookup below
 //! is positional over `named_children`, never `child_by_field`.
@@ -16,19 +14,31 @@
 //! comment kinds explicitly. Definition-shaped lists inside quoted or
 //! commented-out datum are not code and report no function.
 
+mod annotations;
+mod calls;
+mod context;
+mod flow;
 mod head;
 mod imports;
+mod scope;
+mod types;
 
-use sloplint_core::facts::{Import, Param, PrimitiveKind, Visibility};
+use sloplint_core::facts::{
+    AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Param, Pos, PrimitiveKind,
+    Visibility, WildcardArm,
+};
+use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    CallHead, Cx, FunctionHead, LangHooks, named_children, pos_of, preceding_comments, text,
+    CallHead, Cx, FunctionHead, LangHooks, TypeHead, named_children, pos_of, preceding_comments,
+    text,
 };
 use crate::spec::Role;
 
+use context::in_non_code;
 use head::{Head, lookup_head};
-use imports::{provide_list_names, push_require_spec};
+use imports::{provide_names, push_require_spec};
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("list", Role::Function),
@@ -64,129 +74,23 @@ fn head_child(n: Node<'_>) -> Option<Node<'_>> {
         .find(|child| !is_comment(child.kind()))
 }
 
-fn first_symbol<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
-    code_children(n)
-        .into_iter()
-        .find(|child| child.kind() == "symbol")
-        .map(|symbol| text(cx, symbol))
+fn code_child(n: Node<'_>, index: usize) -> Option<Node<'_>> {
+    let mut cursor = n.walk();
+    n.named_children(&mut cursor)
+        .filter(|child| !is_comment(child.kind()))
+        .nth(index)
 }
 
-/// Which family a pending escape belongs to: `unquote` escapes only
-/// `quasiquote`; `unsyntax` escapes only `quasisyntax`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Escape {
-    Quote,
-    Syntax,
-}
-
-/// Whether this node sits inside datum, walking innermost to outermost.
-///
-/// A quasi form scans its whole template for escapes of its own family —
-/// literal forms of the other family and `quote`/`syntax`/`box`/`graph`
-/// wrappers are transparent to that scan — so a `quasiquote` consumes
-/// the nearest enclosing `unquote` even through an `unsyntax` list or a
-/// `quote`. The node's innermost escape decides its fate: when that
-/// escape pairs with a quasi the node's fate becomes the quasi's own
-/// context; when an outer escape pairs first the innermost one is trapped
-/// inside the escape's body and can never pair, so literals enclosing it
-/// decide. A `hash` literal never evaluates its contents, whatever
-/// encloses it.
-fn in_non_code(cx: &Cx<'_, '_>) -> bool {
-    // Pending escapes, innermost at index 0. A quasi form pairs with the
-    // topmost pending escape of its own family; a literal form is
-    // transparent while it sits inside a pending escape's body — a quasi
-    // still scans through it — and only decides datum at the end of the
-    // walk or when the pending escapes become unpairable.
-    let mut escapes: Vec<Escape> = Vec::new();
-    // Smallest escape-count seen at a literal ancestor. A literal makes the
-    // innermost escape datum only when it sits inside the pairing escape's
-    // body — i.e. when it enclosed at most `pos` escapes where `pos` is the
-    // pairing escape's index. A literal that also wraps the pairing escape
-    // lives in the quasi's template and cannot hide the escape's body.
-    let mut literal_min_enclosed = usize::MAX;
-    for ancestor in cx.ancestors() {
-        let head = match ancestor.kind() {
-            "sexp_comment" | "hash" => return true,
-            // A vector literal is data like a quotation: its contents are
-            // datum unless an unquote escape pairs them with an enclosing
-            // quasiquote, in which case the vector stays transparent.
-            "vector" | "quote" | "syntax" | "box" | "graph" => {
-                if escapes.is_empty() {
-                    return true;
-                }
-                literal_min_enclosed = literal_min_enclosed.min(escapes.len());
-                continue;
-            }
-            "quasiquote" => match escapes.iter().rposition(|e| *e == Escape::Quote) {
-                Some(0) => {
-                    escapes.clear();
-                    literal_min_enclosed = usize::MAX;
-                    continue;
-                }
-                Some(pos) => return literal_min_enclosed <= pos,
-                None => return true,
-            },
-            "quasisyntax" => match escapes.iter().rposition(|e| *e == Escape::Syntax) {
-                Some(0) => {
-                    escapes.clear();
-                    literal_min_enclosed = usize::MAX;
-                    continue;
-                }
-                Some(pos) => return literal_min_enclosed <= pos,
-                None => return true,
-            },
-            "unquote" | "unquote_splicing" => {
-                escapes.push(Escape::Quote);
-                continue;
-            }
-            "unsyntax" | "unsyntax_splicing" => {
-                escapes.push(Escape::Syntax);
-                continue;
-            }
-            "list" => match head_child(ancestor) {
-                Some(head) if head.kind() == "symbol" => text(cx, head),
-                _ => continue,
-            },
-            _ => continue,
-        };
-        match head {
-            "quote" | "syntax" => {
-                if escapes.is_empty() {
-                    return true;
-                }
-                literal_min_enclosed = literal_min_enclosed.min(escapes.len());
-            }
-            "quasiquote" => match escapes.iter().rposition(|e| *e == Escape::Quote) {
-                Some(0) => {
-                    escapes.clear();
-                    literal_min_enclosed = usize::MAX;
-                }
-                Some(pos) => return literal_min_enclosed <= pos,
-                None => return true,
-            },
-            "quasisyntax" => match escapes.iter().rposition(|e| *e == Escape::Syntax) {
-                Some(0) => {
-                    escapes.clear();
-                    literal_min_enclosed = usize::MAX;
-                }
-                Some(pos) => return literal_min_enclosed <= pos,
-                None => return true,
-            },
-            "unquote" | "unquote-splicing" => escapes.push(Escape::Quote),
-            "unsyntax" | "unsyntax-splicing" => escapes.push(Escape::Syntax),
-            _ => {}
-        }
-    }
-    // The innermost escape decides the node's fate. If it never paired,
-    // the node is datum only when a literal wraps the escape — otherwise
-    // `unquote`/`unsyntax` are ordinary callees whose argument is code.
-    !escapes.is_empty() && literal_min_enclosed != usize::MAX
+/// The head symbol of a list form.
+fn head_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
+    let head = head_child(n).filter(|head| n.kind() == "list" && head.kind() == "symbol")?;
+    Some(text(cx, head))
 }
 
 /// A `list` whose head splices its body definitions into the
 /// enclosing scope: `begin` and the `splicing-*` family. `module`
 /// forms are deliberately absent — a submodule's definitions are
-/// not in the file's provide scope, and only program-level
+/// not in the file's provide scope, and only the file module's
 /// `(provide ...)` forms are collected.
 fn module_level_list(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
     n.kind() == "list"
@@ -216,6 +120,25 @@ fn is_module_level(cx: &Cx<'_, '_>) -> bool {
     cx.ancestors()
         .take_while(|ancestor| ancestor.kind() != "program")
         .all(|ancestor| module_level_list(cx, ancestor))
+}
+
+/// The lists of the file module body: program children plus, at any
+/// depth, the forms each `module_level_list` splices into that body.
+fn module_forms<'t>(cx: &Cx<'_, '_>, root: Node<'t>) -> Vec<Node<'t>> {
+    let mut forms = Vec::new();
+    let mut pending = vec![root];
+    while let Some(parent) = pending.pop() {
+        for form in code_children(parent) {
+            if form.kind() != "list" {
+                continue;
+            }
+            if module_level_list(cx, form) {
+                pending.push(form);
+            }
+            forms.push(form);
+        }
+    }
+    forms
 }
 
 /// The signature of a `define`'s second child: `(name args ...)` for a
@@ -279,6 +202,7 @@ fn params_of_nodes<'s>(cx: &Cx<'_, 's>, nodes: &[Node<'_>]) -> Vec<Param<'s>> {
     let mut out = Vec::new();
     let mut keyword_only = false;
     let mut variadic_next = false;
+    let typed = scope::typed(cx);
     for child in nodes {
         let child = *child;
         match child.kind() {
@@ -303,8 +227,8 @@ fn params_of_nodes<'s>(cx: &Cx<'_, 's>, nodes: &[Node<'_>]) -> Vec<Param<'s>> {
                 variadic_next = true;
             }
             "list" => {
-                let mut inner = code_children(child).into_iter();
-                let Some(name) = inner.next() else {
+                let inner = code_children(child);
+                let Some((name, rest)) = inner.split_first() else {
                     keyword_only = false;
                     variadic_next = false;
                     continue;
@@ -314,13 +238,24 @@ fn params_of_nodes<'s>(cx: &Cx<'_, 's>, nodes: &[Node<'_>]) -> Vec<Param<'s>> {
                     variadic_next = false;
                     continue;
                 }
-                let default = inner.next();
+                // Typed Racket `[name : Type]` and `[name : Type default]`
+                // annotate the binder; only the slot after the type is a default.
+                let (annotation, default) = if typed
+                    && rest.len() >= 2
+                    && rest[0].kind() == "symbol"
+                    && text(cx, rest[0]) == ":"
+                {
+                    (Some(text(cx, rest[1])), rest.get(2))
+                } else {
+                    (None, rest.first())
+                };
                 out.push(Param {
-                    name: text(cx, name),
-                    ty: None,
-                    primitive_kind: PrimitiveKind::Other,
+                    name: text(cx, *name),
+                    ty: annotation,
+                    primitive_kind: annotation
+                        .map_or(PrimitiveKind::Other, annotations::primitive_kind),
                     has_default: default.is_some(),
-                    bool_default: default.is_some_and(|d| is_bool_default(cx, d)),
+                    bool_default: default.is_some_and(|d| is_bool_default(cx, *d)),
                     keyword_only,
                     is_variadic: variadic_next,
                 });
@@ -375,6 +310,15 @@ fn define_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>, name: &'s str) -> FunctionHead<
                 let inner = code_children(sig);
                 head.params = params_of_nodes(cx, inner.get(1..).unwrap_or(&[]));
             }
+            // A body that is exactly one procedure application forwards to it.
+            head.sole_call = context::body_start(cx, n).and_then(|start| match kids.get(start..) {
+                Some([form])
+                    if head_name(cx, *form).is_some_and(|name| lookup_head(name).is_none()) =>
+                {
+                    Some(form.id())
+                }
+                _ => None,
+            });
         }
         // `(define name (lambda (args ...) ...))`: parameters live in
         // the lambda form, which carries no name of its own.
@@ -387,6 +331,7 @@ fn define_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>, name: &'s str) -> FunctionHead<
         }
         _ => {}
     }
+    annotations::apply(cx, n, &kids, &mut head);
     head
 }
 
@@ -399,11 +344,76 @@ fn visibility_of(cx: &Cx<'_, '_>, name: &str) -> Visibility {
 }
 
 impl LangHooks for RacketHooks {
+    fn function_role(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Role {
+        context::role(cx, n)
+    }
+
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
-        let _ = (n, cx);
-        // Unreachable: `list` serves `Role::Function`, so the walker
-        // never consults `call`. Racket calls stay unmapped.
-        None
+        calls::call_head(n, cx)
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        calls::blocking_sleep(n, cx)
+    }
+
+    fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
+        calls::decl_names(n, cx, out);
+    }
+
+    fn write_roots<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
+        calls::write_roots(n, cx, out);
+    }
+
+    /// A binding clause scopes its name over the whole binding form, two
+    /// levels up; an internal definition scopes over its enclosing body.
+    fn decl_scope_parent(&self, depth: usize, _node: Node<'_>, cx: &Cx<'_, '_>) -> usize {
+        depth.saturating_sub(if context::is_binding(cx) { 2 } else { 1 })
+    }
+
+    fn block_scoped_decls(&self) -> bool {
+        true
+    }
+
+    fn module_region(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<CodeRole> {
+        flow::module_region(n, cx)
+    }
+
+    fn match_arm(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<WildcardArm> {
+        flow::match_arm(n, cx)
+    }
+
+    fn handler<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<Handler<'s>> {
+        flow::handler(n, cx)
+    }
+
+    fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
+        calls::struct_lit(n, cx)
+    }
+
+    fn ambient<'s>(
+        &self,
+        n: Node<'_>,
+        cx: &Cx<'_, 's>,
+        in_function: bool,
+        out: &mut Vec<(AmbientKind, &'s str, Pos)>,
+    ) {
+        calls::ambient(n, cx, in_function, out);
+    }
+
+    fn dynamic(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
+        calls::dynamic(n, cx)
+    }
+
+    fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
+        calls::assertion(n, cx)
+    }
+
+    fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
+        types::typedef(cx, n)
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
@@ -420,6 +430,11 @@ impl LangHooks for RacketHooks {
         for spec in kids {
             push_require_spec(cx, spec, out);
         }
+    }
+
+    /// Re-export-only files forward through (provide (all-from-out ...)).
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        imports::barrel(cx, root)
     }
 
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
@@ -486,23 +501,12 @@ impl LangHooks for RacketHooks {
         if root.kind() != "program" {
             return;
         }
-        for child in named_children(root) {
-            if child.kind() != "list" {
-                continue;
-            }
-            let mut kids = code_children(child).into_iter();
-            let Some(head) = kids.next() else {
-                continue;
-            };
-            if head.kind() != "symbol" || text(cx, head) != "provide" {
-                continue;
-            }
-            for spec in kids {
-                match spec.kind() {
-                    "symbol" => out.push(text(cx, spec)),
-                    "list" => provide_list_names(cx, root, spec, out),
-                    _ => {}
-                }
+        let forms = module_forms(cx, root);
+        for form in &forms {
+            match head_name(cx, *form) {
+                Some("provide") => provide_names(cx, &forms, &code_children(*form)[1..], out),
+                Some("provide/contract") => provide_names(cx, &forms, &[*form], out),
+                _ => {}
             }
         }
     }

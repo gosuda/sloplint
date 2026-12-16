@@ -1,0 +1,1 @@
+# Mixed sources, renamed fields and nested accesses are not one-to-one copies.

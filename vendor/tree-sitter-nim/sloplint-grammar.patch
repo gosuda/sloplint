@@ -1,0 +1,492 @@
+diff --git a/grammar.js b/grammar.js
+--- a/grammar.js
++++ b/grammar.js
+@@ -242,6 +242,9 @@
+     $._prefix_operator,
+     $._want_export_marker,
+     $._case_of,
++    $._paren_layout_start,
++    $._paren_layout_end,
++    $._value_start,
+   ],
+ 
+   extras: $ => [
+@@ -578,17 +581,30 @@
+     var_section: $ =>
+       // Prefer the interpretation of var section over var_type
+       prec.dynamic(1, seq(keyword("var"), $._variable_declaration_section)),
+-    _variable_declaration_section: $ => section($, $.variable_declaration),
++    _variable_declaration_section: $ =>
++      section($, $.variable_declaration, optional(seq($.variable_declaration, ";"))),
+     variable_declaration: $ =>
+       choice(
+         seq(
+           $.symbol_declaration_list,
+           seq(":", field("type", $.type_expression)),
+-          optional(seq("=", field("value", $._expression_with_post_block)))
++          optional(
++            seq(
++              "=",
++              $._value_start,
++              field("value", $._expression_with_post_block)
++            )
++          )
+         ),
+         seq(
+           $.symbol_declaration_list,
+-          optional(seq("=", field("value", $._expression_with_post_block)))
++          optional(
++            seq(
++              "=",
++              $._value_start,
++              field("value", $._expression_with_post_block)
++            )
++          )
+         )
+       ),
+ 
+@@ -719,10 +735,26 @@
+     _variant_declaration_body: $ =>
+       prec.right(
+         seq(
+-          $.variant_discriminator_declaration,
+-          optional(":"),
+-          repeat(
+-            field("alternative", alias($._of_declaration_branch, $.of_branch))
++          choice(
++            seq(
++              $.variant_discriminator_declaration,
++              optional(":"),
++              repeat(
++                field(
++                  "alternative",
++                  alias($._of_declaration_branch, $.of_branch)
++                )
++              )
++            ),
++            seq(
++              optional(":"),
++              repeat1(
++                field(
++                  "alternative",
++                  alias($._of_declaration_branch, $.of_branch)
++                )
++              )
++            )
+           ),
+           optional($._inhibit_keyword_termination),
+           optional(
+@@ -1261,6 +1293,7 @@
+           optional(";"),
+           $._paren_close
+         ),
++        seq("(", $._paren_layout_start, $._semi_statement_list, $._paren_layout_end, ")"),
+         seq("(", ";", sep1($._statement, ";"), optional(";"), $._paren_close)
+       ),
+     dot_expression: $ =>
+@@ -1332,7 +1365,7 @@
+     pragma_list: $ =>
+       seq(
+         "{.",
+-        optional($._colon_equal_expression_list),
++        repeat($._colon_equal_expression_list),
+         choice($._dot_curly_close, $._curly_close)
+       ),
+     expression_list: $ => prec.right(sep1(choice($._expression), ",")),
+@@ -1362,6 +1395,7 @@
+       seq(
+         field("left", $._left_hand_side),
+         "=",
++        $._value_start,
+         field("right", $._expression_with_post_block)
+       ),
+     _left_hand_side: $ => $._simple_expression,
+@@ -1592,9 +1626,14 @@
+  *
+  * @param {RuleOrLiteral} rule - The rule to be matched.
+  */
+-function section($, rule) {
++function section($, rule, ...tail) {
+   return choice(
+     rule,
+-    seq($._layout_start, repeat(seq(rule, $._layout_terminator)), $._layout_end)
++    seq(
++      $._layout_start,
++      repeat(seq(rule, $._layout_terminator)),
++      ...tail,
++      $._layout_end
++    )
+   );
+ }
+--- a/src/scanner.c
++++ b/src/scanner.c
+@@ -237,6 +237,9 @@
+   UNARY_OP,
+   WANT_EXPORT_MARKER,
+   OF,
++  PAREN_LAYOUT_START,
++  PAREN_LAYOUT_END,
++  VALUE_START,
+   TOKEN_TYPE_LEN
+ };
+ 
+@@ -259,6 +262,9 @@
+     "UNARY_OP",
+     "WANT_EXPORT_MARKER",
+     "OF",
++    "PAREN_LAYOUT_START",
++    "PAREN_LAYOUT_END",
++    "VALUE_START",
+ };
+ #endif
+ 
+@@ -731,9 +737,48 @@
+   }
+ }
+ 
+-const struct valid_tokens NO_LAYOUT_END_CTX =
+-    VALID_TOKENS(TO_VT_BIT(INHIBIT_LAYOUT_END) | TO_VT_BIT(LONG_STRING_QUOTE));
++LEX_FN(starts_statement)
++{
++  const char* word;
++  switch (context_lookahead(ctx)) {
++  case 'v':
++    word = "ar";
++    break;
++  case 'l':
++    word = "et";
++    break;
++  case 'c':
++    word = "onst";
++    break;
++  case 'i':
++    word = "f";
++    break;
++  case 'w':
++    word = "hile";
++    break;
++  case 'd':
++    word = "iscard";
++    break;
++  default:
++    return false;
++  }
+ 
++  context_mark_end(ctx);
++  for (; *word; word++) {
++    context_advance(ctx, false);
++    skip_underscore(ctx);
++    if (!chrcaseeq(context_lookahead(ctx), (uint32_t)*word)) {
++      return false;
++    }
++  }
++  const uint32_t next = context_advance(ctx, false);
++  return !is_identifier(next) && next < 128;
++}
++
++const struct valid_tokens NO_LAYOUT_END_CTX = VALID_TOKENS(
++    TO_VT_BIT(INHIBIT_LAYOUT_END) | TO_VT_BIT(LONG_STRING_QUOTE) |
++    TO_VT_BIT(PAREN_LAYOUT_END));
++
+ // This function is big by design.
+ //
+ // NOLINTNEXTLINE(*-cognitive-complexity)
+@@ -750,6 +795,16 @@
+ 
+   indent_value current_layout = indent_vec_back(&ctx->state->layout_stack);
+ 
++  if (current_indent > current_layout &&
++      valid_tokens_test(ctx->valid_tokens, PAREN_LAYOUT_START) &&
++      !valid_tokens_is_error(ctx->valid_tokens)) {
++    if (!starts_statement(ctx) ||
++        indent_vec_push(&ctx->state->layout_stack, current_indent) < 0) {
++      return false;
++    }
++    return context_finish(ctx, PAREN_LAYOUT_START);
++  }
++
+   if (valid_tokens_test(ctx->valid_tokens, LAYOUT_START)) {
+     if (current_indent > current_layout) {
+       if (indent_vec_push(&ctx->state->layout_stack, current_indent) < 0) {
+@@ -1052,6 +1107,23 @@
+   return context_finish(ctx, result);
+ }
+ 
++LEX_FN(lex_value_start)
++{
++  if (!valid_tokens_test(ctx->valid_tokens, VALUE_START) ||
++      valid_tokens_is_error(ctx->valid_tokens) ||
++      context_lookahead(ctx) == '#' || context_eof(ctx) ||
++      ctx->state->layout_stack.len == 0) {
++    return false;
++  }
++  const indent_value indent = context_indent(ctx);
++  if (indent != INVALID_INDENT_VALUE &&
++      indent <= indent_vec_back(&ctx->state->layout_stack)) {
++    return false;
++  }
++  context_mark_end(ctx);
++  return context_finish(ctx, VALUE_START);
++}
++
+ LEX_FN(lex_main)
+ {
+   TRY_LEX(ctx, lex_init);
+@@ -1061,6 +1133,14 @@
+ 
+   size_t spaces = scan_spaces(ctx, false);
+ 
++  TRY_LEX(ctx, lex_value_start);
++  if (valid_tokens_test(ctx->valid_tokens, PAREN_LAYOUT_END) &&
++      !valid_tokens_is_error(ctx->valid_tokens) &&
++      context_lookahead(ctx) == ')' && ctx->state->layout_stack.len > 1) {
++    indent_vec_pop(&ctx->state->layout_stack);
++    return context_finish(ctx, PAREN_LAYOUT_END);
++  }
++
+   TRY_LEX(ctx, lex_indent);
+   TRY_LEX(ctx, lex_operators, spaces == 0);
+   TRY_LEX(ctx, lex_inline_layout);
+diff --git a/test/corpus/sloplint_sum_type_case.txt b/test/corpus/sloplint_sum_type_case.txt
+new file mode 100644
+index 0000000..fdaf43f
+--- /dev/null
++++ b/test/corpus/sloplint_sum_type_case.txt
+@@ -0,0 +1,237 @@
++================================================================================
++Sum type object case without a discriminator
++================================================================================
++
++type
++  Opt[T] = object
++    case
++    of None: discard
++    of Some: val: T
++  Shape = object
++    x, y: float
++    case
++    of Circle: r: float
++    of Rect: w, h: float
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (type_section
++    (type_declaration
++      (type_symbol_declaration
++        name: (identifier)
++        (generic_parameter_list
++          (parameter_declaration
++            (symbol_declaration_list
++              (symbol_declaration
++                name: (identifier))))))
++      (object_declaration
++        (field_declaration_list
++          (variant_declaration
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (discard_statement)))
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (field_declaration
++                  (symbol_declaration_list
++                    (symbol_declaration
++                      name: (identifier)))
++                  type: (type_expression
++                    (identifier)))))))))
++    (type_declaration
++      (type_symbol_declaration
++        name: (identifier))
++      (object_declaration
++        (field_declaration_list
++          (field_declaration
++            (symbol_declaration_list
++              (symbol_declaration
++                name: (identifier))
++              (symbol_declaration
++                name: (identifier)))
++            type: (type_expression
++              (identifier)))
++          (variant_declaration
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (field_declaration
++                  (symbol_declaration_list
++                    (symbol_declaration
++                      name: (identifier)))
++                  type: (type_expression
++                    (identifier)))))
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (field_declaration
++                  (symbol_declaration_list
++                    (symbol_declaration
++                      name: (identifier))
++                    (symbol_declaration
++                      name: (identifier)))
++                  type: (type_expression
++                    (identifier)))))))))))
++
++================================================================================
++Sum type object case with indented branches
++================================================================================
++
++type
++  Wide = object
++    case
++    of Empty:
++      discard
++    of Pair:
++      left: int
++      right: string
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (type_section
++    (type_declaration
++      (type_symbol_declaration
++        name: (identifier))
++      (object_declaration
++        (field_declaration_list
++          (variant_declaration
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (discard_statement)))
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (field_declaration
++                  (symbol_declaration_list
++                    (symbol_declaration
++                      name: (identifier)))
++                  type: (type_expression
++                    (identifier)))
++                (field_declaration
++                  (symbol_declaration_list
++                    (symbol_declaration
++                      name: (identifier)))
++                  type: (type_expression
++                    (identifier)))))))))))
++
++================================================================================
++Sum type object case sections with a colon and an else branch
++================================================================================
++
++type
++  Two = object
++    case
++    of A: discard
++    case:
++    of B: discard
++    else: x: int
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (type_section
++    (type_declaration
++      (type_symbol_declaration
++        name: (identifier))
++      (object_declaration
++        (field_declaration_list
++          (variant_declaration
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (discard_statement))))
++          (variant_declaration
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (discard_statement)))
++            alternative: (else_branch
++              consequence: (field_declaration_list
++                (field_declaration
++                  (symbol_declaration_list
++                    (symbol_declaration
++                      name: (identifier)))
++                  type: (type_expression
++                    (identifier)))))))))))
++
++================================================================================
++Sum type object case nested in a discriminated branch
++================================================================================
++
++type
++  Nest = object
++    case k: bool
++    of true:
++      case
++      of Inner: discard
++    of false: discard
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (type_section
++    (type_declaration
++      (type_symbol_declaration
++        name: (identifier))
++      (object_declaration
++        (field_declaration_list
++          (variant_declaration
++            (variant_discriminator_declaration
++              (symbol_declaration_list
++                (symbol_declaration
++                  name: (identifier)))
++              type: (type_expression
++                (identifier)))
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (variant_declaration
++                  alternative: (of_branch
++                    values: (expression_list
++                      (identifier))
++                    consequence: (field_declaration_list
++                      (discard_statement))))))
++            alternative: (of_branch
++              values: (expression_list
++                (identifier))
++              consequence: (field_declaration_list
++                (discard_statement)))))))))
++
++================================================================================
++Sum type object case without branches
++:error
++================================================================================
++
++type
++  Bare = object
++    case
++  After = object
++
++--------------------------------------------------------------------------------
++
++================================================================================
++Sum type object case with a missing branch value
++:error
++================================================================================
++
++type
++  Opt[T] = object
++    case
++    of None: discard
++    of : val: T
++
++--------------------------------------------------------------------------------

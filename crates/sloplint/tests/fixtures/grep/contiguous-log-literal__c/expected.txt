@@ -1,2 +1,6 @@
 pos.c:4 info grep/contiguous-log-literal
 pos.c:5 info grep/contiguous-log-literal
+pos.c:14 info grep/contiguous-log-literal
+pos.c:15 info grep/contiguous-log-literal
+pos.c:16 info grep/contiguous-log-literal
+pos.c:17 info grep/contiguous-log-literal

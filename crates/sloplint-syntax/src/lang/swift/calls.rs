@@ -2,8 +2,9 @@ use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind};
 use tree_sitter::Node;
 
 use crate::hooks::{
-    CallHead, Cx, any_named_child, binary_concat, child_by_field, find_map_named_child,
-    first_named_child_matching, named_children, narrow, pos_of, string_arg_shape, text, trimmed,
+    CallHead, Cx, any_named_child, binary_concat, binary_operands, child_by_field,
+    find_map_named_child, first_named_child_matching, named_children, narrow, pos_of,
+    string_arg_shape, text, trimmed,
 };
 use sloplint_core::text::longest_static_chunk;
 
@@ -126,12 +127,9 @@ fn concat_static(cx: &Cx<'_, '_>, value: Node<'_>) -> u32 {
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {
         if node.kind() == "additive_expression"
-            && node.child_count() == 3
-            && node.child(1).is_some_and(|op| text(cx, op) == "+")
+            && let Some(operands) = binary_operands(cx, node, "+")
         {
-            for operand in [node.child(0), node.child(2)].into_iter().flatten() {
-                stack.push(operand);
-            }
+            stack.extend(operands);
         } else if STRING_KINDS.contains(&node.kind()) {
             longest = longest.max(static_run(
                 cx,
@@ -195,11 +193,22 @@ fn call_args<'s>(cx: &Cx<'_, 's>, call: Node<'_>) -> Vec<Arg<'s>> {
     positional.chain(trailing).collect()
 }
 
+pub(super) fn call_target(n: Node<'_>) -> Option<Node<'_>> {
+    let mut target = n.named_child(0)?;
+    while target.kind() == "prefix_expression" {
+        if child_by_field(target, "operation")?.kind() == "." {
+            break;
+        }
+        target = child_by_field(target, "target")?;
+    }
+    Some(target)
+}
+
 pub(crate) fn call_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHead<'s>> {
     if is_subscript(n) {
         return None;
     }
-    let callee = n.named_child(0)?;
+    let callee = call_target(n)?;
     let member = member_callee(cx, callee);
     Some(CallHead {
         callee: member.unwrap_or_else(|| trimmed(cx, callee)),
@@ -239,7 +248,7 @@ pub(crate) fn assertion(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
     if n.kind() != "call_expression" {
         return None;
     }
-    let callee = trimmed(cx, n.named_child(0)?);
+    let callee = trimmed(cx, call_target(n)?);
     let arguments = value_arguments(n);
     let first = first_value_argument(n).and_then(|a| child_by_field(a, "value"));
     let shape = swift_assert_shape(first);
@@ -278,7 +287,7 @@ pub(crate) fn dynamic(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str> {
         return None;
     }
     let first = first_value_argument(n).and_then(|a| child_by_field(a, "value"))?;
-    let message = match trimmed(cx, n.named_child(0)?) {
+    let message = match trimmed(cx, call_target(n)?) {
         "NSSelectorFromString" => "NSSelectorFromString() with computed name",
         "NSClassFromString" => "NSClassFromString() with computed name",
         _ => return None,

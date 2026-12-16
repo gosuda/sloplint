@@ -1,0 +1,2 @@
+cache.Tests.ps1:4 info agent/informative-assertions
+cache.Tests.ps1:6 info agent/informative-assertions

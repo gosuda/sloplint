@@ -1,1 +1,2 @@
-a.dart:2 info grep/no-dynamic-symbol
+a.dart:5 info grep/no-dynamic-symbol
+a.dart:8 info grep/no-dynamic-symbol

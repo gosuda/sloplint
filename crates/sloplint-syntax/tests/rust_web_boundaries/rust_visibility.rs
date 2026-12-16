@@ -89,6 +89,34 @@ fn visibility_text_decides_the_fact() {
 }
 
 #[test]
+fn generic_impl_visibility_follows_the_type_scope() {
+    for name in ["Local", "raw", "union", "safe", "default"] {
+        for separator in ["", "::"] {
+            let implementation =
+                format!("impl {name}{separator}<u8> {{ pub fn get(&self) -> u8 {{ self.0 }} }}");
+            let module = format!("pub struct {name}<T>(T); {implementation}");
+            let block = format!("fn f() {{ struct {name}<T>(T); {implementation} }}");
+            for (source, expected) in [(&module, EXPORTED), (&block, RESTRICTED)] {
+                let rows = functions(source);
+                let method = rows
+                    .iter()
+                    .find(|entry| entry.0 == "get")
+                    .expect("get method");
+                assert_eq!(method.1, expected, "{source}");
+            }
+        }
+    }
+    let qualified = functions(
+        "pub struct raw<T>(T); fn f() { struct raw<T>(T); impl crate::raw<u8> { pub fn get(&self) -> u8 { self.0 } } }",
+    );
+    let method = qualified
+        .iter()
+        .find(|entry| entry.0 == "get")
+        .expect("get method");
+    assert_eq!(method.1, EXPORTED);
+}
+
+#[test]
 fn trait_methods_inherit_the_trait_visibility() {
     let source = "pub trait Draw {\nfn paint(&self);\nfn sketch(&self) {}\n}\npub(crate) trait Hidden {\nfn quiet(&self) {}\n}\n";
     assert_eq!(

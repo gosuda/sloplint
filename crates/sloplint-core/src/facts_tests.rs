@@ -1,8 +1,9 @@
+use std::collections::BTreeSet;
+
 use crate::facts::*;
 use crate::finding::line_starts;
 use crate::lang::Lang;
 use crate::role::CodeRole;
-use std::collections::BTreeSet;
 
 fn plain_function(name: &str, pos: Pos) -> Function<'_> {
     Function {
@@ -26,6 +27,9 @@ fn plain_function(name: &str, pos: Pos) -> Function<'_> {
         missing_annotations: vec![],
         cognitive: 0,
         max_depth: 0,
+        body_start_byte: 0,
+        end_byte: u32::MAX,
+        shadow_params: Vec::new(),
         deepest_line: 0,
         end_line: pos.line,
         has_value_return: false,
@@ -72,12 +76,15 @@ fn projects_public_surface_and_barrel() {
         }],
         wildcard_arms: vec![],
         handlers: vec![],
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         redundant_elses: Vec::new(),
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        type_module: None,
         barrel: Some(Barrel {
             targets: vec![vec!["a.rs".to_string(), "a/mod.rs".to_string()]],
         }),
@@ -132,12 +139,15 @@ fn serialized_world_facts_carry_no_line_text() {
         impls: vec![],
         wildcard_arms: vec![],
         handlers: vec![],
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         redundant_elses: Vec::new(),
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        type_module: None,
         barrel: None,
         has_inline_tests: false,
     };
@@ -204,12 +214,15 @@ fn world_facts_carry_the_package_key() {
         impls: vec![],
         wildcard_arms: vec![],
         handlers: vec![],
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         redundant_elses: Vec::new(),
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        type_module: None,
         barrel: None,
         has_inline_tests: false,
     };
@@ -241,12 +254,15 @@ fn facts_with(
         imports: vec![],
         wildcard_arms: vec![],
         handlers: vec![],
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         redundant_elses: Vec::new(),
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
         dynamic_symbols: vec![],
         ambient: vec![],
+        type_module: None,
         barrel: None,
         has_inline_tests: false,
     }
@@ -545,5 +561,20 @@ fn manifests_apply_only_to_their_ecosystem() {
     assert!(
         !package_scope(Lang::JavaScript, "src/app.js", &py).1,
         "a foreign ecosystem's manifest does not report manifest origin"
+    );
+}
+
+#[test]
+fn manifest_match_requires_whole_path_segments() {
+    let pack = manifests(&[("pack", ManifestKind::JavaScript)]);
+    assert_eq!(
+        package_scope(Lang::TypeScript, "packages/ui/src/app.ts", &pack),
+        ("packages".to_string(), false),
+        "a manifest directory matches whole path segments, not string prefixes"
+    );
+    assert_eq!(
+        package_scope(Lang::TypeScript, "pack/ui/src/app.ts", &pack),
+        ("pack".to_string(), true),
+        "a manifest directory matches its own segment"
     );
 }

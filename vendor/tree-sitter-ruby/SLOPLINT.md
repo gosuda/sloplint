@@ -10,15 +10,19 @@ Date: 2026-10-20.
 - This directory is the published crate plus the patch below. `README.md`, `LICENSE`,
   `queries/`, `bindings/rust/` and `Cargo.toml` are the published files.
 - `sloplint-grammar.patch` is the diff of `grammar.js` and `src/scanner.c` against the
-  upstream tag. It applies with `git apply` in a clone of tag v0.23.1.
+  upstream tag. It applies with `git apply` in a clone of tag v0.23.1. The
+  `test/corpus/sloplint_*.txt` files are separately maintained test files, not part of
+  the patch (see Regenerating src/).
 
 ## Why
 
 The published grammar reports a parse error on valid Ruby. sloplint skips a whole file on
-any error node. This patch removes two errors that were reproduced on real files:
+any error node. This patch fixes errors reproduced on real files:
 
 - a `=begin` block comment that ends too early;
-- a method named `self` or `super` (`def self`).
+- a method named `self` or `super` (`def self`);
+- a global variable symbol written with punctuation, such as `:$'` in a `when`
+  clause or `:$=` as a hash key.
 
 ## Regenerating src/
 
@@ -77,11 +81,13 @@ Setter named `self` or `super`, the grammar change of upstream
 - The method name moved from `_method_rest` to `method` and `singleton_method`.
   `_method_rest` is now `_method_body` or an endless body. The `grammar.js` change
   is the 519decea hunk.
-- All other trees are unchanged, including `def self.f = f -1` (a binary, see the
-  endless command body below), `def name=(v) = v` and `def self.name=(v) = v`.
-  Ruby 3.3.8 rejects the last two, as it does `def self.self=(v) = v`, which also
-  keeps its tree.
-- `node-types.json` is byte for byte the same (checked with `cmp`).
+
+Command-block chains own their argument lists and subsequent blocks.
+
+Ruby 3.3 allows endless command bodies. `def self.f = f -1` calls `f` with a
+negative argument, but `def self.f = f - 1` subtracts. Ordinary, singleton, and
+index setters still need `end`. `and` and `or` stay statement operators rather
+than call arguments.
 
 ## Changes to src/scanner.c
 
@@ -114,6 +120,20 @@ Setter named `self` or `super`, the grammar change of upstream
   then treats the next column-zero `/`, `*`, `-` or `[` as the start of
   an argument. This keeps `/abc/`, `*args, 1`, `-1` and `[1]` inside
   the command. The upstream base errors on all four valid inputs.
+- A symbol such as `:$'`, `:$"`, `:$:` or `:$?` is one `simple_symbol`. The scanner
+  read `'` and `"` after `:$` as the start of a delimited symbol, so `:$'` got
+  an ERROR node and `:$"` no symbol. After `$` in `scan_symbol_identifier`,
+  one punctuation character now closes the symbol. Ruby accepts each of them, and it
+  rejects `:$` and `:$ `, which still give an error.
+  `grammar.js` is unchanged, so `src/parser.c` is not regenerated.
+- The local punctuation list now includes `=` and `*`, the two remaining
+  single-character names in `global_variable`. RuboCop uses
+  `:$= => [:$IGNORECASE]` in `Style/SpecialGlobalVars`. Ruby 3.3.8 reads
+  `:$=` as one symbol, even next to `=>` or `==`. The operator scanner used
+  to reject a single `=` and consume both characters of `==` or `**` after
+  `:$`. The symbol now ends after the first punctuation character. Ordinary
+  operator symbols still reject `:=`. See
+  `test/corpus/sloplint_global_symbols.txt`.
 
 ## Constructs verified fixed
 
@@ -170,7 +190,7 @@ identical with the vendored grammar (sexp compared for each).
   - A form feed or vertical tab directly before `=begin` at the start of
     the input or after a continued block comment (see the scanner notes).
   - Inherited from the upstream base and sloplint main: `puts not (x)`,
-    `x = not false`, `foo(a and b)`, and `puts \` + LF + `{a: 1}`.
+    `x = not false`, and `puts \` + LF + `{a: 1}`.
 - Some inputs that the upstream base and sloplint main accept now report
   errors. Ruby 3.3.8 rejects all of them:
   - `=begin!` + LF + `=end`, because `!` does not end a block marker.
@@ -180,47 +200,26 @@ identical with the vendored grammar (sexp compared for each).
     Bare `not` now parses only where a command expression is allowed.
     `not x` as a statement, `if not x`, `x while not y` and
     `puts not(x)` stay valid.
-- A heredoc opened inside a string interpolation when the heredoc bodies nest.
-  Minimal forms, all valid for `ruby -c`:
-  `x do` newline `a = <<B` newline `#{<<A}` newline `A` newline `B` newline `end`
-  (missing `end` error), and `x = [1, <<XXX1,` with `foo #{<<XXX2} bar` and
-  `222 #{<<XXX3} 444` body lines (missing `]` error). Single-line forms such as
-  `n = [1, "#{<<NN1}", 3,` with the body on the following lines parse.
-- Cause: `scanner.c` keeps pending heredoc bodies first-opened-first (it always reads
-  `open_heredocs[0]`). Ruby 3.3.8 reads nested bodies depth-first; this was checked by
-  running the nested forms and printing the strings.
-- One attempt was made and reverted. It let a heredoc opened inside an active body
-  preempt the bodies waiting behind it, and it matched the end word only at column
-  zero. With it, the upstream corpus fell from 298 of 298 to 293 of 298. The five
-  failing cases were `basic heredocs`, `heredocs in context starting with dot`,
-  `heredocs with in args, pairs, and arrays`, `heredocs with method calls and
-  interpolation with method calls` and `heredoc content that starts with a dot`.
-  The full mruby `literals.rb` (master copy) still had an error, at line 434, in that
-  run. In the same session `tree-sitter parse` and `tree-sitter test` disagreed on
-  inputs that both read, so what the attempt did to the small nested forms is not
-  verified. No claim is made that it fixed them, or that no other design could.
-- Evidence, mruby test files that `ruby -c` accepts. The cargo registry holds one copy:
-  `libnghttp2-sys-0.1.13+1.68.1/nghttp2/third-party/mruby/test/t/codegen.rb` (missing
-  `end` at line 196) and `literals.rb` (error at line 105). A second, newer copy of the
-  same two files was fetched from the mruby GitHub repository (branch master) for the
-  first minimization: `literals.rb` error at line 137, `codegen.rb` missing `end` at
-  line 610. The first searches covered the Go module cache and `~/compiler` (nothing),
-  `find / -xdev` (it did not enter `/home`, a separate ZFS mount), and a `find /home/alpha`
-  that timed out. The cargo registry was not searched, so the registry copy was found
-  only later by the corpus sweep.
-- Endless method whose body is a command call, valid since Ruby 3.3:
-  `def m3(x) = x + 1` newline `def cm1 = m3 42`. The parser puts an error node around the
-  command name `m3` and parses only `42` as the body. `ruby -c` 3.3.8 accepts these two
-  lines alone. Found by the sweep in mruby `test/t/syntax.rb` (error span line 868,
-  columns 14 to 16, which is `m3`). That file also holds a `circular argument reference`
-  at lines 587 and 600 that `ruby -c` 3.3.8 rejects, so the whole file stays an error
-  even if this gap is fixed. Not in the gap list, so not changed.
+
+## Nested heredocs
+
+A heredoc inside an interpolation finishes before the enclosing body
+resumes. Heredocs opened on the same line keep their opening order.
+
+A terminator is recognized only when the complete end word is on its own
+line with no trailing space. Indentation before the end word is permitted
+only for `<<-` and `<<~` heredocs; for a plain `<<WORD` heredoc the end word
+must start at column zero. EOF without a terminator remains a syntax error.
+
+The cases are guarded by the tests in
+`crates/sloplint-syntax/tests/grammar_gaps/ruby.rs`, with Ruby 3.3.8
+`ruby -c` as the oracle for validity.
 
 Inputs that are not valid Ruby and so stay errors: `=begin` with no closing
 `=end`, `=begin` closed only by `=endx`, `def f` with no `end`, `def self` with no `end`,
 `def self.build` with no `end`, and `def self rescue 1`.
 
-## Corpus results
+## Earlier corpus results
 
 - Upstream `tree-sitter test` at tag v0.23.1, before: 290 of 290 pass.
 - After the patch: 290 of 290 upstream cases pass.

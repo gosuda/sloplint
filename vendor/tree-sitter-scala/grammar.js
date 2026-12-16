@@ -71,11 +71,8 @@ const OP_RUN_SLASH = `${OP_RUN}/?`;
 const OP_RUN1_SLASH = `(?:${OP_STEP}+/?|/)`;
 const OP_TAIL_LEFT = opStep(OP_END_LEFT);
 const OP_TAIL_NO_COLON = opStep(OP_NO_COLON);
-// The restricted single-character set of the old token: technically any \p{Sm}
-// should be allowed, but that includes `=`, and `⇒` must stay lexable as the
-// Scala 2 `=>` (see fatArrow below).
 const OP_SINGLE_UNICODE =
-  "\\u00ac\\u00b1\\u00d7\\u00f7\\u2190-\\u2194\\u2200-\\u22ff\\p{So}";
+  SM_NONASCII.replace("\\u21d2", "") + "\\p{So}";
 // Multi-character first set of the iother class: opchars not claimed by a
 // dedicated precedence level.
 const OP_OTHER_FIRST = "#?@\\\\~" + SM_NONASCII + "\\p{So}";
@@ -253,6 +250,8 @@ const statementExpression = $ => choice($.expression, $.do_while_expression);
 // keyword extraction still lexes such words here as names.
 const wordName = $ =>
   alias(choice($._alpha_identifier, $._backquoted_id), $.identifier);
+const operatorWord = $ =>
+  choice(wordName($), alias(choice("enum", "given", "export"), $.identifier));
 
 // The identifier rule spelled as its alternatives, each aliased back to
 // identifier. A single-token alternative carries its alias on the parent
@@ -590,9 +589,10 @@ module.exports = grammar({
     [$._type_identifier, $.ascription_expression],
     [$._given_constructor, $._type_identifier],
     [$.instance_expression],
-    // A semicolon after a body is either a statement separator or the one
-    // in front of an end marker. Fork until the tag decides.
+    // The gate before a catch or finally may instead belong to an outer
+    // control expression. Fork until the keyword or end marker decides.
     [$.try_expression],
+    [$.try_expression, $.expression],
     [$._if_body],
     // Same separator-or-marker fork as above.
     [$.function_definition],
@@ -716,11 +716,11 @@ module.exports = grammar({
       // and reserving them breaks the parsing completely.
       "abstract",
       "case",
-      // 'catch',
+      "catch",
       "class",
       "def",
       "do",
-      // 'else',
+      "else",
       "enum", // Scala 3
       "export", // Scala 3
       "extends",
@@ -2650,19 +2650,16 @@ module.exports = grammar({
         optional($._end_marker_kw_tail),
       ),
 
-    // The marker tail sits outside the precedence wrapper. Inside it, the
-    // right associativity would force `end f` onto the try instead of the
-    // enclosing definition.
     try_expression: $ =>
       seq(
-        prec.right(
-          PREC.control,
+        "try",
+        choice(
           seq(
-            "try",
             field("body", $._indentable_expression),
             optional($.catch_clause),
             optional($.finally_clause),
           ),
+          prec.dynamic(1, field("body", $.try_expression)),
         ),
         optional($._end_marker_kw_tail),
       ),
@@ -2968,17 +2965,11 @@ module.exports = grammar({
           ),
         );
       const op = tok => alias(tok, $.operator_identifier);
-      // The alphanumeric operator takes the bare word tokens, not the
-      // identifier rule: `this`, `super`, and the soft-keyword tokens never
-      // continue an infix chain, so their columns drop out of every
-      // post-expression state. A soft keyword used as an infix method
-      // (`x open y`) still lexes here through keyword extraction, because
-      // no soft-keyword token is valid before the statement boundary.
       return choice(
         production(
           PREC.iname,
           "left",
-          choice(wordName($), alias($._word_operator_eol, $.identifier)),
+          choice(operatorWord($), alias($._word_operator_eol, $.identifier)),
         ),
         production(PREC.iassign, "left", op(OP_TOKEN.assign)),
         production(PREC.ior, "left", op($._op_left_or)),
@@ -3019,8 +3010,7 @@ module.exports = grammar({
      */
     postfix_expression: $ =>
       choice(
-        // Bare word tokens for the same reason as the iname production.
-        prec.right(PREC.iname, seq($._infix_operand, wordName($))),
+        prec.right(PREC.iname, seq($._infix_operand, operatorWord($))),
         $._symbolic_postfix_expression,
       ),
 
@@ -3201,7 +3191,7 @@ module.exports = grammar({
               ),
               // `'val` — a keyword can still name a Scala 2 symbol literal
               // (scalding's `'row, 'col, 'val` column literals).
-              alias("val", $.identifier),
+              alias(choice("val", "catch", "else"), $.identifier),
               $.null_literal,
               $.boolean_literal,
             ),

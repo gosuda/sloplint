@@ -1,1 +1,4 @@
 src/lib.mli:1 minor grep/generic-name
+src/functions.mli:1 minor grep/generic-name
+src/functions.mli:4 minor grep/generic-name
+src/functions.mli:8 minor grep/generic-name

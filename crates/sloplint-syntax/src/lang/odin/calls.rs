@@ -3,8 +3,8 @@ use tree_sitter::Node;
 
 use super::has_operator;
 use crate::hooks::{
-    CallHead, Cx, child_by_field, first_named_child, last_named_child, named_children, narrow,
-    pos_of, slice, string_arg_shape, text, trimmed,
+    CallHead, Cx, FileSetKind, child_by_field, first_named_child, first_of_kind, last_named_child,
+    named_children, narrow, pos_of, slice, string_arg_shape, strip_quotes, text, trimmed,
 };
 
 fn odin_static_run(cx: &Cx<'_, '_>, operand: Node<'_>) -> u32 {
@@ -245,6 +245,27 @@ pub(crate) fn qualified_callee<'s>(cx: &Cx<'_, 's>, n: Node<'_>, func: Node<'_>)
     odin_callee(cx, n, func).0
 }
 
+/// The callee of a call written as a statement, resolved without the walker
+/// path: `a.b(x)` may parse as a member expression ending in the call.
+pub(crate) fn statement_callee<'s>(cx: &Cx<'_, 's>, s: Node<'_>) -> Option<&'s str> {
+    let mut call = s;
+    while call.kind() == "member_expression" {
+        call = last_named_child(call)?;
+    }
+    if call.kind() != "call_expression" {
+        return None;
+    }
+    let func = child_by_field(call, "function").or_else(|| first_named_child(call))?;
+    if call.id() == s.id() || func.kind() != "identifier" {
+        return Some(qualified_callee_with(cx, func, odin_path_simple(func)));
+    }
+    let receiver = first_named_child(s)?;
+    if !odin_path_simple(receiver) {
+        return Some(text(cx, func));
+    }
+    Some(slice(cx.src, s.start_byte(), func.end_byte()))
+}
+
 fn qualified_callee_with<'s>(cx: &Cx<'_, 's>, func: Node<'_>, simple: bool) -> &'s str {
     if simple {
         return trimmed(cx, func);
@@ -333,8 +354,27 @@ fn odin_is_compare(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
     (0..n.child_count()).any(|i| n.child(i).is_some_and(equal))
 }
 
-fn is_reflect_callee(callee: &str) -> bool {
-    callee.contains(".struct_field_by_name") || callee.ends_with("reflect.enum_from_name")
+fn is_reflect_callee(cx: &Cx<'_, '_>, callee: &str) -> bool {
+    let Some((module, "struct_field_by_name" | "enum_from_name")) = callee.split_once('.') else {
+        return false;
+    };
+    let aliases = cx.file_names(FileSetKind::Module, || {
+        let Some(root) = cx.root() else {
+            return Vec::new();
+        };
+        let mut cursor = root.walk();
+        root.named_children(&mut cursor)
+            .filter(|n| n.kind() == "import_declaration")
+            .filter_map(|n| {
+                let path = strip_quotes(text(cx, first_of_kind(n, &["string"])?));
+                if path != "core:reflect" {
+                    return None;
+                }
+                Some(child_by_field(n, "alias").map_or("reflect", |alias| text(cx, alias)))
+            })
+            .collect()
+    });
+    aliases.contains(&module) && !super::sleeps::shadowed(cx, module)
 }
 
 fn is_formatted_assert(callee: &str) -> bool {
@@ -356,7 +396,7 @@ pub(crate) fn dynamic_head(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str>
         return None;
     }
     let func = child_by_field(n, "function").or_else(|| first_named_child(n))?;
-    if !is_reflect_callee(qualified_callee(cx, n, func)) {
+    if !is_reflect_callee(cx, qualified_callee(cx, n, func)) {
         return None;
     }
     let args = positional_nodes(n, func);

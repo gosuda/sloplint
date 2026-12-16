@@ -1731,9 +1731,9 @@ Mathematical double-struck identifier
 
 (module
   (check
-    term: (identifier))
-  (custom_command
-    command: (custom_command_head)))
+    term: (app
+      fn: (identifier)
+      arg: (identifier))))
 
 ==============
 Add decl doc command

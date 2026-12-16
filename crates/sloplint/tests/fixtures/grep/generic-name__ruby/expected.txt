@@ -1,1 +1,9 @@
 a.rb:1 minor grep/generic-name
+argument_name.rb:2 minor grep/generic-name
+module_function.rb:4 minor grep/generic-name
+module_function.rb:7 minor grep/generic-name
+module_function.rb:9 minor grep/generic-name
+visibility.rb:6 minor grep/generic-name
+visibility.rb:9 minor grep/generic-name
+reopened.rb:3 minor grep/generic-name
+reopened.rb:13 minor grep/generic-name

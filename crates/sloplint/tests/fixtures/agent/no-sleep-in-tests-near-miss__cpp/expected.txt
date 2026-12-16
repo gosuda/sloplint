@@ -1,0 +1,1 @@
+# Zero and negative delays, expired steady-clock deadlines, unevaluated calls, fake clocks, a sleep_for macro, and library code do not wait in tests.

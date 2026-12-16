@@ -1,0 +1,100 @@
+================================================================================
+A general comment may terminate an ordinary or labeled call before the next case
+================================================================================
+
+package p
+func f() {
+    switch x {
+    case 1: g() /* multi
+line */ case 2: L:g() /* multi
+line */ case 3: M:; g() /* multi
+line */ default:
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (expression_switch_statement
+          value: (identifier)
+          (expression_case
+            value: (expression_list (int_literal))
+            (statement_list
+              (expression_statement
+                (call_expression function: (identifier) arguments: (argument_list)))
+              (comment)))
+          (expression_case
+            value: (expression_list (int_literal))
+            (statement_list
+              (labeled_statement
+                label: (label_name)
+                (expression_statement
+                  (call_expression function: (identifier) arguments: (argument_list))))
+              (comment)))
+          (expression_case
+            value: (expression_list (int_literal))
+            (statement_list
+              (labeled_statement label: (label_name) (empty_statement))
+              (expression_statement
+                (call_expression function: (identifier) arguments: (argument_list)))
+              (comment)))
+          (default_case))))))
+
+================================================================================
+Only nonempty initializers and loop conditions can end at a general comment
+================================================================================
+
+package p
+func f() {
+    if /* start
+*/ x := g() /* init
+*/ x {}
+    for i := 0 /* init
+*/ i < 3 /* condition
+*/ i++ {}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (if_statement
+          (comment)
+          initializer: (short_var_declaration
+            left: (expression_list (identifier))
+            right: (expression_list
+              (call_expression function: (identifier) arguments: (argument_list))))
+          (comment)
+          condition: (identifier)
+          consequence: (block))
+        (for_statement
+          (for_clause
+            initializer: (short_var_declaration
+              left: (expression_list (identifier))
+              right: (expression_list (int_literal)))
+            (comment)
+            condition: (binary_expression left: (identifier) right: (int_literal))
+            (comment)
+            update: (inc_statement (identifier)))
+          body: (block))))))
+
+================================================================================
+A same-line general comment cannot separate a call from the next case
+:error
+================================================================================
+
+package p
+func f() { switch x { case 1: L:g() /* same line */ case 2: } }
+
+--------------------------------------------------------------------------------

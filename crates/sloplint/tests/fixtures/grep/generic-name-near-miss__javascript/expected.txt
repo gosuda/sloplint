@@ -1,1 +1,1 @@
-# Near-miss: domain-specific name; private `run` is not public.
+# Near-miss: domain-specific name; private `run` is not public; a CommonJS key, not a function's own name, is public; nested, default-object, and comma-wrapped values stay private; a CommonJS key exports no unrelated same-named local.

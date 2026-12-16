@@ -19,6 +19,11 @@ enum TokenType {
     CLOSE_BRACKET,
     CLOSE_BRACE,
     EXCEPT,
+    ALIAS_IDENTIFIER,
+    ALIAS_STRING_START,
+    ALIAS_EQUALS,
+    ALIAS_PIPE,
+    ALIAS_END,
 };
 
 typedef enum {
@@ -91,6 +96,42 @@ typedef struct {
 static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
 
 static inline void skip(TSLexer *lexer) { lexer->advance(lexer, true); }
+
+static bool is_identifier_start(int32_t c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+
+static bool is_identifier_char(int32_t c) { return is_identifier_start(c) || (c >= '0' && c <= '9'); }
+
+// Bazel keywords cannot name a type. None, True and False are literals here.
+static bool is_alias_reserved(const char *word) {
+    static const char *const reserved[] = {
+        "False", "None",   "True",     "and",   "as",     "assert", "break", "class",  "continue",
+        "def",   "del",    "elif",     "else",  "except", "finally", "for",  "from",   "global",
+        "if",    "import", "in",       "is",    "lambda", "load",   "nonlocal", "not", "or",
+        "pass",  "raise",  "return",   "try",   "while",  "with",   "yield",
+    };
+    for (size_t i = 0; i < sizeof(reserved) / sizeof(reserved[0]); i++) {
+        if (strcmp(word, reserved[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// An alias `=` or top-level `|` keeps its right operand on the same line.
+static bool scan_alias_operator(TSLexer *lexer, enum TokenType symbol, bool same_line) {
+    advance(lexer);
+    lexer->mark_end(lexer);
+    if (same_line) {
+        while (lexer->lookahead == ' ' || lexer->lookahead == '\t' || lexer->lookahead == '\f') {
+            advance(lexer);
+        }
+        if (lexer->lookahead == '\n' || lexer->lookahead == '\r' || lexer->lookahead == '#' || lexer->eof(lexer)) {
+            return false;
+        }
+    }
+    lexer->result_symbol = symbol;
+    return true;
+}
 
 bool tree_sitter_starlark_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
     Scanner *scanner = (Scanner *)payload;
@@ -264,6 +305,12 @@ bool tree_sitter_starlark_external_scanner_scan(void *payload, TSLexer *lexer, c
         }
     }
 
+    if (!error_recovery_mode && valid_symbols[ALIAS_END] &&
+        (found_end_of_line || lexer->lookahead == '#' || lexer->lookahead == ';')) {
+        lexer->result_symbol = ALIAS_END;
+        return true;
+    }
+
     if (found_end_of_line) {
         if (scanner->indents.size > 0) {
             uint16_t current_indent_length = *array_back(&scanner->indents);
@@ -298,11 +345,45 @@ bool tree_sitter_starlark_external_scanner_scan(void *payload, TSLexer *lexer, c
         }
     }
 
-    if (first_comment_indent_length == -1 && valid_symbols[STRING_START]) {
+    bool alias_string = !error_recovery_mode && valid_symbols[ALIAS_STRING_START];
+    bool raw_alias_string = false;
+    if (!error_recovery_mode && first_comment_indent_length == -1) {
+        if (valid_symbols[ALIAS_EQUALS] && lexer->lookahead == '=') {
+            return !found_end_of_line && scan_alias_operator(lexer, ALIAS_EQUALS, true);
+        }
+        if (valid_symbols[ALIAS_PIPE] && lexer->lookahead == '|') {
+            return scan_alias_operator(lexer, ALIAS_PIPE, valid_symbols[ALIAS_END]);
+        }
+        if ((valid_symbols[ALIAS_IDENTIFIER] || alias_string) && is_identifier_start(lexer->lookahead)) {
+            char word[16] = {0};
+            size_t length = 0;
+            for (; is_identifier_char(lexer->lookahead); length++) {
+                if (length < sizeof(word) - 1) {
+                    word[length] = (char)lexer->lookahead;
+                }
+                advance(lexer);
+            }
+            raw_alias_string =
+                alias_string && length == 1 && word[0] == 'r' && (lexer->lookahead == '"' || lexer->lookahead == '\'');
+            if (!raw_alias_string) {
+                if (!valid_symbols[ALIAS_IDENTIFIER] || (length < sizeof(word) - 1 && is_alias_reserved(word))) {
+                    return false;
+                }
+                lexer->mark_end(lexer);
+                lexer->result_symbol = ALIAS_IDENTIFIER;
+                return true;
+            }
+        }
+    }
+
+    if (first_comment_indent_length == -1 && (valid_symbols[STRING_START] || alias_string)) {
         Delimiter delimiter = new_delimiter();
+        if (raw_alias_string) {
+            set_raw(&delimiter);
+        }
 
         bool has_flags = false;
-        while (lexer->lookahead) {
+        while (!alias_string && lexer->lookahead) {
             if (lexer->lookahead == 'f' || lexer->lookahead == 'F') {
                 set_format(&delimiter);
             } else if (lexer->lookahead == 'r' || lexer->lookahead == 'R') {
@@ -316,7 +397,7 @@ bool tree_sitter_starlark_external_scanner_scan(void *payload, TSLexer *lexer, c
             advance(lexer);
         }
 
-        if (lexer->lookahead == '`') {
+        if (!alias_string && lexer->lookahead == '`') {
             set_end_character(&delimiter, '`');
             advance(lexer);
             lexer->mark_end(lexer);
@@ -348,7 +429,7 @@ bool tree_sitter_starlark_external_scanner_scan(void *payload, TSLexer *lexer, c
 
         if (end_character(&delimiter)) {
             array_push(&scanner->delimiters, delimiter);
-            lexer->result_symbol = STRING_START;
+            lexer->result_symbol = alias_string ? ALIAS_STRING_START : STRING_START;
             scanner->inside_f_string = is_format(&delimiter);
             return true;
         }

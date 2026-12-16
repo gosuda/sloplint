@@ -1,6 +1,50 @@
 # tree-sitter-kotlin-ng, vendored for sloplint
 
-Status: PARTIAL. 18 of the 19 named Kotlin clusters are fixed for their repro shapes. 3 are open. The residual files below are listed by file, with their shape.
+Status: PARTIAL. The residual counts below describe the rounds that measured them.
+
+Round 17 fixes a nested class whose primary constructor starts on the next
+line (K-NESTEDCTOR): `public class Builder\n  internal constructor(...) :`
+inside a class body, and the same head split by a comment. Kotlin binds
+`[modifiers] constructor` after an open class head to the primary
+constructor across the line break; the scanner instead emitted the member
+separator whenever `_class_member_semi` was valid, so the word became a
+secondary constructor of the outer class and the rest of the file failed.
+The scanner now keeps the head open where `constructor` is valid and no
+expression continuation (`?.`, `!is`) is, the same test the `(` case uses.
+A complete member before `constructor` (`val a: Int`, `class Inner : Base`,
+`data class D(val x: Int)`, an initializer or lambda) still takes the
+separator, and `constructor.x`/`constructor = x` stay identifiers.
+
+On the 41 public Kotlin files in the round-21 failure list, the raw parser
+cleared six (five kotlinpoet `Builder` files and detekt `XmlEscape.kt`); the
+other 35 report the same first error span as before. Kotlin 2.4.20's PSI
+parser finds no syntax errors in the six files, and its primary and
+secondary constructor counts match the new trees in each file. The corpus
+passes 69 of 69 cases with tree-sitter 0.27.1 (ABI 15) from a fresh `HOME`.
+This is a scanner-only change; `grammar.js` and the generated parser are
+unchanged.
+
+Round 16 fixes annotated member accessors after an expression (K-ACCANNO). At a class-member or file-level boundary where an accessor is still possible, the scanner uses the same lookahead for a newline before `@` as for a semicolon. The valid
+`!is` token distinguishes an expression from a property type. The explicit
+accessor separator keeps the annotation out of the preceding expression's
+trailing lambda. The probe skips comments in annotation arguments and leaves
+annotations on following members alone. The file-level form parses too: an annotated setter after an `=` getter stays on the one top-level property, `var value: String = ""` then `get() = field` then `@Deprecated("x") set(value) { field = value }`, with the annotation under the setter's modifiers. A setter after a block getter also belongs to the property when the annotation arguments span several lines. Skipping the annotation alone does not work: an earlier scanner change that did that made `ChannelProducerConsumerBenchmark.kt` line 43 fail with `MISSING "get"`, a file the published grammar parses cleanly.
+
+The raw parser cleared five of the 13 Ktor failures and introduced no new
+errors across 3,786 public Ktor and detekt sources. Kotlin 2.4.20's PSI parser
+found no syntax errors in the five files. This is a scanner-only change; the
+generated ABI 15 parser is unchanged.
+
+Round 15 fixes `where` at the start of a statement (K-WHERE). The scanner
+used to suppress the newline before every `where`, merging `where?.let { ... }`
+and `where = predicate` into the preceding expression. The grammar now
+exposes the `where` token to the scanner so it can suppress the separator
+only where a type constraint is possible. This preserves multiline bounds
+and keeps a malformed `fun <T> f(t: T)\nwhere = t` from being split into a
+declaration and an assignment. Raw parsing cleared 12 Exposed files among
+the 41 public Kotlin files flagged in the audit. The other 29 still report
+errors. The vendored corpus passed 67 of 67 cases with tree-sitter 0.27.1
+(ABI 15).
 
 Round 14 adds loop statements to `if`/`else` branch bodies (K-IFLOOP):
 `if (m) for (c in ys) D()`, `else while (d) g()`, `if (a) for ((p, q) in m)
@@ -80,12 +124,11 @@ Limits:
 
 The modifier word scan also skips comments so `private /* note */ field = v` still attaches, but a comment crossed there no longer lets a continuation keyword suppress the separator: `else`/`in`/`instanceof`/`by`/`as`/`where` after a comment-crossed modifier word emit the semi exactly as upstream does when a comment ends the word scan (`x\nfoo /* c */ as Int` splits instead of merging). The accessor keywords `get`/`set`/`constructor`/`field` keep their own checks after a comment, which is an improvement over upstream, where a comment between a modifier and `get`/`set` already broke the chain.
 
-## Open named clusters (4)
+## Open named clusters (3)
 
-1. KSUSP-N (K05): `suspend` as an expression identifier, `fun g(suspend: Int, x: Int): Int = suspend + x`. The named label `g(suspend = 1)` is accepted. Making `suspend` reserved caused grammar conflicts (`suspend '{'` collides with `lambda_literal`, `suspend '@'` with `function_modifier`/`type_modifiers`); it was dropped from `_reserved_identifier` in round 2 for that reason. kotlinc reports `suspend` used as a bare expression only as a type or invocation error, so the expression form is not a syntax control. `dynamic` was tried in `_reserved_identifier` too and reverted: it collides with the `dynamic` type literal at `'.'`/`'?'` follow positions.
-2. KACCSET (K13): annotated setter after an `=` getter. A scanner change that skipped the annotation was tried and reverted: it made `ChannelProducerConsumerBenchmark.kt` line 43 fail with `MISSING "get"`, a file the published grammar parses cleanly.
-3. KSUSPPAREN (K19): `suspend ((Int) -> String?)`. A modifier prefix on `parenthesized_type` is ambiguous with `function_type`.
-4. KPARENVAL (K20): `(fn)(call, it)` callee inside a lambda. Needs a declared conflict.
+1. KSUSP-N (K05): `suspend` as an expression identifier, `fun g(suspend: Int, x: Int): Int = suspend + x`. The named label `g(suspend = 1)` is accepted. Making `suspend` reserved caused grammar conflicts (`suspend '{'` collides with `lambda_literal`, `suspend '@'` with `function_modifier`/`type_modifiers`); it was dropped from `_reserved_identifier` in round 2 for that reason. kotlinc reports `suspend` used as a bare expression only as a type or invocation error, so the expression form is not a syntax control. `dynamic` is in `_reserved_identifier` instead, aliased to `identifier` at `prec.dynamic(0)`, with a declared conflict against `_dynamic_type` (`prec.dynamic(1, 'dynamic')`, reached from `type` and `_receiver_type`). It works in all three positions: as a binding or parameter name (`val dynamic = 20`, `var dynamic = 0`, `fun key(dynamic: Boolean = false)`), as a value (`dynamic + 1`, `dynamic.size`, `dynamic++`), and as a type (`fun echo(input: dynamic): dynamic`). The parameter form still requires its type: `fun echo(dynamic: )` is an error.
+2. KSUSPPAREN (K19): `suspend ((Int) -> String?)`. A modifier prefix on `parenthesized_type` is ambiguous with `function_type`.
+3. KPARENVAL (K20): `(fn)(call, it)` callee inside a lambda. Needs a declared conflict.
 
 KSPLITCTOR (K14) is fixed in round 2 by the scanner change below. KVARARGARR (K23) parses as of round 2 because `collection_literal` now permits zero elements; the acceptance is broader than kotlinc's annotation-only rule (see over-acceptance notes).
 
@@ -216,3 +259,18 @@ upstream v1.1.0 parser, not introduced by this round):
   errors: a real `;` lexes as the external `_semi`, never as the literal
   `';'` the `if_expression` rule lists, so the `optional(';')` path is
   dead. Upstream errors identically on `if (x) f(); else g()`.
+
+## Multi-dollar strings (scope)
+
+The opening dollar prefix fixes the required dollar count for that
+string, in regular (`$$"..."`) and triple-quoted (`$$"""..."""`) forms
+alike. A shorter dollar run is literal text; only an exact-width run
+(`$${...}`, `$$name` for width two; `$$${...}` for width three) opens an
+interpolation expression, whose body keeps its own code including
+nested templates. A longer run is not ignored: its leading extra
+dollars are literal text, and the trailing exact-width run opens the
+interpolation (e.g. `$$$name` in a width-two string is a literal `$`
+followed by `$$name`). Short names (`$$name`) use Kotlin's Unicode
+letter class for identifier characters, without depending on the
+process locale. A following string resets the count from its own
+opening prefix.

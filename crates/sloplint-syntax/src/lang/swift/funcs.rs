@@ -46,14 +46,69 @@ fn has_private_modifier(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
     })
 }
 
-fn enclosing_public(cx: &Cx<'_, '_>, _n: Node<'_>) -> bool {
-    !cx.ancestors()
+fn has_visibility_modifier(n: Node<'_>) -> bool {
+    any_named_child(n, |c| {
+        c.kind() == "modifiers" && any_named_child(c, |m| m.kind() == "visibility_modifier")
+    })
+}
+
+fn extension(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
+    child_by_field(n, "declaration_kind").is_some_and(|kind| trimmed(cx, kind) == "extension")
+}
+
+fn extends_public_type(cx: &Cx<'_, '_>, decl: Node<'_>) -> bool {
+    if has_visibility_modifier(decl) || !extension(cx, decl) {
+        return false;
+    }
+    let Some(name) = child_by_field(decl, "name") else {
+        return false;
+    };
+    let public = cx.file_names(crate::hooks::FileSetKind::Type, || {
+        let mut names: Vec<_> = cx
+            .root()
+            .into_iter()
+            .flat_map(named_children)
+            .filter(|item| {
+                matches!(item.kind(), "class_declaration" | "protocol_declaration")
+                    && !extension(cx, *item)
+                    && has_public_modifier(cx, *item)
+            })
+            .filter_map(|item| child_by_field(item, "name").map(|id| trimmed(cx, id)))
+            .collect();
+        names.sort_unstable();
+        names
+    });
+    public.binary_search(&trimmed(cx, name)).is_ok()
+}
+
+fn declared_public(cx: &Cx<'_, '_>, decl: Node<'_>, container: Option<Node<'_>>) -> bool {
+    if has_visibility_modifier(decl) {
+        has_public_modifier(cx, decl)
+    } else {
+        container.is_some_and(|c| extension(cx, c) && has_public_modifier(cx, c))
+    }
+}
+
+fn is_exported(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
+    let mut containers = cx
+        .ancestors()
         .take_while(|a| !BOUNDARY.contains(&a.kind()))
-        .any(|a| a.kind() == "class_declaration" && !has_public_modifier(cx, a))
+        .filter(|a| a.kind() == "class_declaration");
+    let mut container = containers.next();
+    if !declared_public(cx, n, container) {
+        return false;
+    }
+    while let Some(decl) = container {
+        container = containers.next();
+        if !declared_public(cx, decl, container) && !extends_public_type(cx, decl) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn visibility_of(cx: &Cx<'_, '_>, n: Node<'_>) -> Visibility {
-    if has_public_modifier(cx, n) && enclosing_public(cx, n) {
+    if is_exported(cx, n) {
         Visibility::Exported
     } else if has_private_modifier(cx, n) {
         Visibility::Private
@@ -314,7 +369,10 @@ fn closure_param<'s>(cx: &Cx<'_, 's>, param: Node<'_>) -> Param<'s> {
         if !child.is_named() {
             continue;
         }
-        if child.kind() == "simple_identifier" && field == Some("name") && name.is_empty() {
+        if name.is_empty()
+            && (child.kind() == "self_expression"
+                || (child.kind() == "simple_identifier" && field == Some("name")))
+        {
             name = text(cx, child);
         } else if ty.is_none() && matches!(field, Some("name") | Some("type")) {
             ty = Some(trimmed(cx, child));

@@ -1,0 +1,191 @@
+================================================================================
+Qualified record patterns and unnamed type patterns in switch labels
+================================================================================
+
+switch (result) {
+    case EvaluationResult.Value(var value) -> use(value);
+    case EvaluationResult.NoResult _ -> {}
+}
+
+--------------------------------------------------------------------------------
+
+(program
+  (switch_expression
+    (parenthesized_expression
+      (identifier))
+    (switch_block
+      (switch_rule
+        (switch_label
+          (pattern
+            (record_pattern
+              (scoped_type_identifier
+                (type_identifier)
+                (type_identifier))
+              (record_pattern_body
+                (record_pattern_component
+                  (type_identifier)
+                  (identifier))))))
+        (expression_statement
+          (method_invocation
+            (identifier)
+            (argument_list
+              (identifier)))))
+      (switch_rule
+        (switch_label
+          (pattern
+            (type_pattern
+              (scoped_type_identifier
+                (type_identifier)
+                (type_identifier))
+              (identifier))))
+        (block)))))
+
+================================================================================
+Nested qualified records after instanceof
+================================================================================
+
+if (input instanceof Nested.Pair(_, Nested.Value(String text))) {}
+
+--------------------------------------------------------------------------------
+
+(program
+  (if_statement
+    (parenthesized_expression
+      (instanceof_expression
+        (identifier)
+        (record_pattern
+          (scoped_type_identifier
+            (type_identifier)
+            (type_identifier))
+          (record_pattern_body
+            (record_pattern_component
+              (underscore_pattern))
+            (record_pattern
+              (scoped_type_identifier
+                (type_identifier)
+                (type_identifier))
+              (record_pattern_body
+                (record_pattern_component
+                  (type_identifier)
+                  (identifier))))))))
+    (block)))
+
+================================================================================
+Unnamed type patterns can share a guard without changing constant lists
+================================================================================
+
+switch (input) {
+    case Long _, Integer _, Double _ when enabled -> {}
+    case Color.RED, Color.BLUE -> {}
+}
+
+--------------------------------------------------------------------------------
+
+(program
+  (switch_expression
+    (parenthesized_expression
+      (identifier))
+    (switch_block
+      (switch_rule
+        (switch_label
+          (pattern
+            (type_pattern
+              (type_identifier)
+              (identifier)))
+          (pattern
+            (type_pattern
+              (type_identifier)
+              (identifier)))
+          (pattern
+            (type_pattern
+              (type_identifier)
+              (identifier)))
+          (guard
+            (identifier)))
+        (block))
+      (switch_rule
+        (switch_label
+          (field_access
+            (identifier)
+            (identifier))
+          (field_access
+            (identifier)
+            (identifier)))
+        (block)))))
+
+================================================================================
+Empty records and nested record alternatives introduce no variables
+================================================================================
+
+switch (value) {
+    case Empty(), NoBindings.Wrap(A(_, var _)), CharSequence _ -> {}
+}
+
+--------------------------------------------------------------------------------
+
+(program
+  (switch_expression
+    (parenthesized_expression
+      (identifier))
+    (switch_block
+      (switch_rule
+        (switch_label
+          (pattern
+            (record_pattern
+              (identifier)
+              (record_pattern_body)))
+          (pattern
+            (record_pattern
+              (scoped_type_identifier
+                (type_identifier)
+                (type_identifier))
+              (record_pattern_body
+                (record_pattern
+                  (identifier)
+                  (record_pattern_body
+                    (record_pattern_component
+                      (underscore_pattern))
+                    (record_pattern_component
+                      (type_identifier)
+                      (identifier)))))))
+          (pattern
+            (type_pattern
+              (type_identifier)
+              (identifier))))
+        (block)))))
+
+================================================================================
+A record pattern cannot end with a comma
+:error
+================================================================================
+
+switch (input) { case EvaluationResult.Value(var value, ) -> {} }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A pattern declaring a variable cannot share a label
+:error
+================================================================================
+
+switch (input) { case String name, Integer _ -> {} }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A shared label cannot bind a variable inside a nested record
+:error
+================================================================================
+
+switch (input) { case String _, Outer.Wrap(Inner(var value)) -> {} }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A constant cannot share a label with an unnamed type pattern
+:error
+================================================================================
+
+switch (input) { case null, Long _ -> {} }
+
+--------------------------------------------------------------------------------

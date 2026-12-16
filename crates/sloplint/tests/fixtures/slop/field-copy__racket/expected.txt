@@ -1,0 +1,2 @@
+# Positive: every new initialization argument copies the same field of user.
+src/convert.rkt:17 minor slop/field-copy

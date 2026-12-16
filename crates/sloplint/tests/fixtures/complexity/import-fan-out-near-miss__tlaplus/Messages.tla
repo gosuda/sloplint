@@ -1,0 +1,3 @@
+---- MODULE Messages ----
+Payload == "ready"
+====

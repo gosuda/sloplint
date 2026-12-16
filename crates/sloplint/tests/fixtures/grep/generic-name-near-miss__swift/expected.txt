@@ -1,1 +1,2 @@
 # domain-specific name is not in the generic list.
+# members of an internal extension, and of a type nested in a public extension, default to internal.

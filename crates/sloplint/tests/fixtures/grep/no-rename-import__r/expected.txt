@@ -1,0 +1,8 @@
+# Positive: box::use attaches each module member under the alias left of `=`,
+# so `select`, `clean_rows`, and `str_detect` vanish from every use site.
+# A namespace alias beside the member rename leaves the member rename flagged.
+src/rename.R:1 info grep/no-rename-import
+src/local.R:1 info grep/no-rename-import
+src/multiline.R:3 info grep/no-rename-import
+src/dotted.R:1 info grep/no-rename-import
+src/identifier.R:1 info grep/no-rename-import

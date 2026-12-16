@@ -1,5 +1,5 @@
 ================================================================================
-Unsupported unsafe binary comparison in an if condition
+Unsafe binary comparison in an if condition
 ================================================================================
 
 func f(_ a: Int, _ b: Int) -> Bool {
@@ -27,15 +27,17 @@ func f(_ a: Int, _ b: Int) -> Bool {
     (user_type
       (type_identifier))
     (function_body
-      (ERROR
-        (equality_expression
-          (simple_identifier)
-          (simple_identifier))
-        (lambda_literal
+      (statements
+        (if_statement
+          (unsafe_expression
+            (equality_expression
+              (simple_identifier)
+              (simple_identifier)))
           (statements
             (control_transfer_statement
               (boolean_literal))))
-        (simple_identifier)))))
+        (control_transfer_statement
+          (boolean_literal))))))
 
 ================================================================================
 Unsafe call in an if condition
@@ -94,7 +96,7 @@ func g(_ x: Bool) -> Bool {
           (simple_identifier))))))
 
 ================================================================================
-Unsupported unsafe binary comparison in a while condition
+Unsafe binary comparison in a while condition
 ================================================================================
 
 func f(_ a: Int, _ b: Int) -> Bool {
@@ -122,14 +124,16 @@ func f(_ a: Int, _ b: Int) -> Bool {
     (user_type
       (type_identifier))
     (function_body
-      (ERROR
-        (equality_expression
-          (simple_identifier)
-          (simple_identifier))
-        (lambda_literal
+      (statements
+        (while_statement
+          (unsafe_expression
+            (equality_expression
+              (simple_identifier)
+              (simple_identifier)))
           (statements
             (control_transfer_statement)))
-        (simple_identifier)))))
+        (control_transfer_statement
+          (boolean_literal))))))
 
 ================================================================================
 Unsafe in a guard condition
@@ -899,7 +903,7 @@ func f() { if unsafe a + b { 1 } { return } }
             (control_transfer_statement)))))))
 
 ================================================================================
-Preserve recovery for if unsafe a == b {}
+Unsafe binary comparison in a flat if condition
 ================================================================================
 
 if unsafe a == b {}
@@ -907,17 +911,14 @@ if unsafe a == b {}
 --------------------------------------------------------------------------------
 
 (source_file
-  (ERROR
+  (if_statement
     (unsafe_expression
-      (call_expression
-        (equality_expression
-          (simple_identifier)
-          (simple_identifier))
-        (call_suffix
-          (lambda_literal))))))
+      (equality_expression
+        (simple_identifier)
+        (simple_identifier)))))
 
 ================================================================================
-Preserve recovery for while unsafe a == b {}
+Unsafe binary comparison in a flat while condition
 ================================================================================
 
 while unsafe a == b {}
@@ -925,14 +926,11 @@ while unsafe a == b {}
 --------------------------------------------------------------------------------
 
 (source_file
-  (ERROR
+  (while_statement
     (unsafe_expression
-      (call_expression
-        (equality_expression
-          (simple_identifier)
-          (simple_identifier))
-        (call_suffix
-          (lambda_literal))))))
+      (equality_expression
+        (simple_identifier)
+        (simple_identifier)))))
 
 ================================================================================
 Preserve recovery for switch unsafe a == b { default: break }
@@ -1318,23 +1316,14 @@ if await a == b && c {}
 
 ================================================================================
 Preserve recovery for if unsafe a == b && c {}
+:error
 ================================================================================
 
 if unsafe a == b && c {}
 
 --------------------------------------------------------------------------------
 
-(source_file
-  (ERROR
-    (unsafe_expression
-      (call_expression
-        (equality_expression
-          (simple_identifier)
-          (conjunction_expression
-            (simple_identifier)
-            (simple_identifier)))
-        (call_suffix
-          (lambda_literal))))))
+
 
 ================================================================================
 Preserve recovery for if await a == b || c == d {}
@@ -3081,7 +3070,7 @@ func t() async { switch await unsafe Box<Int>(x).value?.flag { default: break } 
                     (control_transfer_statement)))))))))))
 
 ================================================================================
-Preserve recovery for if unsafe Box<Int>(x).count == b {}
+Unsafe binary comparison of a generic constructor member in a flat if condition
 ================================================================================
 
 if unsafe Box<Int>(x).count == b {}
@@ -3089,26 +3078,23 @@ if unsafe Box<Int>(x).count == b {}
 --------------------------------------------------------------------------------
 
 (source_file
-  (ERROR
+  (if_statement
     (unsafe_expression
-      (call_expression
-        (equality_expression
-          (navigation_expression
-            (constructor_expression
-              (user_type
-                (type_identifier)
-                (type_arguments
-                  (user_type
-                    (type_identifier))))
-              (constructor_suffix
-                (value_arguments
-                  (value_argument
-                    (simple_identifier)))))
-            (navigation_suffix
-              (simple_identifier)))
-          (simple_identifier))
-        (call_suffix
-          (lambda_literal))))))
+      (equality_expression
+        (navigation_expression
+          (constructor_expression
+            (user_type
+              (type_identifier)
+              (type_arguments
+                (user_type
+                  (type_identifier))))
+            (constructor_suffix
+              (value_arguments
+                (value_argument
+                  (simple_identifier)))))
+          (navigation_suffix
+            (simple_identifier)))
+        (simple_identifier)))))
 
 ================================================================================
 Preserve recovery for if await Box<Int>(x).count == b {}

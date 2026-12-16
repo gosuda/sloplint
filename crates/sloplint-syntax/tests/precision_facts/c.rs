@@ -336,3 +336,38 @@ fn escape_and_macro_break_static_runs() {
         "escapes and macros end the run, got {shapes:?}"
     );
 }
+
+#[test]
+fn plus_with_comment_keeps_static_run() {
+    let analysis = facts_of(
+        "void log_error(const char *msg);\nvoid f(const char *tag) {\nlog_error(\"abcdefgh\" + /* why */ tag);\nlog_error(\"abcdefgh\" + tag);\nlog_error(\"ab\" + /* why */ tag);\nlog_error(\"ab\" + tag);\n}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    let shapes: Vec<ArgShape> = analysis
+        .facts
+        .calls
+        .iter()
+        .filter(|c| c.callee == "log_error")
+        .map(|c| {
+            c.args
+                .first()
+                .unwrap_or_else(|| panic!("log call has a message"))
+                .shape
+                .clone()
+        })
+        .collect();
+    assert_eq!(
+        shapes,
+        vec![
+            ArgShape::Concat { longest_static: 8 },
+            ArgShape::Concat { longest_static: 8 },
+            ArgShape::Concat { longest_static: 2 },
+            ArgShape::Concat { longest_static: 2 }
+        ],
+        "a comment after + keeps the static run, got {shapes:?}"
+    );
+}

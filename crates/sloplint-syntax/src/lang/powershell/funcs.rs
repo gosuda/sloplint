@@ -1,8 +1,10 @@
-use sloplint_core::facts::{Param, PrimitiveKind, TypeDef, Visibility};
+use sloplint_core::facts::{Param, PrimitiveKind, TypeDef, Visibility, powershell_primitive};
 use tree_sitter::Node;
 
+use super::exports::{PsModuleExports, module_exports};
+use super::imports::ends_with_ignore_case;
 use crate::hooks::{
-    Container, Cx, FunctionHead, TypeHead, any_named_child, first_of_kind, named_children,
+    Container, Cx, FunctionHead, TypeHead, any_named_child, first_of_kind, named_children, narrow,
     only_named_child_matching, pos_of, preceding_comments, text, trimmed,
 };
 
@@ -23,36 +25,15 @@ pub(crate) fn ps_var_name(t: &str) -> &str {
 }
 
 fn ps_param_ty<'s>(cx: &Cx<'_, 's>, p: Node<'_>) -> Option<&'s str> {
-    if let Some(found) = first_of_kind(p, &["type_literal"]) {
-        return Some(text(cx, found));
-    }
-    let var = first_of_kind(p, &["variable"])?;
-    let full = text(cx, p);
-    let end = var
-        .start_byte()
-        .saturating_sub(p.start_byte())
-        .min(full.len());
-    let before = &full[..end];
-    let close = before.rfind(']')?;
-    let open = before[..close].rfind('[')?;
-    Some(&before[open..=close])
-}
-
-fn ps_typed_primitive(ty: &str) -> PrimitiveKind {
-    let inner = ty
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(ty);
-    if inner.eq_ignore_ascii_case("bool") || inner.eq_ignore_ascii_case("switch") {
-        return PrimitiveKind::Bool;
-    }
-    if inner.eq_ignore_ascii_case("string") {
-        return PrimitiveKind::Str;
-    }
-    if inner.eq_ignore_ascii_case("int") {
-        return PrimitiveKind::Int;
-    }
-    PrimitiveKind::Other
+    let ty = first_of_kind(p, &["type_literal"]).or_else(|| {
+        let attrs = first_of_kind(p, &["attribute_list"])?;
+        let attr = named_children(attrs).into_iter().find(|&attr| {
+            attr.kind() == "attribute"
+                && any_named_child(attr, |child| child.kind() == "type_literal")
+        })?;
+        first_of_kind(attr, &["type_literal"])
+    })?;
+    Some(text(cx, ty))
 }
 
 fn ps_default_primitive(bool_default: bool) -> PrimitiveKind {
@@ -76,7 +57,7 @@ fn push_ps_param<'s>(cx: &Cx<'_, 's>, p: Node<'_>, out: &mut Vec<Param<'s>>) {
         v.eq_ignore_ascii_case("$true") || v.eq_ignore_ascii_case("$false")
     });
     let primitive_kind = match ty {
-        Some(t) => ps_typed_primitive(t),
+        Some(t) => powershell_primitive(t).1,
         None => ps_default_primitive(bool_default),
     };
     out.push(Param {
@@ -133,6 +114,22 @@ fn ps_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Param<'s>> {
     out
 }
 
+fn same_class_name(name: &str, class: &str) -> bool {
+    if name.is_ascii() && class.is_ascii() {
+        return name.eq_ignore_ascii_case(class);
+    }
+    let ordinal_upper = |c: char| {
+        let mut upper = c.to_uppercase();
+        match (upper.next(), upper.next()) {
+            (Some(one), None) => one,
+            _ => c,
+        }
+    };
+    name.chars()
+        .map(ordinal_upper)
+        .eq(class.chars().map(ordinal_upper))
+}
+
 fn enclosing_class<'s>(cx: &Cx<'_, 's>) -> &'s str {
     for parent in cx.ancestors() {
         if parent.kind() == "class_statement" {
@@ -164,24 +161,61 @@ fn ps_sole_call(n: Node<'_>) -> Option<usize> {
 }
 
 fn is_nested_function(cx: &Cx<'_, '_>) -> bool {
-    cx.ancestors()
-        .any(|a| a.kind() == "function_statement" || a.kind() == "class_method_definition")
+    let mut ancestors = cx.ancestors();
+    while let Some(parent) = ancestors.next() {
+        if matches!(
+            parent.kind(),
+            "function_statement" | "class_method_definition"
+        ) {
+            return true;
+        }
+        if parent.kind() != "script_block_expression" {
+            continue;
+        }
+        let dot_sourced = ancestors
+            .next()
+            .is_some_and(|n| n.kind() == "command_name_expr")
+            && ancestors
+                .next()
+                .and_then(|command| first_of_kind(command, &["command_invokation_operator"]))
+                .is_some_and(|op| text(cx, op) == ".");
+        if !dot_sourced {
+            return true;
+        }
+    }
+    false
 }
 
-fn ps_visibility(cx: &Cx<'_, '_>, n: Node<'_>, kind: &str) -> Visibility {
-    if is_nested_function(cx) {
-        return Visibility::Private;
-    }
-    if kind == "function_statement" {
-        return Visibility::Exported;
+fn ps_declaration<'s>(cx: &Cx<'_, '_>, n: Node<'_>, mut name: &'s str) -> (&'s str, Visibility) {
+    if let Some((scope, bare)) = name.split_once(':') {
+        if scope.eq_ignore_ascii_case("private") {
+            return (bare, Visibility::Private);
+        }
+        if scope.eq_ignore_ascii_case("global") || scope.eq_ignore_ascii_case("script") {
+            return (bare, Visibility::Exported);
+        }
+        if scope.eq_ignore_ascii_case("local") {
+            name = bare;
+        }
     }
     let hidden = any_named_child(n, |c| {
-        c.kind() == "class_attribute" && trimmed(cx, c) == "hidden"
+        c.kind() == "class_attribute" && trimmed(cx, c).eq_ignore_ascii_case("hidden")
     });
-    if hidden {
+    let visibility = if hidden || is_nested_function(cx) {
         Visibility::Private
     } else {
         Visibility::Exported
+    };
+    (name, visibility)
+}
+
+fn ps_exported_in_module<'s>(cx: &Cx<'_, 's>, name: &str) -> bool {
+    match module_exports(cx) {
+        PsModuleExports::Implicit => true,
+        PsModuleExports::Listed(names) => {
+            names.iter().any(|entry| entry.eq_ignore_ascii_case(name))
+        }
+        PsModuleExports::Unknown => false,
     }
 }
 
@@ -196,7 +230,13 @@ pub(crate) fn ps_function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Funct
         "simple_name"
     };
     let name_node = first_of_kind(n, &[want])?;
-    let name = text(cx, name_node);
+    let raw_name = text(cx, name_node);
+    let global = raw_name
+        .split_once(':')
+        .is_some_and(|(scope, _)| scope.eq_ignore_ascii_case("global"));
+    let (name, visibility) = ps_declaration(cx, n, raw_name);
+    let mut name_pos = pos_of(name_node);
+    name_pos.byte = narrow(name_node.end_byte() - name.len());
     let return_type = if kind == "class_method_definition" {
         first_of_kind(n, &["type_literal"]).map(|t| text(cx, t))
     } else {
@@ -209,16 +249,24 @@ pub(crate) fn ps_function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Funct
             missing.push(param.name);
         }
     }
-    let ctor = name == enclosing_class(cx);
+    let ctor = same_class_name(name, enclosing_class(cx));
     if kind == "class_method_definition" && return_type.is_none() && !ctor {
         missing.push("return");
+    }
+    if kind == "function_statement"
+        && visibility == Visibility::Exported
+        && ends_with_ignore_case(cx.path, ".psm1")
+        && !global
+        && !ps_exported_in_module(cx, name)
+    {
+        missing.clear();
     }
     let (doc, doc_pos) = preceding_comments(cx, n, &["comment"], &[]);
     Some(FunctionHead {
         shadow_params: Vec::new(),
         name,
-        name_pos: pos_of(name_node),
-        visibility: ps_visibility(cx, n, kind),
+        name_pos,
+        visibility,
         signature_forced: false,
         entry_point: false,
         in_test: false,

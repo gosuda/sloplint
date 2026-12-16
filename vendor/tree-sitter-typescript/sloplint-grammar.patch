@@ -1,13 +1,26 @@
 diff --git a/common/define-grammar.js b/common/define-grammar.js
 --- a/common/define-grammar.js
 +++ b/common/define-grammar.js
-@@ -1,9 +1,29 @@
+@@ -1,11 +1,69 @@
 -const JavaScript = require('tree-sitter-javascript/grammar');
 +// sloplint: extend the vendored tree-sitter-javascript grammar (vendor/tree-sitter-javascript)
 +// instead of the npm package `tree-sitter-javascript/grammar`. The grammar
 +// modules are ES modules. tree-sitter-cli 0.27.1 loads them with Node v26.12.0 and
 +// with `--js-runtime native` (no Node); both give byte-identical parser.c files.
 +import JavaScript from '../../tree-sitter-javascript/grammar.js';
+ 
+-module.exports = function defineGrammar(dialect) {
++function classDeclaration($, body) {
++  return prec.left('declaration', seq(
++    repeat(field('decorator', $.decorator)),
++    'class',
++    field('name', $._type_identifier),
++    field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
++    optional($.class_heritage),
++    field('body', body),
++    optional($._automatic_semicolon),
++  ));
++}
 +
 +function conditionalType($, left) {
 +  return prec.right(seq(
@@ -20,8 +33,32 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
 +    field('alternative', $.type),
 +  ));
 +}
- 
--module.exports = function defineGrammar(dialect) {
++
++function propertySignatureName($) {
++  return seq(
++    optional($.accessibility_modifier),
++    optional('static'),
++    optional($.override_modifier),
++    optional('readonly'),
++    field('name', $._property_name),
++    optional('?'),
++  );
++}
++
++function assertedAssignmentList(ordinary, asserted, rest, tail = rest) {
++  return seq(
++    optional(seq(commaSep1(ordinary), ',')),
++    choice(
++      rest,
++      seq(
++        asserted,
++        repeat(seq(',', choice(ordinary, asserted))),
++        optional(seq(',', tail)),
++      ),
++    ),
++  );
++}
++
 +export default function defineGrammar(dialect) {
    return grammar(JavaScript, {
      name: dialect,
@@ -32,8 +69,11 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
 +
      externals: ($, previous) => previous.concat([
        $._function_signature_automatic_semicolon,
++      $._type_member_automatic_semicolon,
        $.__error_recovery,
-@@ -28,9 +48,12 @@
+     ]),
+ 
+@@ -28,9 +86,12 @@
          'instantiation',
        ],
        [
@@ -46,16 +86,27 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          $.function_type,
          'binary',
          $.type_predicate,
-@@ -59,6 +82,7 @@
+@@ -59,10 +120,9 @@
        [$._type_query_call_expression, $.primary_expression],
        [$._type_query_instantiation_expression, $.primary_expression],
        [$.type_query, $.primary_expression],
 +      [$.type_query, $.unary_expression],
        [$.override_modifier, $.primary_expression],
        [$.decorator_call_expression, $.decorator],
-       [$.literal_type, $.pattern],
-@@ -73,6 +97,9 @@
+-      [$.literal_type, $.pattern],
+-      [$.predefined_type, $.pattern],
+       [$.call_expression, $._type_query_call_expression],
+       [$.call_expression, $._type_query_call_expression_in_type_annotation],
+       [$.new_expression, $.primary_expression],
+@@ -71,8 +131,16 @@
+     ]),
+ 
      conflicts: ($, previous) => previous.concat([
++      [$.optional_tuple_parameter, $.predefined_type],
++      [$.literal_type, $.pattern],
++      [$.primary_expression, $.pattern, $.literal_type],
++      [$.predefined_type, $.pattern],
++      [$.primary_expression, $.pattern, $.predefined_type],
        [$.call_expression, $.instantiation_expression, $.binary_expression],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.unary_expression],
 +      [$.call_expression, $._type_query_import_call_expression],
@@ -64,7 +115,54 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.update_expression],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.await_expression],
  
-@@ -177,12 +204,17 @@
+@@ -85,6 +153,15 @@
+       [$._call_signature, $.function_type],
+       [$._call_signature, $.constructor_type],
+ 
++      [$.primary_expression, $._asserted_assignment_target],
++      [$.assignment_expression, $._asserted_assignment_lhs],
++      [$.assignment_expression, $._ordinary_assignment_default],
++      [$.assignment_expression, $.pattern, $._ordinary_assignment_default],
++      [$.pattern, $._asserted_array_assignment_pattern],
++      [$.primary_expression, $.pattern, $._asserted_array_assignment_pattern],
++      [$.primary_expression, $.pattern, $._asserted_array_assignment_pattern, $.primary_type],
++      [$.primary_expression, $.pattern, $._asserted_array_assignment_pattern, $.literal_type],
++      [$.primary_expression, $.pattern, $._asserted_array_assignment_pattern, $.predefined_type],
+       [$.primary_expression, $._parameter_name],
+       [$.primary_expression, $._parameter_name, $.primary_type],
+       [$.primary_expression, $.literal_type],
+@@ -103,11 +180,14 @@
+       [$.object, $.object_type],
+       [$.object, $.object_pattern, $.object_type],
+       [$.object, $.object_pattern, $._property_name],
++      [$.object, $.object_pattern, $._asserted_object_assignment_pattern],
++      [$.object, $.object_pattern, $._asserted_object_assignment_pattern, $._property_name],
++      [$.object_pattern, $._asserted_object_assignment_pattern],
+       [$.object_pattern, $.object_type],
+-      [$.object_pattern, $.object_type],
+ 
+       [$.array, $.tuple_type],
+       [$.array, $.array_pattern, $.tuple_type],
++      [$.array, $.array_pattern, $._asserted_array_assignment_pattern],
+       [$.array_pattern, $.tuple_type],
+ 
+       [$.template_literal_type, $.template_string],
+@@ -138,11 +218,10 @@
+           seq($.accessibility_modifier, optional('declare')),
+         )),
+         choice(
+-          seq(optional('static'), optional($.override_modifier), optional('readonly')),
+-          seq(optional('abstract'), optional('readonly')),
+-          seq(optional('readonly'), optional('abstract')),
+-          optional('accessor'),
++          seq(optional(choice('static', 'abstract')), optional($.override_modifier), optional('readonly')),
++          seq('readonly', 'abstract'),
+         ),
++        optional('accessor'),
+         field('name', $._property_name),
+         optional(choice('?', '!')),
+         field('type', optional($.type_annotation)),
+@@ -177,12 +256,17 @@
            field('arguments', $.arguments),
          )),
          prec('template_call', seq(
@@ -84,29 +182,149 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            field('type_arguments', optional($.type_arguments)),
            field('arguments', $.arguments),
          )),
-@@ -196,7 +228,6 @@
+@@ -196,12 +280,107 @@
        )),
  
        assignment_expression: $ => prec.right('assign', seq(
 -        optional('using'),
-         field('left', choice($.parenthesized_expression, $._lhs_expression)),
+-        field('left', choice($.parenthesized_expression, $._lhs_expression)),
++        field('left', choice(
++          $.parenthesized_expression,
++          $._lhs_expression,
++          $._asserted_destructuring_pattern,
++        )),
          '=',
          field('right', $.expression),
-@@ -322,8 +353,11 @@
-         seq(
-           'export',
-           'type',
+       )),
+ 
++      _for_header: ($, previous) => choice(
++        previous,
++        seq(
++          '(',
++          field('left', $._asserted_assignment_lhs),
++          field('operator', choice('in', 'of')),
++          field('right', $._expressions),
++          ')',
++        ),
++      ),
++
++      _asserted_destructuring_pattern: $ => choice(
++        alias($._asserted_array_assignment_pattern, $.array_pattern),
++        alias($._asserted_object_assignment_pattern, $.object_pattern),
++      ),
++
++      _asserted_array_assignment_pattern: $ => {
++        const ordinary = optional(choice(
++          prec.dynamic(-1, $._lhs_expression),
++          alias($._ordinary_assignment_default, $.assignment_pattern),
++        ));
++        const assertedRest = alias($._asserted_rest_pattern, $.rest_pattern);
++        return seq(
++          '[',
++          assertedAssignmentList(
++            ordinary,
++            $._asserted_assignment_element,
++            assertedRest,
++            choice($.rest_pattern, assertedRest),
++          ),
++          ']',
++        );
++      },
++
++      _asserted_object_assignment_pattern: $ => {
++        const property = choice(
++          $.pair_pattern,
++          $.object_assignment_pattern,
++          alias(choice($.identifier, $._reserved_identifier), $.shorthand_property_identifier_pattern),
++        );
++        const rest = alias($._asserted_rest_pattern, $.rest_pattern);
++        return prec('object', seq(
++          '{',
++          assertedAssignmentList(
++            property,
++            alias($._asserted_pair_pattern, $.pair_pattern),
++            rest,
++            optional(choice($.rest_pattern, rest)),
++          ),
++          '}',
++        ));
++      },
++
++      _asserted_pair_pattern: $ => seq(
++        field('key', $._property_name),
++        ':',
++        field('value', $._asserted_assignment_element),
++      ),
++
++      _asserted_rest_pattern: $ => seq(
++        '...',
++        alias($._asserted_assignment_target, $.as_expression),
++      ),
++
++      _asserted_assignment_element: $ => choice(
++        $._asserted_assignment_lhs,
++        alias($._asserted_assignment_default, $.assignment_pattern),
++      ),
++
++      _ordinary_assignment_default: $ => seq(
++        field('left', $._lhs_expression),
++        '=',
++        field('right', $.expression),
++      ),
++
++      _asserted_assignment_default: $ => seq(
++        field('left', $._asserted_assignment_lhs),
++        '=',
++        field('right', $.expression),
++      ),
++
++      _asserted_assignment_lhs: $ => choice(
++        alias($._asserted_assignment_target, $.as_expression),
++        $._asserted_destructuring_pattern,
++      ),
++
++      _asserted_assignment_target: $ => seq(
++        choice($.identifier, $.member_expression, $.subscript_expression),
++        'as',
++        $.type,
++      ),
++
+       _augmented_assignment_lhs: ($, previous) => choice(previous, $.non_null_expression),
+ 
+       _lhs_expression: ($, previous) => choice(previous, $.non_null_expression),
+@@ -288,7 +467,7 @@
+         ),
+       ),
+ 
+-      import_attribute: $ => seq(choice('with', 'assert'), $.object),
++      _import_assertion: $ => seq('assert', $.object),
+ 
+       import_clause: $ => choice(
+         $.namespace_import,
+@@ -313,19 +492,13 @@
+           $.import_require_clause,
+           field('source', $.string),
+         ),
+-        optional($.import_attribute),
+-        $._semicolon,
++        optional(choice($.import_attribute, alias($._import_assertion, $.import_attribute))),
++        $._module_semicolon,
+       ),
+ 
+       export_statement: ($, previous) => choice(
+         previous,
+-        seq(
+-          'export',
+-          'type',
 -          $.export_clause,
 -          optional($._from_clause),
-+          choice(
-+            seq('*', $._from_clause),
-+            seq($.namespace_export, $._from_clause),
-+            seq($.export_clause, optional($._from_clause)),
-+          ),
-           $._semicolon,
-         ),
+-          $._semicolon,
+-        ),
++        seq('export', 'type', $._export_clause, $._module_semicolon),
          seq('export', '=', $.expression, $._semicolon),
-@@ -334,9 +368,12 @@
+         seq('export', 'as', 'namespace', $.identifier, $._semicolon),
+       ),
+@@ -334,9 +507,12 @@
          $.expression, '!',
        )),
  
@@ -120,7 +338,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            field('type', optional($.type_annotation)),
            optional($._initializer),
          ),
-@@ -410,13 +447,12 @@
+@@ -410,48 +586,57 @@
          field('arguments', $.arguments),
        )),
  
@@ -138,7 +356,139 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          ')',
        ),
  
-@@ -696,16 +732,22 @@
+-      class_body: $ => seq(
++      class_body: $ => seq('{', repeat($._class_member), '}'),
++
++      _ambient_class_body: $ => seq(
+         '{',
+-        repeat(choice(
+-          seq(
+-            repeat(field('decorator', $.decorator)),
+-            $.method_definition,
+-            optional($._semicolon),
+-          ),
+-          // As it happens for functions, the semicolon insertion should not
+-          // happen if a block follows the closing paren, because then it's a
+-          // *definition*, not a declaration. Example:
+-          //     public foo()
+-          //     { <--- this brace made the method signature become a definition
+-          //     }
+-          // The same rule applies for functions and that's why we use
+-          // "_function_signature_automatic_semicolon".
+-          seq($.method_signature, choice($._function_signature_automatic_semicolon, ',')),
+-          $.class_static_block,
+-          seq(
+-            choice(
+-              $.abstract_method_signature,
+-              $.index_signature,
+-              $.method_signature,
+-              $.public_field_definition,
+-            ),
+-            choice($._semicolon, ','),
+-          ),
+-          ';',
+-        )),
++        repeat($._class_member),
++        $._ambient_comma_member,
++        repeat(choice($._ambient_comma_member, $._class_member)),
+         '}',
+       ),
+ 
++      _ambient_comma_member: $ => seq(
++        choice($.method_signature, $.abstract_method_signature, $.public_field_definition),
++        ',',
++      ),
++
++      _class_member: $ => choice(
++        seq(
++          repeat(field('decorator', $.decorator)),
++          $.method_definition,
++        ),
++        // As it happens for functions, the semicolon insertion should not
++        // happen if a block follows the closing paren, because then it's a
++        // *definition*, not a declaration. Example:
++        //     public foo()
++        //     { <--- this brace made the method signature become a definition
++        //     }
++        // The same rule applies for functions and that's why we use
++        // "_function_signature_automatic_semicolon".
++        seq($.method_signature, $._function_signature_automatic_semicolon),
++        seq($.index_signature, choice($._semicolon, ',')),
++        $.class_static_block,
++        seq(
++          choice(
++            $.abstract_method_signature,
++            $.method_signature,
++            $.public_field_definition,
++          ),
++          $._semicolon,
++        ),
++        ';',
++      ),
++
+       method_definition: $ => prec.left(seq(
+         optional($.accessibility_modifier),
+         optional('static'),
+@@ -533,6 +718,7 @@
+         'declare',
+         choice(
+           $.declaration,
++          alias($._ambient_class, $.class_declaration),
+           seq('global', $.statement_block),
+           seq('module', '.', alias($.identifier, $.property_identifier), ':', $.type, $._semicolon),
+         ),
+@@ -542,7 +728,7 @@
+         repeat(field('decorator', $.decorator)),
+         'class',
+         field('name', optional($._type_identifier)),
+-        field('type_parameters', optional($.type_parameters)),
++        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
+         optional($.class_heritage),
+         field('body', $.class_body),
+       )),
+@@ -552,20 +738,13 @@
+         'abstract',
+         'class',
+         field('name', $._type_identifier),
+-        field('type_parameters', optional($.type_parameters)),
++        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
+         optional($.class_heritage),
+         field('body', $.class_body),
+       )),
+ 
+-      class_declaration: $ => prec.left('declaration', seq(
+-        repeat(field('decorator', $.decorator)),
+-        'class',
+-        field('name', $._type_identifier),
+-        field('type_parameters', optional($.type_parameters)),
+-        optional($.class_heritage),
+-        field('body', $.class_body),
+-        optional($._automatic_semicolon),
+-      )),
++      class_declaration: $ => classDeclaration($, $.class_body),
++      _ambient_class: $ => classDeclaration($, alias($._ambient_class_body, $.class_body)),
+ 
+       module: $ => seq(
+         'module',
+@@ -601,7 +780,7 @@
+       interface_declaration: $ => seq(
+         'interface',
+         field('name', $._type_identifier),
+-        field('type_parameters', optional($.type_parameters)),
++        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
+         optional($.extends_type_clause),
+         field('body', alias($.object_type, $.interface_body)),
+       ),
+@@ -642,7 +821,7 @@
+       type_alias_declaration: $ => seq(
+         'type',
+         field('name', $._type_identifier),
+-        field('type_parameters', optional($.type_parameters)),
++        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
+         '=',
+         field('value', $.type),
+         $._semicolon,
+@@ -696,16 +875,22 @@
            $.import,
            alias($._type_query_member_expression_in_type_annotation, $.member_expression),
            alias($._type_query_call_expression_in_type_annotation, $.call_expression),
@@ -163,15 +513,36 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression_in_type_annotation, $.member_expression),
          )),
          field('arguments', $.arguments),
-@@ -728,6 +770,7 @@
+@@ -726,17 +911,17 @@
+         $.readonly_type,
+         $.constructor_type,
          $.infer_type,
-         prec(-1, alias($._type_query_member_expression_in_type_annotation, $.member_expression)),
+-        prec(-1, alias($._type_query_member_expression_in_type_annotation, $.member_expression)),
          prec(-1, alias($._type_query_call_expression_in_type_annotation, $.call_expression)),
 +        prec(-1, alias($._type_query_import_call_expression_in_type_annotation, $.call_expression)),
        ),
  
        tuple_parameter: $ => seq(
-@@ -804,15 +847,7 @@
+-        field('name', choice($.identifier, $.rest_pattern)),
++        field('name', choice($.identifier, alias(choice($._reserved_identifier, 'function', 'default'), $.identifier), $.rest_pattern)),
+         field('type', $.type_annotation),
+       ),
+ 
+       optional_tuple_parameter: $ => seq(
+-        field('name', $.identifier),
++        field('name', choice($.identifier, alias(choice($._reserved_identifier, 'function', 'default'), $.identifier))),
+         '?',
+         field('type', $.type_annotation),
+       ),
+@@ -766,6 +951,7 @@
+         $.predefined_type,
+         $._type_identifier,
+         $.nested_type_identifier,
++        prec(-1, alias($._type_query_member_expression_in_type_annotation, $.member_expression)),
+         $.generic_type,
+         $.object_type,
+         $.array_type,
+@@ -804,20 +990,13 @@
          )),
        )),
  
@@ -188,7 +559,13 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
  
        generic_type: $ => prec('call', seq(
          field('name', choice(
-@@ -844,33 +879,40 @@
+           $._type_identifier,
+           $.nested_type_identifier,
++          alias($._type_query_member_expression_in_type_annotation, $.member_expression),
+         )),
+         field('type_arguments', $.type_arguments),
+       )),
+@@ -844,33 +1023,40 @@
        // Type query expressions are more restrictive than regular expressions
        _type_query_member_expression: $ => seq(
          field('object', choice(
@@ -236,7 +613,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_subscript_expression, $.subscript_expression),
          )),
-@@ -879,7 +921,7 @@
+@@ -879,7 +1065,7 @@
        _type_query_instantiation_expression: $ => seq(
          field('function', choice(
            $.import,
@@ -245,7 +622,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_subscript_expression, $.subscript_expression),
          )),
-@@ -890,9 +932,10 @@
+@@ -890,9 +1076,10 @@
          choice(
            alias($._type_query_subscript_expression, $.subscript_expression),
            alias($._type_query_member_expression, $.member_expression),
@@ -257,21 +634,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            $.this,
          ),
        )),
-@@ -903,7 +946,12 @@
-       ),
- 
-       lookup_type: $ => seq(
--        $.primary_type,
-+        choice(
-+          $.primary_type,
-+          // sloplint: `import('x').T[K]` — same in-annotation member-chain gap
-+          // as `array_type` (upstream v0.23.2 bug).
-+          alias($._type_query_member_expression_in_type_annotation, $.member_expression),
-+        ),
-         '[',
-         $.type,
-         ']',
-@@ -935,7 +983,57 @@
+@@ -935,8 +1122,58 @@
  
        flow_maybe_type: $ => prec.right(seq('?', $.primary_type)),
  
@@ -284,7 +647,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
 +        '.',
 +        field('property', reserved('properties', alias($.identifier, $.property_identifier))),
 +      )),
-+
+ 
 +      _grouped_query_arguments: $ => seq(
 +        alias(token.immediate(/[^\S\r\n\u2028\u2029]*</), '<'),
 +        commaSep1($.type),
@@ -327,28 +690,128 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
 +      _grouped_query_conditional: $ => conditionalType($, $._grouped_query_type),
 +
 +      parenthesized_type: $ => seq('(', choice($.type, $._grouped_query_type), ')'),
- 
++
        predefined_type: _ => choice(
          'any',
-@@ -1055,7 +1153,16 @@
+         'number',
+@@ -958,36 +1195,42 @@
+         '>',
+       ),
+ 
+-      object_type: $ => seq(
+-        choice('{', '{|'),
+-        optional(seq(
+-          optional(choice(',', ';')),
+-          sepBy1(
+-            choice(',', $._semicolon),
+-            choice(
+-              $.export_statement,
+-              $.property_signature,
+-              $.call_signature,
+-              $.construct_signature,
+-              $.index_signature,
+-              $.method_signature,
+-            ),
+-          ),
+-          optional(choice(',', $._semicolon)),
+-        )),
+-        choice('}', '|}'),
+-      ),
++      object_type: $ => {
++        const signature = choice(
++          $.property_signature,
++          $.call_signature,
++          $.construct_signature,
++          $.index_signature,
++          $.method_signature,
++        );
++        const member = choice(
++          signature,
++          alias($._untyped_property_signature, $.property_signature),
++          $.export_statement,
++        );
++        const separator = choice(',', $._semicolon);
++        return seq(
++          choice('{', '{|'),
++          optional(seq(
++            optional(choice(',', ';')),
++            repeat(choice(
++              seq(member, separator),
++              seq(signature, $._type_member_automatic_semicolon),
++            )),
++            member,
++            optional(separator),
++          )),
++          choice('}', '|}'),
++        );
++      },
+ 
+       call_signature: $ => $._call_signature,
+ 
++      _untyped_property_signature: propertySignatureName,
++
+       property_signature: $ => seq(
+-        optional($.accessibility_modifier),
+-        optional('static'),
+-        optional($.override_modifier),
+-        optional('readonly'),
+-        field('name', $._property_name),
+-        optional('?'),
+-        field('type', optional($.type_annotation)),
++        propertySignatureName($),
++        field('type', $.type_annotation),
+       ),
+ 
+       _call_signature: $ => seq(
+@@ -998,6 +1241,18 @@
+         )),
+       ),
+ 
++      _declaration_type_parameters: $ => seq(
++        '<', commaSep1(alias($._declaration_type_parameter, $.type_parameter)), optional(','), '>',
++      ),
++
++      _declaration_type_parameter: $ => seq(
++        choice(
++          seq(optional(choice('const', 'in', 'out', seq('in', 'out'))), field('name', $._type_identifier), field('constraint', optional($.constraint))),
++          seq(optional('in'), field('name', alias('out', $.type_identifier))),
++        ),
++        field('value', optional($.default_type)),
++      ),
++
+       type_parameters: $ => seq(
+         '<', commaSep1($.type_parameter), optional(','), '>',
+       ),
+@@ -1055,7 +1310,10 @@
          )),
        ),
  
 -      array_type: $ => seq($.primary_type, '[', ']'),
 +      array_type: $ => seq(
-+        choice(
-+          $.primary_type,
-+          // sloplint: `import('x').T[]` — the in-annotation member alias is a
-+          // `type` member, not `primary_type`, so the plain rule could not
-+          // take the `[]` suffix (upstream v0.23.2 bug).
-+          alias($._type_query_member_expression_in_type_annotation, $.member_expression),
-+        ),
++        $.primary_type,
 +        '[', ']',
 +      ),
        tuple_type: $ => seq(
          '[', commaSep($._tuple_type_member), optional(','), ']',
        ),
-@@ -1096,7 +1203,7 @@
+@@ -1074,6 +1332,7 @@
+       _type_identifier: $ => alias($.identifier, $.type_identifier),
+ 
+       _reserved_identifier: (_, previous) => choice(
++        'accessor',
+         'declare',
+         'namespace',
+         'type',
+@@ -1090,13 +1349,15 @@
+         'symbol',
+         'export',
+         'object',
++        'never',
++        'unknown',
+         'new',
+-        'readonly',
++        'abstract',
+         previous,
        ),
      },
    });
@@ -357,6 +820,264 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
  
  /**
   * Creates a rule to match one or more of the rules separated by a comma
+diff --git a/common/scanner.h b/common/scanner.h
+--- a/common/scanner.h
++++ b/common/scanner.h
+@@ -11,7 +11,13 @@
+     ESCAPE_SEQUENCE,
+     REGEX_PATTERN,
+     JSX_TEXT,
++    JSX_DOUBLE_STRING_FRAGMENT,
++    JSX_SINGLE_STRING_FRAGMENT,
++    MODULE_AUTOMATIC_SEMICOLON,
++    FROM,
++    WITH,
+     FUNCTION_SIGNATURE_AUTOMATIC_SEMICOLON,
++    TYPE_MEMBER_AUTOMATIC_SEMICOLON,
+     ERROR_RECOVERY,
+ };
+ 
+@@ -42,9 +48,19 @@
+     }
+ }
+ 
+-static bool scan_whitespace_and_comments(TSLexer *lexer, bool *scanned_comment) {
++static bool is_line_terminator(int32_t ch) {
++    return ch == '\n' || ch == '\r' || ch == 0x2028 || ch == 0x2029;
++}
++
++static bool is_space(int32_t ch) {
++    return iswspace(ch) || ch == 0xa0 || ch == 0x1680 || (ch >= 0x2000 && ch <= 0x200a) || ch == 0x2028 ||
++           ch == 0x2029 || ch == 0x202f || ch == 0x205f || ch == 0x3000 || ch == 0xfeff;
++}
++
++static bool scan_whitespace_and_comments(TSLexer *lexer, bool *scanned_comment, bool *line_break) {
+     for (;;) {
+-        while (iswspace(lexer->lookahead)) {
++        while (is_space(lexer->lookahead)) {
++            *line_break |= is_line_terminator(lexer->lookahead);
+             skip(lexer);
+         }
+ 
+@@ -53,13 +69,14 @@
+ 
+             if (lexer->lookahead == '/') {
+                 skip(lexer);
+-                while (lexer->lookahead != 0 && lexer->lookahead != '\n') {
++                while (lexer->lookahead != 0 && !is_line_terminator(lexer->lookahead)) {
+                     skip(lexer);
+                 }
+                 *scanned_comment = true;
+             } else if (lexer->lookahead == '*') {
+                 skip(lexer);
+                 while (lexer->lookahead != 0) {
++                    *line_break |= is_line_terminator(lexer->lookahead);
+                     if (lexer->lookahead == '*') {
+                         skip(lexer);
+                         if (lexer->lookahead == '/') {
+@@ -79,8 +96,28 @@
+     }
+ }
+ 
++static bool scan_module_continuation(TSLexer *lexer, const bool *valid_symbols) {
++    const char *word;
++    if (valid_symbols[FROM] && lexer->lookahead == 'f') {
++        word = "from";
++    } else if (valid_symbols[WITH] && lexer->lookahead == 'w') {
++        word = "with";
++    } else {
++        return false;
++    }
++    while (*word) {
++        if (lexer->lookahead != *word++) {
++            return false;
++        }
++        skip(lexer);
++    }
++    int32_t ch = lexer->lookahead;
++    return is_space(ch) || (ch < 0x80 && !iswalnum(ch) && ch != '_' && ch != '$' && ch != '\\');
++}
++
+ static bool scan_automatic_semicolon(TSLexer *lexer, const bool *valid_symbols, bool *scanned_comment) {
+-    lexer->result_symbol = AUTOMATIC_SEMICOLON;
++    bool module = valid_symbols[MODULE_AUTOMATIC_SEMICOLON];
++    lexer->result_symbol = module ? MODULE_AUTOMATIC_SEMICOLON : AUTOMATIC_SEMICOLON;
+     lexer->mark_end(lexer);
+ 
+     for (;;) {
+@@ -100,18 +137,30 @@
+             }
+             return true;
+         }
+-        if (!iswspace(lexer->lookahead)) {
+-            return false;
+-        }
+-        if (lexer->lookahead == '\n') {
++        if (lexer->lookahead == '\n' ||
++            ((module || valid_symbols[TYPE_MEMBER_AUTOMATIC_SEMICOLON]) &&
++             (lexer->lookahead == '/' || is_line_terminator(lexer->lookahead)))) {
+             break;
+         }
++        if (!is_space(lexer->lookahead)) {
++            return false;
++        }
+         skip(lexer);
+     }
+ 
+-    skip(lexer);
+-
+-    if (!scan_whitespace_and_comments(lexer, scanned_comment)) {
++    bool starts_with_comment = lexer->lookahead == '/';
++    bool line_break = false;
++    if (!scan_whitespace_and_comments(lexer, scanned_comment, &line_break)) {
++        return module && line_break;
++    }
++    if (module) {
++        return line_break && lexer->lookahead != ';' && !scan_module_continuation(lexer, valid_symbols);
++    }
++    if (lexer->lookahead == '<') {
++        lexer->result_symbol = TYPE_MEMBER_AUTOMATIC_SEMICOLON;
++        return valid_symbols[TYPE_MEMBER_AUTOMATIC_SEMICOLON] && line_break;
++    }
++    if (starts_with_comment) {
+         return false;
+     }
+ 
+@@ -123,7 +172,6 @@
+         case '*':
+         case '%':
+         case '>':
+-        case '<':
+         case '=':
+         case '?':
+         case '^':
+@@ -273,6 +321,77 @@
+     return true;
+ }
+ 
++static inline bool is_ascii_alpha(int32_t c) {
++    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
++}
++
++static inline bool is_ascii_digit(int32_t c) {
++    return c >= '0' && c <= '9';
++}
++
++static inline bool is_ascii_alnum(int32_t c) {
++    return is_ascii_alpha(c) || is_ascii_digit(c);
++}
++
++static inline bool is_ascii_xdigit(int32_t c) {
++    return is_ascii_digit(c) || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
++}
++
++static bool starts_html_character_reference(TSLexer *lexer) {
++    advance(lexer);
++    if (lexer->lookahead == '#') {
++        advance(lexer);
++        bool has_digits = false;
++        if (lexer->lookahead == 'x' || lexer->lookahead == 'X') {
++            advance(lexer);
++            while (is_ascii_xdigit(lexer->lookahead)) {
++                has_digits = true;
++                advance(lexer);
++            }
++        } else {
++            while (is_ascii_digit(lexer->lookahead)) {
++                has_digits = true;
++                advance(lexer);
++            }
++        }
++        return has_digits && lexer->lookahead == ';';
++    }
++    if (is_ascii_alpha(lexer->lookahead)) {
++        advance(lexer);
++        while (is_ascii_alnum(lexer->lookahead)) {
++            advance(lexer);
++        }
++        return lexer->lookahead == ';';
++    }
++    return false;
++}
++
++static bool scan_jsx_string_fragment(TSLexer *lexer, int32_t quote, enum TokenType symbol) {
++    bool has_content = false;
++
++    while (lexer->lookahead != 0 && lexer->lookahead != quote) {
++        if (lexer->lookahead == '&') {
++            lexer->mark_end(lexer);
++            if (starts_html_character_reference(lexer)) {
++                lexer->result_symbol = symbol;
++                return has_content;
++            }
++            has_content = true;
++            continue;
++        }
++        has_content = true;
++        advance(lexer);
++    }
++
++    if (lexer->lookahead == 0) {
++        return false;
++    }
++
++    lexer->mark_end(lexer);
++    lexer->result_symbol = symbol;
++    return has_content;
++}
++
+ static bool scan_jsx_text(TSLexer *lexer) {
+     // saw_text will be true if we see any non-whitespace content, or any whitespace content that is not a newline and
+     // does not immediately follow a newline.
+@@ -282,7 +401,17 @@
+     bool at_newline = false;
+ 
+     while (lexer->lookahead != 0 && lexer->lookahead != '<' && lexer->lookahead != '>' && lexer->lookahead != '{' &&
+-           lexer->lookahead != '}' && lexer->lookahead != '&') {
++           lexer->lookahead != '}') {
++        if (lexer->lookahead == '&') {
++            lexer->mark_end(lexer);
++            if (starts_html_character_reference(lexer)) {
++                lexer->result_symbol = JSX_TEXT;
++                return saw_text;
++            }
++            at_newline = false;
++            saw_text = true;
++            continue;
++        }
+         bool is_wspace = iswspace(lexer->lookahead);
+         if (lexer->lookahead == '\n') {
+             at_newline = true;
+@@ -310,6 +439,7 @@
+         advance(lexer);
+     }
+ 
++    lexer->mark_end(lexer);
+     lexer->result_symbol = JSX_TEXT;
+     return saw_text;
+ }
+@@ -322,11 +452,20 @@
+         return scan_template_chars(lexer);
+     }
+ 
++    if (valid_symbols[JSX_DOUBLE_STRING_FRAGMENT] && !valid_symbols[AUTOMATIC_SEMICOLON]) {
++        return scan_jsx_string_fragment(lexer, '"', JSX_DOUBLE_STRING_FRAGMENT);
++    }
++
++    if (valid_symbols[JSX_SINGLE_STRING_FRAGMENT] && !valid_symbols[AUTOMATIC_SEMICOLON]) {
++        return scan_jsx_string_fragment(lexer, '\'', JSX_SINGLE_STRING_FRAGMENT);
++    }
++
+     if (valid_symbols[JSX_TEXT] && scan_jsx_text(lexer)) {
+         return true;
+     }
+ 
+-    if (valid_symbols[AUTOMATIC_SEMICOLON] || valid_symbols[FUNCTION_SIGNATURE_AUTOMATIC_SEMICOLON]) {
++    if (valid_symbols[AUTOMATIC_SEMICOLON] || valid_symbols[FUNCTION_SIGNATURE_AUTOMATIC_SEMICOLON] ||
++        valid_symbols[MODULE_AUTOMATIC_SEMICOLON]) {
+         bool scanned_comment = false;
+         bool ret = scan_automatic_semicolon(lexer, valid_symbols, &scanned_comment);
+         if (!ret && !scanned_comment && valid_symbols[TERNARY_QMARK] && lexer->lookahead == '?') {
 diff --git a/tsx/grammar.js b/tsx/grammar.js
 --- a/tsx/grammar.js
 +++ b/tsx/grammar.js

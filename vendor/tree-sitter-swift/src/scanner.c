@@ -4,7 +4,7 @@
 #include <string.h>
 #include <wctype.h>
 
-#define TOKEN_COUNT 34
+#define TOKEN_COUNT 40
 
 enum TokenType {
     BLOCK_COMMENT,
@@ -40,7 +40,13 @@ enum TokenType {
     DIRECTIVE_ELSEIF,
     DIRECTIVE_ELSE,
     DIRECTIVE_ENDIF,
-    FAKE_TRY_BANG
+    FAKE_TRY_BANG,
+    SPACED_IMPORT_DOT,
+    IMPORT_PATH_COMMENT,
+    STRING_INTERPOLATION,
+    BARE_REGEX,
+    EXTENDED_REGEX,
+    CLOSURE_LABEL
 };
 
 #define OPERATOR_COUNT 20
@@ -188,7 +194,7 @@ const uint64_t OP_SYMBOL_SUPPRESSOR[OPERATOR_COUNT] = {
         0, // ASYNC_KEYWORD
 };
 
-#define RESERVED_OP_COUNT 31
+#define RESERVED_OP_COUNT 30
 
 const char* RESERVED_OPS[RESERVED_OP_COUNT] = {
     "/",
@@ -206,7 +212,6 @@ const char* RESERVED_OPS[RESERVED_OP_COUNT] = {
     "?",
     "~",
     ".",
-    "..",
     "->",
     "/*",
     "*/",
@@ -270,13 +275,16 @@ enum ParseDirective {
     CONTINUE_PARSING_NOTHING_FOUND,
     CONTINUE_PARSING_TOKEN_FOUND,
     CONTINUE_PARSING_SLASH_CONSUMED,
-    STOP_PARSING_NOTHING_FOUND,
     STOP_PARSING_TOKEN_FOUND,
     STOP_PARSING_END_OF_FILE
 };
 
+#define MAX_RAW_DEPTH (TREE_SITTER_SERIALIZATION_BUFFER_SIZE / sizeof(uint32_t) - 1)
+
 struct ScannerState {
-    uint32_t ongoing_raw_str_hash_count;
+    uint32_t raw_hash_counts[MAX_RAW_DEPTH];
+    unsigned raw_depth;
+    uint32_t pending_semi_column;
 };
 
 void *tree_sitter_swift_external_scanner_create() {
@@ -293,18 +301,17 @@ void tree_sitter_swift_external_scanner_destroy(void *payload) {
 }
 
 void tree_sitter_swift_external_scanner_reset(void *payload) {
-    struct ScannerState *state = (struct ScannerState *)payload;
-    state->ongoing_raw_str_hash_count = 0;
+    struct ScannerState *state = payload;
+    state->raw_depth = 0;
+    state->pending_semi_column = 0;
 }
 
 unsigned tree_sitter_swift_external_scanner_serialize(void *payload, char *buffer) {
-    struct ScannerState *state = (struct ScannerState *)payload;
-    uint32_t hash_count = state->ongoing_raw_str_hash_count;
-    buffer[0] = (hash_count >> 24) & 0xff;
-    buffer[1] = (hash_count >> 16) & 0xff;
-    buffer[2] = (hash_count >> 8) & 0xff;
-    buffer[3] = (hash_count) & 0xff;
-    return 4;
+    const struct ScannerState *state = payload;
+    unsigned raw_bytes = state->raw_depth * sizeof(uint32_t);
+    memcpy(buffer, &state->pending_semi_column, sizeof(uint32_t));
+    memcpy(buffer + sizeof(uint32_t), state->raw_hash_counts, raw_bytes);
+    return sizeof(uint32_t) + raw_bytes;
 }
 
 void tree_sitter_swift_external_scanner_deserialize(
@@ -312,18 +319,16 @@ void tree_sitter_swift_external_scanner_deserialize(
     const char *buffer,
     unsigned length
 ) {
-    if (length < 4) {
+    struct ScannerState *state = payload;
+    tree_sitter_swift_external_scanner_reset(state);
+    if (length < sizeof(uint32_t) || length > TREE_SITTER_SERIALIZATION_BUFFER_SIZE ||
+        length % sizeof(uint32_t) != 0) {
         return;
     }
-
-    uint32_t hash_count = (
-                              (((uint32_t) buffer[0]) << 24) |
-                              (((uint32_t) buffer[1]) << 16) |
-                              (((uint32_t) buffer[2]) << 8) |
-                              (((uint32_t) buffer[3]))
-                          );
-    struct ScannerState *state = (struct ScannerState *)payload;
-    state->ongoing_raw_str_hash_count = hash_count;
+    memcpy(&state->pending_semi_column, buffer, sizeof(uint32_t));
+    unsigned raw_bytes = length - sizeof(uint32_t);
+    memcpy(state->raw_hash_counts, buffer + sizeof(uint32_t), raw_bytes);
+    state->raw_depth = raw_bytes / sizeof(uint32_t);
 }
 
 static void advance(TSLexer *lexer) {
@@ -411,6 +416,11 @@ static bool is_legal_custom_operator(
             return false;
         }
     }
+}
+
+static bool is_identifier_head(int32_t ch) {
+    return ch == '_' || iswalpha(ch) ||
+        (ch >= 0x80 && !iswspace(ch) && !is_legal_custom_operator(0, ch, ch));
 }
 
 /// Collects valid fixed operators that can begin with the character.
@@ -700,7 +710,10 @@ static bool eat_operators(
     }
 
     if (possible_custom_operator && !any_reserved_ops(reserved_operators)) {
-        if ((last_examined_char != '<' || iswspace(lexer->lookahead)) && mark_end) {
+        bool generic_start = last_examined_char == '<' && valid_symbols[EQ_EQ] &&
+            valid_symbols[EQUAL_SIGN] && !valid_symbols[DOT_OPERATOR] &&
+            (is_identifier_head(lexer->lookahead) || lexer->lookahead == '`');
+        if (mark_end && !generic_start) {
             lexer->mark_end(lexer);
         }
         *symbol_result = CUSTOM_OPERATOR;
@@ -710,11 +723,7 @@ static bool eat_operators(
     return false;
 }
 
-static enum ParseDirective eat_comment(
-    TSLexer *lexer,
-    bool mark_end,
-    enum TokenType *symbol_result
-) {
+static enum ParseDirective eat_comment(TSLexer *lexer) {
     if (lexer->lookahead != '/') {
         return CONTINUE_PARSING_NOTHING_FOUND;
     }
@@ -743,10 +752,6 @@ static enum ParseDirective eat_comment(
                 after_star = false;
                 nesting_depth--;
                 if (nesting_depth == 0) {
-                    if (mark_end) {
-                        lexer->mark_end(lexer);
-                    }
-                    *symbol_result = BLOCK_COMMENT;
                     return STOP_PARSING_TOKEN_FOUND;
                 }
             } else {
@@ -766,289 +771,284 @@ static enum ParseDirective eat_comment(
     }
 }
 
+static bool is_line_break(int32_t ch) {
+    return ch == '\n' || ch == '\r';
+}
+
+static bool non_consuming_continuation(int32_t ch, const bool *valid_symbols) {
+    for (int i = 0; i < NON_CONSUMING_CROSS_SEMI_CHAR_COUNT; i++) {
+        if (NON_CONSUMING_CROSS_SEMI_CHARS[i] == (uint32_t)ch) {
+            return true;
+        }
+    }
+    return ch == '#' && valid_symbols[HASH_SYMBOL] && valid_symbols[DIRECTIVE_IF] &&
+        !valid_symbols[DEFAULT_KEYWORD];
+}
+
+static enum TokenType find_possible_compiler_directive(TSLexer *lexer) {
+    char name[sizeof("elseif")];
+    size_t length = 0;
+    while (is_identifier_head(lexer->lookahead) || iswdigit(lexer->lookahead)) {
+        if (length == sizeof(name) - 1 || lexer->lookahead > 0x7f) {
+            return HASH_SYMBOL;
+        }
+        name[length++] = (char)lexer->lookahead;
+        advance(lexer);
+    }
+    name[length] = '\0';
+    if (strcmp(name, "if") == 0) return DIRECTIVE_IF;
+    if (strcmp(name, "else") == 0) return DIRECTIVE_ELSE;
+    if (strcmp(name, "elseif") == 0) return DIRECTIVE_ELSEIF;
+    if (strcmp(name, "endif") == 0) return DIRECTIVE_ENDIF;
+    return HASH_SYMBOL;
+}
+
+static enum TokenType newline_before_hash(TSLexer *lexer, const bool *valid_symbols) {
+    advance(lexer);
+    enum TokenType token = find_possible_compiler_directive(lexer);
+    return token != HASH_SYMBOL && valid_symbols[token] ? token : IMPLICIT_SEMI;
+}
+
+static enum ParseDirective look_past_inline_trivia(TSLexer *lexer) {
+    enum ParseDirective comment;
+    do {
+        while (iswspace(lexer->lookahead) && !is_line_break(lexer->lookahead)) {
+            advance(lexer);
+        }
+        comment = eat_comment(lexer);
+    } while (comment == STOP_PARSING_TOKEN_FOUND);
+    return comment;
+}
+
+static bool look_past_label_trivia(TSLexer *lexer) {
+    for (;;) {
+        enum ParseDirective comment = look_past_inline_trivia(lexer);
+        if (comment == CONTINUE_PARSING_SLASH_CONSUMED && lexer->lookahead == '/') {
+            while (lexer->lookahead && !is_line_break(lexer->lookahead)) {
+                advance(lexer);
+            }
+        } else if (comment != CONTINUE_PARSING_NOTHING_FOUND) {
+            return false;
+        }
+        if (!is_line_break(lexer->lookahead)) {
+            return true;
+        }
+        advance(lexer);
+    }
+}
+
+static bool trailing_closure_label(TSLexer *lexer, int32_t first_char) {
+    if (first_char == '`') {
+        advance(lexer);
+        while (lexer->lookahead && lexer->lookahead != '`' && !is_line_break(lexer->lookahead)) {
+            advance(lexer);
+        }
+        if (lexer->lookahead != '`') {
+            return false;
+        }
+        advance(lexer);
+    } else if (is_identifier_head(first_char) || first_char == '$') {
+        if (first_char == '$') {
+            do {
+                advance(lexer);
+            } while (lexer->lookahead >= '0' && lexer->lookahead <= '9');
+            if (!is_identifier_head(lexer->lookahead)) {
+                return false;
+            }
+        }
+        while (iswalnum(lexer->lookahead) || lexer->lookahead == '_' ||
+               (lexer->lookahead >= 0x80 && !iswspace(lexer->lookahead))) {
+            advance(lexer);
+        }
+    } else {
+        return false;
+    }
+    if (!look_past_label_trivia(lexer) || lexer->lookahead != ':') {
+        return false;
+    }
+    advance(lexer);
+    return look_past_label_trivia(lexer) && lexer->lookahead == '{';
+}
+
+static bool needs_semi_after_comment(TSLexer *lexer, const bool *valid_symbols) {
+    if (look_past_inline_trivia(lexer) != CONTINUE_PARSING_NOTHING_FOUND) {
+        return false;
+    }
+    int32_t first_char = lexer->lookahead;
+    if (!first_char || is_line_break(first_char) || first_char == ';' ||
+        non_consuming_continuation(first_char, valid_symbols)) {
+        return false;
+    }
+    if (first_char == '#') {
+        return newline_before_hash(lexer, valid_symbols) == IMPLICIT_SEMI;
+    }
+    enum TokenType op;
+    if (eat_operators(lexer, valid_symbols, false, false, '\0', &op)) {
+        return !is_cross_semi_token(op);
+    }
+    return !trailing_closure_label(lexer, first_char);
+}
+
 static enum ParseDirective eat_whitespace(
     TSLexer *lexer,
     const bool *valid_symbols,
     enum TokenType *symbol_result
 ) {
-    enum ParseDirective ws_directive = CONTINUE_PARSING_NOTHING_FOUND;
-    bool semi_is_valid = valid_symbols[IMPLICIT_SEMI] && valid_symbols[EXPLICIT_SEMI];
-    uint32_t lookahead;
-    while (should_treat_as_wspace(lookahead = lexer->lookahead)) {
-        if (lookahead == ';') {
-            if (semi_is_valid) {
-                ws_directive = STOP_PARSING_TOKEN_FOUND;
-                lexer->advance(lexer, false);
-                lexer->mark_end(lexer);
-                // A `;` preceded by whitespace (`f(); g()`, `{ 4 ; 5 }`) otherwise emits
-                // whatever happened to be on the stack: the result symbol was never assigned
-                // on this path, and the token end was left before the `;`.
-                *symbol_result = EXPLICIT_SEMI;
-            }
-
-            break;
-        }
-
+    bool newline = false;
+    while (iswspace(lexer->lookahead)) {
+        newline |= is_line_break(lexer->lookahead);
         lexer->advance(lexer, true);
-
         lexer->mark_end(lexer);
-
-        if (ws_directive == CONTINUE_PARSING_NOTHING_FOUND && (lookahead == '\n' || lookahead == '\r')) {
-            ws_directive = CONTINUE_PARSING_TOKEN_FOUND;
-        }
     }
 
-    enum ParseDirective any_comment = CONTINUE_PARSING_NOTHING_FOUND;
-    if (ws_directive == CONTINUE_PARSING_TOKEN_FOUND && lookahead == '/') {
-        bool has_seen_single_comment = false;
-        while (lexer->lookahead == '/') {
-            // It's possible that this is a comment - start an exploratory mission to find out, and if it is, look for what
-            // comes after it. We care about what comes after it for the purpose of suppressing the newline.
-
-            enum TokenType multiline_comment_result;
-            any_comment = eat_comment(lexer, /* mark_end */ false, &multiline_comment_result);
-            if (any_comment == STOP_PARSING_TOKEN_FOUND) {
-                // This is a multiline comment. This scanner should be parsing those, so we might want to bail out and
-                // emit it instead. However, we only want to do that if we haven't advanced through a _single_ line
-                // comment on the way - otherwise that will get lumped into this.
-                if (!has_seen_single_comment) {
-                    lexer->mark_end(lexer);
-                    *symbol_result = multiline_comment_result;
-                    return STOP_PARSING_TOKEN_FOUND;
-                }
-            } else if (any_comment == STOP_PARSING_END_OF_FILE) {
-                return STOP_PARSING_END_OF_FILE;
-            } else if (any_comment == CONTINUE_PARSING_SLASH_CONSUMED) {
-                // We accidentally ate a slash -- we should actually bail out, say we saw nothing, and let the next pass
-                // take it from after the newline.
-                return CONTINUE_PARSING_SLASH_CONSUMED;
-            } else if (lexer->lookahead == '/') {
-                // There wasn't a multiline comment, which we know means that the comment parser ate its `/` and then
-                // bailed out. If it had seen anything comment-like after that first `/` it would have continued going
-                // and eventually had a well-formed comment or an EOF. Thus, if we're currently looking at a `/`, it's
-                // the second one of those and it means we have a single-line comment.
-                has_seen_single_comment = true;
-                while (lexer->lookahead != '\n' && lexer->lookahead != '\0') {
-                    lexer->advance(lexer, true);
-                }
-            } else if (iswspace(lexer->lookahead)) {
-                // We didn't see any type of comment - in fact, we saw an operator that we don't normally treat as an
-                // operator. Still, this is a reason to stop parsing.
-                return STOP_PARSING_NOTHING_FOUND;
+    if (!valid_symbols[IMPLICIT_SEMI] || !valid_symbols[EXPLICIT_SEMI]) {
+        return CONTINUE_PARSING_NOTHING_FOUND;
+    }
+    if (lexer->lookahead == ';') {
+        advance(lexer);
+        lexer->mark_end(lexer);
+        *symbol_result = EXPLICIT_SEMI;
+        return STOP_PARSING_TOKEN_FOUND;
+    }
+    if (newline && !non_consuming_continuation(lexer->lookahead, valid_symbols)) {
+        if (lexer->lookahead == '#') {
+            *symbol_result = newline_before_hash(lexer, valid_symbols);
+            if (*symbol_result != IMPLICIT_SEMI) {
+                lexer->mark_end(lexer);
             }
-
-            // If we skipped through some comment, we're at whitespace now, so advance.
-            while(iswspace(lexer->lookahead)) {
-                any_comment = CONTINUE_PARSING_NOTHING_FOUND; // We're advancing, so clear out the comment
-                lexer->advance(lexer, true);
-            }
+            return STOP_PARSING_TOKEN_FOUND;
         }
-
-        enum TokenType operator_result;
-        bool saw_operator = eat_operators(
-                                lexer,
-                                valid_symbols,
-                                /* mark_end */ false,
-                                /* token_is_immediate */ false,
-                                '\0',
-                                &operator_result
-                            );
-        if (saw_operator) {
-            // The operator we saw should suppress the newline, so bail out.
-            return STOP_PARSING_NOTHING_FOUND;
-        } else {
-            // Promote the implicit newline to an explicit one so we don't check for operators again.
-            *symbol_result = IMPLICIT_SEMI;
-            ws_directive = STOP_PARSING_TOKEN_FOUND;
-        }
+        *symbol_result = IMPLICIT_SEMI;
+        return CONTINUE_PARSING_TOKEN_FOUND;
     }
-
-    // Let's consume operators that can live after a "semicolon" style newline. Before we do that, though, we want to
-    // check for a set of characters that we do not consume, but that still suppress the semi.
-    if (ws_directive == CONTINUE_PARSING_TOKEN_FOUND) {
-        for (int i = 0; i < NON_CONSUMING_CROSS_SEMI_CHAR_COUNT; i++) {
-            if (NON_CONSUMING_CROSS_SEMI_CHARS[i] == lookahead) {
-                return CONTINUE_PARSING_NOTHING_FOUND;
-            }
-        }
-    }
-
-    if (semi_is_valid && ws_directive != CONTINUE_PARSING_NOTHING_FOUND) {
-        // If the upcoming token is a compiler directive (`#if`/`#elseif`/`#else`/`#endif`) that is
-        // valid in this parse state, prefer emitting the directive over an implicit semicolon. This
-        // matters when a directive is the *first* member of a type body (e.g. a `#if` directly after
-        // a `{`): there both a separator-style semi and the directive are valid, but the semi has no
-        // slot in the grammar, so emitting it produces a spurious error. Suppressing the semi here
-        // lets the directive be scanned instead. In a genuine separator position (e.g. between two
-        // members) the directive tokens are not valid until the semi has been consumed, so this does
-        // not interfere with using a newline as a member/statement separator.
-        bool directive_is_valid = valid_symbols[DIRECTIVE_IF] || valid_symbols[DIRECTIVE_ELSEIF] ||
-            valid_symbols[DIRECTIVE_ELSE] || valid_symbols[DIRECTIVE_ENDIF];
-        if (lookahead == '#' && directive_is_valid) {
-            return CONTINUE_PARSING_NOTHING_FOUND;
-        }
-
-        *symbol_result = lookahead == ';' ? EXPLICIT_SEMI : IMPLICIT_SEMI;
-        return ws_directive;
-    }
-
     return CONTINUE_PARSING_NOTHING_FOUND;
 }
 
-#define DIRECTIVE_COUNT 4
-const char* DIRECTIVES[OPERATOR_COUNT] = {
-    "if",
-    "elseif",
-    "else",
-    "endif"
-};
-
-const enum TokenType DIRECTIVE_SYMBOLS[DIRECTIVE_COUNT] = {
-    DIRECTIVE_IF,
-    DIRECTIVE_ELSEIF,
-    DIRECTIVE_ELSE,
-    DIRECTIVE_ENDIF
-};
-
-static enum TokenType find_possible_compiler_directive(TSLexer *lexer) {
-    bool possible_directives[DIRECTIVE_COUNT];
-    for (int dir_idx = 0; dir_idx < DIRECTIVE_COUNT; dir_idx++) {
-        possible_directives[dir_idx] = true;
-    }
-
-    int32_t str_idx = 0;
-    int32_t full_match = -1;
-    while(true) {
-        for (int dir_idx = 0; dir_idx < DIRECTIVE_COUNT; dir_idx++) {
-            if (!possible_directives[dir_idx]) {
-                continue;
-            }
-
-            uint8_t expected_char = DIRECTIVES[dir_idx][str_idx];
-            if (expected_char == '\0') {
-                full_match = dir_idx;
-                lexer->mark_end(lexer);
-            }
-
-            if (expected_char != lexer->lookahead) {
-                possible_directives[dir_idx] = false;
-                continue;
-            }
+static bool eat_raw_str_part(TSLexer *lexer, uint32_t hash_count) {
+    while (lexer->lookahead) {
+        int32_t ch = lexer->lookahead;
+        if (ch != '\\' && ch != '"') {
+            advance(lexer);
+            continue;
         }
-
-        uint8_t match_count = 0;
-        for (int dir_idx = 0; dir_idx < DIRECTIVE_COUNT; dir_idx += 1) {
-            if (possible_directives[dir_idx]) {
-                match_count += 1;
-            }
+        lexer->mark_end(lexer);
+        advance(lexer);
+        uint32_t hashes = 0;
+        while (hashes < hash_count && lexer->lookahead == '#') {
+            advance(lexer);
+            hashes++;
         }
-
-        if (match_count == 0) {
-            break;
+        if (hashes != hash_count) {
+            continue;
         }
-
-        lexer->advance(lexer, false);
-        str_idx += 1;
+        if (ch == '"') {
+            lexer->mark_end(lexer);
+            lexer->result_symbol = RAW_STR_END_PART;
+            return true;
+        }
+        if (lexer->lookahead == '(') {
+            lexer->result_symbol = RAW_STR_PART;
+            return true;
+        }
+        if (lexer->lookahead == '"' || lexer->lookahead == '\\') {
+            advance(lexer);
+        }
     }
-
-    if (full_match == -1) {
-        // No compiler directive found, so just match the starting symbol
-        return HASH_SYMBOL;
-    }
-
-    return DIRECTIVE_SYMBOLS[full_match];
+    return false;
 }
 
-static bool eat_raw_str_part(
-    struct ScannerState *state,
-    TSLexer *lexer,
-    const bool *valid_symbols,
-    enum TokenType *symbol_result
-) {
-    uint32_t hash_count = state->ongoing_raw_str_hash_count;
+static bool extended_regex(TSLexer *lexer, uint32_t hashes) {
+    advance(lexer);
+    const bool multiline = lexer->lookahead == '\n' || lexer->lookahead == '\r';
+    while (!lexer->eof(lexer)) {
+        if (!multiline && (lexer->lookahead == '\n' || lexer->lookahead == '\r')) {
+            return false;
+        }
+        const int32_t c = lexer->lookahead;
+        advance(lexer);
+        if (c == '\\' && !lexer->eof(lexer)) {
+            advance(lexer);
+        } else if (c == '/') {
+            uint32_t n = 0;
+            while (lexer->lookahead == '#') {
+                advance(lexer);
+                n++;
+            }
+            if (n >= hashes) {
+                lexer->mark_end(lexer);
+                lexer->result_symbol = EXTENDED_REGEX;
+                return n == hashes;
+            }
+        }
+    }
+    return false;
+}
+
+static bool start_raw_str_or_directive(struct ScannerState *state, TSLexer *lexer, const bool *valid_symbols) {
+    uint32_t hash_count = 0;
+    while (lexer->lookahead == '#') {
+        hash_count++;
+        advance(lexer);
+    }
+    if (hash_count > 1 && lexer->lookahead == '/' && valid_symbols[EXTENDED_REGEX]) {
+        return extended_regex(lexer, hash_count);
+    }
+    if (lexer->lookahead != '"') {
+        if (hash_count != 1) {
+            return false;
+        }
+        lexer->mark_end(lexer);
+        enum TokenType token = find_possible_compiler_directive(lexer);
+        if (token != HASH_SYMBOL) {
+            lexer->mark_end(lexer);
+        }
+        lexer->result_symbol = token;
+        return valid_symbols[token];
+    }
     if (!valid_symbols[RAW_STR_PART]) {
         return false;
-    } else if (hash_count == 0) {
-        // If this is a raw_str_part, it's the first one - look for hashes
-        while (lexer->lookahead == '#') {
-            hash_count += 1;
-            advance(lexer);
-        }
+    }
 
-        if (hash_count == 0) {
-            return false;
-        }
-
-        if (lexer->lookahead == '"') {
-            advance(lexer);
-        } else if (hash_count == 1) {
-            lexer->mark_end(lexer);
-            *symbol_result = find_possible_compiler_directive(lexer);
-            return true;
-        } else {
-            return false;
-        }
-
-    } else if (valid_symbols[RAW_STR_CONTINUING_INDICATOR]) {
-        // This is the end of an interpolation - now it's another raw_str_part. This is a synthetic
-        // marker to tell us that the grammar just consumed a `(` symbol to close a raw
-        // interpolation (since we don't want to fire on every `(` in existence). We don't have
-        // anything to do except continue.
-    } else {
+    advance(lexer);
+    if (!eat_raw_str_part(lexer, hash_count)) {
         return false;
     }
-
-    // We're in a state where anything other than `hash_count` hash symbols in a row should be eaten
-    // and is part of a string.
-    // The last character _before_ the hashes will tell us what happens next.
-    // Matters are also complicated by the fact that we don't want to consume every character we
-    // visit; if we see a `\#(`, for instance, with the appropriate number of hash symbols, we want
-    // to end our parsing _before_ that sequence. This allows highlighting tools to treat that as a
-    // separate token.
-    while (lexer->lookahead != '\0') {
-        uint8_t last_char = '\0';
-        lexer->mark_end(lexer); // We always want to parse thru the start of the string so far
-        // Advance through anything that isn't a hash symbol, because we want to count those.
-        while (lexer->lookahead != '#' && lexer->lookahead != '\0') {
-            last_char = lexer->lookahead;
-            advance(lexer);
-            if (last_char != '\\' || lexer->lookahead == '\\') {
-                // Mark a new end, but only if we didn't just advance past a `\` symbol, since we
-                // don't want to consume that. Exception: if this is a `\` that happens _right
-                // after_ another `\`, we for some reason _do_ want to consume that, because
-                // apparently that is parsed as a literal `\` followed by something escaped.
-                lexer->mark_end(lexer);
-            }
+    if (lexer->result_symbol == RAW_STR_PART) {
+        if (state->raw_depth == MAX_RAW_DEPTH) {
+            return false;
         }
-
-        // We hit at least one hash - count them and see if they match.
-        uint32_t current_hash_count = 0;
-        while (lexer->lookahead == '#' && current_hash_count < hash_count) {
-            current_hash_count += 1;
-            advance(lexer);
-        }
-
-        // If we saw exactly the right number of hashes, one of three things is true:
-        // 1. We're trying to interpolate into this string.
-        // 2. The string just ended.
-        // 3. This was just some hash characters doing nothing important.
-        if (current_hash_count == hash_count) {
-            if (last_char == '\\' && lexer->lookahead == '(') {
-                // Interpolation case! Don't consume those chars; they get saved for grammar.js.
-                *symbol_result = RAW_STR_PART;
-                state->ongoing_raw_str_hash_count = hash_count;
-                return true;
-            } else if (last_char == '"') {
-                // The string is finished! Mark the end here, on the very last hash symbol.
-                lexer->mark_end(lexer);
-                *symbol_result = RAW_STR_END_PART;
-                state->ongoing_raw_str_hash_count = 0;
-                return true;
-            }
-            // Nothing special happened - let the string continue.
-        }
+        state->raw_hash_counts[state->raw_depth++] = hash_count;
     }
+    return true;
+}
 
+static bool resume_raw_str(struct ScannerState *state, TSLexer *lexer) {
+    if (!eat_raw_str_part(lexer, state->raw_hash_counts[state->raw_depth - 1])) {
+        return false;
+    }
+    if (lexer->result_symbol == RAW_STR_END_PART) {
+        state->raw_depth--;
+    }
+    return true;
+}
+
+static bool ends_regex_literal(TSLexer *lexer) {
+    int32_t previous = 0;
+    while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
+        if (lexer->lookahead == '/') {
+            return previous != ' ' && previous != '\t';
+        }
+        if (lexer->lookahead == '\\') {
+            advance(lexer);
+            if (lexer->eof(lexer) || lexer->lookahead == '\n') {
+                return false;
+            }
+            previous = lexer->lookahead == '\t' ? '\t' : '\\';
+        } else {
+            previous = lexer->lookahead;
+        }
+        advance(lexer);
+    }
     return false;
 }
 
@@ -1057,8 +1057,22 @@ bool tree_sitter_swift_external_scanner_scan(
     TSLexer *lexer,
     const bool *valid_symbols
 ) {
-    // Figure out our scanner state
-    struct ScannerState *state = (struct ScannerState *)payload;
+    struct ScannerState *state = payload;
+    if (valid_symbols[STRING_INTERPOLATION] && !valid_symbols[FAKE_TRY_BANG]) {
+        return false;
+    }
+    uint32_t pending_column = state->pending_semi_column;
+    state->pending_semi_column = 0;
+    if (pending_column && valid_symbols[IMPLICIT_SEMI] &&
+        lexer->get_column(lexer) == pending_column) {
+        lexer->mark_end(lexer);
+        lexer->result_symbol = IMPLICIT_SEMI;
+        return true;
+    }
+    if (state->raw_depth && valid_symbols[RAW_STR_CONTINUING_INDICATOR] &&
+        valid_symbols[RAW_STR_PART] && !valid_symbols[FAKE_TRY_BANG]) {
+        return resume_raw_str(state, lexer);
+    }
 
     // Consume any whitespace at the start.
     bool token_is_immediate = !should_treat_as_wspace(lexer->lookahead);
@@ -1069,25 +1083,65 @@ bool tree_sitter_swift_external_scanner_scan(
         return true;
     }
 
-    if (ws_directive == STOP_PARSING_NOTHING_FOUND || ws_directive == STOP_PARSING_END_OF_FILE) {
-        return false;
-    }
-
-    bool has_ws_result = (ws_directive == CONTINUE_PARSING_TOKEN_FOUND);
-
-    // Now consume comments (before custom operators so that those aren't treated as comments)
-    enum TokenType comment_result;
-    enum ParseDirective comment = ws_directive == CONTINUE_PARSING_SLASH_CONSUMED ? ws_directive : eat_comment(lexer, /* mark_end */ true, &comment_result);
+    enum ParseDirective comment = eat_comment(lexer);
+    bool has_ws_result = ws_directive == CONTINUE_PARSING_TOKEN_FOUND &&
+        comment != CONTINUE_PARSING_SLASH_CONSUMED;
     if (comment == STOP_PARSING_TOKEN_FOUND) {
+        bool needs_separator = has_ws_result &&
+            (!valid_symbols[DIRECTIVE_IF] || valid_symbols[DEFAULT_KEYWORD]);
+        uint8_t candidates[4];
+        bool can_label_closure = valid_symbols[CUSTOM_OPERATOR] && !valid_symbols[DOUBLE_OPTIONAL];
+        if (needs_separator && !can_label_closure && is_identifier_head(lexer->lookahead) &&
+            !collect_fixed_operator_candidates(lexer->lookahead, valid_symbols, candidates)) {
+            lexer->result_symbol = IMPLICIT_SEMI;
+            return true;
+        }
+
         lexer->mark_end(lexer);
-        lexer->result_symbol = comment_result;
+        lexer->result_symbol = BLOCK_COMMENT;
+        if (valid_symbols[IMPORT_PATH_COMMENT] && !valid_symbols[FAKE_TRY_BANG] &&
+            lexer->lookahead == '.') {
+            lexer->result_symbol = IMPORT_PATH_COMMENT;
+        } else if (needs_separator) {
+            uint32_t column = lexer->get_column(lexer);
+            if (needs_semi_after_comment(lexer, valid_symbols)) {
+                state->pending_semi_column = column;
+            }
+        }
         return true;
     }
 
     if (comment == STOP_PARSING_END_OF_FILE) {
         return false;
     }
+    if (valid_symbols[CLOSURE_LABEL] && !valid_symbols[FAKE_TRY_BANG] &&
+        comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '_') {
+        advance(lexer);
+        lexer->mark_end(lexer);
+        if (!iswspace(lexer->lookahead) && lexer->lookahead != '/') {
+            return false;
+        }
+        lexer->result_symbol = CLOSURE_LABEL;
+        return look_past_label_trivia(lexer) && (is_identifier_head(lexer->lookahead) || lexer->lookahead == '`');
+    }
+    if (valid_symbols[SPACED_IMPORT_DOT] && !valid_symbols[FAKE_TRY_BANG] &&
+        comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '.' &&
+        (!token_is_immediate || !valid_symbols[DOT_OPERATOR])) {
+        advance(lexer);
+        lexer->mark_end(lexer);
+        bool separated = iswspace(lexer->lookahead);
+        if (lexer->lookahead == '/') {
+            advance(lexer);
+            separated = lexer->lookahead == '/' || lexer->lookahead == '*';
+        }
+        if (!separated && !valid_symbols[DOT_OPERATOR]) {
+            return false;
+        }
+        lexer->result_symbol = separated ? SPACED_IMPORT_DOT : DOT_OPERATOR;
+        return true;
+    }
     // Now consume any operators that might cause our whitespace to be suppressed.
+    int32_t first_char = lexer->lookahead;
     enum TokenType operator_result;
     bool saw_operator = eat_operators(
                             lexer,
@@ -1098,6 +1152,10 @@ bool tree_sitter_swift_external_scanner_scan(
                             &operator_result
                         );
 
+    if (saw_operator && operator_result == CUSTOM_OPERATOR && comment == CONTINUE_PARSING_SLASH_CONSUMED &&
+        valid_symbols[BARE_REGEX] && !valid_symbols[FAKE_TRY_BANG] && ends_regex_literal(lexer)) {
+        return false;
+    }
     if (saw_operator && (!has_ws_result || is_cross_semi_token(operator_result))) {
         lexer->result_symbol = operator_result;
         if (has_ws_result) lexer->mark_end(lexer);
@@ -1105,19 +1163,14 @@ bool tree_sitter_swift_external_scanner_scan(
     }
 
     if (has_ws_result) {
+        if (!saw_operator && trailing_closure_label(lexer, first_char)) {
+            return false;
+        }
         // Don't `mark_end`, since we may have advanced through some operators.
         lexer->result_symbol = ws_result;
         return true;
     }
 
-    // NOTE: this will consume any `#` characters it sees, even if it does not find a result. Keep
-    // it at the end so that it doesn't interfere with special literals or selectors!
-    enum TokenType raw_str_result;
-    bool saw_raw_str_part = eat_raw_str_part(state, lexer, valid_symbols, &raw_str_result);
-    if (saw_raw_str_part) {
-        lexer->result_symbol = raw_str_result;
-        return true;
-    }
-
-    return false;
+    return comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '#' &&
+        start_raw_str_or_directive(state, lexer, valid_symbols);
 }

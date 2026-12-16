@@ -21,6 +21,11 @@ const APPLICABLE: &[Lang] = &[
     Lang::Java,
     Lang::CSharp,
     Lang::Dart,
+    Lang::Lean,
+    Lang::Dafny,
+    Lang::Logos,
+    Lang::ObjC,
+    Lang::Racket,
 ];
 
 pub(crate) const INFO: RuleInfo = RuleInfo {
@@ -86,7 +91,7 @@ impl WorldRule for SingleImplAbstraction {
         for group in abstractions.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1 && a.2 == b.2) {
             if let [(lang, package, name, path, site)] = *group
                 && !incomplete.contains(&(lang, package))
-                && !self.allowed(name)
+                && !self.allowed(lang, name)
                 && let Some((impl_path, impl_site)) = sole_impl(&impls, (lang, package, name))
             {
                 out.push(Finding::at_site(
@@ -176,8 +181,15 @@ fn sole_impl<'a>(
 }
 
 impl SingleImplAbstraction {
-    fn allowed(&self, name: &str) -> bool {
-        self.allow.iter().any(|entry| entry == name)
+    fn allowed(&self, lang: Lang, name: &str) -> bool {
+        let leaf = if matches!(lang, Lang::Swift | Lang::Dafny) {
+            name.rsplit_once('.').map_or(name, |(_, leaf)| leaf)
+        } else {
+            name
+        };
+        self.allow
+            .iter()
+            .any(|entry| entry == name || entry == leaf)
     }
 }
 

@@ -134,6 +134,7 @@ const MANIFESTS: &[(&str, ManifestKind)] = &[
     ("package.json", ManifestKind::JavaScript),
     ("pyproject.toml", ManifestKind::Python),
     ("setup.py", ManifestKind::Python),
+    ("pubspec.yaml", ManifestKind::Dart),
 ];
 
 fn manifest_boundary(relative: &Path, data: &GlobSet) -> Option<(ManifestKind, String)> {

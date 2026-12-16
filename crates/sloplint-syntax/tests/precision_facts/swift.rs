@@ -139,6 +139,144 @@ fn swift_assert_shapes_split_comparison_from_bare_name() {
 }
 
 #[test]
+fn qualified_foundation_sleep_survives_a_local_thread_declaration() {
+    for (source, line) in [
+        (
+            "import Foundation
+func pause() {
+    Foundation.Thread.sleep(forTimeInterval: 0.25)
+    Foundation.Thread.sleep(forTimeInterval: 0)
+}
+",
+            3,
+        ),
+        (
+            "import Foundation
+func pause() {
+    struct Thread {
+        static func sleep(forTimeInterval seconds: Double) {}
+    }
+    Thread.sleep(forTimeInterval: 0.25)
+    Foundation.Thread.sleep(forTimeInterval: 0.25)
+}
+",
+            7,
+        ),
+    ] {
+        let analysis = run("case.swift", source);
+        assert!(analysis.parse_error.is_none(), "{source}");
+        let [sleep] = analysis.facts.blocking_sleeps.as_slice() else {
+            panic!("expected only the positive Foundation sleep in {source}");
+        };
+        assert_eq!(sleep.line, line, "{source}");
+        let byte = usize::try_from(sleep.byte).expect("byte offset fits usize");
+        assert_eq!(
+            Some(byte),
+            source.find("Foundation.Thread.sleep"),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn bare_thread_sleep_uses_only_bindings_visible_at_the_call() {
+    for (path, source, line, call) in [
+        (
+            "tests/ClockTests.swift",
+            "import Foundation
+import XCTest
+func helper() {
+    struct Thread { static func sleep(forTimeInterval seconds: Double) {} }
+    Thread.sleep(forTimeInterval: 1)
+}
+final class ClockTests: XCTestCase {
+    func testPause() { Thread.sleep(forTimeInterval: 0.25) }
+}
+",
+            8,
+            "Thread.sleep(forTimeInterval: 0.25)",
+        ),
+        (
+            "tests/GenericTests.swift",
+            "import Foundation
+import XCTest
+protocol Sleeper { static func sleep(forTimeInterval: Double) }
+final class GenericTests: XCTestCase {
+    func pause<Thread: Sleeper>(using _: Thread.Type) { Thread.sleep(forTimeInterval: 0.25) }
+    func testPause() { Thread.sleep(forTimeInterval: 1) }
+}
+",
+            6,
+            "Thread.sleep(forTimeInterval: 1)",
+        ),
+        (
+            "tests/ImportTests.swift",
+            "import class Foundation.Thread
+import XCTest
+final class ImportTests: XCTestCase {
+    func testPause() { Thread.sleep(forTimeInterval: 0.25) }
+}
+",
+            4,
+            "Thread.sleep(forTimeInterval: 0.25)",
+        ),
+    ] {
+        let analysis = run(path, source);
+        assert!(analysis.parse_error.is_none(), "{path}");
+        let [sleep] = analysis.facts.blocking_sleeps.as_slice() else {
+            panic!("expected only the imported Thread sleep in {path}");
+        };
+        assert_eq!(sleep.line, line, "{path}");
+        let byte = usize::try_from(sleep.byte).expect("byte offset fits usize");
+        assert_eq!(Some(byte), source.find(call), "{path}");
+    }
+}
+
+#[test]
+fn only_positive_usleep_on_the_imported_glibc_module_blocks() {
+    let source = "import Glibc
+import XCTest
+final class ModuleTests: XCTestCase {
+    func testPause() {
+        Glibc.usleep(50_000)
+        Glibc.usleep(0)
+        Clock.usleep(50_000)
+    }
+}
+enum Clock { static func usleep(_ micros: UInt32) {} }
+";
+    let analysis = run("tests/ModuleTests.swift", source);
+    assert!(analysis.parse_error.is_none(), "parses");
+    let [sleep] = analysis.facts.blocking_sleeps.as_slice() else {
+        panic!("expected only the positive Glibc.usleep call");
+    };
+    assert_eq!(sleep.line, 5);
+    let byte = usize::try_from(sleep.byte).expect("byte offset fits usize");
+    assert_eq!(Some(byte), source.find("Glibc.usleep(50_000)"));
+}
+
+#[test]
+fn a_lookalike_or_shadowed_foundation_is_not_a_blocking_sleep() {
+    let source = "import Foundation
+struct Clock {
+    func sleep(forTimeInterval seconds: Double) {}
+}
+struct Scheduler {
+    let Thread = Clock()
+}
+func pause() {
+    let other = Scheduler()
+    other.Thread.sleep(forTimeInterval: 0.25)
+    let Foundation = Scheduler()
+    Foundation.Thread.sleep(forTimeInterval: 0.25)
+}
+";
+    let analysis = run("case.swift", source);
+    assert!(analysis.parse_error.is_none(), "parses");
+    assert!(analysis.facts.blocking_sleeps.is_empty());
+}
+
+#[test]
 fn swift_module_imports_carry_the_module_as_external_root() {
     let analysis = run("case.swift", "import Foundation\nfunc f() {}\n");
     assert!(analysis.parse_error.is_none(), "parses");
@@ -593,4 +731,62 @@ fn try_and_await_calls_still_initialize_their_binding() {
     assert!(bound[1].1, "an await call initializes its binding");
     assert!(bound[2].1, "a try await call initializes its binding");
     assert!(!bound[3].1, "a bare statement call initializes no binding");
+}
+
+#[test]
+fn callback_type_tokens_do_not_become_outer_parameters() {
+    let task = run(
+        "case.swift",
+        "func task(@_inheritActorContext @_implicitSelfCapture _ body: sending @escaping @Sendable () async -> Void) {}",
+    );
+    assert!(task.parse_error.is_none(), "parses");
+    assert_eq!(
+        task.facts.functions.len(),
+        1,
+        "the callback task is the only function fact"
+    );
+    let body_names: Vec<_> = fact_of(&task, "task")
+        .params
+        .iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(
+        body_names,
+        ["body"],
+        "callback type tokens stay inside the body parameter"
+    );
+    let invoke = run(
+        "case.swift",
+        "func invoke(_ completion: ((_: String?, _: Error?) -> Void)?) { completion?(nil, nil) }",
+    );
+    assert!(invoke.parse_error.is_none(), "parses");
+    assert_eq!(
+        invoke.facts.functions.len(),
+        1,
+        "the callback invoke is the only function fact"
+    );
+    let completion_names: Vec<_> = fact_of(&invoke, "invoke")
+        .params
+        .iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(
+        completion_names,
+        ["completion"],
+        "callback type tokens stay inside the completion parameter"
+    );
+    let companion = run(
+        "case.swift",
+        "final class Box { weak var peer: Box?; func reset() {} }",
+    );
+    assert!(companion.parse_error.is_none(), "parses");
+    assert_eq!(
+        companion.facts.functions.len(),
+        1,
+        "reset is the only function fact"
+    );
+    assert!(
+        !fact_of(&companion, "reset").signature_forced,
+        "the preceding weak var does not force reset"
+    );
 }

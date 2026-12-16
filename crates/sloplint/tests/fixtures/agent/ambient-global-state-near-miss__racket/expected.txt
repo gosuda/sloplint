@@ -1,0 +1,1 @@
+# Near miss: each set! targets an internal define, a let binding or a parameter, so no module variable is written and the getenv sits in a function without a global write; the quoted set! is data.

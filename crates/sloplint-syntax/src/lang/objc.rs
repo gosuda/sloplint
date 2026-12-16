@@ -1,6 +1,6 @@
 use sloplint_core::facts::{
-    AmbientKind, AssertShape, Assertion, CallKind, FieldCopy, Handler, Import, Pos, ScrutineeKind,
-    WildcardArm,
+    AmbientKind, AssertShape, Assertion, Barrel, CallKind, FieldCopy, Handler, Import, Pos,
+    ScrutineeKind, WildcardArm,
 };
 use tree_sitter::Node;
 
@@ -10,13 +10,15 @@ use crate::hooks::{
     pos_of, text,
 };
 use crate::lang::c_family::{
-    self, C_DECLARATORS, flat, init_value, pair_source, plain_assert, root_of, word,
+    self, C_DECLARATORS, flat, init_value, pair_source, plain_assert, root_of,
 };
 use crate::spec::Role;
 
+mod barrel;
 mod calls;
 mod funcs;
 mod items;
+mod sleeps;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_definition", Role::Function),
@@ -32,6 +34,8 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("conditional_expression", Role::Ternary),
     ("call_expression", Role::Call),
     ("message_expression", Role::Call),
+    ("message_prefix", Role::Call),
+    ("message_call_head", Role::Call),
     ("declaration", Role::Decl),
     ("assignment_expression", Role::Write),
     ("update_expression", Role::Write),
@@ -69,18 +73,19 @@ impl LangHooks for ObjcHooks {
                 .is_some_and(|parent| parent.kind() == "case_statement")
         {
             depth.saturating_sub(2)
-        } else if node.kind() == "for_statement" {
+        } else if self.shadow_decl_kind(node.kind()) {
             depth
         } else {
             depth.saturating_sub(1)
         }
     }
     fn shadow_decl_kind(&self, kind: &str) -> bool {
-        kind == "for_statement"
+        matches!(kind, "for_statement" | "catch_clause")
     }
     fn shadow_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&'s str>) {
         match n.kind() {
-            "for_statement" => push_for_in_var(cx, n, out),
+            "for_statement" => out.extend(for_in_binding(cx, n)),
+            "catch_clause" => out.extend(items::catch_binding(cx, n)),
             "block_literal" => push_block_params(cx, n, out),
             _ => {}
         }
@@ -88,35 +93,22 @@ impl LangHooks for ObjcHooks {
 
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
         match n.kind() {
-            "function_definition" => funcs::c_function(cx, n),
+            "function_definition" => c_family::functions::head(cx, n),
             "method_definition" => funcs::method(cx, n),
             _ => None,
         }
     }
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
-        if word(cx, n, &["type_qualifier"], &["const"]) {
-            return;
-        }
-        if word(cx, n, &["storage_class_specifier"], &["extern"]) {
-            return;
-        }
-        out.extend(c_family::decl_info(cx, n, C_DECLARATORS.wrap).0);
+        out.extend(items::mutable_names(cx, n));
     }
     fn write_roots<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
-        let target = match n.kind() {
-            "assignment_expression" => child_by_field(n, "left"),
-            "update_expression" => child_by_field(n, "argument"),
-            _ => None,
-        };
-        if let Some(root) = target.and_then(|t| root_of(cx, t)) {
-            out.push(root);
-        }
+        out.extend(write_root(cx, n));
     }
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
         match n.kind() {
-            "call_expression" => {
+            "call_expression" | "message_call_head" => {
                 let func = child_by_field(n, "function")?;
-                let args_node = child_by_field(n, "arguments")?;
+                let args_node = calls::arguments(n)?;
                 let simple = c_family::is_simple_callee(func);
                 Some(CallHead {
                     callee: text(cx, func),
@@ -130,29 +122,17 @@ impl LangHooks for ObjcHooks {
                     args: calls::call_args(cx, args_node),
                 })
             }
-            "message_expression" => {
+            "message_expression" | "message_prefix" => {
+                let receiver = child_by_field(n, "receiver")?;
                 let callee = calls::first_selector(cx, n)?;
-                let receiver = child_by_field(n, "receiver");
-                let mut cursor = n.walk();
-                let mut selectors = n.children_by_field_name("method", &mut cursor).peekable();
-                let mut args = Vec::new();
-                for c in named_children(n) {
-                    if Some(c) == receiver
-                        || c.kind() == "comment"
-                        || selectors.next_if_eq(&c).is_some()
-                    {
-                        continue;
-                    }
-                    args.push(calls::mk_arg(cx, c));
-                }
-                let callee_root = receiver.and_then(|r| calls::msg_root(cx, r));
+                let callee_root = calls::msg_root(cx, receiver);
                 Some(CallHead {
                     callee,
                     kind: CallKind::Plain,
                     callee_root,
-                    is_simple_path: receiver.is_none() || callee_root.is_some(),
+                    is_simple_path: callee_root.is_some(),
                     initializes_binding: init_value(cx, n),
-                    args,
+                    args: calls::message_args(cx, n),
                 })
             }
             _ => None,
@@ -164,6 +144,9 @@ impl LangHooks for ObjcHooks {
             "module_import" => items::push_module(cx, n, out),
             _ => {}
         }
+    }
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        barrel::barrel(cx, root)
     }
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
         match n.kind() {
@@ -249,6 +232,15 @@ impl LangHooks for ObjcHooks {
             source: consistent.then_some(source).flatten(),
         })
     }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        c_family::flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
+    }
+
     fn ambient<'s>(
         &self,
         n: Node<'_>,
@@ -258,7 +250,17 @@ impl LangHooks for ObjcHooks {
     ) {
         match n.kind() {
             "declaration" if !in_function => items::global_ambient(cx, n, out),
-            "call_expression" => c_family::env_ambient(cx, n, out, C_DECLARATORS.envs),
+            "assignment_expression" | "update_expression" if in_function => {
+                if let Some((name, _)) = write_root(cx, n)
+                    && name != "_"
+                    && items::file_globals(cx).binary_search(&name).is_ok()
+                {
+                    out.push((AmbientKind::GlobalWrite, name, pos_of(n)));
+                }
+            }
+            "call_expression" | "message_call_head" => {
+                c_family::env_ambient(cx, n, out, C_DECLARATORS.envs)
+            }
             "field_expression" => {
                 if let Some((name, pos)) = items::dot_env(cx, n) {
                     out.push((AmbientKind::EnvRead, name, pos));
@@ -280,7 +282,7 @@ impl LangHooks for ObjcHooks {
                     .contains("##")
                     .then_some("token-pasting macro")
             }
-            "call_expression" => {
+            "call_expression" | "message_call_head" => {
                 let func = child_by_field(n, "function")?;
                 let (message, name_index) = match flat(text(cx, func)).as_str() {
                     "dlsym" | "dlvsym" => ("runtime symbol lookup (dlsym)", 1),
@@ -291,27 +293,27 @@ impl LangHooks for ObjcHooks {
                     }
                     _ => return None,
                 };
-                match c_family::dynamic_name_argument(n, name_index) {
+                match c_family::dynamic_name_argument(calls::call_expression(n)?, name_index) {
                     Some(found) if c_family::is_plain_dynamic_name(found) => None,
                     _ => Some(message),
                 }
             }
-            "message_expression" => calls::first_selector(cx, n)
+            "message_expression" | "message_prefix" => calls::first_selector(cx, n)
                 .is_some_and(|s| s == "performSelector")
                 .then_some("runtime selector dispatch (performSelector)"),
             _ => None,
         }
     }
     fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
-        if n.kind() != "call_expression" {
+        if !matches!(n.kind(), "call_expression" | "message_call_head") {
             return None;
         }
         let func = child_by_field(n, "function")?;
         let callee = text(cx, func);
         if callee == "assert" {
-            return Some(plain_assert(cx, n));
+            return Some(plain_assert(cx, calls::call_expression(n)?));
         }
-        let argc = child_by_field(n, "arguments")
+        let argc = calls::arguments(n)
             .map(|a| count_named_child(a, |child| child.kind() != "comment"))
             .unwrap_or(0);
         let (has_message, comparison) = match callee {
@@ -341,6 +343,15 @@ impl LangHooks for ObjcHooks {
     }
 }
 
+fn write_root<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, Pos)> {
+    let target = match n.kind() {
+        "assignment_expression" => child_by_field(n, "left"),
+        "update_expression" => child_by_field(n, "argument"),
+        _ => None,
+    }?;
+    root_of(cx, target)
+}
+
 fn is_variant_label(sib: Node<'_>) -> bool {
     sib.kind() == "case_statement"
         && child_by_field(sib, "value").is_some_and(|v| v.kind() == "identifier")
@@ -365,38 +376,30 @@ fn push_block_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     let Some(list) = first_named_child_matching(n, &["parameter_list"]) else {
         return;
     };
-    for child in named_children(list) {
-        if child.kind() == "identifier" {
-            out.push(text(cx, child));
-        } else if child.kind() == "parameter_declaration"
-            && let Some(found) = c_family::param(cx, child, &C_DECLARATORS)
-            && !found.name.is_empty()
-        {
-            out.push(found.name);
-        }
-    }
+    let mut cursor = list.walk();
+    out.extend(
+        list.named_children(&mut cursor)
+            .filter(|c| c.kind() == "identifier")
+            .map(|c| text(cx, c)),
+    );
+    out.extend(
+        c_family::functions::bindings(list)
+            .filter_map(|p| c_family::functions::parameter_name(cx, p)),
+    );
 }
 
-fn push_for_in_var<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
-    if child_by_field(n, "initializer").is_some() {
-        return;
-    }
+fn for_in_binding<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
+    child_by_field(n, "type")?;
     for child in named_children(n) {
         if is_loop_header_field(n, child) {
             continue;
         }
-        if child.kind() == "identifier" {
-            out.push(text(cx, child));
-            return;
-        }
-        if C_DECLARATORS.wrap.contains(&child.kind()) {
+        if child.kind() == "identifier" || C_DECLARATORS.wrap.contains(&child.kind()) {
             let found = c_family::leaf(child, C_DECLARATORS.wrap);
-            if found.kind() == "identifier" {
-                out.push(text(cx, found));
-            }
-            return;
+            return (found.kind() == "identifier").then(|| text(cx, found));
         }
     }
+    None
 }
 
 fn is_loop_header_field(n: Node<'_>, child: Node<'_>) -> bool {

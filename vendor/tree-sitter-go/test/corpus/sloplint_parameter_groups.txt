@@ -1,0 +1,208 @@
+================================================================================
+predeclared names stay one named group before another group
+================================================================================
+
+package p
+
+func two(true, false int, n int) (nil, iota error) {}
+func returns() (true, false, nil, iota, make, new func(int) int, n int) { return }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))
+      (parameter_declaration name: (identifier) type: (type_identifier)))
+    result: (parameter_list
+      (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier)))
+    body: (block))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    result: (parameter_list
+      (parameter_declaration
+        name: (identifier) name: (identifier) name: (identifier)
+        name: (identifier) name: (identifier) name: (identifier)
+        type: (function_type
+          parameters: (parameter_list (parameter_declaration type: (type_identifier)))
+          result: (type_identifier)))
+      (parameter_declaration name: (identifier) type: (type_identifier)))
+    body: (block (statement_list (return_statement)))))
+
+================================================================================
+predeclared parameter groups in receivers, methods, function types and literals
+================================================================================
+
+package p
+
+func (true T) M(false, nil int, iota string) (make, new error) {}
+
+type alias = func(true, false int, n int) (x, y int)
+type iface interface{ M(true, false int, n int) }
+
+var literal = func(true, false int, n int) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (method_declaration
+    receiver: (parameter_list
+      (parameter_declaration name: (identifier) type: (type_identifier)))
+    name: (field_identifier)
+    parameters: (parameter_list
+      (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))
+      (parameter_declaration name: (identifier) type: (type_identifier)))
+    result: (parameter_list
+      (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier)))
+    body: (block))
+  (type_declaration
+    (type_alias
+      name: (type_identifier)
+      type: (function_type
+        parameters: (parameter_list
+          (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))
+          (parameter_declaration name: (identifier) type: (type_identifier)))
+        result: (parameter_list
+          (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))))))
+  (type_declaration
+    (type_spec
+      name: (type_identifier)
+      type: (interface_type
+        (method_elem
+          name: (field_identifier)
+          parameters: (parameter_list
+            (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))
+            (parameter_declaration name: (identifier) type: (type_identifier)))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (func_literal
+          parameters: (parameter_list
+            (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))
+            (parameter_declaration name: (identifier) type: (type_identifier)))
+          body: (block))))))
+
+================================================================================
+variadic parameters keep named and unnamed positions
+================================================================================
+
+package p
+
+func f(a int, b ...int)
+func g(...int)
+func h(int, ...string)
+func k(true, false int, nil ...int)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration name: (identifier) type: (type_identifier))
+      (variadic_parameter_declaration name: (identifier) type: (type_identifier))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (variadic_parameter_declaration type: (type_identifier))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration type: (type_identifier))
+      (variadic_parameter_declaration type: (type_identifier))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))
+      (variadic_parameter_declaration name: (identifier) type: (type_identifier)))))
+
+================================================================================
+unnamed parameter lists keep every element as a type
+================================================================================
+
+package p
+
+func f(int, string, []int, pkg.T, (int)) (bool, error)
+func g(true, false)
+
+type h func(int, ...string)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration type: (type_identifier))
+      (parameter_declaration type: (type_identifier))
+      (parameter_declaration type: (slice_type element: (type_identifier)))
+      (parameter_declaration
+        type: (qualified_type package: (package_identifier) name: (type_identifier)))
+      (parameter_declaration type: (parenthesized_type (type_identifier))))
+    result: (parameter_list
+      (parameter_declaration type: (type_identifier))
+      (parameter_declaration type: (type_identifier))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration type: (type_identifier))
+      (parameter_declaration type: (type_identifier))))
+  (type_declaration
+    (type_spec
+      name: (type_identifier)
+      type: (function_type
+        parameters: (parameter_list
+          (parameter_declaration type: (type_identifier))
+          (variadic_parameter_declaration type: (type_identifier)))))))
+
+================================================================================
+type-like and builtin names join the following named group
+================================================================================
+
+package p
+
+func f(int, b string)
+func g(make, new int, n int)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration name: (identifier) name: (identifier) type: (type_identifier))
+      (parameter_declaration name: (identifier) type: (type_identifier)))))
+
+================================================================================
+a parameter list cannot mix named and unnamed parameters
+:error
+================================================================================
+
+package p
+
+func f(true, false int, string) {}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+a result list cannot mix named and unnamed results
+:error
+================================================================================
+
+package p
+
+func f() (a int, error) { return }
+
+--------------------------------------------------------------------------------

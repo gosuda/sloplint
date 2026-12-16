@@ -868,8 +868,7 @@ Two identifiers do not form a guarded method declaration
 ---
 
 ================================================================================
-@protocol: a property under ifdef still needs preprocessing
-:error
+@protocol: an ifdef contains a property declaration
 ================================================================================
 
 @protocol X
@@ -880,9 +879,18 @@ Two identifiers do not form a guarded method declaration
 
 ---
 
+(translation_unit
+  (protocol_declaration
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (property_declaration
+        (struct_declaration
+          (primitive_type)
+          (struct_declarator (identifier)))))))
+
 ================================================================================
-@implementation: a method definition after @synthesize under ifdef still needs preprocessing
-:error
+@implementation: ifdef retains a method definition after @synthesize
 ================================================================================
 
 @interface X
@@ -897,3 +905,21 @@ Two identifiers do not form a guarded method declaration
 @end
 
 ---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (property_declaration
+      (struct_declaration
+        (primitive_type)
+        (struct_declarator (identifier)))))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (property_implementation (identifier))
+        (method_definition
+          (method_type (type_name (primitive_type)))
+          (identifier)
+          (compound_statement))))))

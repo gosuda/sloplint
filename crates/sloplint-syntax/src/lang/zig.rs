@@ -1,9 +1,11 @@
-use sloplint_core::facts::{AmbientKind, Assertion, FieldCopy, Handler, Import, Pos, WildcardArm};
+use sloplint_core::facts::{
+    AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Pos, WildcardArm,
+};
 use tree_sitter::Node;
 
 use crate::hooks::{
     CallHead, Container, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, child_by_field,
-    first_named_child, has_child_kind, pos_of, text,
+    find_named_child, first_named_child, has_child_kind, pos_of, rfind_named_child, text,
 };
 use crate::spec::Role;
 use sloplint_core::role::CodeRole;
@@ -13,6 +15,7 @@ mod funcs;
 mod imports;
 mod items;
 mod payloads;
+mod sleeps;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_declaration", Role::Function),
@@ -29,8 +32,6 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("builtin_function", Role::MacroCall),
     ("variable_declaration", Role::Bind),
     ("assignment_expression", Role::Write),
-    ("string", Role::Import),
-    ("using_namespace_declaration", Role::Import),
     ("struct_declaration", Role::TypeDef),
     ("enum_declaration", Role::TypeDef),
     ("union_declaration", Role::TypeDef),
@@ -80,6 +81,10 @@ impl LangHooks for ZigHooks {
 
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
         funcs::zig_function(n, cx)
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        zig_redundant_else(n, cx)
     }
 
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
@@ -192,8 +197,16 @@ impl LangHooks for ZigHooks {
         calls::zig_call(n, cx)
     }
 
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
+    }
+
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
         imports::zig_imports(n, cx, out);
+    }
+
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        imports::barrel(root, cx)
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
@@ -237,4 +250,74 @@ impl LangHooks for ZigHooks {
     fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
         items::zig_assertion(n, cx)
     }
+}
+
+fn zig_executable(n: Node<'_>) -> bool {
+    n.kind() != "comment"
+}
+
+fn zig_branch(n: Node<'_>) -> Option<Node<'_>> {
+    if matches!(n.kind(), "block_expression" | "labeled_statement") {
+        return find_named_child(n, zig_executable).filter(|child| child.kind() != "block_label");
+    }
+    Some(n)
+}
+
+fn zig_consequence_exits(body: Node<'_>) -> bool {
+    let last = if body.kind() == "block" {
+        rfind_named_child(body, zig_executable)
+    } else {
+        Some(body)
+    };
+    let terminal = last.and_then(|stmt| match stmt.kind() {
+        "expression_statement" => find_named_child(stmt, zig_executable),
+        _ => Some(stmt),
+    });
+    terminal.is_some_and(|node| {
+        matches!(
+            node.kind(),
+            "return_expression" | "break_expression" | "continue_expression"
+        )
+    })
+}
+
+fn zig_statement_keeps_scope(stmt: Node<'_>) -> bool {
+    match stmt.kind() {
+        "variable_declaration" => !has_child_kind(stmt, "var") && !has_child_kind(stmt, "const"),
+        "comptime_statement" => !has_child_kind(stmt, "variable_declaration"),
+        "labeled_statement" => !has_child_kind(stmt, "block_label"),
+        "defer_statement" | "errdefer_statement" => false,
+        _ => true,
+    }
+}
+
+fn zig_branch_keeps_scope(alt: Node<'_>) -> bool {
+    if alt.kind() != "block" {
+        return zig_statement_keeps_scope(alt);
+    }
+    let mut cursor = alt.walk();
+    let mut statements = alt
+        .named_children(&mut cursor)
+        .filter(|&stmt| zig_executable(stmt))
+        .peekable();
+    statements.peek().is_some() && statements.all(zig_statement_keeps_scope)
+}
+
+fn zig_redundant_else(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+    if n.kind() != "if_statement" || !cx.parent().is_some_and(|p| p.kind() == "block") {
+        return None;
+    }
+    let else_clause = find_named_child(n, |c| c.kind() == "else_clause")?;
+    if has_child_kind(n, "payload") || has_child_kind(else_clause, "payload") {
+        return None;
+    }
+    let alternative = zig_branch(child_by_field(else_clause, "alternative")?)?;
+    if alternative.kind() == "if_statement" {
+        return None;
+    }
+    let consequence = zig_branch(child_by_field(n, "body")?)?;
+    if !zig_consequence_exits(consequence) || !zig_branch_keeps_scope(alternative) {
+        return None;
+    }
+    Some(pos_of(else_clause))
 }

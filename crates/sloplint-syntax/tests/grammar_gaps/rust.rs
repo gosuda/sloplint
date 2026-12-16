@@ -416,6 +416,68 @@ fn turbofish_struct_pattern_parses() {
     );
 }
 
+#[test]
+fn turbofish_in_type_position_parses() {
+    run_clean("turbofish_type_alias.rs", "type A = std::vec::Vec::<u8>;\n");
+    for name in ["raw", "safe", "union"] {
+        let source = format!("struct {name}<T>(T); fn take(_: {name}::<u8>) {{}}");
+        assert_eq!(
+            function_names(&run_clean("contextual.rs", &source)),
+            ["take"]
+        );
+    }
+    let a = run_clean(
+        "turbofish_param.rs",
+        "fn read(_: Option::<Vec::<char>>) {\n    ordinary::<u8>();\n}\n",
+    );
+    assert!(
+        function_names(&a).contains(&"read"),
+        "function read recorded: {:?}",
+        function_names(&a)
+    );
+    assert!(
+        a.facts.calls.iter().any(|c| c.callee == "ordinary::<u8>"),
+        "ordinary::<u8>() must surface as a call: {:?}",
+        a.facts.calls
+    );
+    run_clean(
+        "turbofish_assoc.rs",
+        "fn f() {\n    let _ = Vec::<Option::<u8>>::new();\n}\n",
+    );
+    let b = run("turbofish_malformed.rs", "type A = std::vec::Vec::<u8;\n");
+    assert!(
+        b.parse_error.is_some(),
+        "malformed turbofish in type position must stay an error"
+    );
+    assert!(
+        run("broken_struct.rs", "fn f() { let _ = S::<u8{s:1}; }")
+            .parse_error
+            .is_some()
+    );
+}
+
+#[test]
+fn numeric_tuple_field_patterns_parse() {
+    let a = run_clean(
+        "tuple_field_pattern.rs",
+        "fn f() {\n    let S { 0: a, 10: ref mut b, .. } = s;\n}\n",
+    );
+    assert!(
+        function_names(&a).contains(&"f"),
+        "function f recorded: {:?}",
+        function_names(&a)
+    );
+    let b = run_clean(
+        "tuple_field_pattern_attr.rs",
+        "fn f() {\n    let S { #[allow(unused)] 1: a } = s;\n}\n",
+    );
+    assert!(
+        function_names(&b).contains(&"f"),
+        "function f recorded: {:?}",
+        function_names(&b)
+    );
+}
+
 // Constructs rustc rejects must stay parse errors here too.
 #[test]
 fn invalid_code_still_reports_parse_error() {
@@ -439,6 +501,87 @@ fn invalid_code_still_reports_parse_error() {
     assert!(
         c.parse_error.is_some(),
         "`<<` after `as` must stay an error"
+    );
+    // Hex, suffixed, underscored, and leading-zero numeric field names.
+    let e = run(
+        "hex_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 0x0: a } = s;\n}\n",
+    );
+    assert!(
+        e.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let f = run(
+        "suffixed_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 1u8: a } = s;\n}\n",
+    );
+    assert!(
+        f.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let g = run(
+        "underscored_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 0_0: a } = s;\n}\n",
+    );
+    assert!(
+        g.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let h = run(
+        "leading_zero_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 00: a } = s;\n}\n",
+    );
+    assert!(
+        h.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let i = run(
+        "ref_numeric_field.rs",
+        "fn f(s: S) {\n    let S { ref 0: a } = s;\n}\n",
+    );
+    assert!(
+        i.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let j = run(
+        "mut_numeric_field.rs",
+        "fn f(s: S) {\n    let S { mut 0: a } = s;\n}\n",
+    );
+    assert!(
+        j.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let k = run(
+        "ref_field_name.rs",
+        "fn f(s: S) {\n    let S { ref a: b } = s;\n}\n",
+    );
+    assert!(
+        k.parse_error.is_some(),
+        "ref on a renamed field must be an error, as rustc rejects it"
+    );
+    let l = run(
+        "negative_numeric_field.rs",
+        "fn f(s: S) {\n    let S { -0: a } = s;\n}\n",
+    );
+    assert!(
+        l.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let m = run(
+        "float_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 0.0: a } = s;\n}\n",
+    );
+    assert!(
+        m.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let n = run(
+        "shorthand_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 0 } = s;\n}\n",
+    );
+    assert!(
+        n.parse_error.is_some(),
+        "numeric shorthand field must stay an error"
     );
     // A missing expression is invalid in every grammar.
     let d = run("empty_expr.rs", "fn broken() {\n    let x = ;\n}\n");

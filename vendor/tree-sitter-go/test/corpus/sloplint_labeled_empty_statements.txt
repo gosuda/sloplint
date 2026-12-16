@@ -1,0 +1,129 @@
+================================================================================
+a labeled empty statement needs no further terminator
+================================================================================
+
+package main
+
+func f() {
+	L:;f()
+	A:B:;;g()
+	switch x {
+	case 1: C:;h()
+	default: D:;
+	}
+	switch v.(type) {
+	case int: T:;k()
+	}
+	select {
+	case <-ch: E:;F:;
+	}
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause
+    (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (labeled_statement
+          label: (label_name)
+          (empty_statement))
+        (expression_statement
+          (call_expression
+            function: (identifier)
+            arguments: (argument_list)))
+        (labeled_statement
+          label: (label_name)
+          (labeled_statement
+            label: (label_name)
+            (empty_statement)))
+        (empty_statement)
+        (expression_statement
+          (call_expression
+            function: (identifier)
+            arguments: (argument_list)))
+        (expression_switch_statement
+          value: (identifier)
+          (expression_case
+            value: (expression_list
+              (int_literal))
+            (statement_list
+              (labeled_statement
+                label: (label_name)
+                (empty_statement))
+              (expression_statement
+                (call_expression
+                  function: (identifier)
+                  arguments: (argument_list)))))
+          (default_case
+            (statement_list
+              (labeled_statement
+                label: (label_name)
+                (empty_statement)))))
+        (type_switch_statement
+          value: (identifier)
+          (type_case
+            type: (type_identifier)
+            (statement_list
+              (labeled_statement
+                label: (label_name)
+                (empty_statement))
+              (expression_statement
+                (call_expression
+                  function: (identifier)
+                  arguments: (argument_list))))))
+        (select_statement
+          (communication_case
+            communication: (receive_statement
+              right: (unary_expression
+                operand: (identifier)))
+            (statement_list
+              (labeled_statement
+                label: (label_name)
+                (empty_statement))
+              (labeled_statement
+                label: (label_name)
+                (empty_statement)))))))))
+
+================================================================================
+a labeled empty statement still needs a separator before it
+:error
+================================================================================
+
+package main
+
+func f() {
+	g() A:;f()
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+a doubled colon after a label is an error
+:error
+================================================================================
+
+package main
+
+func f() {
+	A::;g()
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+a selector is not a label
+:error
+================================================================================
+
+package main
+
+func f() {
+	x.y:;f()
+}
+
+--------------------------------------------------------------------------------

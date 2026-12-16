@@ -1,1 +1,5 @@
 src/handler.py:4 info slop/zombie-catch
+src/handler.py:13 info slop/zombie-catch
+src/handler.py:16 info slop/zombie-catch
+src/handler.py:19 info slop/zombie-catch
+src/handler.py:22 info slop/zombie-catch

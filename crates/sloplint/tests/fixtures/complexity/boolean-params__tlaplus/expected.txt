@@ -1,0 +1,2 @@
+src/Flags.tla:2 info complexity/boolean-params
+src/Flags.tla:3 info complexity/boolean-params

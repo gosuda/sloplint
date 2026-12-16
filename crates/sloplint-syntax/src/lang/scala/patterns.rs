@@ -38,7 +38,7 @@ fn names_visible_type_alias(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool
 // (`def f[t]`, `class C[t]`): the parameter is a type where the body
 // sits, so a lowercase member with its name reads as a type, not a
 // fresh binder.
-fn names_type_parameter(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
+pub(super) fn names_type_parameter(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
     let mut scope = node.parent();
     while let Some(s) = scope {
         scope = s.parent();
@@ -52,6 +52,7 @@ fn names_type_parameter(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
     }
     false
 }
+
 // Whether the `type_parameters` clause declares `name`. The clause carries
 // plain parameters as its own `name` fields (`f[A, B]`) and variance
 // wrappers on direct children (`+A` in `f[+A]`), so only those count.
@@ -266,7 +267,7 @@ fn selectors_import_type(
 
 // The original member and the local alias of a rename (`a as b`,
 // `a => b`); a hide (`a => _`) has the wildcard as its alias.
-fn rename_parts<'s>(cx: &Cx<'_, 's>, rename: Node<'_>) -> Option<(&'s str, &'s str)> {
+pub(super) fn rename_parts<'s>(cx: &Cx<'_, 's>, rename: Node<'_>) -> Option<(&'s str, &'s str)> {
     let original = child_by_field(rename, "name")?;
     let alias = child_by_field(rename, "alias")?;
     Some((unquote(text(cx, original)), unquote(text(cx, alias))))
@@ -527,8 +528,28 @@ fn push_for_binders<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     }
 }
 
+fn push_lambda_binders<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
+    let mut cursor = n.walk();
+    for param in n.children_by_field_name("parameters", &mut cursor) {
+        match param.kind() {
+            "identifier" | "operator_identifier" => out.push(unquote(text(cx, param))),
+            "bindings" => {
+                let mut bindings = param.walk();
+                out.extend(
+                    param
+                        .named_children(&mut bindings)
+                        .filter_map(|binding| child_by_field(binding, "name"))
+                        .map(|name| unquote(text(cx, name))),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(crate) fn shadow_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     match n.kind() {
+        "lambda_expression" => push_lambda_binders(cx, n, out),
         "for_expression" => push_for_binders(cx, n, out),
         "case_clause" => {
             if let Some(pat) = child_by_field(n, "pattern") {

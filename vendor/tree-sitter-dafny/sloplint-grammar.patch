@@ -1,6 +1,25 @@
 --- a/vendor/tree-sitter-dafny/grammar.js
 +++ b/vendor/tree-sitter-dafny/grammar.js
-@@ -180,7 +180,10 @@
+@@ -26,6 +26,10 @@
+   PRIMARY: 14,         // suffix, application
+ };
+ 
++function operand($, expression) {
++  return choice(expression, $._proof_expression);
++}
++
+ module.exports = grammar({
+   name: 'dafny',
+ 
+@@ -51,6 +55,7 @@
+     $._caret,           // ^  bitwise XOR
+     $._ampersand,       // &  bitwise AND
+     $._amp_amp,         // && logical AND
++    $.block_comment,
+   ],
+ 
+   word: $ => $.identifier,
+@@ -180,13 +185,15 @@
    rules: {
      source_file: $ => seq(
        repeat($.include_directive),
@@ -12,7 +31,13 @@
      ),
  
      // ========== Comments ==========
-@@ -235,7 +238,7 @@
+ 
+     line_comment: _ => token(seq('//', /[^\n]*/)),
+-    block_comment: _ => token(seq('/*', /(\*[^/]|[^*])*/, '*/')),
+ 
+     // ========== Include ==========
+ 
+@@ -235,7 +242,7 @@
      refines_clause: $ => seq('refines', $.qualified_name),
      replaces_clause: $ => seq('replaces', $.qualified_name),
  
@@ -21,18 +46,27 @@
  
      module_import: $ => seq(
        'import', repeat($.attribute), optional('opened'),
-@@ -362,8 +365,8 @@
+@@ -362,8 +369,8 @@
        optional($.block_statement),
      ),
  
 -    yield_requires_clause: $ => seq('yield', 'requires', $._expression, optional(';')),
 -    yield_ensures_clause: $ => seq('yield', 'ensures', $._expression, optional(';')),
-+    yield_requires_clause: $ => prec.right(seq('yield', 'requires', $._expression, optional(';'))),
-+    yield_ensures_clause: $ => prec.right(seq('yield', 'ensures', $._expression, optional(';'))),
++    yield_requires_clause: $ => prec.right(seq('yield', 'requires', $._spec_expression, optional(';'))),
++    yield_ensures_clause: $ => prec.right(seq('yield', 'ensures', $._spec_expression, optional(';'))),
  
      // ========== Methods ==========
  
-@@ -466,29 +469,31 @@
+@@ -448,7 +455,7 @@
+       '{', repeat($.calc_line), '}', $._function_body_expression)),
+     fn_let_expression: $ => seq(
+       choice('var', 'ghost', seq('ghost', 'var')), commaSep1($.case_pattern),
+-      choice(seq(':=', commaSep1($._expression)), seq(':|', $._expression)),
++      choice(seq(':=', commaSep1($._expression)), seq(repeat($.attribute), ':|', $._expression)),
+       ';', $._function_body_expression),
+     fn_if_expression: $ => prec.right(seq(
+       'if', $._expression, 'then', $._function_body_expression,
+@@ -466,30 +473,46 @@
  
      // ========== Fields ==========
  
@@ -65,21 +99,193 @@
 -    decreases_clause: $ => seq('decreases', repeat($.attribute), choice('*', commaSep1($._expression)), optional(';')),
 -    invariant_clause: $ => seq('invariant', repeat($.attribute),
 -      optional(seq(choice($.identifier, $.integer_literal), ':')), $._expression, optional(';')),
++    _spec_expression: $ => choice(
++      $._expression,
++      seq(
++        optional(choice(
++          seq(optional($.logical_expression), choice($._amp_amp, $._bar_bar)),
++          seq($.logical_expression, choice('==>', $._explies)),
++          seq($.implies_explies_expression, $._equiv),
++        )),
++        choice($.reveal_statement, $.assert_statement, $.assume_statement,
++          $.expect_statement, $.calc_statement),
++        $._spec_expression,
++      ),
++    ),
+ 
 +    requires_clause: $ => prec.right(seq('requires', repeat($.attribute),
-+      optional(seq(choice($.identifier, $.integer_literal), ':')), $._expression, optional(';'))),
++      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
 +    ensures_clause: $ => prec.right(seq('ensures', repeat($.attribute),
-+      optional(seq(choice($.identifier, $.integer_literal), ':')), $._expression, optional(';'))),
++      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
 +    modifies_clause: $ => prec.right(seq('modifies', repeat($.attribute), commaSep1($.frame_expression), optional(';'))),
 +    reads_clause: $ => prec.right(seq('reads', repeat($.attribute), commaSep1($.possible_wild_frame_expression), optional(';'))),
 +    decreases_clause: $ => prec.right(seq('decreases', repeat($.attribute), choice('*', commaSep1($._expression)), optional(';'))),
 +    invariant_clause: $ => prec.right(seq('invariant', repeat($.attribute),
-+      optional(seq(choice($.identifier, $.integer_literal), ':')), $._expression, optional(';'))),
- 
++      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
++
      frame_expression: $ => choice(
        seq($._expression, optional(seq('`', $.identifier))),
+       seq('`', $.identifier),
+@@ -567,10 +590,13 @@
+ 
+     var_decl_statement: $ => prec.dynamic(25, seq(
+       choice('var', 'ghost', seq('ghost', 'var')), repeat($.attribute),
+-      choice(commaSep1($.local_var_decl), $.case_pattern),
++      choice(
++        seq($.local_var_decl, repeat(seq(',', repeat($.attribute), $.local_var_decl))),
++        $.case_pattern,
++      ),
+       optional(choice(
+         seq(':=', commaSep1($.rhs)),
+-        seq(':|', optional('assume'), $._expression),
++        seq(repeat($.attribute), ':|', optional(seq('assume', repeat($.attribute))), $._expression),
+         seq(':-', optional(seq(choice('expect', 'assert', 'assume'), repeat($.attribute))), commaSep1($.rhs)),
+       )),
+       choice(seq('by', $.block_statement), ';'),
+@@ -578,10 +604,15 @@
+ 
+     local_var_decl: $ => seq(field('name', $.identifier), optional(seq(':', $._type))),
+ 
++    _allocation_type: $ => choice(
++      $._type,
++      seq($.named_type, repeat1(seq('.', $.identifier, optional($.generic_instantiation)))),
++    ),
++
+     rhs: $ => choice(
+-      seq('new', $._type, repeat(seq('.', $.identifier, optional($.generic_instantiation))),
++      seq('new', $._allocation_type,
+         optional(seq('(', commaSep($._expression), ')'))),
+-      seq('new', optional($._type), '[', commaSep($._expression), ']',
++      seq('new', optional($._allocation_type), '[', commaSep($._expression), ']',
+         repeat(seq('[', commaSep($._expression), ']')),
+         optional(seq('(', $._expression, ')'))),
+       seq('*'),
+@@ -715,8 +746,9 @@
+ 
+     // ========== Stmt-expression ==========
+ 
+-    _stmt_expression: $ => choice(
+-      $._expression,
++    _stmt_expression: $ => operand($, $._expression),
++
++    _proof_expression: $ => choice(
+       $.reveal_expression, $.assert_expression, $.assume_expression,
+       $.expect_expression, $.calc_expression,
+     ),
+@@ -731,38 +763,38 @@
+     // 17.2.7.2 Equivalence
+     equiv_expression: $ => seq(
+       $.implies_explies_expression,
+-      repeat(seq($._equiv, $.implies_explies_expression)),
++      repeat(seq($._equiv, operand($, $.implies_explies_expression))),
+     ),
+ 
+     // 17.2.7.3 Implies/Explies
+     implies_explies_expression: $ => seq(
+       $.logical_expression,
+       optional(choice(
+-        seq('==>', $.implies_expression),
+-        seq($._explies, $.logical_expression, repeat(seq($._explies, $.logical_expression))),
++        seq('==>', operand($, $.implies_expression)),
++        repeat1(seq($._explies, operand($, $.logical_expression))),
+       )),
+     ),
+ 
+     implies_expression: $ => prec.right(seq(
+       $.logical_expression,
+-      optional(seq('==>', $.implies_expression)),
++      optional(seq('==>', operand($, $.implies_expression))),
+     )),
+ 
+     // 17.2.7.4 Logical — left-recursive binary (avoids GLR branch explosion)
+     logical_expression: $ => choice(
+       $.relational_expression,
+-      prec.left(PREC.LOGICAL, seq($.logical_expression, $._amp_amp, $.relational_expression)),
+-      prec.left(PREC.LOGICAL, seq($.logical_expression, $._bar_bar, $.relational_expression)),
++      prec.left(PREC.LOGICAL, seq($.logical_expression, $._amp_amp, operand($, $.relational_expression))),
++      prec.left(PREC.LOGICAL, seq($.logical_expression, $._bar_bar, operand($, $.relational_expression))),
+       // Prefix && / || (Dafny allows these)
+-      seq($._amp_amp, $.relational_expression),
+-      seq($._bar_bar, $.relational_expression),
++      seq($._amp_amp, operand($, $.relational_expression)),
++      seq($._bar_bar, operand($, $.relational_expression)),
+     ),
+ 
+     // 17.2.7.5 Relational
+     // Left-recursive to avoid GLR branch explosion with chained relationals
+     relational_expression: $ => choice(
+       $.shift_term,
+-      prec.left(PREC.RELATIONAL, seq($.relational_expression, $.rel_op, $.shift_term)),
++      prec.left(PREC.RELATIONAL, seq($.relational_expression, $.rel_op, operand($, $.shift_term))),
+     ),
+ 
+     rel_op: $ => choice(
+@@ -772,25 +804,25 @@
+     ),
+ 
+     // 17.2.7.6 Shift
+-    shift_term: $ => seq($.term, repeat(seq(choice($._shift_left, '>>'), $.term))),
++    shift_term: $ => seq($.term, repeat(seq(choice($._shift_left, '>>'), operand($, $.term)))),
+ 
+     // 17.2.7.7 Term (add)
+-    term: $ => seq($.factor, repeat(seq(choice('+', '-'), $.factor))),
++    term: $ => seq($.factor, repeat(seq(choice('+', '-'), operand($, $.factor)))),
+ 
+     // 17.2.7.8 Factor (mul)
+-    factor: $ => seq($.bitvector_factor, repeat(seq(choice('*', '/', '%'), $.bitvector_factor))),
++    factor: $ => seq($.bitvector_factor, repeat(seq(choice('*', '/', '%'), operand($, $.bitvector_factor)))),
+ 
+     // 17.2.7.9 Bitvector — | is HERE, separate from cardinality
+-    bitvector_factor: $ => seq($.as_expression, repeat(seq(choice($._bar, $._ampersand, $._caret), $.as_expression))),
++    bitvector_factor: $ => seq($.as_expression, repeat(seq(choice($._bar, $._ampersand, $._caret), operand($, $.as_expression)))),
+ 
+     // 17.2.7.10 As/Is
+     as_expression: $ => seq($.unary_expression, repeat(seq(choice('as', 'is'), $._type))),
+ 
+     // 17.2.7.11 Unary
+     unary_expression: $ => choice(
+-      seq('-', $.unary_expression),
+-      seq('!', $.unary_expression),
+-      seq('~', $.unary_expression),
++      seq('-', operand($, $.unary_expression)),
++      seq('!', operand($, $.unary_expression)),
++      seq('~', operand($, $.unary_expression)),
+       $._primary_expression,
+     ),
+ 
+@@ -919,7 +951,7 @@
+ 
+     let_expression: $ => seq(
+       choice('var', 'ghost', seq('ghost', 'var')), commaSep1($.case_pattern),
+-      choice(seq(':=', commaSep1($._expression)), seq(':|', $._expression)),
++      choice(seq(':=', commaSep1($._expression)), seq(repeat($.attribute), ':|', $._expression)),
+       ';', $._stmt_expression,
+     ),
+ 
+@@ -1017,10 +1049,10 @@
+     )),
+     boolean_literal: _ => choice('true', 'false'),
+     char_literal: _ => seq("'", choice(/[^'\\]/, /\\U\{[0-9a-fA-F]+\}/, /\\u[0-9a-fA-F]{4}/, seq('\\', /./)), "'"),
+-    string_literal: _ => choice(
++    string_literal: _ => token(choice(
+       seq('"', repeat(choice(/[^"\\]+/, /\\U\{[0-9a-fA-F]+\}/, /\\u[0-9a-fA-F]{4}/, seq('\\', /./), /\\\n/)), '"'),
+       seq('@', '"', repeat(choice(/[^"]+/, '""')), '"'),
+-    ),
++    )),
+     null_literal: _ => 'null',
+ 
+     // ========== Identifier ==========
 --- a/vendor/tree-sitter-dafny/src/scanner.c
 +++ b/vendor/tree-sitter-dafny/src/scanner.c
-@@ -50,14 +50,6 @@
+@@ -20,6 +20,7 @@
+   CARET,            // ^  bitwise XOR
+   AMPERSAND,        // &  bitwise AND
+   AMP_AMP,          // && logical AND
++  BLOCK_COMMENT,
+ };
+ 
+ // ---- Helpers ----
+@@ -50,14 +51,6 @@
    return len;
  }
  
@@ -94,12 +300,10 @@
  // ---- Type scanner for IsGenericInstantiation ----
  
  static bool scan_type(TSLexer *lexer);
-@@ -129,88 +121,6 @@
-   }
-   skip_ws(lexer);
+@@ -131,88 +124,6 @@
    return lexer->lookahead == '>';
--}
--
+ }
+ 
 -// ---- IsCardinality: same-line | counting with comprehension awareness ----
 -// After consuming '|', scan the rest of the line counting single '|' tokens
 -// (ignoring '||'). If we find an odd number, this was a cardinality open.
@@ -180,6 +384,596 @@
 -  // If odd number of effective |'s remain, this | opens a cardinality
 -  // (the last one on the line is our matching close)
 -  return effective_bars > 0 && (effective_bars % 2 == 1);
+-}
+-
+ // ---- Scanner state ----
+ // Bar state stack: each entry is what the next | means at that nesting level
+ // 1 = expect close, 2 = expect guard (then close)
+@@ -239,6 +150,30 @@
+   for (int i = 0; i < s->depth; i++) s->stack[i] = (i+1 < (int)l) ? b[i+1] : 1;
  }
  
- // ---- Scanner state ----
++static bool scan_block_comment(TSLexer *lexer) {
++  skip_ws(lexer);
++  if (lexer->lookahead != '/') return false;
++  lexer->advance(lexer, false);
++  if (lexer->lookahead != '*') return false;
++  lexer->advance(lexer, false);
++
++  uint32_t depth = 1;
++  while (depth > 0) {
++    if (lexer->eof(lexer)) return false;
++    int32_t c = lexer->lookahead;
++    lexer->advance(lexer, false);
++    if (c == '/' && lexer->lookahead == '*') {
++      lexer->advance(lexer, false);
++      depth++;
++    } else if (c == '*' && lexer->lookahead == '/') {
++      lexer->advance(lexer, false);
++      depth--;
++    }
++  }
++  lexer->result_symbol = BLOCK_COMMENT;
++  return true;
++}
++
+ // ---- Main scanner ----
+ 
+ bool tree_sitter_dafny_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
+@@ -392,5 +327,5 @@
+     lexer->result_symbol = AMPERSAND; return true;
+   }
+ 
+-  return false;
++  return valid_symbols[BLOCK_COMMENT] && scan_block_comment(lexer);
+ }
+--- /dev/null
++++ b/vendor/tree-sitter-dafny/test/corpus/sloplint_block_comments.txt
+@@ -0,0 +1,203 @@
++================================================================================
++Double-star block comment closes at the native delimiter
++================================================================================
++
++/**
++ * Remove odd numbers from an array of numbers
++ **/
++
++predicate IsEven(n: int)
++{
++  n % 2 == 0
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (block_comment)
++  (function_decl
++    name: (identifier)
++    (formals
++      (formal
++        name: (identifier)
++        (int_type)))
++    (function_body
++      (equiv_expression
++        (implies_explies_expression
++          (logical_expression
++            (relational_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (name_segment
++                              (identifier)))))
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (literal_expression
++                              (integer_literal)))))))))
++              (rel_op)
++              (shift_term
++                (term
++                  (factor
++                    (bitvector_factor
++                      (as_expression
++                        (unary_expression
++                          (literal_expression
++                            (integer_literal)))))))))))))))
++
++================================================================================
++Block comments nest and keep commented-out code hidden
++================================================================================
++
++/*
++/**
++ * class ListNode {
++ *     next: ListNode | null
++ * }
++ */
++
++function hasCycle(head: ListNode | null): boolean {
++  return false;
++};
++*/
++
++method test() {
++  var cycle := 1;
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (block_comment)
++  (method_decl
++    name: (identifier)
++    (formals)
++    (block_statement
++      (var_decl_statement
++        (local_var_decl
++          name: (identifier))
++        (rhs
++          (equiv_expression
++            (implies_explies_expression
++              (logical_expression
++                (relational_expression
++                  (shift_term
++                    (term
++                      (factor
++                        (bitvector_factor
++                          (as_expression
++                            (unary_expression
++                              (literal_expression
++                                (integer_literal)))))))))))))))))
++
++================================================================================
++Star banner comment before a module
++================================================================================
++
++/**********************************************************************
++AUTOMAN LOG
++
++[Action] LAcceptorInit
++Check passed
++**********************************************************************/
++
++module Impl_LiveRSL__Acceptor_i
++{
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (block_comment)
++  (module_definition
++    name: (qualified_name
++      (identifier))
++    (module_body)))
++
++================================================================================
++Comment delimiters inside strings and comments between operands
++================================================================================
++
++method M()
++{
++  print "/*", @"*/";
++  var half := 8 / /* divisor */ 2;
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (method_decl
++    name: (identifier)
++    (formals)
++    (block_statement
++      (print_statement
++        (equiv_expression
++          (implies_explies_expression
++            (logical_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (literal_expression
++                              (string_literal))))))))))))
++        (equiv_expression
++          (implies_explies_expression
++            (logical_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (literal_expression
++                              (string_literal)))))))))))))
++      (var_decl_statement
++        (local_var_decl
++          name: (identifier))
++        (rhs
++          (equiv_expression
++            (implies_explies_expression
++              (logical_expression
++                (relational_expression
++                  (shift_term
++                    (term
++                      (factor
++                        (bitvector_factor
++                          (as_expression
++                            (unary_expression
++                              (literal_expression
++                                (integer_literal)))))
++                        (block_comment)
++                        (bitvector_factor
++                          (as_expression
++                            (unary_expression
++                              (literal_expression
++                                (integer_literal)))))))))))))))))
++
++================================================================================
++Close delimiter after a closed double-star comment is an error
++:error
++================================================================================
++
++/* Comment **/ method M() {} */
++
++--------------------------------------------------------------------------------
++
++================================================================================
++Code after a closed double-star comment is parsed, not swallowed
++:error
++================================================================================
++
++/* x **/ method M( { } /* y */ method N() {}
++
++--------------------------------------------------------------------------------
+--- /dev/null
++++ b/vendor/tree-sitter-dafny/test/corpus/sloplint_var_attributes.txt
+@@ -0,0 +1,341 @@
++================================================================================
++Such-that variable with a trigger attribute
++================================================================================
++
++method M() {
++  var k {:trigger P(k)} :| P(k);
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (method_decl
++    (identifier)
++    (formals)
++    (block_statement
++      (var_decl_statement
++        (case_pattern
++          (identifier))
++        (attribute
++          (identifier)
++          (equiv_expression
++            (implies_explies_expression
++              (logical_expression
++                (relational_expression
++                  (shift_term
++                    (term
++                      (factor
++                        (bitvector_factor
++                          (as_expression
++                            (unary_expression
++                              (suffix_expression
++                                (equiv_expression
++                                  (implies_explies_expression
++                                    (logical_expression
++                                      (relational_expression
++                                        (shift_term
++                                          (term
++                                            (factor
++                                              (bitvector_factor
++                                                (as_expression
++                                                  (unary_expression
++                                                    (name_segment
++                                                      (identifier))))))))))))
++                                (actual_binding
++                                  (equiv_expression
++                                    (implies_explies_expression
++                                      (logical_expression
++                                        (relational_expression
++                                          (shift_term
++                                            (term
++                                              (factor
++                                                (bitvector_factor
++                                                  (as_expression
++                                                    (unary_expression
++                                                      (name_segment
++                                                        (identifier)))))))))))))))))))))))))
++        (equiv_expression
++          (implies_explies_expression
++            (logical_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (suffix_expression
++                              (equiv_expression
++                                (implies_explies_expression
++                                  (logical_expression
++                                    (relational_expression
++                                      (shift_term
++                                        (term
++                                          (factor
++                                            (bitvector_factor
++                                              (as_expression
++                                                (unary_expression
++                                                  (name_segment
++                                                    (identifier))))))))))))
++                              (actual_binding
++                                (equiv_expression
++                                  (implies_explies_expression
++                                    (logical_expression
++                                      (relational_expression
++                                        (shift_term
++                                          (term
++                                            (factor
++                                              (bitvector_factor
++                                                (as_expression
++                                                  (unary_expression
++                                                    (name_segment
++                                                      (identifier))))))))))))))))))))))))))))
++
++================================================================================
++Typed ghost such-that variable with attributes before the operator and after assume
++================================================================================
++
++method M() {
++  ghost var w: bool {:nowarn} :| assume {:axiom} w;
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (method_decl
++    (identifier)
++    (formals)
++    (block_statement
++      (var_decl_statement
++        (local_var_decl
++          (identifier)
++          (bool_type))
++        (attribute
++          (identifier))
++        (attribute
++          (identifier))
++        (equiv_expression
++          (implies_explies_expression
++            (logical_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (name_segment
++                              (identifier))))))))))))))))
++
++================================================================================
++Attributes on later variables of a declaration
++================================================================================
++
++method M() {
++  var lo, {:ghost} hi := Pick();
++  ghost var a: bool, {:assumption} b: bool;
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (method_decl
++    (identifier)
++    (formals)
++    (block_statement
++      (var_decl_statement
++        (local_var_decl
++          (identifier))
++        (attribute
++          (identifier))
++        (local_var_decl
++          (identifier))
++        (rhs
++          (equiv_expression
++            (implies_explies_expression
++              (logical_expression
++                (relational_expression
++                  (shift_term
++                    (term
++                      (factor
++                        (bitvector_factor
++                          (as_expression
++                            (unary_expression
++                              (suffix_expression
++                                (equiv_expression
++                                  (implies_explies_expression
++                                    (logical_expression
++                                      (relational_expression
++                                        (shift_term
++                                          (term
++                                            (factor
++                                              (bitvector_factor
++                                                (as_expression
++                                                  (unary_expression
++                                                    (name_segment
++                                                      (identifier)))))))))))))))))))))))))
++      (var_decl_statement
++        (local_var_decl
++          (identifier)
++          (bool_type))
++        (attribute
++          (identifier))
++        (local_var_decl
++          (identifier)
++          (bool_type))))))
++
++================================================================================
++Let expressions with an attribute before the such-that operator
++================================================================================
++
++function F(): bool {
++  var s: bool {:nowarn} :| s; s
++}
++
++method M() {
++  assert var y: bool {:nowarn} :| y; y;
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (function_decl
++    (identifier)
++    (formals)
++    (bool_type)
++    (function_body
++      (fn_let_expression
++        (case_pattern
++          (identifier)
++          (bool_type))
++        (attribute
++          (identifier))
++        (equiv_expression
++          (implies_explies_expression
++            (logical_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (name_segment
++                              (identifier))))))))))))
++        (equiv_expression
++          (implies_explies_expression
++            (logical_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (name_segment
++                              (identifier)))))))))))))))
++  (method_decl
++    (identifier)
++    (formals)
++    (block_statement
++      (assert_statement
++        (equiv_expression
++          (implies_explies_expression
++            (logical_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (let_expression
++                              (case_pattern
++                                (identifier)
++                                (bool_type))
++                              (attribute
++                                (identifier))
++                              (equiv_expression
++                                (implies_explies_expression
++                                  (logical_expression
++                                    (relational_expression
++                                      (shift_term
++                                        (term
++                                          (factor
++                                            (bitvector_factor
++                                              (as_expression
++                                                (unary_expression
++                                                  (name_segment
++                                                    (identifier))))))))))))
++                              (equiv_expression
++                                (implies_explies_expression
++                                  (logical_expression
++                                    (relational_expression
++                                      (shift_term
++                                        (term
++                                          (factor
++                                            (bitvector_factor
++                                              (as_expression
++                                                (unary_expression
++                                                  (name_segment
++                                                    (identifier)))))))))))))))))))))))))))
++
++================================================================================
++Leading attribute on a such-that variable keeps its shape
++================================================================================
++
++method M() {
++  var {:nowarn} z: bool :| z;
++}
++
++--------------------------------------------------------------------------------
++
++(source_file
++  (method_decl
++    (identifier)
++    (formals)
++    (block_statement
++      (var_decl_statement
++        (attribute
++          (identifier))
++        (local_var_decl
++          (identifier)
++          (bool_type))
++        (equiv_expression
++          (implies_explies_expression
++            (logical_expression
++              (relational_expression
++                (shift_term
++                  (term
++                    (factor
++                      (bitvector_factor
++                        (as_expression
++                          (unary_expression
++                            (name_segment
++                              (identifier))))))))))))))))
++
++================================================================================
++Attribute before an assignment is an error
++:error
++================================================================================
++
++method M() {
++  var k {:trigger k} := 4;
++}
++
++--------------------------------------------------------------------------------
++
++(source_file)
++
++================================================================================
++Attribute without a following variable is an error
++:error
++================================================================================
++
++method M() {
++  var lo, {:ghost} := 1, 2;
++}
++
++--------------------------------------------------------------------------------
++
++(source_file)

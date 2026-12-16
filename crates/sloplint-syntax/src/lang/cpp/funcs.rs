@@ -1,9 +1,18 @@
 //! Cpp function heads, visibility, and return types.
 
+mod namespaces;
+
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use tree_sitter::Node;
 
-use crate::hooks::{Cx, child_by_field, has_child_kind, named_children, text, trimmed};
+use crate::hooks::{
+    Cx, child_by_field, first_named_child_matching, has_child_kind, named_children, text, trimmed,
+};
 use crate::lang::c_family::{self, inner, span};
+pub(crate) use namespaces::{ScopeMembers, qualified_function};
+pub(super) use namespaces::{function_bindings, hides_global_name, std_directive_visible};
 
 pub(crate) fn member_list<'t>(cx: &Cx<'t, '_>, n: Node<'_>) -> Option<Node<'t>> {
     let parent = cx.parent_of(n)?;
@@ -21,6 +30,7 @@ pub(crate) fn member_list<'t>(cx: &Cx<'t, '_>, n: Node<'_>) -> Option<Node<'t>> 
 pub(crate) fn is_public<'s>(
     cx: &Cx<'_, 's>,
     n: Node<'_>,
+    fd: Node<'_>,
     list: Option<Node<'_>>,
     slot: Option<ScopeMember>,
 ) -> bool {
@@ -31,7 +41,7 @@ pub(crate) fn is_public<'s>(
         return found.public;
     }
     let Some(items) = list else {
-        return !c_family::has_static(cx, n);
+        return !c_family::has_static(cx, n) && !namespaces::declared_static(cx, fd);
     };
     let anchor = cx
         .parent()
@@ -115,91 +125,179 @@ pub(crate) fn head_is_struct(class: Node<'_>) -> bool {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ScopeMember {
     pub(crate) forced: bool,
     pub(crate) public: bool,
 }
 
-pub(crate) fn scope_member(cx: &Cx<'_, '_>, scope: &str, name: &str) -> Option<ScopeMember> {
-    let mut stack = Vec::new();
-    if let Some(root) = cx.root() {
-        stack.push(root);
-    }
-    while let Some(node) = stack.pop() {
-        if matches!(
-            node.kind(),
-            "class_specifier" | "struct_specifier" | "guarded_class"
-        ) && class_name_node(node).is_some_and(|id| text(cx, id) == scope)
-        {
-            return class_slot(cx, node, name);
-        }
-        stack.extend(named_children(node));
-    }
-    None
+/// One member declaration under a name, keyed by its parameter signature so
+/// an out-of-class definition finds the overload it defines.
+#[derive(Clone, Copy)]
+pub(crate) struct Overload {
+    signature: u64,
+    member: ScopeMember,
 }
 
-fn class_slot(cx: &Cx<'_, '_>, class: Node<'_>, name: &str) -> Option<ScopeMember> {
-    let body = class_body(class)?;
+type ClassMembers<'s> = HashMap<&'s str, Vec<Overload>>;
+
+fn class_members<'s>(
+    cx: &Cx<'_, 's>,
+    class: Node<'_>,
+    body: Node<'_>,
+    anonymous: bool,
+) -> (ClassMembers<'s>, ClassMembers<'s>) {
+    let mut fields = ClassMembers::new();
+    let mut templates = ClassMembers::new();
     let fallback = head_is_struct(class);
-    for cand in named_children(body) {
-        if cand.kind() != "field_declaration" || !declares_name(cx, cand, name) {
-            continue;
+    let mut items = body.walk();
+    for anchor in body.named_children(&mut items) {
+        let (decl, members) = match anchor.kind() {
+            "field_declaration" => (anchor, &mut fields),
+            "template_declaration" => {
+                let Some(decl) = first_named_child_matching(anchor, &["declaration"]) else {
+                    continue;
+                };
+                (decl, &mut templates)
+            }
+            _ => continue,
+        };
+        let public = !anonymous
+            && cx
+                .members
+                .state_before(body, anchor, |sib| access_marker(cx, sib))
+                .unwrap_or(fallback);
+        let field = anchor.kind() == "field_declaration";
+        let virtual_keyword = field && has_child_kind(decl, "virtual");
+        let mut cursor = decl.walk();
+        for outer in decl.children_by_field_name("declarator", &mut cursor) {
+            let Some((name, function)) = declarator_parts(outer) else {
+                continue;
+            };
+            let forced = virtual_keyword
+                || field && function.is_some_and(|fd| has_child_kind(fd, "virtual_specifier"));
+            members.entry(text(cx, name)).or_default().push(Overload {
+                signature: function.map_or(0, |fd| signature(cx, fd)),
+                member: ScopeMember { forced, public },
+            });
         }
-        let forced = has_child_kind(cand, "virtual") || has_virtual_spec(cand);
-        let public = cx
-            .members
-            .state_before(body, cand, |sib| access_marker(cx, sib))
-            .unwrap_or(fallback);
-        return Some(ScopeMember { forced, public });
     }
-    None
+    (fields, templates)
 }
 
-fn declares_name(cx: &Cx<'_, '_>, cand: Node<'_>, name: &str) -> bool {
-    let mut cursor = cand.walk();
-    cand.children_by_field_name("declarator", &mut cursor)
-        .any(|d| decl_name(cx, d).is_some_and(|found| found == name))
-}
-
-fn decl_name<'s>(cx: &Cx<'_, 's>, mut node: Node<'_>) -> Option<&'s str> {
+pub(super) fn declarator_parts(mut node: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+    let mut function = None;
     loop {
         match node.kind() {
             "identifier" | "field_identifier" | "destructor_name" | "operator_name" => {
-                return Some(text(cx, node));
+                return Some((node, function));
             }
             "qualified_identifier" | "template_function" | "template_method" => {
-                return child_by_field(node, "name").map(|id| text(cx, id));
+                return Some((child_by_field(node, "name")?, function));
             }
-            _ => node = inner(node)?,
+            "function_declarator" => function = Some(node),
+            "parenthesized_declarator" | "attributed_declarator" => {}
+            "pointer_declarator" | "reference_declarator" | "array_declarator" => function = None,
+            _ => return None,
         }
+        node = inner(node)?;
     }
 }
 
-fn has_virtual_spec(node: Node<'_>) -> bool {
-    let mut stack = vec![node];
-    while let Some(next) = stack.pop() {
-        if next.kind() == "virtual_specifier" {
-            return true;
-        }
-        stack.extend(named_children(next));
+/// The declaration an out-of-class definition `fd` defines: the overload with
+/// its parameter signature, else the reading every overload shares, else the
+/// most restrictive one, so an unmatched definition never reads as public.
+pub(crate) fn overload_member(
+    cx: &Cx<'_, '_>,
+    overloads: &[Overload],
+    fd: Node<'_>,
+) -> Option<ScopeMember> {
+    let shared = merged(overloads)?;
+    if overloads.iter().all(|overload| overload.member == shared) {
+        return Some(shared);
     }
-    false
+    let signature = signature(cx, fd);
+    Some(
+        overloads
+            .iter()
+            .find(|overload| overload.signature == signature)
+            .map_or(shared, |overload| overload.member),
+    )
+}
+
+fn merged(overloads: &[Overload]) -> Option<ScopeMember> {
+    overloads
+        .iter()
+        .map(|overload| overload.member)
+        .reduce(|left, right| ScopeMember {
+            forced: left.forced || right.forced,
+            public: left.public && right.public,
+        })
+}
+
+/// Hash of a function declarator's parameter types and cv/ref qualifiers.
+/// Parameter names, default arguments, and comments are left out, so a member
+/// declaration and its out-of-class definition hash alike.
+fn signature(cx: &Cx<'_, '_>, fd: Node<'_>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for part in named_children(fd) {
+        match part.kind() {
+            "parameter_list" => {
+                let mut cursor = part.walk();
+                for item in part.children(&mut cursor) {
+                    if item.kind().ends_with("parameter_declaration") {
+                        hash_parameter(cx, item, &mut hasher);
+                    } else {
+                        hash_tokens(cx, item, false, &mut hasher);
+                    }
+                }
+            }
+            "type_qualifier" | "ref_qualifier" => hash_tokens(cx, part, false, &mut hasher),
+            _ => {}
+        }
+    }
+    hasher.finish()
+}
+
+/// Tokens of one parameter before its `=` default, without its declared name
+/// or the top-level `const`/`volatile` of a by-value parameter, which the
+/// function type drops: `f(const int)` and `f(int)` declare one function.
+fn hash_parameter(cx: &Cx<'_, '_>, param: Node<'_>, hasher: &mut DefaultHasher) {
+    let by_value = child_by_field(param, "declarator").is_none_or(|d| d.kind() == "identifier");
+    let mut cursor = param.walk();
+    let mut more = cursor.goto_first_child();
+    while more && cursor.node().kind() != "=" {
+        let node = cursor.node();
+        let top_level_cv = by_value && node.kind() == "type_qualifier";
+        if !top_level_cv {
+            let in_declarator = cursor.field_name() == Some("declarator");
+            hash_tokens(cx, node, in_declarator, hasher);
+        }
+        more = cursor.goto_next_sibling();
+    }
+}
+
+fn hash_tokens(cx: &Cx<'_, '_>, node: Node<'_>, in_declarator: bool, hasher: &mut DefaultHasher) {
+    if node.is_extra() || (in_declarator && node.kind() == "identifier") {
+        return;
+    }
+    if node.child_count() == 0 {
+        text(cx, node).hash(hasher);
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        hash_tokens(cx, child, in_declarator, hasher);
+    }
 }
 
 pub(crate) fn is_bound(n: Node<'_>, fd: Node<'_>) -> bool {
     has_child_kind(fd, "virtual_specifier") || has_child_kind(n, "virtual")
 }
-pub(crate) fn scope_name<'s>(cx: &Cx<'_, 's>, fd: Node<'_>) -> Option<&'s str> {
-    let found = child_by_field(fd, "declarator")?;
-    if found.kind() != "qualified_identifier" {
-        return None;
-    }
-    let scope = child_by_field(found, "scope")?;
-    if scope.kind() == "template_type" {
-        return child_by_field(scope, "name").map(|name| text(cx, name));
-    }
-    Some(text(cx, scope))
+
+pub(crate) struct QualifiedFunction<'t, 's> {
+    pub(crate) name: Node<'t>,
+    pub(crate) class: Option<&'t ClassMembers<'s>>,
 }
 
 pub(crate) fn return_type<'s>(cx: &Cx<'_, 's>, n: Node<'_>, fd: Node<'_>) -> Option<&'s str> {
@@ -208,4 +306,101 @@ pub(crate) fn return_type<'s>(cx: &Cx<'_, 's>, n: Node<'_>, fd: Node<'_>) -> Opt
     }
     let ty = child_by_field(n, "type")?;
     Some(span(cx, ty, fd))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::namespaces::scope_member;
+    use crate::hooks::{
+        ChainRoots, Cx, FileNameSets, MemberStates, child_by_field, named_children,
+    };
+    use sloplint_core::lang::Lang;
+
+    fn with_cx<R>(src: &str, f: impl FnOnce(&Cx<'_, '_>) -> R) -> R {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_cpp::LANGUAGE.into())
+            .expect("load cpp grammar");
+        let tree = parser.parse(src, None).expect("parse cpp");
+        let members = MemberStates::default();
+        let chains = ChainRoots::default();
+        let names = FileNameSets::default();
+        let levels = vec![vec![tree.root_node()]];
+        let file_cx = Cx::file(src, "a.cc", Lang::Cpp, &members, &chains, &names);
+        let cx = file_cx.scoped(&[], &[], &levels);
+        f(&cx)
+    }
+
+    #[test]
+    fn scope_member_reads_each_declared_name() {
+        let src = "class Widget {\n public:\n  void run();\n  void run(int);\n private:\n  int hidden;\n};\nvoid Widget::run() {}\n";
+        with_cx(src, |cx| {
+            let seen = |scope: &str, name: &str| {
+                scope_member(cx, scope, name).map(|m| (m.forced, m.public))
+            };
+            assert_eq!(seen("Widget", "run"), Some((false, true)));
+            assert_eq!(seen("Widget", "hidden"), Some((false, false)));
+            assert_eq!(seen("Widget", "missing"), None);
+            assert_eq!(seen("Gadget", "run"), None);
+        });
+    }
+
+    #[test]
+    fn scope_member_marks_virtual_and_struct_default_access() {
+        let src = "class Base {\n public:\n  virtual void tick();\n};\nstruct Plain {\n  void go();\n};\nclass Sealed {\n  void go();\n};\n";
+        with_cx(src, |cx| {
+            let seen = |scope: &str, name: &str| {
+                scope_member(cx, scope, name).map(|m| (m.forced, m.public))
+            };
+            assert_eq!(seen("Base", "tick"), Some((true, true)));
+            assert_eq!(seen("Plain", "go"), Some((false, true)));
+            assert_eq!(seen("Sealed", "go"), Some((false, false)));
+        });
+    }
+
+    #[test]
+    fn scope_member_sees_every_declarator_of_a_field() {
+        let src = "struct Pair {
+            int left = []{ struct Tag final {}; return 0; }(), right;
+        };";
+        with_cx(src, |cx| {
+            let seen = |scope: &str, name: &str| {
+                scope_member(cx, scope, name).map(|m| (m.forced, m.public))
+            };
+            assert_eq!(seen("Pair", "left"), Some((false, true)));
+            assert_eq!(seen("Pair", "right"), Some((false, true)));
+        });
+    }
+
+    #[test]
+    fn out_of_class_definitions_read_their_own_overload() {
+        let src = "class Mixer {\n public:\n  void tune(int level);\n  virtual void tune(char);\n  void tune(float level);\n private:\n  void tune(double ratio = 1.0);\n  void tune(long);\n};\nvoid Mixer::tune(int) {}\nvoid Mixer::tune(char) {}\nvoid Mixer::tune(double) {}\nvoid Mixer::tune(long int) {}\nvoid Mixer::tune(const float) {}\n";
+        with_cx(src, |cx| {
+            let root = cx.root().expect("parsed root");
+            let seen: Vec<_> = named_children(root)
+                .into_iter()
+                .filter(|node| node.kind() == "function_definition")
+                .map(|definition| {
+                    let outer = child_by_field(definition, "declarator").expect("declarator");
+                    let (_, fd) = super::declarator_parts(outer).expect("declarator parts");
+                    let fd = fd.expect("function declarator");
+                    let found = super::qualified_function(cx, fd).expect("qualified definition");
+                    let overloads = found.class.and_then(|class| class.get("tune"));
+                    overloads
+                        .and_then(|overloads| super::overload_member(cx, overloads, fd))
+                        .map(|m| (m.forced, m.public))
+                })
+                .collect();
+            assert_eq!(
+                seen,
+                [
+                    Some((false, true)),
+                    Some((true, true)),
+                    Some((false, false)),
+                    Some((true, false)),
+                    Some((false, true)),
+                ]
+            );
+        });
+    }
 }

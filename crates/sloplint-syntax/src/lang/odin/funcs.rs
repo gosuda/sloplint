@@ -2,42 +2,34 @@ use sloplint_core::facts::{Param, Pos, PrimitiveKind, Visibility};
 use sloplint_core::role::{CodeRole, RoleRegion};
 use tree_sitter::Node;
 
-use super::is_test_ident;
 use crate::hooks::{
-    Cx, FunctionHead, any_named_child, attributed_region, find_named_child, first_named_child,
+    Cx, FunctionHead, attributed_region, find_named_child, first_named_child,
     first_named_child_matching, first_of_kind, last_named_child, named_children,
     only_named_child_matching, pos_of, preceding_comments, text,
 };
-fn odin_attributes<'a>(decl: Node<'a>) -> Option<Node<'a>> {
-    first_named_child_matching(decl, &["attributes"])
+
+fn odin_attribute<'a>(cx: &Cx<'_, '_>, decl: Node<'a>, wanted: &str) -> Option<Node<'a>> {
+    let attrs = first_named_child_matching(decl, &["attributes"])?;
+    find_named_child(attrs, |attr| {
+        if attr.kind() != "attribute" {
+            return false;
+        }
+        let mut cursor = attr.walk();
+        let mut in_value = false;
+        for child in attr.children(&mut cursor) {
+            match child.kind() {
+                "=" => in_value = true,
+                "," => in_value = false,
+                "identifier" if !in_value && text(cx, child) == wanted => return true,
+                _ => {}
+            }
+        }
+        false
+    })
 }
 
 pub(crate) fn attr_has(cx: &Cx<'_, '_>, decl: Node<'_>, wanted: &str) -> bool {
-    let Some(attrs) = odin_attributes(decl) else {
-        return false;
-    };
-    let mut stack = vec![attrs];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "identifier" && text(cx, node) == wanted {
-            return true;
-        }
-        for child in named_children(node) {
-            stack.push(child);
-        }
-    }
-    false
-}
-
-fn parent_test_attr<'a>(cx: &Cx<'_, '_>, decl: Node<'a>) -> Option<Node<'a>> {
-    let attrs = odin_attributes(decl)?;
-    let mut stack = vec![attrs];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "attribute" && any_named_child(node, |c| is_test_ident(cx, c)) {
-            return Some(node);
-        }
-        stack.extend(named_children(node));
-    }
-    None
+    odin_attribute(cx, decl, wanted).is_some()
 }
 
 fn is_identifier(c: &Node<'_>) -> bool {
@@ -69,6 +61,23 @@ fn odin_primitive(ty: Option<&str>) -> PrimitiveKind {
     }
 }
 
+fn odin_variadic_element_kind(cx: &Cx<'_, '_>, variadic: Node<'_>) -> PrimitiveKind {
+    let element = first_named_child_matching(variadic, &["type"]).map(|t| text(cx, t));
+    match element {
+        Some("b8" | "b16" | "b32" | "b64") => PrimitiveKind::Bool,
+        Some(
+            "int" | "uint" | "uintptr" | "byte" | "rune" | "i8" | "i16" | "i32" | "i64" | "i128"
+            | "u8" | "u16" | "u32" | "u64" | "u128" | "i16le" | "i32le" | "i64le" | "i128le"
+            | "u16le" | "u32le" | "u64le" | "u128le" | "i16be" | "i32be" | "i64be" | "i128be"
+            | "u16be" | "u32be" | "u64be" | "u128be",
+        ) => PrimitiveKind::Int,
+        Some("f16" | "f32" | "f64" | "f16le" | "f32le" | "f64le" | "f16be" | "f32be" | "f64be") => {
+            PrimitiveKind::Float
+        }
+        _ => odin_primitive(element),
+    }
+}
+
 fn odin_defaulted(cx: &Cx<'_, '_>, child: Node<'_>) -> (bool, bool) {
     let present = (0..child.child_count()).any(|i| {
         child
@@ -90,8 +99,14 @@ fn odin_params<'s>(cx: &Cx<'_, 's>, holder: Option<Node<'_>>) -> (Vec<Param<'s>>
     };
     for child in named_children(holder) {
         if child.kind() == "parameter" {
-            let ty = first_of_kind(child, &["type"]).map(|t| text(cx, t));
-            let primitive_kind = odin_primitive(ty);
+            let type_node = first_of_kind(child, &["type"]);
+            let ty = type_node.map(|t| text(cx, t));
+            let variadic =
+                type_node.and_then(|t| first_named_child_matching(t, &["variadic_type"]));
+            let primitive_kind = match variadic {
+                Some(v) => odin_variadic_element_kind(cx, v),
+                None => odin_primitive(ty),
+            };
             let (has_default, bool_default) = odin_defaulted(cx, child);
             for name_node in names_before_sep(cx, child, &[":"]) {
                 let param = Param {
@@ -101,7 +116,7 @@ fn odin_params<'s>(cx: &Cx<'_, 's>, holder: Option<Node<'_>>) -> (Vec<Param<'s>>
                     has_default,
                     bool_default,
                     keyword_only: false,
-                    is_variadic: false,
+                    is_variadic: variadic.is_some(),
                 };
                 params.push(param);
             }
@@ -246,7 +261,7 @@ fn closure_meta<'s>(cx: &Cx<'_, 's>, n: Node<'_>, parent: Node<'_>) -> ClosureMe
         visibility,
         forced,
         entry: name == "main" && odin_package_is_main(cx),
-        region: parent_test_attr(cx, parent)
+        region: odin_attribute(cx, parent, "test")
             .map(|attr| attributed_region(n, Some(attr), CodeRole::Test)),
         doc,
         doc_pos,
