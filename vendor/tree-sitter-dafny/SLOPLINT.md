@@ -54,7 +54,11 @@ Dafny proof statements can precede an operand. In `a ==> assert b; b`, the
 assertion and the resulting expression belong to the right side of the
 implication. The expression after the semicolon is required.
 
-Decimal labels can name loops and assertions. A label can contain a single underscore between digits. Hexadecimal literals remain valid numbers, but cannot name labels. An assertion in an initializer must have a result expression.
+In `requires` and `assert`, a colon distinguishes a decimal label from the
+first operand of a comparison. A label can also name a loop. Only one
+underscore can separate adjacent digits. Hexadecimal and real literals cannot
+name labels. `ensures` and `invariant` do not take labels. An assertion in an
+initializer must have a result expression.
 
 ## Regenerating src/
 
@@ -62,8 +66,8 @@ Decimal labels can name loops and assertions. A label can contain a single under
   (tree-sitter CLI 0.27.1). The committed `src/parser.c` carries
   `#define LANGUAGE_VERSION 15` and `EXTERNAL_TOKEN_COUNT 16`; the
   tree-sitter 0.27 runtime used by sloplint loads ABI 15.
-- `src/parser.c` is 95,801,436 bytes (`STATE_COUNT 38492`), below GitHub's
-  100 MB blob limit, so it is committed plain (no `parser.c.zst` packing,
+- `src/parser.c` is 104,386,106 bytes (`STATE_COUNT 42054`), below GitHub's
+  100 MiB blob limit, so it is committed plain (no `parser.c.zst` packing,
   no `.gitignore`).
 - `src/scanner.c` is upstream's external scanner for context-sensitive
   tokens (generic brackets, `|` cardinality/comprehension families, `>>`
@@ -107,7 +111,7 @@ named-child access throughout.
 
 ## Size
 
-- `src/parser.c`: 95,801,436 bytes (`STATE_COUNT 38492`).
+- `src/parser.c`: 104,386,106 bytes (`STATE_COUNT 42054`).
 - `src/scanner.c`: 11,906 bytes.
 
 ## Compiler warnings

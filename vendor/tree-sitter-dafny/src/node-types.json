@@ -1759,15 +1759,7 @@
           "named": true
         },
         {
-          "type": "identifier",
-          "named": true
-        },
-        {
           "type": "implies_explies_expression",
-          "named": true
-        },
-        {
-          "type": "integer_literal",
           "named": true
         },
         {
@@ -4346,15 +4338,7 @@
           "named": true
         },
         {
-          "type": "identifier",
-          "named": true
-        },
-        {
           "type": "implies_explies_expression",
-          "named": true
-        },
-        {
-          "type": "integer_literal",
           "named": true
         },
         {

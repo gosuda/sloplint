@@ -1280,7 +1280,7 @@
                   },
                   {
                     "type": "SYMBOL",
-                    "name": "integer_literal"
+                    "name": "_integer_literal"
                   }
                 ]
               }
@@ -2029,7 +2029,7 @@
                   },
                   {
                     "type": "SYMBOL",
-                    "name": "integer_literal"
+                    "name": "_integer_literal"
                   }
                 ]
               }
@@ -2411,7 +2411,7 @@
                   },
                   {
                     "type": "SYMBOL",
-                    "name": "integer_literal"
+                    "name": "_integer_literal"
                   }
                 ]
               }
@@ -3232,7 +3232,7 @@
                         },
                         {
                           "type": "SYMBOL",
-                          "name": "integer_literal"
+                          "name": "_integer_literal"
                         }
                       ]
                     }
@@ -3271,7 +3271,7 @@
                               },
                               {
                                 "type": "SYMBOL",
-                                "name": "integer_literal"
+                                "name": "_integer_literal"
                               }
                             ]
                           }
@@ -3584,27 +3584,6 @@
             }
           },
           {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SEQ",
-                "members": [
-                  {
-                    "type": "SYMBOL",
-                    "name": "_label_name"
-                  },
-                  {
-                    "type": "STRING",
-                    "value": ":"
-                  }
-                ]
-              },
-              {
-                "type": "BLANK"
-              }
-            ]
-          },
-          {
             "type": "SYMBOL",
             "name": "_spec_expression"
           },
@@ -3819,27 +3798,6 @@
               "type": "SYMBOL",
               "name": "attribute"
             }
-          },
-          {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SEQ",
-                "members": [
-                  {
-                    "type": "SYMBOL",
-                    "name": "_label_name"
-                  },
-                  {
-                    "type": "STRING",
-                    "value": ":"
-                  }
-                ]
-              },
-              {
-                "type": "BLANK"
-              }
-            ]
           },
           {
             "type": "SYMBOL",
@@ -7139,8 +7097,8 @@
         {
           "type": "ALIAS",
           "content": {
-            "type": "PATTERN",
-            "value": "[0-9](_?[0-9])*"
+            "type": "SYMBOL",
+            "name": "_decimal_integer_literal"
           },
           "named": true,
           "value": "integer_literal"
@@ -7426,7 +7384,7 @@
       "members": [
         {
           "type": "SYMBOL",
-          "name": "integer_literal"
+          "name": "_integer_literal"
         },
         {
           "type": "SYMBOL",
@@ -7453,7 +7411,7 @@
             },
             {
               "type": "SYMBOL",
-              "name": "integer_literal"
+              "name": "_integer_literal"
             }
           ]
         },
@@ -8866,7 +8824,7 @@
                           },
                           {
                             "type": "SYMBOL",
-                            "name": "integer_literal"
+                            "name": "_integer_literal"
                           }
                         ]
                       },
@@ -8935,7 +8893,7 @@
                                   },
                                   {
                                     "type": "SYMBOL",
-                                    "name": "integer_literal"
+                                    "name": "_integer_literal"
                                   }
                                 ]
                               },
@@ -8970,7 +8928,7 @@
                                         },
                                         {
                                           "type": "SYMBOL",
-                                          "name": "integer_literal"
+                                          "name": "_integer_literal"
                                         }
                                       ]
                                     },
@@ -9243,7 +9201,7 @@
                 },
                 {
                   "type": "SYMBOL",
-                  "name": "integer_literal"
+                  "name": "_integer_literal"
                 }
               ]
             }
@@ -9418,7 +9376,7 @@
                 },
                 {
                   "type": "SYMBOL",
-                  "name": "integer_literal"
+                  "name": "_integer_literal"
                 }
               ]
             },
@@ -11087,7 +11045,7 @@
       "members": [
         {
           "type": "SYMBOL",
-          "name": "integer_literal"
+          "name": "_integer_literal"
         },
         {
           "type": "SYMBOL",
@@ -11118,7 +11076,7 @@
             },
             {
               "type": "SYMBOL",
-              "name": "integer_literal"
+              "name": "_integer_literal"
             }
           ]
         },
@@ -11137,21 +11095,42 @@
         }
       ]
     },
-    "integer_literal": {
+    "_decimal_integer_literal": {
       "type": "TOKEN",
       "content": {
-        "type": "CHOICE",
-        "members": [
-          {
-            "type": "PATTERN",
-            "value": "[0-9](_?[0-9])*"
-          },
-          {
-            "type": "PATTERN",
-            "value": "0x[0-9a-fA-F](_?[0-9a-fA-F])*"
-          }
-        ]
+        "type": "PATTERN",
+        "value": "[0-9](_?[0-9])*"
       }
+    },
+    "_hex_integer_literal": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "0x[0-9a-fA-F](_?[0-9a-fA-F])*"
+      }
+    },
+    "_integer_literal": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_decimal_integer_literal"
+          },
+          "named": true,
+          "value": "integer_literal"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_hex_integer_literal"
+          },
+          "named": true,
+          "value": "integer_literal"
+        }
+      ]
     },
     "real_literal": {
       "type": "TOKEN",

@@ -426,6 +426,175 @@ fn decimal_labels_keep_their_statement_and_proof_continuations() {
 }
 
 #[test]
+fn numeric_contract_leading_decimals_parse_in_contracts_asserts_and_proof() {
+    for (source, name) in [
+        (
+            "method Clamp(x: int) returns (y: int)\n  ensures 0 <= y && y <= 10\n{ y := x; }",
+            "Clamp",
+        ),
+        ("method Check(x: int) requires 0 <= x { }", "Check"),
+        (
+            "method Count(x: int) { var y := 0; while y < x invariant 0 <= y { y := y + 1; } }",
+            "Count",
+        ),
+        ("method Assert(x: int) { assert 0 == x; }", "Assert"),
+        (
+            "function Result(x: int): int { assert 0 <= x; x }",
+            "Result",
+        ),
+        ("method M(x: int) { assert 1 <= x by { } }", "M"),
+        ("method H(x: int) requires 1_000 <= x { }", "H"),
+        ("method M(x: int) { var a := assert 0 < x; 1; }", "M"),
+        ("method M(x: int) requires -1 < x { assert -5 <= x; }", "M"),
+        ("method M(x: int) { assert 1 - 2 <= x; }", "M"),
+        ("method M() { assert 0 < 1 && 2 < 3; }", "M"),
+        ("method M(x:int) requires 10 > x { assert 4 >= x; }", "M"),
+        (
+            "method M(x: int) { assert {:msg \"nonnegative\"} 0 <= x; }",
+            "M",
+        ),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), [name]);
+        assert!(
+            analysis.facts.calls.is_empty(),
+            "contract and proof expressions are not runtime calls in: {source}"
+        );
+    }
+}
+
+#[test]
+fn numeric_contract_labelled_requires_and_asserts_keep_continuations() {
+    for (source, name) in [
+        (
+            "method M(x: int) requires 10: 0 <= x { assert 3: 0 <= x; }",
+            "M",
+        ),
+        (
+            "method M(x: int) requires 1_000: x >= 0 { assert 5: 0 <= x; }",
+            "M",
+        ),
+        ("method M(x: int) requires 7 : x == x { }", "M"),
+        ("method M(x: int) requires 12 /* label */ : x == x { }", "M"),
+        (
+            "method M(x: int) requires 0 <= x requires 2: 0 <= x {}",
+            "M",
+        ),
+        ("method M() { assert 12 : true; }", "M"),
+        ("method M() { assert 12 /* comment */ : true; }", "M"),
+        ("method M() { assert 73: 0 < 1; }", "M"),
+        ("method M(x: int) { assert Check: 0 <= x; }", "M"),
+        (
+            "method M(x: int) requires 5: 0 < x { reveal 5; assert 0 <= x; }",
+            "M",
+        ),
+        (
+            "method M(x: int) { label 23: assert true; assert old@23(x) == x; }",
+            "M",
+        ),
+        (
+            "method M(a: array<int>) requires 0 < a.Length { label 2: assert true; assert old@2(a[0]) == a[0]; }",
+            "M",
+        ),
+        ("method M() { label 0: assert 1 < 2; }", "M"),
+        ("method M() { label 12: while true { break 12; } }", "M"),
+        ("method M() { label L: while true { break L; } }", "M"),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), [name]);
+        assert!(
+            analysis.facts.calls.is_empty(),
+            "labelled contract and proof expressions are not runtime calls in: {source}"
+        );
+    }
+}
+
+#[test]
+fn numeric_contract_labels_are_rejected_in_ensures_and_invariant() {
+    for source in [
+        "method M(x: int) ensures 7 : x == x { }",
+        "method M(x: int) ensures 12 /* still a label */ : x == x { }",
+        "method M(x: int) ensures 7: x == x { }",
+        "method M() ensures 12: { }",
+        "method M(x: int) ensures E: x == x { }",
+        "method M(x: int) { while x < 0 invariant 2: 0 <= x {} }",
+        "method M(x: int) { while x < 0 invariant Loop: x <= 0 {} }",
+    ] {
+        run_error(source);
+    }
+}
+
+#[test]
+fn numeric_contract_malformed_separators_hex_and_reals_stay_distinct() {
+    for (source, name) in [
+        ("method H(x: int) requires 0x10 <= x { }", "H"),
+        ("method M(x: int) { assert 0xA <= x; }", "M"),
+        (
+            "method M(x: real) requires 1.25 < x { assert 1.5e2 > 2.0; }",
+            "M",
+        ),
+        ("method M(x: real) requires 0.1 <= x {}", "M"),
+        ("method M() { var a := [0, 0xA, 3_000]; }", "M"),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), [name]);
+    }
+    for source in [
+        "method M() { assert 1__2: true; }",
+        "method M() { assert 23_: true; }",
+        "method M(x: int) { assert 0__1 < x; }",
+        "method M() { label 1: while true { break 1__2; } }",
+        "method M(x: int) { assert 4: ; }",
+        "method M() { assert 2: ; }",
+        "method M(x: int) requires 0 <= ; {}",
+        "method M() { label 0x12: while false {} }",
+        "method M(x: int) requires 0x1: 0 <= x {}",
+        "method M() { assert 0x10: true; }",
+        "method M() { label 1.5: while false {} }",
+    ] {
+        run_error(source);
+    }
+}
+
+#[test]
+fn numeric_contract_testclamp_keeps_single_call_and_both_expects() {
+    for (suffix, has_message) in [
+        ("", false),
+        (", \"input above the ceiling saturates to it\"", true),
+    ] {
+        let source = format!(
+            r#"method TestClamp(input: int)
+{{
+  var result := ClampValue(42);
+  assert result >= 0;
+  expect result <= 10, "clamped result does not exceed the ceiling";
+  expect result == 10{suffix};
+}}
+method ClampValue(x: int) returns (y: int)
+  ensures 0 <= y && y <= 10
+{{ y := x; if y < 0 {{ y := 0; }} if y > 10 {{ y := 10; }} }}
+"#
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["TestClamp", "ClampValue"]);
+        let callees: Vec<&str> = analysis
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .collect();
+        assert_eq!(callees, ["ClampValue"]);
+        let facts: Vec<_> = analysis
+            .facts
+            .assertions
+            .iter()
+            .map(|assertion| (assertion.pos.line, assertion.has_message))
+            .collect();
+        assert_eq!(facts, [(4, false), (5, true), (6, has_message)]);
+    }
+}
+
+#[test]
 fn proof_operands_keep_the_guard_and_result() {
     let source = concat!(
         "ghost predicate Verified(a: bool, b: bool) { a ==> assert b; b }\n",

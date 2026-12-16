@@ -319,7 +319,7 @@ module.exports = grammar({
 
     datatype_formal: $ => choice(
       seq(repeat($.attribute), optional('ghost'), optional('nameonly'),
-        field('name', choice($.identifier, $.integer_literal)), ':', $._type,
+        field('name', choice($.identifier, $._integer_literal)), ':', $._type,
         optional(seq(':=', $._expression))),
       seq(repeat($.attribute), optional('ghost'), $._type),
     ),
@@ -379,7 +379,7 @@ module.exports = grammar({
       choice('method', 'lemma', 'colemma', 'greatest', 'least', 'twostate', 'inductive'),
       optional(choice('lemma', 'method')),
       repeat($.attribute),
-      optional(field('name', choice($.identifier, $.integer_literal))),
+      optional(field('name', choice($.identifier, $._integer_literal))),
       choice(
         seq(optional($.generic_parameters), optional($.ktype), $.formals,
           optional(seq('returns', $.formals)), repeat($._method_spec), optional($.block_statement)),
@@ -414,7 +414,7 @@ module.exports = grammar({
         seq('inductive', 'predicate'), 'copredicate',
       ),
       optional('method'), repeat($.attribute),
-      optional(field('name', choice($.identifier, $.integer_literal))),
+      optional(field('name', choice($.identifier, $._integer_literal))),
       choice(
         seq(optional($.generic_parameters), optional($.ktype), $.formals,
           optional(choice(seq(':', $._type), seq(':', '(', $.identifier, ':', $._type, ')'))),
@@ -476,7 +476,7 @@ module.exports = grammar({
 
     field_decl: $ => prec.right(seq(
       'var', repeat($.attribute),
-      commaSep1(seq(field('name', choice($.identifier, $.integer_literal)), ':', $._type)),
+      commaSep1(seq(field('name', choice($.identifier, $._integer_literal)), ':', $._type)),
       optional(';'),
     )),
 
@@ -507,12 +507,12 @@ module.exports = grammar({
     requires_clause: $ => prec.right(seq('requires', repeat($.attribute),
       optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
     ensures_clause: $ => prec.right(seq('ensures', repeat($.attribute),
-      optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
+      $._spec_expression, optional(';'))),
     modifies_clause: $ => prec.right(seq('modifies', repeat($.attribute), commaSep1($.frame_expression), optional(';'))),
     reads_clause: $ => prec.right(seq('reads', repeat($.attribute), commaSep1($.possible_wild_frame_expression), optional(';'))),
     decreases_clause: $ => prec.right(seq('decreases', repeat($.attribute), choice('*', commaSep1($._expression)), optional(';'))),
     invariant_clause: $ => prec.right(seq('invariant', repeat($.attribute),
-      optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
+      $._spec_expression, optional(';'))),
 
     frame_expression: $ => choice(
       seq($._expression, optional(seq('`', $.identifier))),
@@ -723,7 +723,7 @@ module.exports = grammar({
 
     _reveal_target: $ => choice($._expression, 'nat', 'int', 'bool', 'char', 'real', 'string', 'ORDINAL'),
 
-    _label_name: $ => choice($.identifier, alias(/[0-9](_?[0-9])*/, $.integer_literal)),
+    _label_name: $ => choice($.identifier, alias($._decimal_integer_literal, $.integer_literal)),
     labeled_statement: $ => prec.right(seq(repeat1(seq('label', $._label_name, ':')), $._statement)),
     bare_bind_statement: $ => seq(':-', optional(choice('expect', 'assert', 'assume')), commaSep1($._expression), ';'),
     ellipsis_statement: _ => seq('...', ';'),
@@ -739,8 +739,8 @@ module.exports = grammar({
     _single_pattern: $ => choice($.constructor_pattern, $.tuple_pattern, $.literal_pattern, $.id_pattern),
     constructor_pattern: $ => seq($.identifier, '(', commaSep($._pattern), ')'),
     tuple_pattern: $ => seq('(', commaSep($._pattern), ')'),
-    literal_pattern: $ => choice($.integer_literal, $.real_literal, $.boolean_literal, $.string_literal, $.char_literal,
-      seq('-', $.integer_literal), seq('-', $.real_literal)),
+    literal_pattern: $ => choice($._integer_literal, $.real_literal, $.boolean_literal, $.string_literal, $.char_literal,
+      seq('-', $._integer_literal), seq('-', $.real_literal)),
     id_pattern: $ => seq(optional('ghost'), $.identifier, optional(seq(':', $._type))),
     disjunctive_pattern: $ => choice(
       seq(optional($._bar), $._single_pattern, repeat1(seq($._bar, $._single_pattern))),
@@ -904,10 +904,10 @@ module.exports = grammar({
 
     suffix_expression: $ => prec.left(PREC.PRIMARY, choice(
       seq($._expression, '.', choice(
-        seq(choice($.identifier, $.integer_literal),
+        seq(choice($.identifier, $._integer_literal),
           optional(seq('#', '[', $._expression, ']')),
           optional($.generic_instantiation)),
-        seq('(', commaSep1(seq(choice($.identifier, $.integer_literal), ':=', $._expression)), ')'),
+        seq('(', commaSep1(seq(choice($.identifier, $._integer_literal), ':=', $._expression)), ')'),
       )),
       seq($._expression, '@', $._label_name),
       seq($._expression, '`', $.identifier),
@@ -923,7 +923,7 @@ module.exports = grammar({
 
     // Static member access: Type<T>.member
     qualified_member_expression: $ => prec.dynamic(20, prec.left(PREC.PRIMARY, seq(
-      $.qualified_name, $.generic_instantiation, '.', choice($.identifier, $.integer_literal),
+      $.qualified_name, $.generic_instantiation, '.', choice($.identifier, $._integer_literal),
     ))),
 
     name_segment: $ => seq(
@@ -939,7 +939,7 @@ module.exports = grammar({
       seq($._tuple_element, ',', commaSep($._tuple_element)),
     ), ')'),
     _tuple_element: $ => choice(
-      seq(optional('ghost'), choice($.identifier, $.integer_literal), ':=', $._expression),
+      seq(optional('ghost'), choice($.identifier, $._integer_literal), ':=', $._expression),
       seq(optional('ghost'), $._expression),
     ),
 
@@ -1040,12 +1040,14 @@ module.exports = grammar({
     // ========== Literals ==========
 
     literal_expression: $ => choice(
-      $.integer_literal, $.real_literal, $.boolean_literal,
+      $._integer_literal, $.real_literal, $.boolean_literal,
       $.char_literal, $.string_literal, $.null_literal,
-      seq('-', $.integer_literal), seq('-', $.real_literal),
+      seq('-', $._integer_literal), seq('-', $.real_literal),
     ),
 
-    integer_literal: _ => token(choice(/[0-9](_?[0-9])*/, /0x[0-9a-fA-F](_?[0-9a-fA-F])*/)),
+    _decimal_integer_literal: _ => token(/[0-9](_?[0-9])*/),
+    _hex_integer_literal: _ => token(/0x[0-9a-fA-F](_?[0-9a-fA-F])*/),
+    _integer_literal: $ => choice(alias($._decimal_integer_literal, $.integer_literal), alias($._hex_integer_literal, $.integer_literal)),
     real_literal: _ => token(choice(
       /[0-9](_?[0-9])*\.[0-9](_?[0-9])*(e[+-]?[0-9](_?[0-9])*)?/,
       /[0-9](_?[0-9])*e[+-]?[0-9](_?[0-9])*/,
