@@ -1056,6 +1056,7 @@ module.exports = grammar(C, {
       commaSep(choice(
         seq(
           field('declarator', $._field_declarator),
+          repeat(alias($._field_guard, $.macro_attribute)),
           optional($.bitfield_clause),
           optional(choice(
             field('default_value', $.initializer_list),
@@ -1603,6 +1604,8 @@ module.exports = grammar(C, {
       $.gnu_asm_goto_list,
     ),
     _gnu_asm_goto_list_body: $ => commaSep1(field('label', $.identifier)),
+
+    _field_guard: $ => seq('TSA_GUARDED_BY', '(', $.expression, ')'),
 
     macro_attribute: ($, original) => choice(
       original,

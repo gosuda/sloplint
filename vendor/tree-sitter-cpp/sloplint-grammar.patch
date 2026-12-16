@@ -841,7 +841,7 @@
      ),
  
      field_initializer: $ => prec(1, seq(
-@@ -469,22 +1025,45 @@
+@@ -469,22 +1025,46 @@
        alias($.operator_cast_declaration, $.declaration),
        $.friend_declaration,
        seq($.access_specifier, ':'),
@@ -883,6 +883,7 @@
 +      commaSep(choice(
 +        seq(
 +          field('declarator', $._field_declarator),
++          repeat(alias($._field_guard, $.macro_attribute)),
 +          optional($.bitfield_clause),
 +          optional(choice(
 +            field('default_value', $.initializer_list),
@@ -894,7 +895,7 @@
        )),
        optional($.attribute_specifier),
        ';',
-@@ -492,7 +1071,10 @@
+@@ -492,7 +1072,10 @@
  
      inline_method_definition: $ => seq(
        $._declaration_specifiers,
@@ -905,7 +906,7 @@
        choice(
          field('body', choice($.compound_statement, $.try_statement)),
          $.default_method_clause,
-@@ -512,6 +1094,7 @@
+@@ -512,6 +1095,7 @@
          $.operator_cast,
          alias($.qualified_operator_cast_identifier, $.qualified_identifier),
        )),
@@ -913,7 +914,7 @@
        field('body', choice($.compound_statement, $.try_statement)),
      ),
  
-@@ -535,9 +1118,11 @@
+@@ -535,9 +1119,11 @@
      constructor_or_destructor_definition: $ => seq(
        repeat($._constructor_specifiers),
        field('declarator', $.function_declarator),
@@ -925,7 +926,7 @@
            field('body', $.compound_statement),
          ),
          alias($.constructor_try_statement, $.try_statement),
-@@ -580,8 +1165,512 @@
+@@ -580,8 +1166,514 @@
        'protected',
      ),
  
@@ -1368,6 +1369,8 @@
 +    ),
 +    _gnu_asm_goto_list_body: $ => commaSep1(field('label', $.identifier)),
 +
++    _field_guard: $ => seq('TSA_GUARDED_BY', '(', $.expression, ')'),
++
 +    macro_attribute: ($, original) => choice(
 +      original,
 +      // Qt declaration modifiers (moc-expanded): seen in class members and
@@ -1438,7 +1441,7 @@
        $.reference_declarator,
        $.qualified_identifier,
        $.template_function,
-@@ -591,6 +1680,7 @@
+@@ -591,6 +1683,7 @@
      ),
  
      _field_declarator: ($, original) => choice(
@@ -1446,7 +1449,7 @@
        original,
        alias($.reference_field_declarator, $.reference_declarator),
        $.template_method,
-@@ -598,8 +1688,14 @@
+@@ -598,8 +1691,14 @@
      ),
  
      _type_declarator: ($, original) => choice(
@@ -1461,7 +1464,7 @@
      ),
  
      _abstract_declarator: ($, original) => choice(
-@@ -607,6 +1703,51 @@
+@@ -607,6 +1706,51 @@
        $.abstract_reference_declarator,
      ),
  
@@ -1513,7 +1516,7 @@
      reference_declarator: $ => prec.dynamic(1, prec.right(seq(choice('&', '&&'), $._declarator))),
      reference_field_declarator: $ => prec.dynamic(1, prec.right(seq(choice('&', '&&'), $._field_declarator))),
      reference_type_declarator: $ => prec.dynamic(1, prec.right(seq(choice('&', '&&'), $._type_declarator))),
-@@ -646,8 +1787,15 @@
+@@ -646,8 +1790,15 @@
        ),
      )),
  
@@ -1530,7 +1533,7 @@
        $.requires_clause,
      )),
  
-@@ -656,6 +1804,14 @@
+@@ -656,6 +1807,14 @@
        $._function_declarator_seq,
      )),
  
@@ -1545,7 +1548,7 @@
      function_field_declarator: $ => prec.dynamic(1, seq(
        field('declarator', $._field_declarator),
        $._function_declarator_seq,
-@@ -703,16 +1859,124 @@
+@@ -703,16 +1862,124 @@
        field('arguments', $.template_argument_list),
      ),
  
@@ -1675,7 +1678,7 @@
      namespace_definition: $ => seq(
        optional('inline'),
        'namespace',
-@@ -789,6 +2053,154 @@
+@@ -789,6 +2056,154 @@
        ';',
      ),
  
@@ -1830,7 +1833,7 @@
      // Statements
  
      _top_level_statement: ($, original) => choice(
-@@ -798,8 +2210,15 @@
+@@ -798,8 +2213,15 @@
        $.for_range_loop,
        $.try_statement,
        $.throw_statement,
@@ -1846,7 +1849,7 @@
      _non_case_statement: ($, original) => choice(
        original,
        $.co_return_statement,
-@@ -807,6 +2226,11 @@
+@@ -807,6 +2229,11 @@
        $.for_range_loop,
        $.try_statement,
        $.throw_statement,
@@ -1858,7 +1861,7 @@
      ),
  
      switch_statement: $ => seq(
-@@ -815,20 +2239,80 @@
+@@ -815,20 +2242,80 @@
        field('body', $.compound_statement),
      ),
  
@@ -1941,7 +1944,7 @@
      // Using prec(1) instead of prec.dynamic(1) causes issues with the
      // range loop's declaration specifiers if `int` is passed in, it'll
      // always prefer the standard for loop and give us a parse error.
-@@ -838,7 +2322,7 @@
+@@ -838,7 +2325,7 @@
        '(',
        $._for_range_loop_body,
        ')',
@@ -1950,7 +1953,7 @@
      ),
      _for_range_loop_body: $ => seq(
        field('initializer', optional($.init_statement)),
-@@ -924,6 +2408,7 @@
+@@ -924,6 +2411,7 @@
        original,
        $.co_await_expression,
        $.requires_expression,
@@ -1958,7 +1961,7 @@
        $.requires_clause,
        $.template_function,
        $.qualified_identifier,
-@@ -968,11 +2453,258 @@
+@@ -968,11 +2456,258 @@
        ']',
      ),
  
@@ -2221,7 +2224,7 @@
      co_await_expression: $ => prec.left(PREC.UNARY, seq(
        field('operator', 'co_await'),
        field('argument', $.expression),
-@@ -991,9 +2723,15 @@
+@@ -991,9 +2726,15 @@
      )),
  
      new_declarator: $ => prec.right(seq(
@@ -2240,7 +2243,7 @@
        optional($.new_declarator),
      )),
  
-@@ -1007,7 +2745,7 @@
+@@ -1007,7 +2748,7 @@
      field_expression: $ => seq(
        prec(PREC.FIELD, seq(
          field('argument', $.expression),
@@ -2249,7 +2252,7 @@
        )),
        field('field', choice(
          prec.dynamic(1, $._field_identifier),
-@@ -1015,6 +2753,8 @@
+@@ -1015,6 +2756,8 @@
          $.destructor_name,
          $.template_method,
          alias($.dependent_field_identifier, $.dependent_name),
@@ -2258,7 +2261,7 @@
        )),
      ),
  
-@@ -1177,6 +2917,16 @@
+@@ -1177,6 +2920,16 @@
        '...',
      ),
  
@@ -2275,7 +2278,7 @@
      sizeof_expression: ($, original) => prec.right(PREC.SIZEOF, choice(
        original,
        seq(
-@@ -1215,13 +2965,66 @@
+@@ -1215,13 +2968,66 @@
              field('operator', operator),
              field('right', $.expression),
            ));
@@ -2344,7 +2347,7 @@
        ')',
      ),
  
-@@ -1230,7 +3033,7 @@
+@@ -1230,7 +3036,7 @@
      compound_literal_expression: ($, original) => choice(
        original,
        seq(
@@ -2353,7 +2356,7 @@
          field('value', $.initializer_list),
        ),
      ),
-@@ -1244,6 +3047,7 @@
+@@ -1244,6 +3050,7 @@
          $._namespace_identifier,
          $.template_type,
          $.decltype,
@@ -2361,7 +2364,7 @@
          alias($.dependent_type_identifier, $.dependent_name),
        ))),
        '::',
-@@ -1256,6 +3060,8 @@
+@@ -1256,6 +3063,8 @@
          alias($.qualified_field_identifier, $.qualified_identifier),
          $.template_method,
          prec.dynamic(1, $._field_identifier),
@@ -2370,7 +2373,7 @@
        )),
      ),
  
-@@ -1296,10 +3102,20 @@
+@@ -1296,10 +3105,20 @@
        $.user_defined_literal,
      ),
  
@@ -2395,7 +2398,7 @@
      )),
  
      _assignment_expression_lhs: $ => seq(
-@@ -1308,11 +3124,18 @@
+@@ -1308,11 +3127,18 @@
        field('right', choice($.expression, $.initializer_list)),
      ),
  
@@ -2414,7 +2417,7 @@
      ),
  
      operator_name: $ => prec(1, seq(
-@@ -1341,13 +3164,53 @@
+@@ -1341,13 +3167,53 @@
      )),
  
      this: _ => 'this',
@@ -2473,7 +2476,7 @@
      number_literal: $ => {
        const sign = /[-\+]/;
        const separator = '\'';
-@@ -1366,8 +3229,10 @@
+@@ -1366,8 +3232,10 @@
        const intSuffix = /(ll|LL)[uU]?|[uU](ll|LL)?|[uU][lL]?|[uU][zZ]?|[lL][uU]?|[zZ][uU]?/;
        const floatSuffix = /([fF](16|32|64|128)?)|[lL]|(bf16|BF16)/;
  
@@ -2485,7 +2488,7 @@
          choice(
            seq(
              choice(
-@@ -1409,7 +3274,10 @@
+@@ -1409,7 +3277,10 @@
        $.literal_suffix,
      ),
  
@@ -2497,7 +2500,7 @@
    },
  });
  
-@@ -1434,3 +3302,69 @@
+@@ -1434,3 +3305,69 @@
  function commaSep1(rule) {
    return seq(rule, repeat(seq(',', rule)));
  }

@@ -1094,3 +1094,36 @@ fn typeid_requires_a_complete_operand() {
     run_error("bool f(){return typeid() == typeid(int);}\n");
     run_error("bool f(){return typeid(1,) == typeid(int);}\n");
 }
+
+#[test]
+fn tsa_guarded_by_after_declarator_is_not_a_call() {
+    let analysis = run_clean(concat!(
+        "#define TSA_GUARDED_BY(lock) __attribute__((guarded_by(lock)))\n",
+        "struct Mutex { int value; };\n",
+        "int touch();\n",
+        "struct Holder {\n",
+        "    Mutex mutex;\n",
+        "    int counter TSA_GUARDED_BY(mutex);\n",
+        "    bool ready TSA_GUARDED_BY(mutex) = false;\n",
+        "    int a TSA_GUARDED_BY(mutex), b TSA_GUARDED_BY(mutex) = 1;\n",
+        "    int c TSA_GUARDED_BY(mutex){2};\n",
+        "    int *p TSA_GUARDED_BY(mutex);\n",
+        "    int buf[2] TSA_GUARDED_BY(mutex) = {1, 2};\n",
+        "    int seed TSA_GUARDED_BY(mutex) = touch();\n",
+        "    int get() { return touch(); }\n",
+        "};\n",
+        "int main() { Holder holder{}; return holder.get(); }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["get", "main"]);
+    assert_eq!(callees(&analysis), ["touch", "touch", "holder.get"]);
+    for field in [
+        "int counter UNKNOWN_ANNOTATION(mutex);",
+        "int counter TSA_GUARDED_BY;",
+        "int counter TSA_GUARDED_BY(,);",
+        "int counter TSA_GUARDED_BY(mutex, mutex);",
+        "bool ready = false TSA_GUARDED_BY(mutex);",
+        "int counter TSA_GUARDED_BY(mutex)",
+    ] {
+        run_error(&format!("struct Holder {{ int mutex; {field} }};\n"));
+    }
+}

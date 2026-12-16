@@ -58,6 +58,8 @@ reproduced on real code. Every repro below was first accepted by
 
 ## Changes to grammar.js
 
+A field declarator can carry `TSA_GUARDED_BY(lock)` before its initializer. The annotation takes one lock expression. It belongs to that field, not to the next field in the declaration.
+
 - A macro can supply both the type and the name at file, namespace or block
   scope, as in `static TABLE(entry, first) = { .key = 1 };`. The storage
   class distinguishes the declaration from a call. The initializer or
