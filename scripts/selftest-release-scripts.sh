@@ -535,3 +535,85 @@ if grep -qF -- "--clobber" "$work/all-calls.log"; then
 else
   record ok "no publish scenario ever passes --clobber"
 fi
+
+packer="$here/archive-release.py"
+repack="$work/repack"
+mkdir -p "$repack/src"
+printf '%s\n' "sloplint binary" >"$repack/src/sloplint"
+printf '%s\n' "license text" >"$repack/src/LICENSE"
+chmod 0755 "$repack/src/sloplint"
+chmod 0644 "$repack/src/LICENSE"
+
+pack() {
+  local mtime="$1" output="$2"
+  python3 "$packer" --mtime "$mtime" "$output" "sloplint=$repack/src/sloplint" "LICENSE=$repack/src/LICENSE"
+}
+
+pack 1700000000 "$repack/a.tar.gz"
+pack 1700000000 "$repack/a.zip"
+touch -d @1800000000 "$repack/src/sloplint" "$repack/src/LICENSE"
+pack 1700000000 "$repack/b.tar.gz"
+pack 1700000000 "$repack/b.zip"
+
+expect_ok "repacking identical tar.gz inputs yields identical bytes" cmp -s "$repack/a.tar.gz" "$repack/b.tar.gz"
+expect_ok "repacking identical zip inputs yields identical bytes" cmp -s "$repack/a.zip" "$repack/b.zip"
+expect_ok "tar members carry the fixed mtime, root owner, and 0644/0755 mode" python3 -c '
+import sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as tf:
+    members = tf.getmembers()
+    assert len(members) == 2, members
+    for m in members:
+        assert m.mtime == 1700000000, (m.name, m.mtime)
+        assert m.uid == 0 and m.gid == 0, (m.name, m.uid, m.gid)
+        assert m.uname == "" and m.gname == "", (m.name, m.uname, m.gname)
+        expected = 0o755 if m.name == "sloplint" else 0o644
+        assert m.mode == expected, (m.name, oct(m.mode))
+' "$repack/a.tar.gz"
+expect_ok "gzip header records no name and no time" python3 -c '
+import sys
+with open(sys.argv[1], "rb") as f:
+    header = f.read(10)
+assert len(header) == 10, header
+assert header[3] == 0, header
+assert header[4:8] == b"\0\0\0\0", header
+' "$repack/a.tar.gz"
+expect_ok "zip members carry the fixed timestamp and sorted names" python3 -c '
+import sys, time, zipfile
+expected = time.gmtime(1700000000)[:6]
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    infos = zf.infolist()
+    assert [info.filename for info in infos] == ["LICENSE", "sloplint"]
+    for info in infos:
+        assert info.date_time == expected, (info.filename, info.date_time)
+' "$repack/a.zip"
+pack 4354819199 "$repack/latest.zip"
+expect_ok "zip rounds the last second of 2107 down to its final two-second tick" python3 -c '
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as zf:
+    for name in ("LICENSE", "sloplint"):
+        timestamp = zf.getinfo(name).date_time
+        if timestamp != (2107, 12, 31, 23, 59, 58):
+            raise SystemExit(f"{name}: unexpected timestamp {timestamp}")
+' "$repack/latest.zip"
+expect_fail "zip rejects the first second of 2108" "archive-release: --mtime must be before 2108-01-01" \
+  pack 4354819200 "$repack/a.zip"
+expect_ok "rejected zip timestamp preserves the existing archive" cmp -s "$repack/a.zip" "$repack/b.zip"
+expect_fail "unsupported archive suffix is rejected" "unsupported archive" python3 "$packer" --mtime 1 "$repack/c.rar" "sloplint=$repack/src/sloplint"
+expect_fail "member without a path is rejected" "must be NAME=PATH" python3 "$packer" --mtime 1 "$repack/d.tar.gz" "sloplint"
+expect_fail "missing member file is rejected" "missing member file" python3 "$packer" --mtime 1 "$repack/e.tar.gz" "sloplint=$repack/src/none"
+
+for suffix in tar.gz zip; do
+  member="$repack/member.$suffix"
+  ln -s "$member" "$repack/link.$suffix"
+  : >"$member"
+  ln "$member" "$repack/hardlink.$suffix"
+  for output in "$member" "$repack/link.$suffix" "$repack/hardlink.$suffix"; do
+    cp "$repack/src/LICENSE" "$member"
+    expect_fail "rejects an output alias of a member: ${output##*/}" "output aliases member" \
+      python3 "$packer" --mtime 1700000000 "$output" "sloplint=$repack/src/sloplint" "LICENSE=$member"
+    expect_ok "preserves member bytes after rejecting ${output##*/}" cmp -s "$member" "$repack/src/LICENSE"
+  done
+  printf '%s\n' stale >"$repack/a.$suffix"
+  expect_ok "can overwrite an unrelated $suffix archive" pack 1700000000 "$repack/a.$suffix"
+  expect_ok "replaces stale $suffix bytes" cmp -s "$repack/a.$suffix" "$repack/b.$suffix"
+done

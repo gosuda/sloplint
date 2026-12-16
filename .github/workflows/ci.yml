@@ -45,6 +45,17 @@ jobs:
       - name: Verify release scripts
         run: bash scripts/selftest-release-scripts.sh
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      - name: Verify installer and publish scripts
+        run: |
+          bash scripts/selftest-install.sh
+          bash scripts/selftest-publish-crates.sh
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      - name: Lint shell scripts
+        run: shellcheck -x install.sh scripts/*.sh
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+      - name: Parse PowerShell installer
+        run: pwsh -NoProfile -File scripts/selftest-install.ps1
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       - name: Install cargo-deny
         run: |
           dir="cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl"
@@ -143,6 +154,10 @@ jobs:
           workspaces: crates -> ../target
       - name: Clippy for the target
         run: cargo clippy --workspace --all-targets --locked --target ${{ matrix.target }} -- -D warnings
+      - name: Verify Windows installer with local release files
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/selftest-install.ps1
       - name: Cross-check Windows ARM64
         if: runner.os == 'Windows'
         run: |
