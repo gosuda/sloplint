@@ -953,3 +953,45 @@ fn typeof_operands_and_attributes_preserve_concrete_declarators() {
         assert!(!bad.timed_out && bad.parse_error.is_some(), "{source}");
     }
 }
+
+#[test]
+fn balanced_semicolon_macro_separators_preserve_following_code() {
+    let analysis = run_clean(concat!(
+        "#define EMIT(sep, name) int name\n",
+        "#define STEP(fn, sep) fn()\n",
+        "void work(void);\n",
+        "void tracked(void);\n",
+        "EMIT((;), first);\n",
+        "void after_declaration(void) { STEP(work, (;)); tracked(); }\n",
+        "void repeat_work(int n) { do STEP(work, (;)); while (--n); tracked(); }\n",
+        "int trailing(void) { return first; }\n",
+    ));
+    assert_eq!(
+        function_names(&analysis),
+        ["after_declaration", "repeat_work", "trailing"]
+    );
+    assert_eq!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .filter(|call| call.callee == "tracked")
+            .count(),
+        2
+    );
+    for malformed in [
+        "int broken_value = ;\n",
+        "void call(void) { STEP(work, ;); }\n",
+        "void broken(void) { do STEP(work, (;)) while (0); }\n",
+        concat!(
+            "#define STEP(fn, sep) fn()\n",
+            "void broken_steps(void) { STEP(work, (;); }\n",
+        ),
+    ] {
+        let result = run(malformed);
+        assert!(
+            !result.timed_out && result.parse_error.is_some(),
+            "malformed source must not parse:\n{malformed}"
+        );
+    }
+}

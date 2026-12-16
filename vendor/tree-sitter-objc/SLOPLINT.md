@@ -82,6 +82,8 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
 
 ## Changes to grammar.js
 
+The C grammar supplies the statement boundary for a macro with a balanced `(;)` argument. In a `do` loop, the macro statement ends before `while`.
+
 - Conditional directives can enclose an ivar block, select individual
   fields or choose dictionary entries. A guarded last entry can omit
   its comma. `NS_NOESCAPE` can qualify a block pointer or follow a

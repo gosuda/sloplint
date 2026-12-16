@@ -1055,3 +1055,23 @@ fn a_shared_selector_tail_requires_an_argument_in_each_branch() {
         "{invalid}"
     );
 }
+
+#[test]
+fn a_separator_macro_finishes_the_do_body_before_while() {
+    let analysis = run_clean(concat!(
+        "#define EMIT(n, sep) work(n)\n",
+        "void work(int);\n",
+        "@interface Runner\n@end\n",
+        "@implementation Runner\n",
+        "- (void)run { do EMIT(1, (;)); while (0); work(2); }\n",
+        "@end\n",
+    ));
+    assert_eq!(function_names(&analysis), ["run"]);
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| call.callee)
+        .collect();
+    assert_eq!(calls, ["work"]);
+}
