@@ -5,6 +5,50 @@ use sloplint_core::facts::ArgShape;
 use super::powershell::{call, run, run_clean};
 
 #[test]
+fn an_unescaped_brace_starts_a_script_block_after_a_bare_word() {
+    for word in [
+        "build",
+        "ready$part",
+        "pre$part.example",
+        "--flag=value",
+        "pre$(1)",
+        "a,${item}post",
+        "a,${item}post.${count}",
+        "pre${item`}name}post",
+        "a,${name`\nfield}more",
+        "a,${name`\r\nfield}more",
+    ] {
+        let source = format!("Task {word}{{ Write-Output 'ok' }}\n");
+        let analysis = run_clean(&source);
+        assert_eq!(call(&analysis, "Task").args.len(), 2, "{source}");
+        assert!(
+            analysis
+                .facts
+                .calls
+                .iter()
+                .any(|site| site.callee == "Write-Output")
+        );
+    }
+    for source in [
+        "Task 'build{test}'\n",
+        "Task build`{test`}\n",
+        "Task pre${item}post\n",
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(call(&analysis, "Task").args.len(), 1, "{source}");
+    }
+    let broken = run("Task build{ Write-Output 'ok'\n");
+    assert!(broken.parse_error.is_some() && !broken.timed_out);
+    for source in [
+        "Task pre${item{name}post{ Write-Output ok }",
+        "Task ${foo { Write-Output ok }",
+    ] {
+        let bad = run(source);
+        assert!(bad.parse_error.is_some() && !bad.timed_out, "{source}");
+    }
+}
+
+#[test]
 fn command_comma_lists_keep_parameter_words_and_parenthesized_items_together() {
     for source in [
         "Write-Output --:first,-second\n",

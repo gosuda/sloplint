@@ -396,11 +396,6 @@
     "fields": {}
   },
   {
-    "type": "braced_variable",
-    "named": true,
-    "fields": {}
-  },
-  {
     "type": "cast_expression",
     "named": true,
     "fields": {},
@@ -3728,10 +3723,6 @@
     "named": false
   },
   {
-    "type": "${",
-    "named": false
-  },
-  {
     "type": "%",
     "named": false
   },
@@ -4274,6 +4265,10 @@
   {
     "type": "begin",
     "named": false
+  },
+  {
+    "type": "braced_variable",
+    "named": true
   },
   {
     "type": "break",

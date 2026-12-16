@@ -16,6 +16,7 @@ const HERE_HEADER_SPACE = /[ \t\v\f\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u
 // parameter -p, a colon, and then the word V="$($m.x)".
 const WORD_SQ = /'[^']*'/.source;
 const WORD_DQ = /"([^"`]|`.)*"/.source;
+const WORD_BRACED_VAR = /\$\{(?:[^}`{]|`[\s\S])+\}/;
 const UNICODE_ESC = /`u\{([0-9a-fA-F]{1,5}|0[0-9a-fA-F]{5}|10[0-9a-fA-F]{4})\}/.source;
 const WORD_ESC = '(' + UNICODE_ESC + '|' + /`[^\r\n]/.source + ')';
 const ARGUMENT_ESC = '(' + UNICODE_ESC + '|' + /`[^\n]/.source + ')';
@@ -29,7 +30,7 @@ const PARAMETER_WORD = /-+/.source +
  * @param {string} plain regex source of one plain character
  */
 function wordTail(plain) {
-  return '(' + [plain, WORD_SQ, WORD_DQ, ARGUMENT_ESC].join('|') + ')*';
+  return '(' + [WORD_BRACED_VAR.source, plain, WORD_SQ, WORD_DQ, ARGUMENT_ESC].join('|') + ')*';
 }
 
 function unaryPrefix(operand) {
@@ -445,7 +446,7 @@ export default grammar({
         $.braced_variable,
       ),
 
-    braced_variable: ($) => /\$\{[^}]+\}/,
+    braced_variable: ($) => WORD_BRACED_VAR,
 
     // Commands
     generic_token: ($) =>
@@ -460,7 +461,7 @@ export default grammar({
             1,
             new RegExp(
               /-+[\u200B\uFEFF\u2060]/.source +
-                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source),
+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]/.source),
             ),
           ),
         ),
@@ -472,7 +473,7 @@ export default grammar({
             1,
             new RegExp(
               /[\u200B\uFEFF\u2060]+-+/.source +
-                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source),
+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]/.source),
             ),
           ),
         ),
@@ -486,7 +487,7 @@ export default grammar({
             new RegExp(
               PARAMETER_WORD +
                 /[^a-zA-Z0-9_?\-`\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000:<>&(){}|;,"'$@\[]/.source +
-                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;"'`]/.source),
+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;"'`]/.source),
             ),
             // sloplint: dash-colon word, as in --:warning: the colon does not
             // delimit a standalone `--` token, so the whole word is one
@@ -496,12 +497,12 @@ export default grammar({
             // segment may follow the colon at once, as in `--:"warning text"`.
             new RegExp(
               /-+:/.source +
-                '(' + /[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source + '|' + WORD_SQ + '|' + WORD_DQ + '|' + ARGUMENT_ESC + ')' +
-                wordTail(/[^&,\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;"'`]/.source),
+                '(' + WORD_BRACED_VAR.source + '|' + /[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]/.source + '|' + WORD_SQ + '|' + WORD_DQ + '|' + ARGUMENT_ESC + ')' +
+                wordTail(/[^&,\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;"'`]/.source),
             ),
             // sloplint: bare escape sequence used as a word, as in
             // Write-Host `r`n — expandable-string content without quotes.
-            new RegExp(WORD_ESC + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source)),
+            new RegExp(WORD_ESC + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]/.source)),
           ),
         ),
       ),
@@ -509,7 +510,7 @@ export default grammar({
     _expandable_command_word: ($) =>
       seq(
         choice(
-          token(/[^()$"'\-{}@|\[`&,;>\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]*/),
+          token(/[^()$"'\-{}@|\[`&,;>\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]*/),
           $._variable_command_word,
         ),
         repeat($._command_word_tail),
@@ -520,14 +521,15 @@ export default grammar({
         $.variable,
         choice(
           token.immediate(prec(1, /[+\\\/*-]/)),
-          token.immediate(/\.[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`a-zA-Z0-9_$]/),
+          token.immediate(/\.[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`a-zA-Z0-9_$]/),
+          token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`.+\\\/*-][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]*/)),
           $._command_word_segment,
         ),
       ),
 
     _command_word_tail: ($) =>
       choice(
-        token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]+/)),
+        token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]+/)),
         $._command_word_segment,
       ),
 
@@ -572,7 +574,7 @@ export default grammar({
       ),
 
     _command_word_braced_variable: ($) =>
-      seq(token.immediate('${'), token.immediate(/[^}]+/), token.immediate('}')),
+      token.immediate(WORD_BRACED_VAR),
 
     _command_word_sub_expression: ($) =>
       seq(token.immediate('$('), field('statements', optional($.statement_list)), ')'),

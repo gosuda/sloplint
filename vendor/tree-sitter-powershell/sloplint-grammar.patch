@@ -1,7 +1,7 @@
 diff --git a/grammar.js b/grammar.js
 --- a/grammar.js
 +++ b/grammar.js
-@@ -7,36 +7,173 @@
+@@ -7,36 +7,174 @@
    PARAM: 6,
  };
  
@@ -14,6 +14,7 @@ diff --git a/grammar.js b/grammar.js
 +// parameter -p, a colon, and then the word V="$($m.x)".
 +const WORD_SQ = /'[^']*'/.source;
 +const WORD_DQ = /"([^"`]|`.)*"/.source;
++const WORD_BRACED_VAR = /\$\{(?:[^}`{]|`[\s\S])+\}/;
 +const UNICODE_ESC = /`u\{([0-9a-fA-F]{1,5}|0[0-9a-fA-F]{5}|10[0-9a-fA-F]{4})\}/.source;
 +const WORD_ESC = '(' + UNICODE_ESC + '|' + /`[^\r\n]/.source + ')';
 +const ARGUMENT_ESC = '(' + UNICODE_ESC + '|' + /`[^\n]/.source + ')';
@@ -27,7 +28,7 @@ diff --git a/grammar.js b/grammar.js
 + * @param {string} plain regex source of one plain character
 + */
 +function wordTail(plain) {
-+  return '(' + [plain, WORD_SQ, WORD_DQ, ARGUMENT_ESC].join('|') + ')*';
++  return '(' + [WORD_BRACED_VAR.source, plain, WORD_SQ, WORD_DQ, ARGUMENT_ESC].join('|') + ')*';
 +}
 +
 +function unaryPrefix(operand) {
@@ -182,7 +183,7 @@ diff --git a/grammar.js b/grammar.js
          ),
        ),
  
-@@ -48,22 +185,24 @@
+@@ -48,22 +186,24 @@
      integer_literal: ($) =>
        choice($.decimal_integer_literal, $.hexadecimal_integer_literal),
  
@@ -212,7 +213,7 @@ diff --git a/grammar.js b/grammar.js
          ),
        ),
  
-@@ -73,18 +212,18 @@
+@@ -73,18 +213,18 @@
          choice(
            seq(
              /[0-9]+\.[0-9]+/,
@@ -237,7 +238,7 @@ diff --git a/grammar.js b/grammar.js
            ),
          ),
        ),
-@@ -98,39 +237,54 @@
+@@ -98,39 +238,54 @@
          $.verbatim_here_string_characters,
        ),
  
@@ -318,7 +319,7 @@ diff --git a/grammar.js b/grammar.js
        ),
  
      verbatim_string_characters: ($) =>
-@@ -139,17 +293,21 @@
+@@ -139,17 +294,21 @@
      verbatim_here_string_characters: ($) =>
        token(
          seq(
@@ -345,7 +346,7 @@ diff --git a/grammar.js b/grammar.js
  
      type_name: ($) =>
        choice($.type_identifier, seq($.type_name, '.', $.type_identifier)),
-@@ -159,41 +317,21 @@
+@@ -159,41 +318,21 @@
  
      // Operators and punctuators
      assignement_operator: ($) =>
@@ -394,7 +395,7 @@ diff --git a/grammar.js b/grammar.js
        ),
  
      comparison_operator: ($) =>
-@@ -225,6 +363,11 @@
+@@ -225,6 +364,11 @@
          reservedWord('-ilike'),
          reservedWord('-ilt'),
          reservedWord('-imatch'),
@@ -406,7 +407,12 @@ diff --git a/grammar.js b/grammar.js
          reservedWord('-in'),
          reservedWord('-ine'),
          reservedWord('-inotcontains'),
-@@ -306,19 +449,156 @@
+@@ -302,23 +446,161 @@
+         $.braced_variable,
+       ),
+ 
+-    braced_variable: ($) => /\$\{[^}]+\}/,
++    braced_variable: ($) => WORD_BRACED_VAR,
  
      // Commands
      generic_token: ($) =>
@@ -422,7 +428,7 @@ diff --git a/grammar.js b/grammar.js
 +            1,
 +            new RegExp(
 +              /-+[\u200B\uFEFF\u2060]/.source +
-+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source),
++                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]/.source),
 +            ),
 +          ),
 +        ),
@@ -434,7 +440,7 @@ diff --git a/grammar.js b/grammar.js
 +            1,
 +            new RegExp(
 +              /[\u200B\uFEFF\u2060]+-+/.source +
-+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source),
++                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]/.source),
 +            ),
 +          ),
 +        ),
@@ -448,7 +454,7 @@ diff --git a/grammar.js b/grammar.js
 +            new RegExp(
 +              PARAMETER_WORD +
 +                /[^a-zA-Z0-9_?\-`\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000:<>&(){}|;,"'$@\[]/.source +
-+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;"'`]/.source),
++                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;"'`]/.source),
 +            ),
 +            // sloplint: dash-colon word, as in --:warning: the colon does not
 +            // delimit a standalone `--` token, so the whole word is one
@@ -458,12 +464,12 @@ diff --git a/grammar.js b/grammar.js
 +            // segment may follow the colon at once, as in `--:"warning text"`.
 +            new RegExp(
 +              /-+:/.source +
-+                '(' + /[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source + '|' + WORD_SQ + '|' + WORD_DQ + '|' + ARGUMENT_ESC + ')' +
-+                wordTail(/[^&,\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;"'`]/.source),
++                '(' + WORD_BRACED_VAR.source + '|' + /[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]/.source + '|' + WORD_SQ + '|' + WORD_DQ + '|' + ARGUMENT_ESC + ')' +
++                wordTail(/[^&,\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;"'`]/.source),
 +            ),
 +            // sloplint: bare escape sequence used as a word, as in
 +            // Write-Host `r`n — expandable-string content without quotes.
-+            new RegExp(WORD_ESC + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source)),
++            new RegExp(WORD_ESC + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]/.source)),
 +          ),
 +        ),
 +      ),
@@ -471,7 +477,7 @@ diff --git a/grammar.js b/grammar.js
 +    _expandable_command_word: ($) =>
 +      seq(
 +        choice(
-+          token(/[^()$"'\-{}@|\[`&,;>\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]*/),
++          token(/[^()$"'\-{}@|\[`&,;>\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]*/),
 +          $._variable_command_word,
 +        ),
 +        repeat($._command_word_tail),
@@ -482,14 +488,15 @@ diff --git a/grammar.js b/grammar.js
 +        $.variable,
 +        choice(
 +          token.immediate(prec(1, /[+\\\/*-]/)),
-+          token.immediate(/\.[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`a-zA-Z0-9_$]/),
++          token.immediate(/\.[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`a-zA-Z0-9_$]/),
++          token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`.+\\\/*-][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]*/)),
 +          $._command_word_segment,
 +        ),
 +      ),
 +
 +    _command_word_tail: ($) =>
 +      choice(
-+        token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]+/)),
++        token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'`]+/)),
 +        $._command_word_segment,
 +      ),
 +
@@ -534,7 +541,7 @@ diff --git a/grammar.js b/grammar.js
 +      ),
 +
 +    _command_word_braced_variable: ($) =>
-+      seq(token.immediate('${'), token.immediate(/[^}]+/), token.immediate('}')),
++      token.immediate(WORD_BRACED_VAR),
 +
 +    _command_word_sub_expression: ($) =>
 +      seq(token.immediate('$('), field('statements', optional($.statement_list)), ')'),
@@ -566,7 +573,7 @@ diff --git a/grammar.js b/grammar.js
            ),
          ),
          // A bare `--` or `-` argument (see scanner.c).
-@@ -349,6 +629,34 @@
+@@ -349,6 +631,34 @@
          ')',
        ),
  
@@ -601,7 +608,7 @@ diff --git a/grammar.js b/grammar.js
      parameter_list: ($) =>
        seq($.script_parameter, repeat(seq(',', $.script_parameter))),
  
-@@ -399,6 +707,13 @@
+@@ -399,6 +709,13 @@
            $.inlinescript_statement,
            $.parallel_statement,
            $.sequence_statement,
@@ -615,7 +622,7 @@ diff --git a/grammar.js b/grammar.js
            seq($.pipeline, $._statement_terminator),
            // `npm run dev &` (PowerShell 7): runs the pipeline as a background job
            seq($.pipeline, $.background_operator),
-@@ -416,20 +731,23 @@
+@@ -416,20 +733,23 @@
            reservedWord('if'),
            '(',
            field('condition', $.pipeline),
@@ -642,7 +649,7 @@ diff --git a/grammar.js b/grammar.js
          ')',
          $.statement_block,
        ),
-@@ -466,7 +784,7 @@
+@@ -466,7 +786,7 @@
  
      switch_condition: ($) =>
        choice(
@@ -651,7 +658,7 @@ diff --git a/grammar.js b/grammar.js
          seq(reservedWord('-file'), $.switch_filename),
        ),
  
-@@ -476,16 +794,18 @@
+@@ -476,16 +796,18 @@
  
      switch_clauses: ($) => repeat1($.switch_clause),
  
@@ -672,7 +679,7 @@ diff --git a/grammar.js b/grammar.js
  
      foreach_statement: ($) =>
        seq(
-@@ -495,6 +815,7 @@
+@@ -495,6 +817,7 @@
          $.variable,
          reservedWord('in'),
          $.pipeline,
@@ -680,7 +687,7 @@ diff --git a/grammar.js b/grammar.js
          ')',
          $.statement_block,
        ),
-@@ -556,7 +877,7 @@
+@@ -556,7 +879,7 @@
          $.statement_block,
        ),
  
@@ -689,7 +696,7 @@ diff --git a/grammar.js b/grammar.js
  
      do_statement: ($) =>
        seq(
-@@ -568,8 +889,11 @@
+@@ -568,8 +891,11 @@
          ')',
        ),
  
@@ -701,7 +708,7 @@ diff --git a/grammar.js b/grammar.js
          choice(
            reservedWord('function'),
            reservedWord('filter'),
-@@ -578,10 +902,19 @@
+@@ -578,10 +904,19 @@
          $.function_name,
          optional($.function_parameter_declaration),
          '{',
@@ -722,7 +729,7 @@ diff --git a/grammar.js b/grammar.js
      function_name: ($) => $._command_token,
  
      function_parameter_declaration: ($) =>
-@@ -598,7 +931,9 @@
+@@ -598,7 +933,9 @@
  
      label: ($) => token(seq(':', /[a-zA-Z_][a-zA-Z0-9_]*/)),
  
@@ -733,7 +740,7 @@ diff --git a/grammar.js b/grammar.js
  
      trap_statement: ($) =>
        seq(reservedWord('trap'), optional($.type_literal), $.statement_block),
-@@ -710,18 +1045,8 @@
+@@ -710,18 +1047,8 @@
  
      _expandable_string_literal_immediate: ($) =>
        seq(
@@ -754,7 +761,7 @@ diff --git a/grammar.js b/grammar.js
        ),
  
      _string_literal_immediate: ($) =>
-@@ -730,13 +1055,20 @@
+@@ -730,13 +1057,20 @@
          '\'',
        ),
  
@@ -776,7 +783,7 @@ diff --git a/grammar.js b/grammar.js
            new RegExp(caseInsensitive('break-')),
            new RegExp(caseInsensitive('continue-')),
            new RegExp(caseInsensitive('throw-')),
-@@ -754,10 +1086,25 @@
+@@ -754,10 +1088,25 @@
            new RegExp(caseInsensitive('for-')),
            new RegExp(caseInsensitive('while-')),
            new RegExp(caseInsensitive('parallel-')),
@@ -803,7 +810,7 @@ diff --git a/grammar.js b/grammar.js
              seq(token.immediate('"'), $._expandable_string_literal_immediate),
              seq(token.immediate('\''), $._string_literal_immediate),
              token.immediate('""'),
-@@ -766,7 +1113,8 @@
+@@ -766,7 +1115,8 @@
          ),
        ),
  
@@ -813,7 +820,7 @@ diff --git a/grammar.js b/grammar.js
  
      // Use to parse command path
      path_command_name: ($) =>
-@@ -781,41 +1129,118 @@
+@@ -781,41 +1131,118 @@
        prec.right(
          choice(
            $.command_parameter,
@@ -947,7 +954,7 @@ diff --git a/grammar.js b/grammar.js
      verbatim_command_argument: ($) =>
        seq('--%', $._verbatim_command_argument_chars),
  
-@@ -827,52 +1252,146 @@
+@@ -827,52 +1254,146 @@
          seq($.file_redirection_operator, $.redirected_file_name),
        ),
  
@@ -1107,7 +1114,7 @@ diff --git a/grammar.js b/grammar.js
                repeat(';'),
              ),
              $.class_method_definition,
-@@ -884,6 +1403,7 @@
+@@ -884,6 +1405,7 @@
      // Enums
      enum_statement: ($) =>
        seq(
@@ -1115,7 +1122,7 @@ diff --git a/grammar.js b/grammar.js
          token(reservedWord('enum')),
          $.simple_name,
          '{',
-@@ -892,11 +1412,22 @@
+@@ -892,11 +1414,22 @@
        ),
  
      enum_member: ($) =>
@@ -1140,7 +1147,7 @@ diff --git a/grammar.js b/grammar.js
      logical_expression: ($) =>
        prec.left(
          choice(
-@@ -932,15 +1463,21 @@
+@@ -932,15 +1465,21 @@
      comparison_expression: ($) =>
        prec.left(
          choice(
@@ -1164,7 +1171,7 @@ diff --git a/grammar.js b/grammar.js
      additive_expression: ($) =>
        prec.left(
          choice(
-@@ -992,36 +1529,43 @@
+@@ -992,36 +1531,43 @@
      expression_with_unary_operator: ($) =>
        choice(
          seq(',', $.unary_expression),
@@ -1224,7 +1231,7 @@ diff --git a/grammar.js b/grammar.js
      _value: ($) =>
        choice(
          $.parenthesized_expression,
-@@ -1034,7 +1578,7 @@
+@@ -1034,7 +1580,7 @@
          $.variable,
        ),
  
@@ -1233,7 +1240,7 @@ diff --git a/grammar.js b/grammar.js
  
      sub_expression: ($) =>
        seq('$(', field('statements', optional($.statement_list)), ')'),
-@@ -1042,8 +1586,12 @@
+@@ -1042,8 +1588,12 @@
      array_expression: ($) =>
        seq('@(', field('statements', optional($.statement_list)), ')'),
  
@@ -1247,7 +1254,7 @@ diff --git a/grammar.js b/grammar.js
  
      hash_literal_expression: ($) =>
        seq('@{', optional($.hash_literal_body), '}'),
-@@ -1061,54 +1609,6 @@
+@@ -1061,54 +1611,6 @@
  
      key_expression: ($) => choice($.simple_name, $.unary_expression),
  
@@ -1302,7 +1309,7 @@ diff --git a/grammar.js b/grammar.js
      argument_list: ($) =>
        seq(
          '(',
-@@ -1121,8 +1621,25 @@
+@@ -1121,8 +1623,25 @@
          seq($.argument_expression, repeat(seq(',', $.argument_expression))),
        ),
  
@@ -1329,7 +1336,7 @@ diff --git a/grammar.js b/grammar.js
      logical_argument_expression: ($) =>
        prec.left(
          choice(
-@@ -1145,10 +1662,13 @@
+@@ -1145,10 +1664,13 @@
            $.comparison_argument_expression,
            seq(
              $.bitwise_argument_expression,
@@ -1346,7 +1353,7 @@ diff --git a/grammar.js b/grammar.js
              ),
              $.comparison_argument_expression,
            ),
-@@ -1158,15 +1678,21 @@
+@@ -1158,15 +1680,21 @@
      comparison_argument_expression: ($) =>
        prec.left(
          choice(
@@ -1370,7 +1377,7 @@ diff --git a/grammar.js b/grammar.js
      additive_argument_expression: ($) =>
        prec.left(
          choice(
-@@ -1206,39 +1732,75 @@
+@@ -1206,39 +1734,75 @@
      range_argument_expression: ($) =>
        prec.left(
          choice(

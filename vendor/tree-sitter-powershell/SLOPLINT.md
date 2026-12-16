@@ -72,7 +72,7 @@ controls. The independent method-chain index in `ConsoleHost.Tests.ps1` at
 line 1134 still recovers with a missing `>` before `[0]`. This local change
 targets the pinned grammar's command rules; no upstream patch was imported.
 
-## Script blocks next to quoted arguments
+## Script blocks next to command arguments
 
 In PowerShell's `New-TimeSpan.Tests.ps1` and PSScriptAnalyzer's
 `GetScriptAnalyzerRule.tests.ps1`, a script block can start immediately
@@ -81,6 +81,8 @@ continuation of a quoted word excludes an unescaped opening brace, so the
 parser keeps the string and the script block as separate arguments. Quoted
 braces and backtick-escaped braces remain part of the word. An unclosed
 block still reports a syntax error.
+
+A bare argument can also end before a script block, as in `Task build{ Write-Output 'ok' }`. The opening brace does not end a braced variable or an escaped word. A variable name can contain a backtick-escaped closing brace.
 
 ## Native Unicode argument separators
 
