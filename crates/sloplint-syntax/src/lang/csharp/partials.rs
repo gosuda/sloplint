@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use sloplint_core::facts::Visibility;
 use tree_sitter::Node;
 
-use super::has_mod;
+use super::{alternatives, has_mod};
 use crate::hooks::{Cx, child_by_field, first_named_child_matching, text, trimmed};
 
 #[derive(PartialEq, Eq, Hash)]
@@ -21,10 +21,6 @@ pub(crate) struct PartialParts<'s> {
     scopes: HashMap<(usize, Segment<'s>), usize>,
     undeclared: HashMap<usize, usize>,
     declared: HashMap<usize, Visibility>,
-}
-
-fn alternatives(head: Node<'_>) -> impl Iterator<Item = Node<'_>> {
-    std::iter::successors(Some(head), |arm| child_by_field(*arm, "alternative"))
 }
 
 fn file_namespace_guards(root: Node<'_>) -> HashSet<usize> {

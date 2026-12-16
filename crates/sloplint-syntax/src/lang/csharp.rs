@@ -16,6 +16,10 @@ pub(crate) mod partials;
 mod shadow;
 mod sleeps;
 
+fn alternatives(head: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    std::iter::successors(Some(head), |arm| child_by_field(*arm, "alternative"))
+}
+
 pub(crate) static TABLE: crate::lang::Table = &[
     ("method_declaration", Role::Function),
     ("constructor_declaration", Role::Function),

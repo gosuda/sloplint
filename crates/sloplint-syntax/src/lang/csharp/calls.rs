@@ -2,10 +2,10 @@ use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind};
 use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
-use super::{EQUALITY_ASSERTS, STRING_KINDS, cut_generics};
+use super::{EQUALITY_ASSERTS, STRING_KINDS, alternatives, cut_generics};
 use crate::hooks::{
-    CallHead, Cx, child_by_field, find_named_child, first_named_child_matching, named_children,
-    narrow, pos_of, string_arg_shape, text,
+    CallHead, Cx, child_by_field, count_named_child, find_named_child, first_named_child_matching,
+    named_children, narrow, pos_of, string_arg_shape, text,
 };
 
 fn strip_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
@@ -261,7 +261,7 @@ fn object_is_collection(e: Node<'_>) -> bool {
         return false;
     };
     if child_by_field(e, "arguments")
-        .is_some_and(|l| named_children(l).iter().any(|a| a.kind() == "argument"))
+        .is_some_and(|l| first_named_child_matching(l, &["argument", "preproc_if"]).is_some())
     {
         return false;
     }
@@ -343,34 +343,73 @@ pub(crate) fn arg_expr(n: Node<'_>) -> Option<Node<'_>> {
     find_named_child(n, |c| Some(c.id()) != named)
 }
 
+fn guaranteed_width(node: Node<'_>) -> usize {
+    match node.kind() {
+        "argument" => 1,
+        "preproc_if" => {
+            let mut width = usize::MAX;
+            for arm in alternatives(node) {
+                width = width.min(count_named_child(arm, |n| n.kind() == "argument"));
+                if arm.kind() == "preproc_else" {
+                    return width;
+                }
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+
 fn args_from_list<'s>(cx: &Cx<'_, 's>, list: Node<'_>) -> Vec<Arg<'s>> {
-    named_children(list)
-        .into_iter()
-        .filter(|a| a.kind() == "argument")
-        .map(|a| Arg {
-            shape: arg_expr(a)
-                .map(|e| arg_shape(cx, e))
-                .unwrap_or(ArgShape::Other),
-            start_line: narrow(a.start_position().row) + 1,
-            end_line: narrow(a.end_position().row) + 1,
+    let mut cursor = list.walk();
+    list.named_children(&mut cursor)
+        .flat_map(|node| std::iter::repeat_n(node, guaranteed_width(node)))
+        .map(|node| Arg {
+            shape: if node.kind() == "argument" {
+                arg_expr(node).map_or(ArgShape::Other, |e| arg_shape(cx, e))
+            } else {
+                ArgShape::Other
+            },
+            start_line: narrow(node.start_position().row) + 1,
+            end_line: narrow(node.end_position().row) + 1,
         })
         .collect()
 }
 
-fn arg_len(n: Node<'_>) -> u32 {
-    let mut count = 0u32;
-    if let Some(list) = child_by_field(n, "arguments") {
-        for a in named_children(list) {
-            if a.kind() == "argument" {
-                count += 1;
-            }
+fn arg_len(n: Node<'_>) -> usize {
+    let Some(list) = child_by_field(n, "arguments") else {
+        return 0;
+    };
+    let mut cursor = list.walk();
+    list.named_children(&mut cursor).map(guaranteed_width).sum()
+}
+
+fn first_operand_matches(n: Node<'_>, matches: impl Fn(Node<'_>) -> bool) -> bool {
+    let Some(list) = child_by_field(n, "arguments") else {
+        return false;
+    };
+    let Some(first) = first_named_child_matching(list, &["argument", "preproc_if"]) else {
+        return false;
+    };
+    if first.kind() == "argument" {
+        return arg_expr(first).is_some_and(matches);
+    }
+    for arm in alternatives(first) {
+        let value = first_named_child_matching(arm, &["argument"]).and_then(arg_expr);
+        if !value.is_some_and(&matches) {
+            return false;
+        }
+        if arm.kind() == "preproc_else" {
+            return true;
         }
     }
-    count
+    false
 }
 
 pub(crate) fn first_arg(n: Node<'_>) -> Option<Node<'_>> {
-    child_by_field(n, "arguments").and_then(|l| first_named_child_matching(l, &["argument"]))
+    let list = child_by_field(n, "arguments")?;
+    first_named_child_matching(list, &["argument", "preproc_if"])
+        .filter(|node| node.kind() == "argument")
 }
 
 pub(crate) fn call_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHead<'s>> {
@@ -416,10 +455,7 @@ pub(crate) fn dynamic_site(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str>
     {
         return None;
     }
-    if first_arg(n)
-        .and_then(arg_expr)
-        .is_none_or(|e| STRING_KINDS.contains(&e.kind()))
-    {
+    if !first_operand_matches(n, |e| !STRING_KINDS.contains(&e.kind())) {
         return None;
     }
     if last == "InvokeMember" {
@@ -455,10 +491,7 @@ pub(crate) fn assertion_site(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> 
     };
     let shape = match name {
         "True" | "False" | "IsTrue" | "IsFalse" | "Null" | "NotNull" | "IsNull" | "IsNotNull" => {
-            if first_arg(n)
-                .and_then(arg_expr)
-                .is_some_and(|e| e.kind() == "identifier")
-            {
+            if first_operand_matches(n, |e| e.kind() == "identifier") {
                 AssertShape::BareName
             } else {
                 AssertShape::Other

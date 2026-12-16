@@ -67,16 +67,23 @@ export default grammar({
   name: 'c_sharp',
 
   conflicts: $ => [
+    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_argument_list_tail],
+    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list_tail],
+    [$.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list, $.preproc_elif_in_argument_list_tail],
+    [$.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
     [$.attribute_argument, $.argument],
     [$.attribute_argument, $._preproc_binary_expression, $.conditional_chain_expression, $._conditional_member_chain],
     [$.preproc_else_in_expression, $.preproc_else_in_function_body],
     [$.preproc_if_in_top_level, $.preproc_if_in_expression],
-    [$.preproc_elif_in_attribute_arguments, $.preproc_elif_in_attribute_prefix, $.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list],
+    [$.preproc_elif_in_attribute_arguments, $.preproc_elif_in_attribute_prefix, $.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list, $.preproc_elif_in_argument_list_tail],
     [$.preproc_else_in_expression, $.preproc_else_in_field_value],
-    [$.preproc_else_in_attribute_arguments, $.preproc_else_in_attribute_prefix, $.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_argument_list],
-    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list],
+    [$.preproc_else_in_attribute_arguments, $.preproc_else_in_attribute_prefix, $.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
+    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
     [$.preproc_else_in_attribute_arguments, $.preproc_else_in_attribute_prefix],
     [$.preproc_if_in_attribute_arguments, $.preproc_if_in_attribute_prefix],
+    [$.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
+    [$.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
+    [$.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
     [$.attribute_argument, $.argument, $._preproc_binary_expression, $.conditional_chain_expression, $._conditional_member_chain],
     [$._initializer_items, $.preproc_if_in_expression],
     [$.preproc_elif_in_top_level, $.preproc_elif_in_binary_head, $.preproc_elif_in_initializer, $.preproc_elif_in_attribute_list, $.preproc_elif_in_class_head],
@@ -948,19 +955,24 @@ export default grammar({
       $.argument_list,
     ),
 
+    _guarded_argument: $ => seq(
+      repeat(alias($.preproc_if_in_argument_list_tail, $.preproc_if)),
+      $.argument,
+    ),
+
     argument_list: $ => seq(
       '(',
       optional(seq(
         choice(
-          $.argument,
+          $._guarded_argument,
           alias($.preproc_if_in_argument_list, $.preproc_if),
         ),
         repeat(choice(
           seq(',', choice(
-            $.argument,
+            $._guarded_argument,
             alias($.preproc_if_in_argument_list, $.preproc_if),
           )),
-          alias($.preproc_if_in_argument_list, $.preproc_if),
+          alias($.preproc_if_in_argument_list_suffix, $.preproc_if),
         )),
         optional(','),
       )),
@@ -2544,7 +2556,9 @@ export default grammar({
       $._function_body,
     )),
     ...preprocIf('_in_base_list', $ => seq(optional(','), $.type, optional($.argument_list))),
-    ...preprocIf('_in_argument_list', $ => seq(optional(','), $.argument)),
+    ...preprocIf('_in_argument_list', $ => commaSep1($.argument), 0, false),
+    ...preprocIf('_in_argument_list_suffix', $ => seq(',', $.argument)),
+    ...preprocIf('_in_argument_list_tail', $ => seq($.argument, ',')),
     ...preprocIf('_in_parameter_prefix', $ => seq($.parameter, ',')),
     ...preprocIf('_in_constraints', $ => $.type_parameter_constraints_clause),
     ...preprocIf('_in_constraint_tail', $ => seq(',', $.type_parameter_constraint)),

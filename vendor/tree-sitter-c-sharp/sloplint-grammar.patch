@@ -37,20 +37,27 @@
  const decimalDigitSequence = /([0-9][0-9_]*[0-9]|[0-9])/;
  
  const stringEncoding = /(u|U)8/;
-@@ -44,6 +67,48 @@
+@@ -44,6 +67,55 @@
    name: 'c_sharp',
  
    conflicts: $ => [
++    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_argument_list_tail],
++    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list_tail],
++    [$.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list, $.preproc_elif_in_argument_list_tail],
++    [$.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
 +    [$.attribute_argument, $.argument],
 +    [$.attribute_argument, $._preproc_binary_expression, $.conditional_chain_expression, $._conditional_member_chain],
 +    [$.preproc_else_in_expression, $.preproc_else_in_function_body],
 +    [$.preproc_if_in_top_level, $.preproc_if_in_expression],
-+    [$.preproc_elif_in_attribute_arguments, $.preproc_elif_in_attribute_prefix, $.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list],
++    [$.preproc_elif_in_attribute_arguments, $.preproc_elif_in_attribute_prefix, $.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list, $.preproc_elif_in_argument_list_tail],
 +    [$.preproc_else_in_expression, $.preproc_else_in_field_value],
-+    [$.preproc_else_in_attribute_arguments, $.preproc_else_in_attribute_prefix, $.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_argument_list],
-+    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list],
++    [$.preproc_else_in_attribute_arguments, $.preproc_else_in_attribute_prefix, $.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
++    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
 +    [$.preproc_else_in_attribute_arguments, $.preproc_else_in_attribute_prefix],
 +    [$.preproc_if_in_attribute_arguments, $.preproc_if_in_attribute_prefix],
++    [$.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
++    [$.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
++    [$.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
 +    [$.attribute_argument, $.argument, $._preproc_binary_expression, $.conditional_chain_expression, $._conditional_member_chain],
 +    [$._initializer_items, $.preproc_if_in_expression],
 +    [$.preproc_elif_in_top_level, $.preproc_elif_in_binary_head, $.preproc_elif_in_initializer, $.preproc_elif_in_attribute_list, $.preproc_elif_in_class_head],
@@ -86,7 +93,7 @@
      [$._simple_name, $.generic_name],
      [$._simple_name, $.type_parameter],
      [$._simple_name, $.subpattern],
-@@ -62,6 +127,8 @@
+@@ -62,6 +134,8 @@
      [$.lvalue_expression, $.non_lvalue_expression],
  
      [$.type, $.attribute],
@@ -95,7 +102,7 @@
      [$.type, $.nullable_type],
      [$.type, $.nullable_type, $.array_creation_expression],
      [$.type, $._array_base_type],
-@@ -70,6 +137,26 @@
+@@ -70,6 +144,26 @@
      [$.type, $._pointer_base_type],
  
      [$.qualified_name, $.member_access_expression],
@@ -122,7 +129,7 @@
      [$.qualified_name, $.explicit_interface_specifier],
  
      [$._array_base_type, $.stackalloc_expression],
-@@ -84,14 +171,14 @@
+@@ -84,14 +178,14 @@
      [$.attribute, $.type, $._name_invocation_pattern, $.recursive_pattern],
  
      [$.parenthesized_pattern, $._parenthesized_pattern_with_designation],
@@ -139,7 +146,7 @@
      [$._reserved_identifier, $.scoped_type],
      [$._reserved_identifier, $.implicit_type],
      [$._reserved_identifier, $.from_clause],
-@@ -99,8 +186,18 @@
+@@ -99,8 +193,18 @@
      [$._reserved_identifier, $.type_parameter_constraint],
      [$._reserved_identifier, $.parameter, $.scoped_type],
      [$._reserved_identifier, $.parameter],
@@ -158,7 +165,7 @@
      [$.parameter, $.tuple_element],
  
      [$.event_declaration, $.variable_declarator],
-@@ -140,7 +237,7 @@
+@@ -140,7 +244,7 @@
    ],
  
    extras: $ => [
@@ -167,7 +174,7 @@
      $.comment,
      $.preproc_region,
      $.preproc_endregion,
-@@ -239,11 +336,21 @@
+@@ -239,11 +343,21 @@
  
      attribute_argument_list: $ => prec(-1, seq(
        '(',
@@ -191,7 +198,7 @@
        optional(prec(1, seq(field('name', $.identifier), choice(':', '=')))),
        $.expression,
      )),
-@@ -274,8 +381,16 @@
+@@ -274,8 +388,16 @@
      ),
  
      namespace_declaration: $ => seq(
@@ -210,7 +217,7 @@
        field('body', $.declaration_list),
        $._optional_semi,
      ),
-@@ -296,21 +411,28 @@
+@@ -296,21 +418,28 @@
      ),
  
      class_declaration: $ => seq(
@@ -242,7 +249,7 @@
        $._declaration_list_body,
      ),
  
-@@ -324,12 +446,15 @@
+@@ -324,12 +453,15 @@
        'struct',
        field('name', $.identifier),
        repeat(choice($.type_parameter_list, $.parameter_list, $.base_list)),
@@ -260,7 +267,7 @@
          seq(field('body', $.enum_member_declaration_list), $._optional_semi),
          ';',
        ),
-@@ -360,7 +485,10 @@
+@@ -360,7 +492,10 @@
      ),
  
      interface_declaration: $ => seq(
@@ -272,7 +279,7 @@
        $._declaration_list_body,
      ),
  
-@@ -371,12 +499,12 @@
+@@ -371,12 +506,12 @@
        field('name', $.identifier),
        field('type_parameters', optional($.type_parameter_list)),
        optional($.base_list),
@@ -287,7 +294,7 @@
        ';',
      ),
  
-@@ -391,7 +519,10 @@
+@@ -391,7 +526,10 @@
      ),
  
      record_declaration: $ => seq(
@@ -299,7 +306,7 @@
        $._declaration_list_body,
      ),
  
-@@ -403,7 +534,7 @@
+@@ -403,7 +541,7 @@
        field('name', $.identifier),
        repeat(choice($.type_parameter_list, $.parameter_list)),
        optional(alias($.record_base, $.base_list)),
@@ -308,7 +315,7 @@
      ),
  
      record_base: $ => choice(
-@@ -421,20 +552,19 @@
+@@ -421,20 +559,19 @@
        $.argument_list,
      ),
  
@@ -333,7 +340,7 @@
        'readonly',
        'required',
        // 'ref',     // `ref` as a modifier can only be used on struct declarations. Other than that it's a ref type or a ref parameter in a declaration.
-@@ -455,13 +585,37 @@
+@@ -455,13 +592,37 @@
        field('name', $.identifier),
      ),
  
@@ -373,7 +380,7 @@
      ),
  
      type_parameter_constraint: $ => choice(
-@@ -469,6 +623,7 @@
+@@ -469,6 +630,7 @@
        'struct',
        'notnull',
        'unmanaged',
@@ -381,7 +388,7 @@
        $.constructor_constraint,
        field('type', $.type),
      ),
-@@ -578,7 +733,7 @@
+@@ -578,7 +740,7 @@
        '(',
        $.receiver_parameter,
        ')',
@@ -390,7 +397,7 @@
        $.extension_body,
      )),
  
-@@ -601,11 +756,21 @@
+@@ -601,11 +763,21 @@
        $.operator_declaration,
      ),
  
@@ -417,7 +424,7 @@
      ),
  
      constructor_declaration: $ => seq(
-@@ -618,11 +783,15 @@
+@@ -618,11 +790,15 @@
        repeat($.modifier),
        field('name', $.identifier),
        field('parameters', $.parameter_list),
@@ -434,7 +441,7 @@
        optional('extern'),
        '~',
        field('name', $.identifier),
-@@ -631,15 +800,23 @@
+@@ -631,15 +807,23 @@
      ),
  
      method_declaration: $ => seq(
@@ -460,7 +467,7 @@
      ),
  
      event_declaration: $ => seq(
-@@ -665,7 +842,10 @@
+@@ -665,7 +849,10 @@
  
      accessor_list: $ => seq(
        '{',
@@ -472,7 +479,7 @@
        '}',
      ),
  
-@@ -710,6 +890,7 @@
+@@ -710,6 +897,7 @@
            field('value', $.arrow_expression_clause),
            ';',
          ),
@@ -480,7 +487,7 @@
        ),
      ),
  
-@@ -720,10 +901,23 @@
+@@ -720,10 +908,23 @@
  
      parameter_list: $ => seq(
        '(',
@@ -506,33 +513,39 @@
      _parameter_type_with_modifiers: $ => seq(
        repeat(choice(
          prec.left(alias(choice('this', 'scoped', 'ref', 'readonly'), $.modifier)),
-@@ -754,7 +948,24 @@
+@@ -754,8 +955,30 @@
        $.argument_list,
      ),
  
 -    argument_list: $ => seq('(', commaSep($.argument), ')'),
++    _guarded_argument: $ => seq(
++      repeat(alias($.preproc_if_in_argument_list_tail, $.preproc_if)),
++      $.argument,
++    ),
+ 
 +    argument_list: $ => seq(
 +      '(',
 +      optional(seq(
 +        choice(
-+          $.argument,
++          $._guarded_argument,
 +          alias($.preproc_if_in_argument_list, $.preproc_if),
 +        ),
 +        repeat(choice(
 +          seq(',', choice(
-+            $.argument,
++            $._guarded_argument,
 +            alias($.preproc_if_in_argument_list, $.preproc_if),
 +          )),
-+          alias($.preproc_if_in_argument_list, $.preproc_if),
++          alias($.preproc_if_in_argument_list_suffix, $.preproc_if),
 +        )),
 +        optional(','),
 +      )),
 +      ')',
 +    ),
- 
++
      tuple_pattern: $ => seq(
        '(',
-@@ -766,7 +977,7 @@
+       commaSep1(choice(
+@@ -766,7 +989,7 @@
        ')',
      ),
  
@@ -541,7 +554,7 @@
        optional(seq(field('name', $.identifier), ':')),
        optional(choice('ref', 'out', 'in')),
        choice(
-@@ -783,6 +994,7 @@
+@@ -783,6 +1006,7 @@
        $._plain_function_body,
        // `void M() #if A { } #else => x; #endif`: the body differs per branch.
        alias($.preproc_if_in_function_body, $.preproc_if),
@@ -549,7 +562,7 @@
      ),
  
      _plain_function_body: $ => choice(
-@@ -1051,8 +1263,13 @@
+@@ -1051,8 +1275,13 @@
  
      expression_statement: $ => seq($._expression_statement_expression, ';'),
  
@@ -564,7 +577,7 @@
      for_statement: $ => seq(
        'for',
        $._for_statement_conditions,
-@@ -1112,9 +1329,18 @@
+@@ -1112,9 +1341,18 @@
        field('body', $.switch_body),
      ),
  
@@ -585,7 +598,7 @@
        choice(
          seq(
            'case',
-@@ -1127,7 +1353,7 @@
+@@ -1127,7 +1365,7 @@
        ),
        ':',
        repeat($.statement),
@@ -594,7 +607,7 @@
  
      throw_statement: $ => seq('throw', optional($.expression), ';'),
  
-@@ -1170,7 +1396,10 @@
+@@ -1170,7 +1408,10 @@
      ),
  
      foreach_statement: $ => seq(
@@ -606,7 +619,7 @@
        field('body', $.statement),
      ),
  
-@@ -1203,34 +1432,32 @@
+@@ -1203,34 +1444,32 @@
        $.statement,
      ),
  
@@ -663,7 +676,7 @@
        field('body', $.statement),
      ),
  
-@@ -1244,13 +1471,13 @@
+@@ -1244,13 +1483,13 @@
  
      local_function_statement: $ => seq(
        $._local_function_declaration,
@@ -679,7 +692,7 @@
        field('type', $.type),
        field('name', $.identifier),
        field('type_parameters', optional($.type_parameter_list)),
-@@ -1391,10 +1618,10 @@
+@@ -1391,10 +1630,10 @@
        // no type, just pattern clauses (no variable designation to avoid conflict with above)
        seq(
          choice(
@@ -692,7 +705,7 @@
            $.property_pattern_clause,
          ),
          optional($._variable_designation),
-@@ -1414,7 +1641,7 @@
+@@ -1414,7 +1653,7 @@
        '}',
      )),
  
@@ -701,7 +714,7 @@
        optional(
          choice(
            seq($.expression, ':'),
-@@ -1422,7 +1649,7 @@
+@@ -1422,7 +1661,7 @@
          ),
        ),
        $.pattern,
@@ -710,7 +723,7 @@
  
      relational_pattern: $ => choice(
        seq('<', $.expression),
-@@ -1470,6 +1697,7 @@
+@@ -1470,6 +1709,7 @@
      non_lvalue_expression: $ => choice(
        'base',
        $.binary_expression,
@@ -718,7 +731,7 @@
        $.interpolated_string_expression,
        $.conditional_expression,
        $.conditional_access_expression,
-@@ -1528,6 +1756,7 @@
+@@ -1528,6 +1768,7 @@
      _expression_statement_expression: $ => choice(
        $.assignment_expression,
        $.invocation_expression,
@@ -726,7 +739,7 @@
        $.postfix_unary_expression,
        $.prefix_unary_expression,
        $.await_expression,
-@@ -1535,8 +1764,14 @@
+@@ -1535,8 +1776,14 @@
        $.parenthesized_expression,
      ),
  
@@ -743,7 +756,7 @@
        field('operator',
          choice(
            '=',
-@@ -1555,30 +1790,10 @@
+@@ -1555,30 +1802,10 @@
          ),
        ),
        field('right', $.expression),
@@ -776,7 +789,7 @@
          prec.left(precedence, seq(
            field('left', $.expression),
            // @ts-ignore
-@@ -1593,6 +1808,11 @@
+@@ -1593,6 +1820,11 @@
        )),
      ),
  
@@ -788,7 +801,7 @@
      postfix_unary_expression: $ => prec(PREC.POSTFIX, seq(
        $.expression,
        choice('++', '--', '!'),
-@@ -1773,6 +1993,28 @@
+@@ -1773,6 +2005,28 @@
        field('arguments', $.argument_list),
      )),
  
@@ -817,7 +830,7 @@
      switch_expression: $ => prec(PREC.SWITCH, seq(
        $.expression,
        'switch',
-@@ -1897,7 +2139,7 @@
+@@ -1897,7 +2151,7 @@
  
      _lambda_expression_init: $ => prec(-1, seq(
        repeat($._attribute_list),
@@ -826,7 +839,7 @@
        optional(field('type', $.type)),
        field('parameters', $._lambda_parameters),
      ),
-@@ -1939,7 +2181,7 @@
+@@ -1939,7 +2193,7 @@
      )),
  
      anonymous_method_expression: $ => seq(
@@ -835,7 +848,7 @@
        'delegate',
        optional(field('parameters', $.parameter_list)),
        $.block,
-@@ -2218,10 +2460,14 @@
+@@ -2218,10 +2472,14 @@
  
      _reserved_identifier: _ => choice(
        'alias',
@@ -850,7 +863,7 @@
        // attribute_target_specifier keywords — contextual only when followed
        // by `:` in `[target: Attr]` position. Anywhere else they're
        // identifiers. Without listing them here the LR table preferred the
-@@ -2256,11 +2502,28 @@
+@@ -2256,11 +2514,28 @@
  
      // Preprocessor
  
@@ -883,7 +896,7 @@
      // The block opens with an external `#if` that the scanner only emits when the
      // first thing inside is `else`, so a plain `#if` after an if-statement is
      // still a statement-level block.
-@@ -2269,7 +2532,95 @@
+@@ -2269,7 +2544,97 @@
      ...preprocIf('_in_initializer', $ => $._initializer_items, -2, false),
      ...preprocIf('_in_enum_member_declaration', $ => $.enum_member_declaration, 0, false),
      ...preprocIf('_in_attribute_list', $ => $.attribute_list, -1, false),
@@ -899,7 +912,9 @@
 +      $._function_body,
 +    )),
 +    ...preprocIf('_in_base_list', $ => seq(optional(','), $.type, optional($.argument_list))),
-+    ...preprocIf('_in_argument_list', $ => seq(optional(','), $.argument)),
++    ...preprocIf('_in_argument_list', $ => commaSep1($.argument), 0, false),
++    ...preprocIf('_in_argument_list_suffix', $ => seq(',', $.argument)),
++    ...preprocIf('_in_argument_list_tail', $ => seq($.argument, ',')),
 +    ...preprocIf('_in_parameter_prefix', $ => seq($.parameter, ',')),
 +    ...preprocIf('_in_constraints', $ => $.type_parameter_constraints_clause),
 +    ...preprocIf('_in_constraint_tail', $ => seq(',', $.type_parameter_constraint)),
@@ -979,7 +994,7 @@
      preproc_arg: _ => token(prec(-1, /\S([^/\n]|\/[^*]|\\\r?\n)*/)),
      preproc_directive: _ => /#[ \t]*[a-zA-Z0-9]\w*/,
  
-@@ -2324,18 +2675,25 @@
+@@ -2324,18 +2689,25 @@
        /\n/,
      ),
  
@@ -1007,7 +1022,7 @@
          ),
        ),
        /\n/,
-@@ -2355,7 +2713,6 @@
+@@ -2355,7 +2727,6 @@
        ),
        /\n/,
      ),
@@ -1015,7 +1030,7 @@
      preproc_nullable: _ => seq(
        preprocessor('nullable'),
        choice('enable', 'disable', 'restore'),
-@@ -2461,6 +2818,38 @@
+@@ -2461,6 +2832,38 @@
  }
  
  /**
@@ -1054,7 +1069,7 @@
   *
   * @param {string} suffix
   *
-@@ -2494,6 +2883,7 @@
+@@ -2494,6 +2897,7 @@
        rep ? repeat(content($)) : optional(content($)),
        field('alternative', optional(alternativeBlock($))),
        preprocessor('endif'),

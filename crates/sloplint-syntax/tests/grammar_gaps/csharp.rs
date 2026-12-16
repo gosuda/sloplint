@@ -462,6 +462,109 @@ fn preproc_after_elseless_if_and_base_arg_lists() {
 }
 
 #[test]
+fn conditional_arguments_keep_only_shared_first_operand_facts() {
+    use sloplint_core::facts::AssertShape;
+
+    for (left, right, expected) in [
+        ("ready", "enabled", AssertShape::BareName),
+        ("ready", "Check()", AssertShape::Other),
+        ("Check()", "enabled", AssertShape::Other),
+    ] {
+        let source = format!(
+            "class C {{ void M() {{ Assert.True(\n#if FAST\n {left}\n#else\n {right}\n#endif\n ); }} }}"
+        );
+        let facts = run_clean("aliases.cs", &source).facts;
+        let [assertion] = facts.assertions.as_slice() else {
+            panic!("{source}")
+        };
+        assert_eq!(assertion.shape, expected);
+        assert!(!assertion.has_message);
+    }
+    for (left, right, count) in [
+        ("first", "second", 1),
+        ("first", "\"fixed\"", 0),
+        ("\"fixed\"", "second", 0),
+    ] {
+        let source = format!(
+            "class C {{ void M() {{ typeof(C).GetProperty(\n#if FAST\n {left}\n#else\n {right}\n#endif\n ); }} }}"
+        );
+        let facts = run_clean("names.cs", &source).facts;
+        assert_eq!(facts.dynamic_symbols.len(), count, "{source}");
+    }
+}
+
+#[test]
+fn assertion_arguments_count_alternatives_once() {
+    for (arguments, arity, has_message) in [
+        (
+            "\n#if X\n a,\n#elif Y\n b,\n#else\n c,\n#endif\n message: \"reason\"",
+            2,
+            true,
+        ),
+        ("\n#if X\n a\n#else\n b\n#endif\n", 1, false),
+        ("a\n#if X\n, \"optional\"\n#endif\n", 1, false),
+        ("\n#if X\n a, \"one\"\n#else\n b\n#endif\n", 1, false),
+    ] {
+        let source =
+            format!("class C {{ void M() {{ System.Diagnostics.Debug.Assert({arguments}); }} }}");
+        let facts = run_clean("assert.cs", &source).facts;
+        let [assertion] = facts.assertions.as_slice() else {
+            panic!("{source}")
+        };
+        assert_eq!(assertion.has_message, has_message, "{source}");
+        let [call] = facts.calls.as_slice() else {
+            panic!("{source}")
+        };
+        assert_eq!(call.args.len(), arity, "{source}");
+    }
+}
+
+#[test]
+fn conditional_argument_arms_own_their_trailing_commas() {
+    for (source, expected) in [
+        (
+            "class C { void M() { Log(Level(),\n\
+             #if FLAG_ARM\n\
+             ArmMode(),\n\
+             #elif FLAG_X86\n\
+             X86Mode(),\n\
+             #else\n\
+             DefaultMode(),\n\
+             #endif\n\
+             \"ready\"); } }\n",
+            &["ArmMode", "DefaultMode", "Level", "Log", "X86Mode"][..],
+        ),
+        (
+            "class C { void M() { Log(1\n\
+             #if FLAG_BETA\n\
+             , Mode()\n\
+             #endif\n\
+             ); } }\n",
+            &["Log", "Mode"][..],
+        ),
+    ] {
+        let analysis = run_clean("conditional_arguments.cs", source);
+        let mut calls: Vec<_> = analysis.facts.calls.iter().map(|c| c.callee).collect();
+        calls.sort_unstable();
+        assert_eq!(calls, expected, "{source}");
+    }
+    run_error(
+        "missing_leading_comma.cs",
+        "class C { void M() { Log(\n#if FLAG\n Prefix(),\n#endif\n 1\n#if FLAG\n last: Last()\n#endif\n ); } }",
+    );
+    run_error(
+        "missing_guarded_argument_comma.cs",
+        "class C { void M() { Log(Level(),\n\
+         #if FLAG_ARM\n\
+         ArmMode(),\n\
+         #elif FLAG_X86\n\
+         X86Mode()\n\
+         #endif\n\
+         \"ready\"); } }\n",
+    );
+}
+
+#[test]
 fn guarded_parameters_keep_the_shared_body_and_unconditional_parameters() {
     let source = "class C {\n\
         \tbool Match(\n\
