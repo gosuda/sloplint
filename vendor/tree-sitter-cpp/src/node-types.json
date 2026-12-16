@@ -1720,6 +1720,10 @@
           "named": true
         },
         {
+          "type": "identifier",
+          "named": true
+        },
+        {
           "type": "macro_attribute",
           "named": true
         },
@@ -1729,6 +1733,18 @@
         },
         {
           "type": "ms_declspec_modifier",
+          "named": true
+        },
+        {
+          "type": "number_literal",
+          "named": true
+        },
+        {
+          "type": "primitive_type",
+          "named": true
+        },
+        {
+          "type": "qualified_identifier",
           "named": true
         },
         {
@@ -5679,6 +5695,14 @@
           {
             "type": "nested_namespace_specifier",
             "named": true
+          },
+          {
+            "type": "preproc_if",
+            "named": true
+          },
+          {
+            "type": "preproc_ifdef",
+            "named": true
           }
         ]
       }
@@ -5848,17 +5872,17 @@
         "required": true,
         "types": [
           {
-            "type": "_abstract_declarator",
+            "type": "operator_cast_name",
             "named": true
           }
         ]
       },
-      "type": {
+      "parameters": {
         "multiple": false,
         "required": true,
         "types": [
           {
-            "type": "type_specifier",
+            "type": "parameter_list",
             "named": true
           }
         ]
@@ -5877,31 +5901,43 @@
           "named": true
         },
         {
+          "type": "gnu_asm_expression",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
           "type": "macro_attribute",
           "named": true
         },
         {
-          "type": "macro_qualifier",
+          "type": "noexcept",
           "named": true
         },
         {
-          "type": "ms_declspec_modifier",
+          "type": "ref_qualifier",
           "named": true
         },
         {
-          "type": "preproc_if",
+          "type": "requires_clause",
           "named": true
         },
         {
-          "type": "preproc_ifdef",
+          "type": "throw_specifier",
           "named": true
         },
         {
-          "type": "storage_class_specifier",
+          "type": "trailing_return_type",
           "named": true
         },
         {
           "type": "type_qualifier",
+          "named": true
+        },
+        {
+          "type": "virtual_specifier",
           "named": true
         }
       ]
@@ -6617,6 +6653,14 @@
         "required": false,
         "types": [
           {
+            "type": "namespace_identifier",
+            "named": true
+          },
+          {
+            "type": "nested_namespace_specifier",
+            "named": true
+          },
+          {
             "type": "qualified_identifier",
             "named": true
           },
@@ -6897,6 +6941,14 @@
             "named": true
           },
           {
+            "type": "namespace_identifier",
+            "named": true
+          },
+          {
+            "type": "nested_namespace_specifier",
+            "named": true
+          },
+          {
             "type": "qualified_identifier",
             "named": true
           },
@@ -7154,6 +7206,14 @@
         "multiple": true,
         "required": false,
         "types": [
+          {
+            "type": "namespace_identifier",
+            "named": true
+          },
+          {
+            "type": "nested_namespace_specifier",
+            "named": true
+          },
           {
             "type": "qualified_identifier",
             "named": true
@@ -7500,6 +7560,20 @@
         "types": [
           {
             "type": "field_declaration",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "namespace_identifier",
+            "named": true
+          },
+          {
+            "type": "nested_namespace_specifier",
             "named": true
           }
         ]
@@ -7979,11 +8053,19 @@
         ]
       },
       "name": {
-        "multiple": false,
+        "multiple": true,
         "required": true,
         "types": [
           {
             "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "namespace_identifier",
+            "named": true
+          },
+          {
+            "type": "nested_namespace_specifier",
             "named": true
           }
         ]
@@ -9255,6 +9337,10 @@
           "named": true
         },
         {
+          "type": "identifier",
+          "named": true
+        },
+        {
           "type": "macro_attribute",
           "named": true
         },
@@ -9264,6 +9350,18 @@
         },
         {
           "type": "ms_declspec_modifier",
+          "named": true
+        },
+        {
+          "type": "number_literal",
+          "named": true
+        },
+        {
+          "type": "primitive_type",
+          "named": true
+        },
+        {
+          "type": "qualified_identifier",
           "named": true
         },
         {
@@ -10251,6 +10349,10 @@
           "named": true
         },
         {
+          "type": "identifier",
+          "named": true
+        },
+        {
           "type": "macro_attribute",
           "named": true
         },
@@ -10260,6 +10362,18 @@
         },
         {
           "type": "ms_declspec_modifier",
+          "named": true
+        },
+        {
+          "type": "number_literal",
+          "named": true
+        },
+        {
+          "type": "primitive_type",
+          "named": true
+        },
+        {
+          "type": "qualified_identifier",
           "named": true
         },
         {

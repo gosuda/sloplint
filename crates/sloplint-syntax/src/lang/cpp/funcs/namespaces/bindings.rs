@@ -3,9 +3,8 @@ use std::collections::{HashMap, HashSet};
 use sloplint_core::facts::{Function, FunctionBinding, FunctionSymbols};
 use tree_sitter::Node;
 
-use super::{ScopeMembers, directive_target, qualified_tail, scope_members};
+use super::{ScopeMembers, declarator_id, directive_target, qualified_tail, scope_members};
 use crate::hooks::{Cx, child_by_field, first_named_child_matching, narrow, pos_of, text};
-use crate::lang::c_family::{self, CPP_DECLARATORS};
 use crate::lang::cpp::{funcs, guarded};
 
 /// Declaration groups for definitions and reads of function names defined
@@ -166,12 +165,12 @@ impl<'s> ScopeMembers<'s> {
         let (name, Some(fd)) = funcs::declarator_parts(outer)? else {
             return None;
         };
-        let path = c_family::unwrap(child_by_field(fd, "declarator")?, CPP_DECLARATORS.wrap);
+        let path = declarator_id(fd)?;
         if path.kind() != "qualified_identifier" {
             return Some((enclosing, name));
         }
         let (owner, leaf) = self.resolve(cx, enclosing, path)?;
-        let owner = owner.filter(|&id| self.lineage(id).any(|scope| scope == enclosing))?;
+        let owner = owner.filter(|&id| self.member_visible_from(id, enclosing))?;
         Some((owner, leaf))
     }
 }

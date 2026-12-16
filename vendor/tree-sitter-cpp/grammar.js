@@ -17,6 +17,19 @@ const PREPROCESSING_KEYWORDS = [
   'const_cast', 'dynamic_cast', 'export', 'reinterpret_cast', 'static_cast', 'typeid',
 ];
 
+function conversionKeywords($) {
+  return [
+    'alignas', 'alignof', 'and', 'and_eq', 'asm', 'bitand', 'bitor', 'break', 'case',
+    'catch', 'co_await', 'co_return', 'co_yield', 'compl', 'concept', 'consteval',
+    'constexpr', 'constinit', 'continue', 'default', 'do', 'else', 'explicit', 'extern',
+    'false', 'for', 'friend', 'goto', 'if', 'inline', 'mutable', 'namespace', 'noexcept',
+    'not', 'not_eq', 'nullptr', 'operator', 'or', 'or_eq', 'private', 'protected',
+    'public', 'register', 'requires', 'return', 'sizeof', 'static', 'static_assert',
+    'switch', 'template', $.this, 'thread_local', 'throw', 'true', 'try', 'typedef',
+    'using', 'virtual', 'while', 'xor', 'xor_eq', ...PREPROCESSING_KEYWORDS,
+  ];
+}
+
 const PREC = Object.assign(C.PREC, {
   LAMBDA: 18,
   NEW: C.PREC.CALL + 1,
@@ -80,15 +93,12 @@ module.exports = grammar(C, {
 
   reserved: {
     global: _ => [],
-    conversion_type: $ => [
-      'alignas', 'alignof', 'asm', 'break', 'case', 'catch', 'co_return', 'co_yield',
-      'concept', 'consteval', 'constexpr', 'constinit', 'continue', 'default', 'do',
-      'else', 'explicit', 'extern', 'false', 'for', 'friend', 'goto', 'if', 'inline',
-      'mutable', 'namespace', 'noexcept', 'nullptr', 'operator', 'private', 'protected',
-      'public', 'register', 'requires', 'return', 'sizeof', 'static', 'static_assert',
-      'switch', 'template', $.this, 'thread_local', 'throw', 'true', 'try', 'typedef',
-      'using', 'virtual', 'while', ...PREPROCESSING_KEYWORDS,
+    instantiation_marker: $ => [
+      $.primitive_type, 'signed', 'unsigned', 'long', 'short', 'const', 'volatile', 'struct',
+      'class', 'union', 'enum', 'typename', 'auto', 'decltype', 'new', 'delete',
+      ...conversionKeywords($),
     ],
+    conversion_type: conversionKeywords,
   },
 
   externals: $ => [
@@ -100,6 +110,21 @@ module.exports = grammar(C, {
   ],
 
   conflicts: $ => [
+    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_initializer_list, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
+    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_initializer_list, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
+    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
+    [$._class_name, $.optional_type_parameter_declaration],
+    [$.macro_argument_list, $._macro_class_name],
+    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
+    [$._class_name, $.template_type],
+    [$.macro_qualifier, $._macro_class_name, $._class_name],
+    [$._declarator, $._instantiation_marker],
+    [$.preproc_if, $.preproc_if_in_initializer_list, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class],
+    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_initializer_list, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class],
+    [$.preproc_ifdef, $.preproc_ifdef_in_initializer_list, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class],
+    [$.preproc_if, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class],
+    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class],
+    [$.preproc_ifdef, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class],
     [$.macro_argument_list, $._macro_atom],
     [$.macro_attribute, $._declarator, $._field_declarator],
     [$.macro_attribute, $._field_declarator],
@@ -114,23 +139,24 @@ module.exports = grammar(C, {
     [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers, $._linkage_guard, $.preproc_ifdef_in_guarded_signature],
     [$.preproc_if, $.preproc_if_in_declaration_specifiers, $._linkage_guard, $.preproc_if_in_guarded_signature],
     [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers],
-    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class],
+    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class, $.preproc_else_in_guarded_namespace],
     [$.preproc_ifdef_in_declaration_specifiers, $._declaration_specifiers, $._constructor_specifiers],
     [$.preproc_ifdef_in_declaration_specifiers, $._declaration_specifiers],
     [$.preproc_if, $.preproc_if_in_declaration_specifiers],
     [$.preproc_else, $.preproc_else_in_declaration_specifiers],
     [$.preproc_else_in_declaration_specifiers, $._declaration_specifiers, $._constructor_specifiers],
     [$.preproc_else_in_declaration_specifiers, $._declaration_specifiers],
-    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
+    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class, $.preproc_elifdef_in_guarded_namespace],
     [$._class_declaration_item, $._guarded_class_head],
+    [$.namespace_definition, $._guarded_namespace_head],
     [$.type_qualifier],
     [$.abstract_pointer_declarator, $._scoped_abstract_declarator],
     [$.ms_call_modifier, $._declarator],
     [$.pointer_field_declarator, $.inline_method_definition],
     [$.type_definition],
-    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_initializer_list, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class],
-            [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_initializer_list, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
-    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_initializer_list, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
+    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_initializer_list, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class, $.preproc_else_in_guarded_namespace],
+            [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_initializer_list, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class, $.preproc_elif_in_guarded_namespace],
+    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_initializer_list, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class, $.preproc_elifdef_in_guarded_namespace],
     [$.preproc_if, $.preproc_if_in_declaration_specifiers, $.preproc_if_in_initializer_list],
     [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers, $.preproc_ifdef_in_initializer_list],
             [$.preproc_ifdef_in_declaration_specifiers, $.preproc_ifdef_in_field_declaration_list],
@@ -138,7 +164,7 @@ module.exports = grammar(C, {
     [$.preproc_else_in_declaration_specifiers, $.preproc_else_in_field_declaration_list],
     [$.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_field_declaration_list],
     [$.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_field_declaration_list],
-    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
+    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class, $.preproc_elif_in_guarded_namespace],
         [$.preproc_if, $.preproc_if_in_declaration_specifiers],
     [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers],
         [$.preproc_elif, $.preproc_elif_in_declaration_specifiers],
@@ -267,10 +293,10 @@ module.exports = grammar(C, {
     [$.type_specifier, $._class_name],
     [$._class_name, $.expression],
     [$.macro_declaration, $._declarator],
-    [$.preproc_ifdef, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class],
-        [$.preproc_if, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class],
-        [$.preproc_ifdef, $.preproc_ifdef_in_initializer_list, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class],
-        [$.preproc_if, $.preproc_if_in_initializer_list, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class],
+    [$.preproc_ifdef, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class, $.preproc_ifdef_in_guarded_namespace],
+        [$.preproc_if, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class, $.preproc_if_in_guarded_namespace],
+        [$.preproc_ifdef, $.preproc_ifdef_in_initializer_list, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class, $.preproc_ifdef_in_guarded_namespace],
+        [$.preproc_if, $.preproc_if_in_initializer_list, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class, $.preproc_if_in_guarded_namespace],
             [$._template_argument, $._template_relational_argument],
     [$.expression, $._template_relational_operand],
     [$.expression, $.template_type, $.template_method, $.template_function, $._template_relational_operand],
@@ -486,6 +512,7 @@ module.exports = grammar(C, {
       alias($._macro_braced_declaration_loose, $.macro_braced_declaration),
       $.guarded_function,
       $.guarded_class,
+      alias($._guarded_namespace, $.namespace_definition),
     ),
 
     _block_item: ($, original) => choice(
@@ -508,6 +535,7 @@ module.exports = grammar(C, {
       // declarations (`ON_SCOPE_EXIT { cleanup(); };` losing the call).
       $.guarded_function,
       $.guarded_class,
+      alias($._guarded_namespace, $.namespace_definition),
       alias($._storage_macro_declaration, $.macro_declaration),
     ),
 
@@ -595,9 +623,10 @@ module.exports = grammar(C, {
       // keeps `class FOO` reading FOO as the name.
       repeat(choice($.macro_attribute, $.macro_qualifier)),
       choice(
+        $._macro_class_name,
         field('name', $._class_name),
         seq(
-          optional(field('name', $._class_name)),
+          optional(choice(field('name', $._class_name), $._macro_class_name)),
           optional($.virtual_specifier),
           optional($.base_class_clause),
           field('body', $.field_declaration_list),
@@ -606,26 +635,22 @@ module.exports = grammar(C, {
       optional($.attribute_specifier),
     )),
 
-    class_specifier: $ => seq(
-      'class',
-      $._class_declaration,
-    ),
+    _macro_class_name: $ => prec.dynamic(1, seq(
+      field('name', alias($.identifier, $.type_identifier)),
+      '(', commaSep(choice($.identifier, $.number_literal, $.primitive_type, $.qualified_identifier)), ')',
+    )),
 
-    union_specifier: $ => seq(
-      'union',
-      $._class_declaration,
-    ),
+    class_specifier: $ => seq('class', $._class_declaration),
 
-    struct_specifier: $ => seq(
-      'struct',
-      $._class_declaration,
-    ),
+    union_specifier: $ => seq('union', $._class_declaration),
 
-    _class_name: $ => prec.right(choice(
+    struct_specifier: $ => seq('struct', $._class_declaration),
+
+    _class_name: $ => choice(
       $._type_identifier,
       $.template_type,
       alias($.qualified_type_identifier, $.qualified_identifier),
-    )),
+    ),
 
     // `T f(int) = delete;` outside a class is a function definition, as inside one.
     function_definition: ($, original) => ({
@@ -799,12 +824,22 @@ module.exports = grammar(C, {
       ),
     ),
 
+    _instantiation_marker: $ => prec.dynamic(-1, prec.right(seq(
+      reserved('instantiation_marker', $.identifier),
+      optional($.macro_argument_list),
+    ))),
+
     template_instantiation: $ => seq(
       optional('extern'),
       'template',
       choice(
         seq(
           optional($._declaration_specifiers),
+          field('declarator', $._declarator),
+        ),
+        seq(
+          $._declaration_specifiers,
+          repeat1(alias($._instantiation_marker, $.macro_qualifier)),
           field('declarator', $._declarator),
         ),
         // Explicit instantiation of a class: `template class C<int>;`.
@@ -944,9 +979,8 @@ module.exports = grammar(C, {
     ),
 
     operator_cast: $ => prec.right(1, seq(
-      'operator',
-      $._declaration_specifiers,
-      field('declarator', $._abstract_declarator),
+      field('declarator', $.operator_cast_name),
+      $._function_declarator_seq,
     )),
 
     operator_cast_name: $ => prec.right(1, seq(
@@ -1328,6 +1362,61 @@ module.exports = grammar(C, {
     )),
 
     ...preprocIf('_in_guarded_class', $ => $._guarded_class_head),
+
+    _guarded_namespace: $ => prec.dynamic(10, seq(
+      field('name', choice(
+        alias($.preproc_if_in_guarded_namespace, $.preproc_if),
+        alias($.preproc_ifdef_in_guarded_namespace, $.preproc_ifdef),
+      )),
+      field('body', $.declaration_list),
+    )),
+
+    _guarded_namespace_head: $ => prec.right(seq(
+      optional('inline'),
+      'namespace',
+      optional($.attribute_declaration),
+      field('name', choice(
+        $._namespace_identifier,
+        $.nested_namespace_specifier,
+      )),
+    )),
+
+    preproc_if_in_guarded_namespace: $ => seq(
+      preprocessor('if'),
+      field('condition', $._preproc_expression),
+      '\n',
+      $._guarded_namespace_head,
+      field('alternative', guardedNamespaceAlternative($)),
+      preprocessor('endif'),
+    ),
+
+    preproc_ifdef_in_guarded_namespace: $ => seq(
+      choice(preprocessor('ifdef'), preprocessor('ifndef')),
+      field('name', $.identifier),
+      $._guarded_namespace_head,
+      field('alternative', guardedNamespaceAlternative($)),
+      preprocessor('endif'),
+    ),
+
+    preproc_else_in_guarded_namespace: $ => seq(
+      preprocessor('else'),
+      $._guarded_namespace_head,
+    ),
+
+    preproc_elif_in_guarded_namespace: $ => seq(
+      preprocessor('elif'),
+      field('condition', $._preproc_expression),
+      '\n',
+      $._guarded_namespace_head,
+      field('alternative', guardedNamespaceAlternative($)),
+    ),
+
+    preproc_elifdef_in_guarded_namespace: $ => seq(
+      choice(preprocessor('elifdef'), preprocessor('elifndef')),
+      field('name', $.identifier),
+      $._guarded_namespace_head,
+      field('alternative', guardedNamespaceAlternative($)),
+    ),
 
     // The inherited un-suffixed `#if`/`#ifdef` arms take `_block_item`,
     // which deliberately lacks the loose braced decl — so a guarded
@@ -3370,4 +3459,12 @@ function preprocIf(suffix, content, precedence = 0) {
       field('alternative', optional(alternativeBlock($))),
     )),
   };
+}
+
+function guardedNamespaceAlternative($) {
+  return choice(
+    alias($.preproc_elif_in_guarded_namespace, $.preproc_elif),
+    alias($.preproc_elifdef_in_guarded_namespace, $.preproc_elifdef),
+    alias($.preproc_else_in_guarded_namespace, $.preproc_else),
+  );
 }

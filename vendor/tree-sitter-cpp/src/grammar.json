@@ -196,6 +196,15 @@
         {
           "type": "SYMBOL",
           "name": "guarded_class"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_guarded_namespace"
+          },
+          "named": true,
+          "value": "namespace_definition"
         }
       ]
     },
@@ -328,6 +337,15 @@
         {
           "type": "SYMBOL",
           "name": "guarded_class"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_guarded_namespace"
+          },
+          "named": true,
+          "value": "namespace_definition"
         },
         {
           "type": "ALIAS",
@@ -20683,6 +20701,10 @@
             "type": "CHOICE",
             "members": [
               {
+                "type": "SYMBOL",
+                "name": "_macro_class_name"
+              },
+              {
                 "type": "FIELD",
                 "name": "name",
                 "content": {
@@ -20697,12 +20719,21 @@
                     "type": "CHOICE",
                     "members": [
                       {
-                        "type": "FIELD",
-                        "name": "name",
-                        "content": {
-                          "type": "SYMBOL",
-                          "name": "_class_name"
-                        }
+                        "type": "CHOICE",
+                        "members": [
+                          {
+                            "type": "FIELD",
+                            "name": "name",
+                            "content": {
+                              "type": "SYMBOL",
+                              "name": "_class_name"
+                            }
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "_macro_class_name"
+                          }
+                        ]
                       },
                       {
                         "type": "BLANK"
@@ -20760,6 +20791,103 @@
         ]
       }
     },
+    "_macro_class_name": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "name",
+            "content": {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "identifier"
+              },
+              "named": true,
+              "value": "type_identifier"
+            }
+          },
+          {
+            "type": "STRING",
+            "value": "("
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "identifier"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "number_literal"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "primitive_type"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "qualified_identifier"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "REPEAT",
+                    "content": {
+                      "type": "SEQ",
+                      "members": [
+                        {
+                          "type": "STRING",
+                          "value": ","
+                        },
+                        {
+                          "type": "CHOICE",
+                          "members": [
+                            {
+                              "type": "SYMBOL",
+                              "name": "identifier"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "number_literal"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "primitive_type"
+                            },
+                            {
+                              "type": "SYMBOL",
+                              "name": "qualified_identifier"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          },
+          {
+            "type": "STRING",
+            "value": ")"
+          }
+        ]
+      }
+    },
     "class_specifier": {
       "type": "SEQ",
       "members": [
@@ -20774,30 +20902,26 @@
       ]
     },
     "_class_name": {
-      "type": "PREC_RIGHT",
-      "value": 0,
-      "content": {
-        "type": "CHOICE",
-        "members": [
-          {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_type_identifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "template_type"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
             "type": "SYMBOL",
-            "name": "_type_identifier"
+            "name": "qualified_type_identifier"
           },
-          {
-            "type": "SYMBOL",
-            "name": "template_type"
-          },
-          {
-            "type": "ALIAS",
-            "content": {
-              "type": "SYMBOL",
-              "name": "qualified_type_identifier"
-            },
-            "named": true,
-            "value": "qualified_identifier"
-          }
-        ]
-      }
+          "named": true,
+          "value": "qualified_identifier"
+        }
+      ]
     },
     "virtual_specifier": {
       "type": "CHOICE",
@@ -21208,6 +21332,39 @@
         }
       ]
     },
+    "_instantiation_marker": {
+      "type": "PREC_DYNAMIC",
+      "value": -1,
+      "content": {
+        "type": "PREC_RIGHT",
+        "value": 0,
+        "content": {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "RESERVED",
+              "content": {
+                "type": "SYMBOL",
+                "name": "identifier"
+              },
+              "context_name": "instantiation_marker"
+            },
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "macro_argument_list"
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
     "template_instantiation": {
       "type": "SEQ",
       "members": [
@@ -21244,6 +21401,35 @@
                       "type": "BLANK"
                     }
                   ]
+                },
+                {
+                  "type": "FIELD",
+                  "name": "declarator",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_declarator"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_declaration_specifiers"
+                },
+                {
+                  "type": "REPEAT1",
+                  "content": {
+                    "type": "ALIAS",
+                    "content": {
+                      "type": "SYMBOL",
+                      "name": "_instantiation_marker"
+                    },
+                    "named": true,
+                    "value": "macro_qualifier"
+                  }
                 },
                 {
                   "type": "FIELD",
@@ -21721,20 +21907,16 @@
         "type": "SEQ",
         "members": [
           {
-            "type": "STRING",
-            "value": "operator"
-          },
-          {
-            "type": "SYMBOL",
-            "name": "_declaration_specifiers"
-          },
-          {
             "type": "FIELD",
             "name": "declarator",
             "content": {
               "type": "SYMBOL",
-              "name": "_abstract_declarator"
+              "name": "operator_cast_name"
             }
+          },
+          {
+            "type": "SYMBOL",
+            "name": "_function_declarator_seq"
           }
         ]
       }
@@ -24006,6 +24188,424 @@
           }
         ]
       }
+    },
+    "_guarded_namespace": {
+      "type": "PREC_DYNAMIC",
+      "value": 10,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "name",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "preproc_if_in_guarded_namespace"
+                  },
+                  "named": true,
+                  "value": "preproc_if"
+                },
+                {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "preproc_ifdef_in_guarded_namespace"
+                  },
+                  "named": true,
+                  "value": "preproc_ifdef"
+                }
+              ]
+            }
+          },
+          {
+            "type": "FIELD",
+            "name": "body",
+            "content": {
+              "type": "SYMBOL",
+              "name": "declaration_list"
+            }
+          }
+        ]
+      }
+    },
+    "_guarded_namespace_head": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "STRING",
+                "value": "inline"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          },
+          {
+            "type": "STRING",
+            "value": "namespace"
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "attribute_declaration"
+              },
+              {
+                "type": "BLANK"
+              }
+            ]
+          },
+          {
+            "type": "FIELD",
+            "name": "name",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_namespace_identifier"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "nested_namespace_specifier"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "preproc_if_in_guarded_namespace": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "#[ \t]*if"
+          },
+          "named": false,
+          "value": "#if"
+        },
+        {
+          "type": "FIELD",
+          "name": "condition",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_preproc_expression"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "\n"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_guarded_namespace_head"
+        },
+        {
+          "type": "FIELD",
+          "name": "alternative",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_elif_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_elif"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_elifdef_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_elifdef"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_else_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_else"
+              }
+            ]
+          }
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "#[ \t]*endif"
+          },
+          "named": false,
+          "value": "#endif"
+        }
+      ]
+    },
+    "preproc_ifdef_in_guarded_namespace": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "PATTERN",
+                "value": "#[ \t]*ifdef"
+              },
+              "named": false,
+              "value": "#ifdef"
+            },
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "PATTERN",
+                "value": "#[ \t]*ifndef"
+              },
+              "named": false,
+              "value": "#ifndef"
+            }
+          ]
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_guarded_namespace_head"
+        },
+        {
+          "type": "FIELD",
+          "name": "alternative",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_elif_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_elif"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_elifdef_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_elifdef"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_else_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_else"
+              }
+            ]
+          }
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "#[ \t]*endif"
+          },
+          "named": false,
+          "value": "#endif"
+        }
+      ]
+    },
+    "preproc_else_in_guarded_namespace": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "#[ \t]*else"
+          },
+          "named": false,
+          "value": "#else"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_guarded_namespace_head"
+        }
+      ]
+    },
+    "preproc_elif_in_guarded_namespace": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "PATTERN",
+            "value": "#[ \t]*elif"
+          },
+          "named": false,
+          "value": "#elif"
+        },
+        {
+          "type": "FIELD",
+          "name": "condition",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_preproc_expression"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "\n"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_guarded_namespace_head"
+        },
+        {
+          "type": "FIELD",
+          "name": "alternative",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_elif_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_elif"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_elifdef_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_elifdef"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_else_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_else"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "preproc_elifdef_in_guarded_namespace": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "PATTERN",
+                "value": "#[ \t]*elifdef"
+              },
+              "named": false,
+              "value": "#elifdef"
+            },
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "PATTERN",
+                "value": "#[ \t]*elifndef"
+              },
+              "named": false,
+              "value": "#elifndef"
+            }
+          ]
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_guarded_namespace_head"
+        },
+        {
+          "type": "FIELD",
+          "name": "alternative",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_elif_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_elif"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_elifdef_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_elifdef"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_else_in_guarded_namespace"
+                },
+                "named": true,
+                "value": "preproc_else"
+              }
+            ]
+          }
+        }
+      ]
     },
     "_macro_declaration_literals": {
       "type": "CHOICE",
@@ -31934,6 +32534,88 @@
   ],
   "conflicts": [
     [
+      "preproc_elif",
+      "preproc_elif_in_declaration_specifiers",
+      "preproc_elif_in_initializer_list",
+      "preproc_elif_in_guarded_signature",
+      "preproc_elif_in_guarded_class"
+    ],
+    [
+      "preproc_elifdef",
+      "preproc_elifdef_in_declaration_specifiers",
+      "preproc_elifdef_in_initializer_list",
+      "preproc_elifdef_in_guarded_signature",
+      "preproc_elifdef_in_guarded_class"
+    ],
+    [
+      "preproc_elif",
+      "preproc_elif_in_declaration_specifiers",
+      "preproc_elif_in_guarded_signature",
+      "preproc_elif_in_guarded_class"
+    ],
+    [
+      "_class_name",
+      "optional_type_parameter_declaration"
+    ],
+    [
+      "macro_argument_list",
+      "_macro_class_name"
+    ],
+    [
+      "preproc_elifdef",
+      "preproc_elifdef_in_declaration_specifiers",
+      "preproc_elifdef_in_guarded_signature",
+      "preproc_elifdef_in_guarded_class"
+    ],
+    [
+      "_class_name",
+      "template_type"
+    ],
+    [
+      "macro_qualifier",
+      "_macro_class_name",
+      "_class_name"
+    ],
+    [
+      "_declarator",
+      "_instantiation_marker"
+    ],
+    [
+      "preproc_if",
+      "preproc_if_in_initializer_list",
+      "preproc_if_in_guarded_signature",
+      "preproc_if_in_guarded_class"
+    ],
+    [
+      "preproc_else",
+      "preproc_else_in_declaration_specifiers",
+      "preproc_else_in_initializer_list",
+      "preproc_else_in_guarded_signature",
+      "preproc_else_in_guarded_class"
+    ],
+    [
+      "preproc_ifdef",
+      "preproc_ifdef_in_initializer_list",
+      "preproc_ifdef_in_guarded_signature",
+      "preproc_ifdef_in_guarded_class"
+    ],
+    [
+      "preproc_if",
+      "preproc_if_in_guarded_signature",
+      "preproc_if_in_guarded_class"
+    ],
+    [
+      "preproc_else",
+      "preproc_else_in_declaration_specifiers",
+      "preproc_else_in_guarded_signature",
+      "preproc_else_in_guarded_class"
+    ],
+    [
+      "preproc_ifdef",
+      "preproc_ifdef_in_guarded_signature",
+      "preproc_ifdef_in_guarded_class"
+    ],
+    [
       "macro_argument_list",
       "_macro_atom"
     ],
@@ -31988,7 +32670,8 @@
       "preproc_else",
       "preproc_else_in_declaration_specifiers",
       "preproc_else_in_guarded_signature",
-      "preproc_else_in_guarded_class"
+      "preproc_else_in_guarded_class",
+      "preproc_else_in_guarded_namespace"
     ],
     [
       "preproc_ifdef_in_declaration_specifiers",
@@ -32020,11 +32703,16 @@
       "preproc_elifdef",
       "preproc_elifdef_in_declaration_specifiers",
       "preproc_elifdef_in_guarded_signature",
-      "preproc_elifdef_in_guarded_class"
+      "preproc_elifdef_in_guarded_class",
+      "preproc_elifdef_in_guarded_namespace"
     ],
     [
       "_class_declaration_item",
       "_guarded_class_head"
+    ],
+    [
+      "namespace_definition",
+      "_guarded_namespace_head"
     ],
     [
       "type_qualifier"
@@ -32049,21 +32737,24 @@
       "preproc_else_in_declaration_specifiers",
       "preproc_else_in_initializer_list",
       "preproc_else_in_guarded_signature",
-      "preproc_else_in_guarded_class"
+      "preproc_else_in_guarded_class",
+      "preproc_else_in_guarded_namespace"
     ],
     [
       "preproc_elif",
       "preproc_elif_in_declaration_specifiers",
       "preproc_elif_in_initializer_list",
       "preproc_elif_in_guarded_signature",
-      "preproc_elif_in_guarded_class"
+      "preproc_elif_in_guarded_class",
+      "preproc_elif_in_guarded_namespace"
     ],
     [
       "preproc_elifdef",
       "preproc_elifdef_in_declaration_specifiers",
       "preproc_elifdef_in_initializer_list",
       "preproc_elifdef_in_guarded_signature",
-      "preproc_elifdef_in_guarded_class"
+      "preproc_elifdef_in_guarded_class",
+      "preproc_elifdef_in_guarded_namespace"
     ],
     [
       "preproc_if",
@@ -32099,7 +32790,8 @@
       "preproc_elif",
       "preproc_elif_in_declaration_specifiers",
       "preproc_elif_in_guarded_signature",
-      "preproc_elif_in_guarded_class"
+      "preproc_elif_in_guarded_class",
+      "preproc_elif_in_guarded_namespace"
     ],
     [
       "preproc_if",
@@ -32534,24 +33226,28 @@
     [
       "preproc_ifdef",
       "preproc_ifdef_in_guarded_signature",
-      "preproc_ifdef_in_guarded_class"
+      "preproc_ifdef_in_guarded_class",
+      "preproc_ifdef_in_guarded_namespace"
     ],
     [
       "preproc_if",
       "preproc_if_in_guarded_signature",
-      "preproc_if_in_guarded_class"
+      "preproc_if_in_guarded_class",
+      "preproc_if_in_guarded_namespace"
     ],
     [
       "preproc_ifdef",
       "preproc_ifdef_in_initializer_list",
       "preproc_ifdef_in_guarded_signature",
-      "preproc_ifdef_in_guarded_class"
+      "preproc_ifdef_in_guarded_class",
+      "preproc_ifdef_in_guarded_namespace"
     ],
     [
       "preproc_if",
       "preproc_if_in_initializer_list",
       "preproc_if_in_guarded_signature",
-      "preproc_if_in_guarded_class"
+      "preproc_if_in_guarded_class",
+      "preproc_if_in_guarded_namespace"
     ],
     [
       "_template_argument",
@@ -33317,7 +34013,71 @@
   ],
   "reserved": {
     "global": [],
-    "conversion_type": [
+    "instantiation_marker": [
+      {
+        "type": "SYMBOL",
+        "name": "primitive_type"
+      },
+      {
+        "type": "STRING",
+        "value": "signed"
+      },
+      {
+        "type": "STRING",
+        "value": "unsigned"
+      },
+      {
+        "type": "STRING",
+        "value": "long"
+      },
+      {
+        "type": "STRING",
+        "value": "short"
+      },
+      {
+        "type": "STRING",
+        "value": "const"
+      },
+      {
+        "type": "STRING",
+        "value": "volatile"
+      },
+      {
+        "type": "STRING",
+        "value": "struct"
+      },
+      {
+        "type": "STRING",
+        "value": "class"
+      },
+      {
+        "type": "STRING",
+        "value": "union"
+      },
+      {
+        "type": "STRING",
+        "value": "enum"
+      },
+      {
+        "type": "STRING",
+        "value": "typename"
+      },
+      {
+        "type": "STRING",
+        "value": "auto"
+      },
+      {
+        "type": "STRING",
+        "value": "decltype"
+      },
+      {
+        "type": "STRING",
+        "value": "new"
+      },
+      {
+        "type": "STRING",
+        "value": "delete"
+      },
       {
         "type": "STRING",
         "value": "alignas"
@@ -33328,7 +34088,23 @@
       },
       {
         "type": "STRING",
+        "value": "and"
+      },
+      {
+        "type": "STRING",
+        "value": "and_eq"
+      },
+      {
+        "type": "STRING",
         "value": "asm"
+      },
+      {
+        "type": "STRING",
+        "value": "bitand"
+      },
+      {
+        "type": "STRING",
+        "value": "bitor"
       },
       {
         "type": "STRING",
@@ -33344,11 +34120,19 @@
       },
       {
         "type": "STRING",
+        "value": "co_await"
+      },
+      {
+        "type": "STRING",
         "value": "co_return"
       },
       {
         "type": "STRING",
         "value": "co_yield"
+      },
+      {
+        "type": "STRING",
+        "value": "compl"
       },
       {
         "type": "STRING",
@@ -33428,11 +34212,27 @@
       },
       {
         "type": "STRING",
+        "value": "not"
+      },
+      {
+        "type": "STRING",
+        "value": "not_eq"
+      },
+      {
+        "type": "STRING",
         "value": "nullptr"
       },
       {
         "type": "STRING",
         "value": "operator"
+      },
+      {
+        "type": "STRING",
+        "value": "or"
+      },
+      {
+        "type": "STRING",
+        "value": "or_eq"
       },
       {
         "type": "STRING",
@@ -33513,6 +34313,284 @@
       {
         "type": "STRING",
         "value": "while"
+      },
+      {
+        "type": "STRING",
+        "value": "xor"
+      },
+      {
+        "type": "STRING",
+        "value": "xor_eq"
+      },
+      {
+        "type": "STRING",
+        "value": "const_cast"
+      },
+      {
+        "type": "STRING",
+        "value": "dynamic_cast"
+      },
+      {
+        "type": "STRING",
+        "value": "export"
+      },
+      {
+        "type": "STRING",
+        "value": "reinterpret_cast"
+      },
+      {
+        "type": "STRING",
+        "value": "static_cast"
+      },
+      {
+        "type": "STRING",
+        "value": "typeid"
+      }
+    ],
+    "conversion_type": [
+      {
+        "type": "STRING",
+        "value": "alignas"
+      },
+      {
+        "type": "STRING",
+        "value": "alignof"
+      },
+      {
+        "type": "STRING",
+        "value": "and"
+      },
+      {
+        "type": "STRING",
+        "value": "and_eq"
+      },
+      {
+        "type": "STRING",
+        "value": "asm"
+      },
+      {
+        "type": "STRING",
+        "value": "bitand"
+      },
+      {
+        "type": "STRING",
+        "value": "bitor"
+      },
+      {
+        "type": "STRING",
+        "value": "break"
+      },
+      {
+        "type": "STRING",
+        "value": "case"
+      },
+      {
+        "type": "STRING",
+        "value": "catch"
+      },
+      {
+        "type": "STRING",
+        "value": "co_await"
+      },
+      {
+        "type": "STRING",
+        "value": "co_return"
+      },
+      {
+        "type": "STRING",
+        "value": "co_yield"
+      },
+      {
+        "type": "STRING",
+        "value": "compl"
+      },
+      {
+        "type": "STRING",
+        "value": "concept"
+      },
+      {
+        "type": "STRING",
+        "value": "consteval"
+      },
+      {
+        "type": "STRING",
+        "value": "constexpr"
+      },
+      {
+        "type": "STRING",
+        "value": "constinit"
+      },
+      {
+        "type": "STRING",
+        "value": "continue"
+      },
+      {
+        "type": "STRING",
+        "value": "default"
+      },
+      {
+        "type": "STRING",
+        "value": "do"
+      },
+      {
+        "type": "STRING",
+        "value": "else"
+      },
+      {
+        "type": "STRING",
+        "value": "explicit"
+      },
+      {
+        "type": "STRING",
+        "value": "extern"
+      },
+      {
+        "type": "STRING",
+        "value": "false"
+      },
+      {
+        "type": "STRING",
+        "value": "for"
+      },
+      {
+        "type": "STRING",
+        "value": "friend"
+      },
+      {
+        "type": "STRING",
+        "value": "goto"
+      },
+      {
+        "type": "STRING",
+        "value": "if"
+      },
+      {
+        "type": "STRING",
+        "value": "inline"
+      },
+      {
+        "type": "STRING",
+        "value": "mutable"
+      },
+      {
+        "type": "STRING",
+        "value": "namespace"
+      },
+      {
+        "type": "STRING",
+        "value": "noexcept"
+      },
+      {
+        "type": "STRING",
+        "value": "not"
+      },
+      {
+        "type": "STRING",
+        "value": "not_eq"
+      },
+      {
+        "type": "STRING",
+        "value": "nullptr"
+      },
+      {
+        "type": "STRING",
+        "value": "operator"
+      },
+      {
+        "type": "STRING",
+        "value": "or"
+      },
+      {
+        "type": "STRING",
+        "value": "or_eq"
+      },
+      {
+        "type": "STRING",
+        "value": "private"
+      },
+      {
+        "type": "STRING",
+        "value": "protected"
+      },
+      {
+        "type": "STRING",
+        "value": "public"
+      },
+      {
+        "type": "STRING",
+        "value": "register"
+      },
+      {
+        "type": "STRING",
+        "value": "requires"
+      },
+      {
+        "type": "STRING",
+        "value": "return"
+      },
+      {
+        "type": "STRING",
+        "value": "sizeof"
+      },
+      {
+        "type": "STRING",
+        "value": "static"
+      },
+      {
+        "type": "STRING",
+        "value": "static_assert"
+      },
+      {
+        "type": "STRING",
+        "value": "switch"
+      },
+      {
+        "type": "STRING",
+        "value": "template"
+      },
+      {
+        "type": "SYMBOL",
+        "name": "this"
+      },
+      {
+        "type": "STRING",
+        "value": "thread_local"
+      },
+      {
+        "type": "STRING",
+        "value": "throw"
+      },
+      {
+        "type": "STRING",
+        "value": "true"
+      },
+      {
+        "type": "STRING",
+        "value": "try"
+      },
+      {
+        "type": "STRING",
+        "value": "typedef"
+      },
+      {
+        "type": "STRING",
+        "value": "using"
+      },
+      {
+        "type": "STRING",
+        "value": "virtual"
+      },
+      {
+        "type": "STRING",
+        "value": "while"
+      },
+      {
+        "type": "STRING",
+        "value": "xor"
+      },
+      {
+        "type": "STRING",
+        "value": "xor_eq"
       },
       {
         "type": "STRING",

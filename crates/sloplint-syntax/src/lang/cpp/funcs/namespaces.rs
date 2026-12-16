@@ -40,6 +40,7 @@ pub(crate) struct ScopeMembers<'s> {
     scopes: HashMap<(usize, &'s str), usize>,
     paths: Vec<Scope<'s>>,
     declared_scopes: HashMap<usize, usize>,
+    conditional_parents: HashMap<usize, Vec<usize>>,
     visible: HashMap<usize, VisibleNames<'s>>,
     blocks: RefCell<HashMap<usize, BlockNames<'s>>>,
     nominations: HashMap<usize, HashMap<usize, usize>>,
@@ -70,11 +71,52 @@ impl<'s> ScopeMembers<'s> {
         id
     }
 
-    fn namespace(&mut self, cx: &Cx<'_, 's>, node: Node<'_>, mut parent: usize) -> usize {
+    fn namespace(&mut self, cx: &Cx<'_, 's>, node: Node<'_>, parent: usize) -> usize {
         let at = node.start_byte();
-        let Some(mut name) = child_by_field(node, "name") else {
+        let Some(name) = child_by_field(node, "name") else {
             return self.child(parent, "", at);
         };
+        if !matches!(name.kind(), "preproc_if" | "preproc_ifdef") {
+            return self.namespace_path(cx, name, parent, at);
+        }
+        let shared = self.child(parent, text(cx, name), at);
+        for arm in std::iter::successors(Some(name), |arm| child_by_field(*arm, "alternative")) {
+            let mut cursor = arm.walk();
+            if let Some(path) = arm.children_by_field_name("name", &mut cursor).last() {
+                let target = self.namespace_path(cx, path, parent, at);
+                let parents = self.conditional_parents.entry(shared).or_default();
+                parents.push(target);
+                self.paths[target].implicit |=
+                    path.kind() != "nested_namespace_specifier" && has_child_kind(arm, "inline");
+                self.expose_shared_body(target, shared, at);
+            }
+        }
+        shared
+    }
+
+    fn expose_shared_body(&mut self, mut scope: usize, shared: usize, at: usize) {
+        loop {
+            let first = self
+                .nominations
+                .entry(scope)
+                .or_default()
+                .entry(shared)
+                .or_insert(at);
+            *first = (*first).min(at);
+            if !self.paths[scope].implicit {
+                return;
+            }
+            scope = self.paths[scope].parent;
+        }
+    }
+
+    fn namespace_path(
+        &mut self,
+        cx: &Cx<'_, 's>,
+        mut name: Node<'_>,
+        mut parent: usize,
+        at: usize,
+    ) -> usize {
         while name.kind() == "nested_namespace_specifier" {
             let mut cursor = name.walk();
             let mut parts = name.named_children(&mut cursor).filter(|n| !n.is_extra());
@@ -99,6 +141,17 @@ impl<'s> ScopeMembers<'s> {
         std::iter::successors(Some(scope), move |&id| {
             (id != 0).then_some(self.paths[id].parent)
         })
+    }
+
+    fn member_visible_from(&self, owner: usize, enclosing: usize) -> bool {
+        enclosing == 0
+            || self.lineage(owner).any(|id| {
+                id == enclosing
+                    || self.conditional_parents.get(&id).is_some_and(|arms| {
+                        arms.iter()
+                            .any(|&arm| self.lineage(arm).any(|scope| scope == enclosing))
+                    })
+            })
     }
 
     fn lookup(
@@ -142,6 +195,11 @@ impl<'s> ScopeMembers<'s> {
             };
             first = false;
         })?;
+        let tail = if tail.kind() == "operator_cast" {
+            child_by_field(tail, "declarator")?
+        } else {
+            tail
+        };
         Some((scope, tail))
     }
 
@@ -205,7 +263,7 @@ impl<'s> ScopeMembers<'s> {
     }
 
     fn index_imports(&mut self, cx: &Cx<'_, 's>, mut usings: Vec<(usize, Node<'_>)>) {
-        let mut nominations = HashMap::<usize, HashMap<usize, usize>>::new();
+        let mut nominations = std::mem::take(&mut self.nominations);
         for (scope, node) in usings.extract_if(.., |(_, node)| has_child_kind(*node, "namespace")) {
             let at = node.start_byte();
             if let Some(target) = directive_target(cx, node) {
@@ -386,30 +444,37 @@ fn for_alias_names<'s>(cx: &Cx<'_, 's>, node: Node<'_>, mut each: impl FnMut(&'s
     }
 }
 
-fn enclosing_scope<'s>(cx: &Cx<'_, 's>, index: &ScopeMembers<'s>) -> usize {
+fn visible_scopes<'a, 's>(
+    cx: &Cx<'_, 's>,
+    index: &'a ScopeMembers<'s>,
+) -> impl Iterator<Item = usize> + 'a {
     let mut scope = 0;
+    let mut lexical = None;
     for node in cx.levels.iter().filter_map(|level| level.last().copied()) {
         if let Some(&id) = index.declared_scopes.get(&node.id()) {
+            lexical = None;
             scope = id;
             continue;
         }
         if node.kind() != "function_definition" {
             continue;
         }
-        let wrap = c_family::CPP_DECLARATORS.wrap;
-        let Some(fd) = child_by_field(node, "declarator").map(|fd| c_family::unwrap(fd, wrap))
-        else {
-            continue;
-        };
-        if fd.kind() == "function_declarator"
-            && let Some(path) = child_by_field(fd, "declarator").map(|d| c_family::unwrap(d, wrap))
+        if let Some(outer) = child_by_field(node, "declarator")
+            && let Some((_, Some(fd))) = declarator_parts(outer)
+            && let Some(path) = declarator_id(fd)
             && path.kind() == "qualified_identifier"
             && let Some((Some(owner), _)) = index.resolve(cx, scope, path)
         {
+            lexical = (scope != 0
+                && index.member_visible_from(owner, scope)
+                && !index.lineage(owner).any(|id| id == scope))
+            .then_some(scope);
             scope = owner;
         }
     }
-    scope
+    index
+        .lineage(scope)
+        .chain(lexical.into_iter().flat_map(|id| index.lineage(id)))
 }
 
 fn directive_target<'s>(cx: &Cx<'_, 's>, node: Node<'_>) -> Option<&'s str> {
@@ -425,32 +490,29 @@ fn directive_target<'s>(cx: &Cx<'_, 's>, node: Node<'_>) -> Option<&'s str> {
 /// the name would make such a lookup ambiguous, so only nested scopes count.
 pub(in super::super) fn hides_global_name<'s>(cx: &Cx<'_, 's>, at: usize, name: &'s str) -> bool {
     let index = cx.cpp_scope_members(|| scope_members(cx));
-    let nested = index
-        .lineage(enclosing_scope(cx, index))
-        .filter(|&id| id != 0)
-        .any(|id| {
-            let before = if index.classes.contains_key(&id) {
-                usize::MAX
-            } else {
-                at
-            };
-            index
-                .scopes
-                .get(&(id, name))
-                .is_some_and(|&child| index.paths[child].declared <= before)
-                || index
-                    .visible
-                    .get(&id)
-                    .is_some_and(|names| names.hides(name, before))
-                || index.imports_at(id, name, before).next().is_some()
-        });
+    let nested = visible_scopes(cx, index).filter(|&id| id != 0).any(|id| {
+        let before = if index.classes.contains_key(&id) {
+            usize::MAX
+        } else {
+            at
+        };
+        index
+            .scopes
+            .get(&(id, name))
+            .is_some_and(|&child| index.paths[child].declared <= before)
+            || index
+                .visible
+                .get(&id)
+                .is_some_and(|names| names.hides(name, before))
+            || index.imports_at(id, name, before).next().is_some()
+    });
     nested || index.visible_locally(cx, |names, count| names.hides(name, count))
 }
 
 /// Whether `using namespace std;` is visible at `at`.
 pub(in super::super) fn std_directive_visible(cx: &Cx<'_, '_>, at: usize) -> bool {
     let index = cx.cpp_scope_members(|| scope_members(cx));
-    index.lineage(enclosing_scope(cx, index)).any(|id| {
+    visible_scopes(cx, index).any(|id| {
         index
             .visible
             .get(&id)
@@ -474,6 +536,13 @@ fn is_member_template(cx: &Cx<'_, '_>, declarator: Node<'_>) -> bool {
 
 /// The declarator-id of a function declarator, under any declarator wrapping.
 fn declarator_id(fd: Node<'_>) -> Option<Node<'_>> {
+    if fd.kind() == "operator_cast"
+        && let Some(path) = std::iter::successors(fd.parent(), Node::parent)
+            .take_while(|p| p.kind() == "qualified_identifier")
+            .last()
+    {
+        return Some(path);
+    }
     child_by_field(fd, "declarator").map(|id| c_family::unwrap(id, c_family::CPP_DECLARATORS.wrap))
 }
 
@@ -527,7 +596,7 @@ pub(crate) fn qualified_function<'t, 's>(
     Some(QualifiedFunction {
         name,
         class: scope
-            .filter(|&id| enclosing == 0 || index.lineage(id).any(|scope| scope == enclosing))
+            .filter(|&id| index.member_visible_from(id, enclosing))
             .and_then(|id| {
                 index
                     .templates

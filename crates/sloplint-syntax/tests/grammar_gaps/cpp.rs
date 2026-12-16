@@ -79,6 +79,298 @@ fn callees<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
 }
 
 #[test]
+fn conversion_access_accepts_interleaved_sized_type_qualifiers() {
+    for spelling in ["unsigned const int", "unsigned int const"] {
+        let source = format!(
+            "class Box {{ public: operator const unsigned int&() const; private: operator unsigned int&() const; }};\nconst unsigned int& value();\nBox::operator {spelling}&() const {{ return value(); }}"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(callees(&analysis), ["value"]);
+        assert!(analysis.facts.functions[0].exported(), "{spelling}");
+    }
+}
+
+#[test]
+fn reopened_arms_keep_shared_member_access_and_binding_identity() {
+    let source = concat!(
+        "#if FEATURE\nnamespace L\n#else\nnamespace R\n#endif\n",
+        "{ class Box { private: int read(); }; }\n",
+        "struct Other { int read(); };\n",
+        "#if FEATURE\nnamespace L { int Box::read() { return 1; } }\n",
+        "#else\nnamespace R { int Box::read() { return 2; } }\n#endif\n",
+        "int Other::read() { return 3; }\n",
+    );
+    let analysis = run_clean(source);
+    let functions = &analysis.facts.functions;
+    assert_eq!(function_names(&analysis), ["read", "read", "read"]);
+    assert!(!functions[0].exported() && !functions[1].exported() && functions[2].exported());
+    let sloplint_core::facts::FunctionSymbols::Scoped(bindings) = &analysis.facts.function_symbols
+    else {
+        panic!("reopened arms require scoped bindings")
+    };
+    assert_eq!(
+        bindings[&functions[0].pos.byte].declaration,
+        functions[0].pos
+    );
+    assert_eq!(
+        bindings[&functions[1].pos.byte].declaration,
+        functions[0].pos
+    );
+    assert_eq!(
+        bindings[&functions[2].pos.byte].declaration,
+        functions[2].pos
+    );
+}
+
+#[test]
+fn member_lookup_keeps_the_visible_names_of_the_selected_arm() {
+    let source = concat!(
+        "#if FEATURE\nnamespace L\n#else\nnamespace R\n#endif\n",
+        "{ class Box { public: operator int() const; }; }\n",
+        "#if FEATURE\nnamespace L { struct std { struct this_thread { static void sleep_for(int); }; }; }\n",
+        "namespace L { Box::operator int() const { std::this_thread::sleep_for(1); return 1; } }\n",
+        "#else\nnamespace R { Box::operator int() const { return 1; } }\n#endif\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(callees(&analysis), ["std::this_thread::sleep_for"]);
+    assert!(analysis.facts.blocking_sleeps.is_empty());
+}
+
+#[test]
+fn inline_segments_in_a_guarded_path_keep_their_own_parent() {
+    for path in ["A::inline L", "A::inline X::inline Y"] {
+        let source = format!(
+            "#if FEATURE\nnamespace {path}\n#else\nnamespace A::R\n#endif\n\
+             {{ class Box {{ private: int read(); }}; }}\n\
+             #if FEATURE\nint A::Box::read() {{ return 1; }}\n\
+             #else\nint A::R::Box::read() {{ return 2; }}\n#endif\n\
+             struct Box {{ int read(); }};\nint Box::read() {{ return 3; }}\n"
+        );
+        let analysis = run_clean(&source);
+        let access: Vec<_> = analysis
+            .facts
+            .functions
+            .iter()
+            .map(|f| f.exported())
+            .collect();
+        assert_eq!(access, [false, false, true], "{path}");
+    }
+}
+
+#[test]
+fn conditional_inline_namespace_exposes_the_shared_class_at_its_parent() {
+    let source = concat!(
+        "#if FEATURE\ninline namespace L\n#else\nnamespace R\n#endif\n",
+        "{ class Box { private: int read(); }; }\n",
+        "#if FEATURE\nint Box::read() { return 1; }\n#else\nint R::Box::read() { return 2; }\n#endif\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["read", "read"]);
+    assert!(analysis.facts.functions.iter().all(|f| !f.exported()));
+}
+
+#[test]
+fn conversion_access_follows_target_qualifiers_on_either_side_of_the_type() {
+    let source = concat!(
+        "struct Tag {}; const Tag& pick();\n",
+        "class Box { public: operator const Tag&() const; private: operator const Tag&(); };\n",
+        "Box::operator Tag const&() const { return pick(); }\n",
+        "Box::operator Tag const&() { return pick(); }\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(callees(&analysis), ["pick", "pick"]);
+    let visibility: Vec<_> = analysis
+        .facts
+        .functions
+        .iter()
+        .map(|f| f.exported())
+        .collect();
+    assert_eq!(visibility, [true, false]);
+}
+
+#[test]
+fn separate_classes_own_repeated_conversion_definitions() {
+    let source = concat!(
+        "struct A{operator int() const;}; struct B{operator int() const;};\n",
+        "A::operator int() const { return 1; }\nB::operator int() const { return 2; }\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["operator int", "operator int"]);
+    let sloplint_core::facts::FunctionSymbols::Scoped(bindings) = &analysis.facts.function_symbols
+    else {
+        panic!("repeated conversion names need class owners")
+    };
+    for function in &analysis.facts.functions {
+        assert_eq!(bindings[&function.pos.byte].declaration, function.pos);
+    }
+}
+
+#[test]
+fn class_scoped_names_inside_a_conversion_hide_global_sleep() {
+    let source = concat!(
+        "struct Box { struct std { struct this_thread { static void sleep_for(int); }; }; operator int() const; };\n",
+        "void Box::std::this_thread::sleep_for(int) {}\n",
+        "Box::operator int() const { std::this_thread::sleep_for(1); return 1; }\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(callees(&analysis), ["std::this_thread::sleep_for"]);
+    assert!(analysis.facts.blocking_sleeps.is_empty());
+}
+
+#[test]
+fn each_selected_namespace_can_qualify_a_shared_class_definition() {
+    let source = concat!(
+        "#if FAST\nnamespace Outer::Left\n#else\nnamespace Outer::Right\n#endif\n",
+        "{ class Box { private: operator int() const; }; }\n",
+        "#if FAST\nOuter::Left::Box::operator int() const { return 1; }\n",
+        "#else\nOuter::Right::Box::operator int() const { return 2; }\n#endif\n",
+        "namespace Other { struct Box { operator int() const; }; }\n",
+        "Other::Box::operator int() const { return 3; }\n",
+    );
+    let analysis = run_clean(source);
+    let access: Vec<_> = analysis
+        .facts
+        .functions
+        .iter()
+        .map(|f| f.exported())
+        .collect();
+    assert_eq!(access, [false, false, true]);
+}
+
+#[test]
+fn each_namespace_arm_needs_a_head_and_shares_the_same_body() {
+    for elif in ["#elif B", "#elifdef B", "#elifndef B"] {
+        let source = format!(
+            "#if A\nnamespace Left\n{elif}\nnamespace Mid\n#else\nnamespace Right\n#endif\n{{ int f() {{ return 1; }} }}"
+        );
+        assert_eq!(function_names(&run_clean(&source)), ["f"]);
+        run_error(&source.replace("namespace Mid", ""));
+        run_error(&source.replace("#else\nnamespace Right\n", ""));
+    }
+}
+
+#[test]
+fn aggregate_macros_supply_names_but_do_not_swallow_methods() {
+    for (kind, params, args) in [
+        ("struct", "a,b", "Left,Right"),
+        ("union", "a", "Outer::Id"),
+        ("class", "", ""),
+    ] {
+        let source = format!(
+            "#define MAKE({params}) Tag\n{kind} MAKE({args});\n{kind} MAKE({args}) {{ public: int size() {{ return 1; }} }};"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["size"]);
+        let types: Vec<_> = analysis.facts.types.iter().map(|t| t.name).collect();
+        assert_eq!(types, ["MAKE"]);
+        assert!(analysis.facts.calls.is_empty());
+    }
+    let pointer = run_clean("class Token {}; class Token (*make)();\nint after() { return 1; }");
+    assert_eq!(function_names(&pointer), ["after"]);
+    assert!(pointer.facts.calls.is_empty());
+}
+
+#[test]
+fn alternative_tokens_and_coroutine_keywords_are_not_abi_markers() {
+    for keyword in ["co_await", "and", "or", "not"] {
+        run_error(&format!(
+            "#define MARK\ntemplate<int I> void ax(int) {{}}\ntemplate void MARK {keyword} ax<3>(int);\n"
+        ));
+    }
+}
+
+#[test]
+fn conversion_lookup_ignores_trivia_not_target_or_receiver_qualifiers() {
+    let source = concat!(
+        "struct Tag {}; const Tag& pick();\n",
+        "namespace A { class Box { operator const Tag /*ref*/ &() const; public: operator int(); }; }\n",
+        "namespace B { class Box { public: operator int() const; private: operator int(); }; }\n",
+        "A::Box::operator const Tag&() const { return pick(); }\n",
+        "A::Box::operator int() { return 2; }\n",
+        "B::Box::operator int() const { return 3; }\n",
+        "B::Box::operator int() { return 4; }\n",
+    );
+    let analysis = run_clean(source);
+    let access: Vec<_> = analysis
+        .facts
+        .functions
+        .iter()
+        .map(|f| (f.return_type, f.exported()))
+        .collect();
+    assert_eq!(
+        access,
+        [
+            (Some("const Tag&"), false),
+            (Some("int"), true),
+            (Some("int"), true),
+            (Some("int"), false),
+        ]
+    );
+    assert_eq!(callees(&analysis), ["pick"]);
+}
+
+#[test]
+fn stacked_abi_markers_do_not_turn_an_instantiation_into_a_function() {
+    let source = concat!(
+        "#define API __attribute__((visibility(\"default\")))\n#define EXPORT\n",
+        "template<class T> T seed = T{};\ntemplate int API EXPORT seed<int>;\n",
+        "int probe() { return seed<int>; }\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["probe"]);
+    assert!(analysis.facts.calls.is_empty());
+    for keyword in ["int", "public", "namespace", "while"] {
+        let malformed = format!(
+            "#define MARK_X\ntemplate<int I> void ax(int) {{}}\ntemplate void MARK_X {keyword} ax<3>(int);\n"
+        );
+        run_error(&malformed);
+    }
+    run_error(&source.replacen("seed<int>;", "seed<int;", 1));
+}
+
+#[test]
+fn conversion_operators_keep_their_types_and_access() {
+    let source = "struct Note {};\nstruct Card { operator Note() const; };\nNote read();\nCard::operator Note() const { return read(); }\nint after() { return 0; }\n";
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["operator Note", "after"]);
+    let conversion = &analysis.facts.functions[0];
+    assert_eq!(conversion.return_type, Some("Note"));
+    assert!(conversion.exported() && conversion.signature_forced);
+    assert_eq!(callees(&analysis), ["read"]);
+    let private = run_clean(
+        "class Box { operator int() const; };\nBox::operator int() const { return 1; }\n",
+    );
+    assert_eq!(function_names(&private), ["operator int"]);
+    assert!(!private.facts.functions[0].exported());
+    run_error("struct Note {}; struct Card { operator Note() const };");
+}
+
+#[test]
+fn instantiation_markers_and_macro_class_names_do_not_invent_functions() {
+    let source = "#define TYPE_FOR(a,b) Tag\nclass TYPE_FOR(Left, Right);\n#define ABI_TAG\ntemplate<int I> int next(int x) { return x + I; }\ntemplate int ABI_TAG next<2>(int);\n";
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["next"]);
+    assert!(analysis.facts.calls.is_empty());
+    run_error("#define TYPE_FOR(a,b) Tag\nclass TYPE_FOR(Left, Right;\n");
+    run_error(
+        "#define ABI_TAG\ntemplate<int I> int next(int x) { return x; }\ntemplate int ABI_TAG next<2>(int)\n",
+    );
+}
+
+#[test]
+fn alternative_namespaces_keep_static_prototypes_inside_the_shared_body() {
+    let source = "#if FIRST\nnamespace Outer::Left\n#else\nnamespace Outer::Right\n#endif\n{ static int adjust(int); int adjust(int x) { return x; } }\nint adjust(int x) { return x + 1; }\n";
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["adjust", "adjust"]);
+    assert!(!analysis.facts.functions[0].exported());
+    assert!(analysis.facts.functions[1].exported());
+    run_error("#ifdef FAST\n#else\nnamespace Other\n#endif\n{ int f() { return 1; } }\n");
+    run_error(
+        "#ifdef FAST\nnamespace Main\n#else\nnamespace Other\n#endif\n{ int f() { return 1; }\n",
+    );
+}
+
+#[test]
 fn guarded_signatures_share_one_function_and_one_forwarded_call() {
     let analysis = run_clean(concat!(
         "int send(bool, bool);\n",

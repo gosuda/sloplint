@@ -141,6 +141,14 @@ pub(crate) struct Overload {
 
 type ClassMembers<'s> = HashMap<&'s str, Vec<Overload>>;
 
+pub(super) fn member_key<'s>(cx: &Cx<'_, 's>, name: Node<'_>) -> &'s str {
+    if name.kind() == "operator_cast_name" {
+        "operator"
+    } else {
+        text(cx, name)
+    }
+}
+
 fn class_members<'s>(
     cx: &Cx<'_, 's>,
     class: Node<'_>,
@@ -154,6 +162,12 @@ fn class_members<'s>(
     for anchor in body.named_children(&mut items) {
         let (decl, members) = match anchor.kind() {
             "field_declaration" => (anchor, &mut fields),
+            "declaration"
+                if child_by_field(anchor, "declarator")
+                    .is_some_and(|d| d.kind() == "operator_cast") =>
+            {
+                (anchor, &mut fields)
+            }
             "template_declaration" => {
                 let Some(decl) = first_named_child_matching(anchor, &["declaration"]) else {
                     continue;
@@ -176,10 +190,13 @@ fn class_members<'s>(
             };
             let forced = virtual_keyword
                 || field && function.is_some_and(|fd| has_child_kind(fd, "virtual_specifier"));
-            members.entry(text(cx, name)).or_default().push(Overload {
-                signature: function.map_or(0, |fd| signature(cx, fd)),
-                member: ScopeMember { forced, public },
-            });
+            members
+                .entry(member_key(cx, name))
+                .or_default()
+                .push(Overload {
+                    signature: function.map_or(0, |fd| signature(cx, fd)),
+                    member: ScopeMember { forced, public },
+                });
         }
     }
     (fields, templates)
@@ -192,8 +209,16 @@ pub(super) fn declarator_parts(mut node: Node<'_>) -> Option<(Node<'_>, Option<N
             "identifier" | "field_identifier" | "destructor_name" | "operator_name" => {
                 return Some((node, function));
             }
+            "operator_cast" => return Some((child_by_field(node, "declarator")?, Some(node))),
             "qualified_identifier" | "template_function" | "template_method" => {
-                return Some((child_by_field(node, "name")?, function));
+                let name = child_by_field(node, "name")?;
+                if function.is_none()
+                    && matches!(name.kind(), "qualified_identifier" | "operator_cast")
+                {
+                    node = name;
+                    continue;
+                }
+                return Some((name, function));
             }
             "function_declarator" => function = Some(node),
             "parenthesized_declarator" | "attributed_declarator" => {}
@@ -253,10 +278,30 @@ fn signature(cx: &Cx<'_, '_>, fd: Node<'_>) -> u64 {
                 }
             }
             "type_qualifier" | "ref_qualifier" => hash_tokens(cx, part, false, &mut hasher),
+            "operator_cast_name" => hash_conversion(cx, part, &mut hasher),
             _ => {}
         }
     }
     hasher.finish()
+}
+
+fn hash_conversion(cx: &Cx<'_, '_>, name: Node<'_>, state: &mut DefaultHasher) {
+    let mut qualifiers = (false, false);
+    let mut absorb = |part: Node<'_>| match (part.kind(), text(cx, part)) {
+        ("type_qualifier", "const") => qualifiers.0 = true,
+        ("type_qualifier", "volatile") => qualifiers.1 = true,
+        _ => hash_tokens(cx, part, false, state),
+    };
+    let mut cursor = name.walk();
+    for child in name.children(&mut cursor) {
+        if child.kind() == "sized_type_specifier" {
+            let mut words = child.walk();
+            child.children(&mut words).for_each(&mut absorb);
+        } else {
+            absorb(child);
+        }
+    }
+    qualifiers.hash(state);
 }
 
 /// Tokens of one parameter before its `=` default, without its declared name
@@ -301,6 +346,10 @@ pub(crate) struct QualifiedFunction<'t, 's> {
 }
 
 pub(crate) fn return_type<'s>(cx: &Cx<'_, 's>, n: Node<'_>, fd: Node<'_>) -> Option<&'s str> {
+    if fd.kind() == "operator_cast" {
+        let name = child_by_field(fd, "declarator")?;
+        return text(cx, name).strip_prefix("operator").map(str::trim_start);
+    }
     if let Some(trailing) = child_by_field(n, "trailing_return_type") {
         return child_by_field(trailing, "type_descriptor").map(|t| text(cx, t));
     }

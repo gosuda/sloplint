@@ -9,7 +9,7 @@
 # vendor/tree-sitter-cpp/SLOPLINT.md.
 --- a/grammar.js
 +++ b/grammar.js
-@@ -11,6 +11,12 @@
+@@ -11,6 +11,25 @@
  
  const C = require('tree-sitter-c/grammar');
  
@@ -19,10 +19,23 @@
 +  'const_cast', 'dynamic_cast', 'export', 'reinterpret_cast', 'static_cast', 'typeid',
 +];
 +
++function conversionKeywords($) {
++  return [
++    'alignas', 'alignof', 'and', 'and_eq', 'asm', 'bitand', 'bitor', 'break', 'case',
++    'catch', 'co_await', 'co_return', 'co_yield', 'compl', 'concept', 'consteval',
++    'constexpr', 'constinit', 'continue', 'default', 'do', 'else', 'explicit', 'extern',
++    'false', 'for', 'friend', 'goto', 'if', 'inline', 'mutable', 'namespace', 'noexcept',
++    'not', 'not_eq', 'nullptr', 'operator', 'or', 'or_eq', 'private', 'protected',
++    'public', 'register', 'requires', 'return', 'sizeof', 'static', 'static_assert',
++    'switch', 'template', $.this, 'thread_local', 'throw', 'true', 'try', 'typedef',
++    'using', 'virtual', 'while', 'xor', 'xor_eq', ...PREPROCESSING_KEYWORDS,
++  ];
++}
++
  const PREC = Object.assign(C.PREC, {
    LAMBDA: 18,
    NEW: C.PREC.CALL + 1,
-@@ -49,15 +55,127 @@
+@@ -49,15 +68,140 @@
    'xor_eq',
  ];
  
@@ -51,15 +64,12 @@
  
 +  reserved: {
 +    global: _ => [],
-+    conversion_type: $ => [
-+      'alignas', 'alignof', 'asm', 'break', 'case', 'catch', 'co_return', 'co_yield',
-+      'concept', 'consteval', 'constexpr', 'constinit', 'continue', 'default', 'do',
-+      'else', 'explicit', 'extern', 'false', 'for', 'friend', 'goto', 'if', 'inline',
-+      'mutable', 'namespace', 'noexcept', 'nullptr', 'operator', 'private', 'protected',
-+      'public', 'register', 'requires', 'return', 'sizeof', 'static', 'static_assert',
-+      'switch', 'template', $.this, 'thread_local', 'throw', 'true', 'try', 'typedef',
-+      'using', 'virtual', 'while', ...PREPROCESSING_KEYWORDS,
++    instantiation_marker: $ => [
++      $.primitive_type, 'signed', 'unsigned', 'long', 'short', 'const', 'volatile', 'struct',
++      'class', 'union', 'enum', 'typename', 'auto', 'decltype', 'new', 'delete',
++      ...conversionKeywords($),
 +    ],
++    conversion_type: conversionKeywords,
 +  },
 +
    externals: $ => [
@@ -71,6 +81,21 @@
    ],
  
    conflicts: $ => [
++    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_initializer_list, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
++    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_initializer_list, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
++    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
++    [$._class_name, $.optional_type_parameter_declaration],
++    [$.macro_argument_list, $._macro_class_name],
++    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
++    [$._class_name, $.template_type],
++    [$.macro_qualifier, $._macro_class_name, $._class_name],
++    [$._declarator, $._instantiation_marker],
++    [$.preproc_if, $.preproc_if_in_initializer_list, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class],
++    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_initializer_list, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class],
++    [$.preproc_ifdef, $.preproc_ifdef_in_initializer_list, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class],
++    [$.preproc_if, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class],
++    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class],
++    [$.preproc_ifdef, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class],
 +    [$.macro_argument_list, $._macro_atom],
 +    [$.macro_attribute, $._declarator, $._field_declarator],
 +    [$.macro_attribute, $._field_declarator],
@@ -85,23 +110,24 @@
 +    [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers, $._linkage_guard, $.preproc_ifdef_in_guarded_signature],
 +    [$.preproc_if, $.preproc_if_in_declaration_specifiers, $._linkage_guard, $.preproc_if_in_guarded_signature],
 +    [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers],
-+    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class],
++    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class, $.preproc_else_in_guarded_namespace],
 +    [$.preproc_ifdef_in_declaration_specifiers, $._declaration_specifiers, $._constructor_specifiers],
 +    [$.preproc_ifdef_in_declaration_specifiers, $._declaration_specifiers],
 +    [$.preproc_if, $.preproc_if_in_declaration_specifiers],
 +    [$.preproc_else, $.preproc_else_in_declaration_specifiers],
 +    [$.preproc_else_in_declaration_specifiers, $._declaration_specifiers, $._constructor_specifiers],
 +    [$.preproc_else_in_declaration_specifiers, $._declaration_specifiers],
-+    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
++    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class, $.preproc_elifdef_in_guarded_namespace],
 +    [$._class_declaration_item, $._guarded_class_head],
++    [$.namespace_definition, $._guarded_namespace_head],
 +    [$.type_qualifier],
 +    [$.abstract_pointer_declarator, $._scoped_abstract_declarator],
 +    [$.ms_call_modifier, $._declarator],
 +    [$.pointer_field_declarator, $.inline_method_definition],
 +    [$.type_definition],
-+    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_initializer_list, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class],
-+            [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_initializer_list, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
-+    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_initializer_list, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
++    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_initializer_list, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class, $.preproc_else_in_guarded_namespace],
++            [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_initializer_list, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class, $.preproc_elif_in_guarded_namespace],
++    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_initializer_list, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class, $.preproc_elifdef_in_guarded_namespace],
 +    [$.preproc_if, $.preproc_if_in_declaration_specifiers, $.preproc_if_in_initializer_list],
 +    [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers, $.preproc_ifdef_in_initializer_list],
 +            [$.preproc_ifdef_in_declaration_specifiers, $.preproc_ifdef_in_field_declaration_list],
@@ -109,7 +135,7 @@
 +    [$.preproc_else_in_declaration_specifiers, $.preproc_else_in_field_declaration_list],
 +    [$.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_field_declaration_list],
 +    [$.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_field_declaration_list],
-+    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
++    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class, $.preproc_elif_in_guarded_namespace],
 +        [$.preproc_if, $.preproc_if_in_declaration_specifiers],
 +    [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers],
 +        [$.preproc_elif, $.preproc_elif_in_declaration_specifiers],
@@ -150,7 +176,7 @@
      // C
      [$.type_specifier, $._declarator],
      [$.type_specifier, $.expression],
-@@ -65,16 +183,62 @@
+@@ -65,16 +209,62 @@
      [$.attributed_statement],
      [$._declaration_modifiers, $.attributed_statement],
      [$._top_level_item, $._top_level_statement],
@@ -215,7 +241,7 @@
      [$.expression, $._declarator],
      [$.expression, $.structured_binding_declarator],
      [$.expression, $._declarator, $.type_specifier],
-@@ -85,15 +249,208 @@
+@@ -85,15 +275,208 @@
      [$.structured_binding_declarator, $._lambda_capture_identifier],
      [$.parameter_list, $.argument_list],
      [$.type_specifier, $.call_expression],
@@ -237,10 +263,10 @@
 +    [$.type_specifier, $._class_name],
 +    [$._class_name, $.expression],
 +    [$.macro_declaration, $._declarator],
-+    [$.preproc_ifdef, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class],
-+        [$.preproc_if, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class],
-+        [$.preproc_ifdef, $.preproc_ifdef_in_initializer_list, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class],
-+        [$.preproc_if, $.preproc_if_in_initializer_list, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class],
++    [$.preproc_ifdef, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class, $.preproc_ifdef_in_guarded_namespace],
++        [$.preproc_if, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class, $.preproc_if_in_guarded_namespace],
++        [$.preproc_ifdef, $.preproc_ifdef_in_initializer_list, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class, $.preproc_ifdef_in_guarded_namespace],
++        [$.preproc_if, $.preproc_if_in_initializer_list, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class, $.preproc_if_in_guarded_namespace],
 +            [$._template_argument, $._template_relational_argument],
 +    [$.expression, $._template_relational_operand],
 +    [$.expression, $.template_type, $.template_method, $.template_function, $._template_relational_operand],
@@ -424,7 +450,7 @@
    ],
  
    inline: ($, original) => original.concat([
-@@ -119,6 +476,16 @@
+@@ -119,6 +502,17 @@
        alias($.constructor_or_destructor_definition, $.function_definition),
        alias($.operator_cast_definition, $.function_definition),
        alias($.operator_cast_declaration, $.declaration),
@@ -438,10 +464,11 @@
 +      alias($._macro_braced_declaration_loose, $.macro_braced_declaration),
 +      $.guarded_function,
 +      $.guarded_class,
++      alias($._guarded_namespace, $.namespace_definition),
      ),
  
      _block_item: ($, original) => choice(
-@@ -134,8 +501,30 @@
+@@ -134,8 +528,31 @@
        alias($.constructor_or_destructor_definition, $.function_definition),
        alias($.operator_cast_definition, $.function_definition),
        alias($.operator_cast_declaration, $.declaration),
@@ -452,6 +479,7 @@
 +      // declarations (`ON_SCOPE_EXIT { cleanup(); };` losing the call).
 +      $.guarded_function,
 +      $.guarded_class,
++      alias($._guarded_namespace, $.namespace_definition),
 +      alias($._storage_macro_declaration, $.macro_declaration),
      ),
  
@@ -472,7 +500,7 @@
      // Types
  
      placeholder_type_specifier: $ => prec(1, seq(
-@@ -153,35 +542,42 @@
+@@ -153,35 +570,42 @@
      decltype: $ => seq(
        'decltype',
        '(',
@@ -535,7 +563,7 @@
  
      // When used in a trailing return type, these specifiers can now occur immediately before
      // a compound statement. This introduces a shift/reduce conflict that needs to be resolved
-@@ -193,6 +589,11 @@
+@@ -193,10 +617,16 @@
        $._class_declaration_item,
      ),
      _class_declaration_item: $ => prec.right(seq(
@@ -545,11 +573,48 @@
 +      // keeps `class FOO` reading FOO as the name.
 +      repeat(choice($.macro_attribute, $.macro_qualifier)),
        choice(
++        $._macro_class_name,
          field('name', $._class_name),
          seq(
-@@ -226,33 +627,83 @@
-       alias($.qualified_type_identifier, $.qualified_identifier),
+-          optional(field('name', $._class_name)),
++          optional(choice(field('name', $._class_name), $._macro_class_name)),
+           optional($.virtual_specifier),
+           optional($.base_class_clause),
+           field('body', $.field_declaration_list),
+@@ -205,54 +635,100 @@
+       optional($.attribute_specifier),
      )),
+ 
+-    class_specifier: $ => seq(
+-      'class',
+-      $._class_declaration,
+-    ),
++    _macro_class_name: $ => prec.dynamic(1, seq(
++      field('name', alias($.identifier, $.type_identifier)),
++      '(', commaSep(choice($.identifier, $.number_literal, $.primitive_type, $.qualified_identifier)), ')',
++    )),
+ 
+-    union_specifier: $ => seq(
+-      'union',
+-      $._class_declaration,
+-    ),
++    class_specifier: $ => seq('class', $._class_declaration),
+ 
+-    struct_specifier: $ => seq(
+-      'struct',
+-      $._class_declaration,
+-    ),
++    union_specifier: $ => seq('union', $._class_declaration),
+ 
+-    _class_name: $ => prec.right(choice(
++    struct_specifier: $ => seq('struct', $._class_declaration),
++
++    _class_name: $ => choice(
+       $._type_identifier,
+       $.template_type,
+       alias($.qualified_type_identifier, $.qualified_identifier),
+-    )),
++    ),
  
 +    // `T f(int) = delete;` outside a class is a function definition, as inside one.
      function_definition: ($, original) => ({
@@ -644,7 +709,7 @@
      _declaration_modifiers: ($, original) => choice(
        original,
        'virtual',
-@@ -284,14 +735,24 @@
+@@ -284,14 +760,24 @@
  
      enum_specifier: $ => prec.right(seq(
        'enum',
@@ -674,9 +739,15 @@
        ),
        optional($.attribute_specifier),
      )),
-@@ -339,9 +800,16 @@
+@@ -338,10 +824,27 @@
+       ),
      ),
  
++    _instantiation_marker: $ => prec.dynamic(-1, prec.right(seq(
++      reserved('instantiation_marker', $.identifier),
++      optional($.macro_argument_list),
++    ))),
++
      template_instantiation: $ => seq(
 +      optional('extern'),
        'template',
@@ -687,13 +758,18 @@
 +          optional($._declaration_specifiers),
 +          field('declarator', $._declarator),
 +        ),
++        seq(
++          $._declaration_specifiers,
++          repeat1(alias($._instantiation_marker, $.macro_qualifier)),
++          field('declarator', $._declarator),
++        ),
 +        // Explicit instantiation of a class: `template class C<int>;`.
 +        $._declaration_specifiers,
 +      ),
        ';',
      ),
  
-@@ -387,26 +855,50 @@
+@@ -387,26 +890,50 @@
        ),
      ),
  
@@ -754,7 +830,7 @@
        field('declarator', choice(
          $.variadic_declarator,
          alias($.variadic_reference_declarator, $.reference_declarator),
-@@ -432,21 +924,85 @@
+@@ -432,21 +959,84 @@
            $.initializer_list,
          )),
        ),
@@ -778,19 +854,20 @@
 +    ),
 +
      operator_cast: $ => prec.right(1, seq(
-       'operator',
-       $._declaration_specifiers,
-       field('declarator', $._abstract_declarator),
-     )),
- 
++      field('declarator', $.operator_cast_name),
++      $._function_declarator_seq,
++    )),
++
 +    operator_cast_name: $ => prec.right(1, seq(
-+      'operator',
+       'operator',
+-      $._declaration_specifiers,
+-      field('declarator', $._abstract_declarator),
 +      repeat($._conversion_cv_qualifier),
 +      field('type', $._conversion_type_specifier),
 +      repeat($._conversion_cv_qualifier),
 +      field('declarator', optional($._operator_cast_declarator)),
-+    )),
-+
+     )),
+ 
 +    _conversion_type_specifier: $ => typeSpecifier($,
 +      reserved('conversion_type', alias($.identifier, $.type_identifier)),
 +    ),
@@ -841,7 +918,7 @@
      ),
  
      field_initializer: $ => prec(1, seq(
-@@ -469,22 +1025,46 @@
+@@ -469,22 +1059,46 @@
        alias($.operator_cast_declaration, $.declaration),
        $.friend_declaration,
        seq($.access_specifier, ':'),
@@ -895,7 +972,7 @@
        )),
        optional($.attribute_specifier),
        ';',
-@@ -492,7 +1072,10 @@
+@@ -492,7 +1106,10 @@
  
      inline_method_definition: $ => seq(
        $._declaration_specifiers,
@@ -906,7 +983,7 @@
        choice(
          field('body', choice($.compound_statement, $.try_statement)),
          $.default_method_clause,
-@@ -512,6 +1095,7 @@
+@@ -512,6 +1129,7 @@
          $.operator_cast,
          alias($.qualified_operator_cast_identifier, $.qualified_identifier),
        )),
@@ -914,7 +991,7 @@
        field('body', choice($.compound_statement, $.try_statement)),
      ),
  
-@@ -535,9 +1119,11 @@
+@@ -535,9 +1153,11 @@
      constructor_or_destructor_definition: $ => seq(
        repeat($._constructor_specifiers),
        field('declarator', $.function_declarator),
@@ -926,7 +1003,7 @@
            field('body', $.compound_statement),
          ),
          alias($.constructor_try_statement, $.try_statement),
-@@ -580,8 +1166,514 @@
+@@ -580,8 +1200,569 @@
        'protected',
      ),
  
@@ -1092,6 +1169,61 @@
 +    )),
 +
 +    ...preprocIf('_in_guarded_class', $ => $._guarded_class_head),
++
++    _guarded_namespace: $ => prec.dynamic(10, seq(
++      field('name', choice(
++        alias($.preproc_if_in_guarded_namespace, $.preproc_if),
++        alias($.preproc_ifdef_in_guarded_namespace, $.preproc_ifdef),
++      )),
++      field('body', $.declaration_list),
++    )),
++
++    _guarded_namespace_head: $ => prec.right(seq(
++      optional('inline'),
++      'namespace',
++      optional($.attribute_declaration),
++      field('name', choice(
++        $._namespace_identifier,
++        $.nested_namespace_specifier,
++      )),
++    )),
++
++    preproc_if_in_guarded_namespace: $ => seq(
++      preprocessor('if'),
++      field('condition', $._preproc_expression),
++      '\n',
++      $._guarded_namespace_head,
++      field('alternative', guardedNamespaceAlternative($)),
++      preprocessor('endif'),
++    ),
++
++    preproc_ifdef_in_guarded_namespace: $ => seq(
++      choice(preprocessor('ifdef'), preprocessor('ifndef')),
++      field('name', $.identifier),
++      $._guarded_namespace_head,
++      field('alternative', guardedNamespaceAlternative($)),
++      preprocessor('endif'),
++    ),
++
++    preproc_else_in_guarded_namespace: $ => seq(
++      preprocessor('else'),
++      $._guarded_namespace_head,
++    ),
++
++    preproc_elif_in_guarded_namespace: $ => seq(
++      preprocessor('elif'),
++      field('condition', $._preproc_expression),
++      '\n',
++      $._guarded_namespace_head,
++      field('alternative', guardedNamespaceAlternative($)),
++    ),
++
++    preproc_elifdef_in_guarded_namespace: $ => seq(
++      choice(preprocessor('elifdef'), preprocessor('elifndef')),
++      field('name', $.identifier),
++      $._guarded_namespace_head,
++      field('alternative', guardedNamespaceAlternative($)),
++    ),
 +
 +    // The inherited un-suffixed `#if`/`#ifdef` arms take `_block_item`,
 +    // which deliberately lacks the loose braced decl — so a guarded
@@ -1441,7 +1573,7 @@
        $.reference_declarator,
        $.qualified_identifier,
        $.template_function,
-@@ -591,6 +1683,7 @@
+@@ -591,6 +1772,7 @@
      ),
  
      _field_declarator: ($, original) => choice(
@@ -1449,7 +1581,7 @@
        original,
        alias($.reference_field_declarator, $.reference_declarator),
        $.template_method,
-@@ -598,8 +1691,14 @@
+@@ -598,8 +1780,14 @@
      ),
  
      _type_declarator: ($, original) => choice(
@@ -1464,7 +1596,7 @@
      ),
  
      _abstract_declarator: ($, original) => choice(
-@@ -607,6 +1706,51 @@
+@@ -607,6 +1795,51 @@
        $.abstract_reference_declarator,
      ),
  
@@ -1516,7 +1648,7 @@
      reference_declarator: $ => prec.dynamic(1, prec.right(seq(choice('&', '&&'), $._declarator))),
      reference_field_declarator: $ => prec.dynamic(1, prec.right(seq(choice('&', '&&'), $._field_declarator))),
      reference_type_declarator: $ => prec.dynamic(1, prec.right(seq(choice('&', '&&'), $._type_declarator))),
-@@ -646,8 +1790,15 @@
+@@ -646,8 +1879,15 @@
        ),
      )),
  
@@ -1533,7 +1665,7 @@
        $.requires_clause,
      )),
  
-@@ -656,6 +1807,14 @@
+@@ -656,6 +1896,14 @@
        $._function_declarator_seq,
      )),
  
@@ -1548,7 +1680,7 @@
      function_field_declarator: $ => prec.dynamic(1, seq(
        field('declarator', $._field_declarator),
        $._function_declarator_seq,
-@@ -703,16 +1862,124 @@
+@@ -703,16 +1951,124 @@
        field('arguments', $.template_argument_list),
      ),
  
@@ -1678,7 +1810,7 @@
      namespace_definition: $ => seq(
        optional('inline'),
        'namespace',
-@@ -789,6 +2056,154 @@
+@@ -789,6 +2145,154 @@
        ';',
      ),
  
@@ -1833,7 +1965,7 @@
      // Statements
  
      _top_level_statement: ($, original) => choice(
-@@ -798,8 +2213,15 @@
+@@ -798,8 +2302,15 @@
        $.for_range_loop,
        $.try_statement,
        $.throw_statement,
@@ -1849,7 +1981,7 @@
      _non_case_statement: ($, original) => choice(
        original,
        $.co_return_statement,
-@@ -807,6 +2229,11 @@
+@@ -807,6 +2318,11 @@
        $.for_range_loop,
        $.try_statement,
        $.throw_statement,
@@ -1861,7 +1993,7 @@
      ),
  
      switch_statement: $ => seq(
-@@ -815,20 +2242,80 @@
+@@ -815,20 +2331,80 @@
        field('body', $.compound_statement),
      ),
  
@@ -1944,7 +2076,7 @@
      // Using prec(1) instead of prec.dynamic(1) causes issues with the
      // range loop's declaration specifiers if `int` is passed in, it'll
      // always prefer the standard for loop and give us a parse error.
-@@ -838,7 +2325,7 @@
+@@ -838,7 +2414,7 @@
        '(',
        $._for_range_loop_body,
        ')',
@@ -1953,7 +2085,7 @@
      ),
      _for_range_loop_body: $ => seq(
        field('initializer', optional($.init_statement)),
-@@ -924,6 +2411,7 @@
+@@ -924,6 +2500,7 @@
        original,
        $.co_await_expression,
        $.requires_expression,
@@ -1961,7 +2093,7 @@
        $.requires_clause,
        $.template_function,
        $.qualified_identifier,
-@@ -968,11 +2456,258 @@
+@@ -968,11 +2545,258 @@
        ']',
      ),
  
@@ -2224,7 +2356,7 @@
      co_await_expression: $ => prec.left(PREC.UNARY, seq(
        field('operator', 'co_await'),
        field('argument', $.expression),
-@@ -991,9 +2726,15 @@
+@@ -991,9 +2815,15 @@
      )),
  
      new_declarator: $ => prec.right(seq(
@@ -2243,7 +2375,7 @@
        optional($.new_declarator),
      )),
  
-@@ -1007,7 +2748,7 @@
+@@ -1007,7 +2837,7 @@
      field_expression: $ => seq(
        prec(PREC.FIELD, seq(
          field('argument', $.expression),
@@ -2252,7 +2384,7 @@
        )),
        field('field', choice(
          prec.dynamic(1, $._field_identifier),
-@@ -1015,6 +2756,8 @@
+@@ -1015,6 +2845,8 @@
          $.destructor_name,
          $.template_method,
          alias($.dependent_field_identifier, $.dependent_name),
@@ -2261,7 +2393,7 @@
        )),
      ),
  
-@@ -1177,6 +2920,16 @@
+@@ -1177,6 +3009,16 @@
        '...',
      ),
  
@@ -2278,7 +2410,7 @@
      sizeof_expression: ($, original) => prec.right(PREC.SIZEOF, choice(
        original,
        seq(
-@@ -1215,13 +2968,66 @@
+@@ -1215,13 +3057,66 @@
              field('operator', operator),
              field('right', $.expression),
            ));
@@ -2347,7 +2479,7 @@
        ')',
      ),
  
-@@ -1230,7 +3036,7 @@
+@@ -1230,7 +3125,7 @@
      compound_literal_expression: ($, original) => choice(
        original,
        seq(
@@ -2356,7 +2488,7 @@
          field('value', $.initializer_list),
        ),
      ),
-@@ -1244,6 +3050,7 @@
+@@ -1244,6 +3139,7 @@
          $._namespace_identifier,
          $.template_type,
          $.decltype,
@@ -2364,7 +2496,7 @@
          alias($.dependent_type_identifier, $.dependent_name),
        ))),
        '::',
-@@ -1256,6 +3063,8 @@
+@@ -1256,6 +3152,8 @@
          alias($.qualified_field_identifier, $.qualified_identifier),
          $.template_method,
          prec.dynamic(1, $._field_identifier),
@@ -2373,7 +2505,7 @@
        )),
      ),
  
-@@ -1296,10 +3105,20 @@
+@@ -1296,10 +3194,20 @@
        $.user_defined_literal,
      ),
  
@@ -2398,7 +2530,7 @@
      )),
  
      _assignment_expression_lhs: $ => seq(
-@@ -1308,11 +3127,18 @@
+@@ -1308,11 +3216,18 @@
        field('right', choice($.expression, $.initializer_list)),
      ),
  
@@ -2417,7 +2549,7 @@
      ),
  
      operator_name: $ => prec(1, seq(
-@@ -1341,13 +3167,53 @@
+@@ -1341,13 +3256,53 @@
      )),
  
      this: _ => 'this',
@@ -2476,7 +2608,7 @@
      number_literal: $ => {
        const sign = /[-\+]/;
        const separator = '\'';
-@@ -1366,8 +3232,10 @@
+@@ -1366,8 +3321,10 @@
        const intSuffix = /(ll|LL)[uU]?|[uU](ll|LL)?|[uU][lL]?|[uU][zZ]?|[lL][uU]?|[zZ][uU]?/;
        const floatSuffix = /([fF](16|32|64|128)?)|[lL]|(bf16|BF16)/;
  
@@ -2488,7 +2620,7 @@
          choice(
            seq(
              choice(
-@@ -1409,7 +3277,10 @@
+@@ -1409,7 +3366,10 @@
        $.literal_suffix,
      ),
  
@@ -2500,7 +2632,7 @@
    },
  });
  
-@@ -1434,3 +3305,69 @@
+@@ -1434,3 +3394,77 @@
  function commaSep1(rule) {
    return seq(rule, repeat(seq(',', rule)));
  }
@@ -2569,6 +2701,14 @@
 +      field('alternative', optional(alternativeBlock($))),
 +    )),
 +  };
++}
++
++function guardedNamespaceAlternative($) {
++  return choice(
++    alias($.preproc_elif_in_guarded_namespace, $.preproc_elif),
++    alias($.preproc_elifdef_in_guarded_namespace, $.preproc_elifdef),
++    alias($.preproc_else_in_guarded_namespace, $.preproc_else),
++  );
 +}
 --- a/src/scanner.c
 +++ b/src/scanner.c

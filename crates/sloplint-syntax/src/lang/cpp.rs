@@ -164,7 +164,7 @@ impl LangHooks for CppHooks {
         let slot = qualified
             .as_ref()
             .and_then(|found| found.class)
-            .and_then(|class| class.get(name))
+            .and_then(|class| class.get(funcs::member_key(cx, name_node)))
             .and_then(|overloads| funcs::overload_member(cx, overloads, fd));
         let list = funcs::member_list(cx, n);
         let public = funcs::is_public(cx, specifiers, fd, list, slot);
@@ -184,7 +184,7 @@ impl LangHooks for CppHooks {
             } else {
                 Visibility::Private
             },
-            signature_forced: name_node.kind() == "operator_name"
+            signature_forced: matches!(name_node.kind(), "operator_name" | "operator_cast_name")
                 || funcs::is_bound(specifiers, fd)
                 || slot.is_some_and(|found| found.forced),
             entry_point: entry,

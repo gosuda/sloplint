@@ -58,6 +58,8 @@ reproduced on real code. Every repro below was first accepted by
 
 ## Changes to grammar.js
 
+Conversion functions retain their target type and receiver qualifiers. The adapter matches the declaration in its owning class even when comments or spacing differ. Conditional namespace names share one body. Explicit template instantiations can carry ABI markers. A macro can name a class, struct or union in a forward declaration or definition. A parenthesized function pointer still declares an object.
+
 A field declarator can carry `TSA_GUARDED_BY(lock)` before its initializer. The annotation takes one lock expression. It belongs to that field, not to the next field in the declaration.
 
 - A macro can supply both the type and the name at file, namespace or block
