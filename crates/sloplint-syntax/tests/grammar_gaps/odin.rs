@@ -331,6 +331,37 @@ fn bit_set_type_argument_requires_a_type_after_the_semicolon() {
     run_error("package q\nMode :: enum { A, B }\nn :: size_of(bit_set[Mode;])\n");
 }
 
+#[test]
+fn anonymous_enum_bit_set_types_preserve_neighbouring_calls() {
+    let analysis = run_clean(concat!(
+        "package q\n",
+        "Flags :: bit_set[enum {Read, Write}]\n",
+        "Modes :: bit_set[enum {On = 0, Off = 1}; u8]\n",
+        "Empty :: bit_set[enum {}; u8]\n",
+        "value := bit_set[enum u8 {Read, Write}; u8]{.Read}\n",
+        "items := bit_set[enum {Read, Write}]{.Read, .Write,}\n",
+        "State :: struct { flags: bit_set[enum {On, Off,}] }\n",
+        "measure :: proc() -> int {\n",
+        "    n := size_of(bit_set[enum {Read, Write}])\n",
+        "    m := size_of(bit_set[enum {On, Off}; u8])\n",
+        "    return n + m\n",
+        "}\n",
+    ));
+    assert_eq!(function_names(&analysis), ["measure"]);
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| (call.callee, call.args.len()))
+        .collect();
+    assert_eq!(calls, [("size_of", 1), ("size_of", 1)]);
+    run_error("package q\nFlags :: bit_set[enum {,}; u8]\n");
+    run_error("package q\nvalue := bit_set[enum {Read, Write};]{.Read}\n");
+    run_error("package q\nFlags :: bit_set[enum {Read, Write};]\n");
+    run_error("package demo\n\nFlags :: bit_set[enum {Read, Write}\n\nmain :: proc() {}\n");
+    run_error("package demo\n\nFlags :: bit_set[]\n");
+}
+
 // --- Matrix literal with keyed elements (odinfmt) ------------------------------
 
 #[test]

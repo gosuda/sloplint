@@ -844,6 +844,14 @@
       "required": true,
       "types": [
         {
+          "type": "constant_type",
+          "named": true
+        },
+        {
+          "type": "enum_type",
+          "named": true
+        },
+        {
           "type": "expression",
           "named": true
         }
@@ -860,6 +868,10 @@
       "types": [
         {
           "type": "constant_type",
+          "named": true
+        },
+        {
+          "type": "enum_type",
           "named": true
         },
         {
@@ -1539,7 +1551,7 @@
     },
     "children": {
       "multiple": true,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "expression",

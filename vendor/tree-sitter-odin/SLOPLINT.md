@@ -17,6 +17,8 @@ The published grammar reports parse errors on valid Odin. On an error, sloplint 
 
 ## Changes (`grammar.js`, see `sloplint-grammar.patch`)
 
+A bit set type or literal can declare an anonymous enum, with or without a storage type. Empty enums are valid. A comma alone is not a member.
+
 The patch changes both the syntax the parser accepts and the trees it builds for syntax that v1.3.0 already accepts.
 
 1. **Statement separators after `do`.** A `;` stays in the statement list unless an `else` clause follows, so `if a do g(); h()` and `when true do g(); h()` keep `h()` as a sibling. The continuation rules distinguish an open conditional from one that already has a final `else`. In `if a do if b do return; else do return; else do return`, the first `else` belongs to the inner `if` and the second to the outer `if`. A newline can replace the first semicolon. The corpus also covers labeled conditionals and nested `for` and `defer` bodies. A semicolon before `else` after a nested block stays an error in `if a do if b {g()}; else do h()`.

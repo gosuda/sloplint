@@ -1161,10 +1161,12 @@ module.exports = grammar({
       '}',
     )),
 
+    _bit_set_element: $ => choice($.constant_type, $.expression, $.enum_type),
+
     bit_set_type: $ => seq(
       'bit_set',
       '[',
-      choice($.constant_type, $.expression),
+      $._bit_set_element,
       optional(seq(';', $.type)),
       ']',
     ),
@@ -1222,8 +1224,10 @@ module.exports = grammar({
       'enum',
       optional(field('underlying_type', $.type)),
       '{',
-      commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
-      optional(','),
+      optional(seq(
+        commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
+        optional(','),
+      )),
       '}',
     ),
 
@@ -1316,7 +1320,7 @@ module.exports = grammar({
     bit_set: $ => seq(
       'bit_set',
       '[',
-      $.expression,
+      $._bit_set_element,
       optional(seq(
         ';',
         field('underlying_type', $.type),
