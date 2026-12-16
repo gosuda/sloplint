@@ -2,6 +2,12 @@ use tree_sitter::Node;
 
 use crate::hooks::{Cx, any_named_child, child_by_field, has_child_kind, text};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResultPath {
+    Bare,
+    Stdlib,
+}
+
 pub(crate) fn untyped_throws(n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
     let Some((current, mut abstract_shadow)) = return_node(cx, n) else {
         return false;
@@ -22,17 +28,17 @@ pub(crate) fn untyped_throws(n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
     let (Some(error), Some(result)) = (parts.next(), parts.next()) else {
         return false;
     };
-    if parts.next().is_some()
-        || !is_bare_type(cx, result, "result")
-        || !is_bare_type(cx, error, "exn")
-    {
+    let Some(path) = standard_type(cx, result, "result") else {
+        return false;
+    };
+    if parts.next().is_some() || standard_type(cx, error, "exn") != Some(ResultPath::Bare) {
         return false;
     }
     abstract_shadow = abstract_shadow
         || any_named_child(n, |child| {
             child.kind() == "abstract_type" && abstract_shadows(cx, child)
         });
-    !abstract_shadow && !shadowed(cx)
+    !abstract_shadow && !shadowed(cx, path)
 }
 
 fn abstract_shadows(cx: &Cx<'_, '_>, node: Node<'_>) -> bool {
@@ -48,17 +54,17 @@ fn abstract_shadows(cx: &Cx<'_, '_>, node: Node<'_>) -> bool {
     })
 }
 
-fn shadowed(cx: &Cx<'_, '_>) -> bool {
+fn shadowed(cx: &Cx<'_, '_>, path: ResultPath) -> bool {
     cx.levels.iter().rev().any(|level| {
         let Some((&scope, previous)) = level.split_last() else {
             return false;
         };
         scope.kind() == "local_open_expression"
-            || previous.iter().rev().any(|&node| shadows(cx, node))
+            || previous.iter().rev().any(|&node| shadows(cx, node, path))
     })
 }
 
-fn shadows(cx: &Cx<'_, '_>, node: Node<'_>) -> bool {
+fn shadows(cx: &Cx<'_, '_>, node: Node<'_>, path: ResultPath) -> bool {
     match node.kind() {
         "include_module" | "include_module_type" => true,
         "open_module" | "open_module_signature" => {
@@ -67,8 +73,10 @@ fn shadows(cx: &Cx<'_, '_>, node: Node<'_>) -> bool {
         }
         "type_definition" => any_named_child(node, |binding| {
             binding.kind() == "type_binding"
-                && child_by_field(binding, "name")
-                    .is_some_and(|name| matches!(text(cx, name), "result" | "exn"))
+                && child_by_field(binding, "name").is_some_and(|name| {
+                    text(cx, name) == "exn"
+                        || (matches!(path, ResultPath::Bare) && text(cx, name) == "result")
+                })
         }),
         _ => false,
     }
@@ -88,15 +96,26 @@ fn stdlib_rebound(cx: &Cx<'_, '_>, at: usize) -> bool {
     })
 }
 
+fn callable_type<'t>(n: Node<'t>) -> Option<Node<'t>> {
+    if matches!(n.kind(), "fun_expression" | "function_expression")
+        && let Some(parent) = n.parent()
+        && parent.kind() == "let_binding"
+        && child_by_field(parent, "body").is_some_and(|body| body.id() == n.id())
+        && let Some(ty) = child_by_field(parent, "type")
+    {
+        return Some(ty);
+    }
+    child_by_field(n, "type")
+}
+
 fn return_node<'t>(cx: &Cx<'_, '_>, n: Node<'t>) -> Option<(Node<'t>, bool)> {
-    let mut current = child_by_field(n, "type")?;
+    let mut current = callable_type(n)?;
     let mut abstract_shadow = false;
     loop {
-        if n.kind() == "value_specification" && current.kind() == "function_type" {
-            current = child_by_field(current, "codomain")?;
-            continue;
-        }
         match current.kind() {
+            "function_type" => {
+                current = child_by_field(current, "codomain")?;
+            }
             "polymorphic_type" => {
                 abstract_shadow = abstract_shadow
                     || any_named_child(current, |child| {
@@ -115,39 +134,30 @@ fn return_node<'t>(cx: &Cx<'_, '_>, n: Node<'t>) -> Option<(Node<'t>, bool)> {
     }
 }
 
-fn is_bare_type(cx: &Cx<'_, '_>, node: Node<'_>, name: &str) -> bool {
-    let mut current = node;
-    loop {
-        match current.kind() {
-            "parenthesized_type" => {
-                let mut cursor = current.walk();
-                let mut children = current
-                    .named_children(&mut cursor)
-                    .filter(|child| child.kind() != "comment");
-                let Some(first) = children.next() else {
-                    return false;
-                };
-                if children.next().is_some() {
-                    return false;
-                }
-                current = first;
-            }
-            "type_constructor_path" => {
-                let mut cursor = current.walk();
-                let mut children = current
-                    .named_children(&mut cursor)
-                    .filter(|child| child.kind() != "comment");
-                let Some(child) = children.next() else {
-                    return false;
-                };
-                return children.next().is_none()
-                    && child.kind() == "type_constructor"
-                    && text(cx, child) == name;
-            }
-            "type_constructor" => {
-                return current.named_child_count() == 0 && text(cx, current) == name;
-            }
-            _ => return false,
-        }
+fn standard_type(cx: &Cx<'_, '_>, mut node: Node<'_>, name: &str) -> Option<ResultPath> {
+    while node.kind() == "parenthesized_type" {
+        node = crate::hooks::only_named_child_matching(node, |child| !child.is_extra())?;
     }
+    if node.kind() == "type_constructor" {
+        return (text(cx, node) == name).then_some(ResultPath::Bare);
+    }
+    if node.kind() != "type_constructor_path" {
+        return None;
+    }
+    let mut cursor = node.walk();
+    let mut parts = node
+        .named_children(&mut cursor)
+        .filter(|child| !child.is_extra());
+    let (id, path) = match (parts.next()?, parts.next(), parts.next()) {
+        (id, None, None) => (id, ResultPath::Bare),
+        (module, Some(id), None)
+            if name == "result"
+                && text(cx, module) == "Stdlib"
+                && !stdlib_rebound(cx, node.start_byte()) =>
+        {
+            (id, ResultPath::Stdlib)
+        }
+        _ => return None,
+    };
+    (id.kind() == "type_constructor" && text(cx, id) == name).then_some(path)
 }
