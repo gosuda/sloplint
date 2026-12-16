@@ -16,7 +16,7 @@ use super::{
 };
 use crate::hooks::{Cx, child_by_field, first_named_child_matching, has_child_kind, text};
 use crate::lang::c_family;
-use visibility::{BlockNames, VisibleNames};
+use visibility::{BlockNames, VisibleNames, for_alias_names};
 
 #[derive(Default)]
 struct Scope<'s> {
@@ -413,35 +413,6 @@ fn scope_members<'s>(cx: &Cx<'_, 's>) -> ScopeMembers<'s> {
     index.index_implicit_namespaces();
     index.index_imports(cx, usings);
     index
-}
-
-/// Names introduced by alias-like declarations: namespace and type aliases,
-/// typedefs, and the tail of a non-directive using-declaration.
-fn for_alias_names<'s>(cx: &Cx<'_, 's>, node: Node<'_>, mut each: impl FnMut(&'s str)) {
-    match node.kind() {
-        "namespace_alias_definition" | "alias_declaration" => {
-            if let Some(name) = child_by_field(node, "name") {
-                each(text(cx, name));
-            }
-        }
-        "type_definition" => {
-            let mut cursor = node.walk();
-            for name in node.children_by_field_name("declarator", &mut cursor) {
-                if name.kind() == "type_identifier" {
-                    each(text(cx, name));
-                }
-            }
-        }
-        "using_declaration" if !has_child_kind(node, "namespace") => {
-            if let Some(path) =
-                first_named_child_matching(node, &["identifier", "qualified_identifier"])
-                && let Some(tail) = qualified_tail(cx, path, |_| {})
-            {
-                each(text(cx, tail));
-            }
-        }
-        _ => {}
-    }
 }
 
 fn visible_scopes<'a, 's>(

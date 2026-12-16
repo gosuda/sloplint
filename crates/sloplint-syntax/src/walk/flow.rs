@@ -1,4 +1,8 @@
+use tree_sitter::Node;
+
 use super::{Mark, WalkState};
+use crate::hooks::pos_of;
+use crate::spec::Role;
 
 impl WalkState<'_, '_, '_> {
     pub(super) fn score_first(&mut self) {
@@ -68,5 +72,59 @@ impl WalkState<'_, '_, '_> {
         };
         frame.frames += 1;
         self.marks.push((mark, Mark::Frame));
+    }
+
+    pub(super) fn enter_flow(&mut self, role: Role, node: Node<'_>) {
+        match role {
+            Role::If => self.enter_if(node),
+            Role::ElseIf => {}
+            Role::Loop => self.enter_loop(node),
+            Role::Match | Role::Ternary => self.enter_depth_only(node),
+            Role::With => {}
+            Role::Catch => self.enter_catch(node),
+            _ => {}
+        }
+    }
+
+    fn enter_if(&mut self, node: Node<'_>) {
+        let redundant_else = self.hooks.redundant_else(node, &self.make_cx());
+        self.facts.redundant_elses.extend(redundant_else);
+        if !self.fn_stack.is_empty() {
+            let hooks = self.hooks;
+            if !hooks.is_else_if(node, self.visited_parent()) {
+                let line = pos_of(node).line;
+                self.score_first();
+                self.open_nest(line, node.id());
+            }
+        }
+        self.push_handler(node);
+    }
+
+    fn enter_loop(&mut self, node: Node<'_>) {
+        if self.fn_stack.is_empty() {
+            return;
+        }
+        let line = pos_of(node).line;
+        self.score_first();
+        self.open_nest(line, node.id());
+        self.bump_frames(node.id());
+    }
+
+    fn enter_catch(&mut self, node: Node<'_>) {
+        if !self.fn_stack.is_empty() {
+            let line = pos_of(node).line;
+            self.score_first();
+            self.open_nest(line, node.id());
+        }
+        self.push_handler(node);
+    }
+
+    pub(super) fn enter_depth_only(&mut self, node: Node<'_>) {
+        let hooks = self.hooks;
+        if self.fn_stack.is_empty() || hooks.is_ternary_alternate(node, self.visited_parent()) {
+            return;
+        }
+        let line = pos_of(node).line;
+        self.open_depth(line, node.id());
     }
 }

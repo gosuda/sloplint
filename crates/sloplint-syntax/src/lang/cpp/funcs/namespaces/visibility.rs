@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use tree_sitter::Node;
 
-use super::{ScopeMembers, directive_target, for_alias_names};
-use crate::hooks::{Cx, child_by_field, first_named_child_matching, text};
+use super::{ScopeMembers, directive_target, qualified_tail};
+use crate::hooks::{Cx, child_by_field, first_named_child_matching, has_child_kind, text};
 
 #[derive(Default)]
 pub(super) struct VisibleNames<'s> {
@@ -120,5 +120,34 @@ impl<'s> ScopeMembers<'s> {
             };
             visible(&block.names, earlier.len())
         })
+    }
+}
+
+/// Names introduced by alias-like declarations: namespace and type aliases,
+/// typedefs, and the tail of a non-directive using-declaration.
+pub(super) fn for_alias_names<'s>(cx: &Cx<'_, 's>, node: Node<'_>, mut each: impl FnMut(&'s str)) {
+    match node.kind() {
+        "namespace_alias_definition" | "alias_declaration" => {
+            if let Some(name) = child_by_field(node, "name") {
+                each(text(cx, name));
+            }
+        }
+        "type_definition" => {
+            let mut cursor = node.walk();
+            for name in node.children_by_field_name("declarator", &mut cursor) {
+                if name.kind() == "type_identifier" {
+                    each(text(cx, name));
+                }
+            }
+        }
+        "using_declaration" if !has_child_kind(node, "namespace") => {
+            if let Some(path) =
+                first_named_child_matching(node, &["identifier", "qualified_identifier"])
+                && let Some(tail) = qualified_tail(cx, path, |_| {})
+            {
+                each(text(cx, tail));
+            }
+        }
+        _ => {}
     }
 }

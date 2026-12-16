@@ -321,63 +321,9 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         }
     }
 
-    fn enter_flow(&mut self, role: Role, node: Node<'_>) {
-        match role {
-            Role::If => self.enter_if(node),
-            Role::ElseIf => {}
-            Role::Loop => self.enter_loop(node),
-            Role::Match | Role::Ternary => self.enter_depth_only(node),
-            Role::With => {}
-            Role::Catch => self.enter_catch(node),
-            _ => {}
-        }
-    }
-
     pub(crate) fn visited_parent(&self) -> Option<Node<'t>> {
         let above = self.depth.checked_sub(1)?;
         self.levels.get(above)?.last().copied()
-    }
-
-    fn enter_if(&mut self, node: Node<'_>) {
-        let redundant_else = self.hooks.redundant_else(node, &self.make_cx());
-        self.facts.redundant_elses.extend(redundant_else);
-        if !self.fn_stack.is_empty() {
-            let hooks = self.hooks;
-            if !hooks.is_else_if(node, self.visited_parent()) {
-                let line = pos_of(node).line;
-                self.score_first();
-                self.open_nest(line, node.id());
-            }
-        }
-        self.push_handler(node);
-    }
-
-    fn enter_loop(&mut self, node: Node<'_>) {
-        if self.fn_stack.is_empty() {
-            return;
-        }
-        let line = pos_of(node).line;
-        self.score_first();
-        self.open_nest(line, node.id());
-        self.bump_frames(node.id());
-    }
-
-    fn enter_catch(&mut self, node: Node<'_>) {
-        if !self.fn_stack.is_empty() {
-            let line = pos_of(node).line;
-            self.score_first();
-            self.open_nest(line, node.id());
-        }
-        self.push_handler(node);
-    }
-
-    fn enter_depth_only(&mut self, node: Node<'_>) {
-        let hooks = self.hooks;
-        if self.fn_stack.is_empty() || hooks.is_ternary_alternate(node, self.visited_parent()) {
-            return;
-        }
-        let line = pos_of(node).line;
-        self.open_depth(line, node.id());
     }
 
     fn enter_call_site(&mut self, node: Node<'_>) {
