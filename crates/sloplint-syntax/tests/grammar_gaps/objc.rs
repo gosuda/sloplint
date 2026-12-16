@@ -1220,3 +1220,65 @@ fn a_separator_macro_finishes_the_do_body_before_while() {
         .collect();
     assert_eq!(calls, ["work"]);
 }
+
+#[test]
+fn implementation_helper_c_function_body_terminators_parse() {
+    for source in [
+        concat!(
+            "@interface Store\n@end\n@implementation Store\n",
+            "static int selectItem(int x) { return x + 1; }\n",
+            "- (int)next { return selectItem(1); }\n@end\n"
+        ),
+        concat!(
+            "@interface Store\n@end\n@implementation Store\n",
+            "static int selectItem(int x) { return x + 1; };\n",
+            "- (int)next { return selectItem(1); }\n@end\n"
+        ),
+        concat!(
+            "@interface Store\n@end\n@implementation Store\n",
+            "static int selectItem(int x) { return x + 1; };;\n",
+            "- (int)next { return selectItem(1); }\n@end\n"
+        ),
+        concat!(
+            "@interface Store\n@end\n@implementation Store\n",
+            "static int selectItem(int x) { return x + 1; } /* note */;\n",
+            "- (int)next { return selectItem(1); }\n@end\n"
+        ),
+        concat!(
+            "@interface Store\n@end\n@implementation Store\n",
+            "#if 1\nstatic int selectItem(int x) { return x + 1; };;\n#endif\n",
+            "- (int)next { return selectItem(1); }\n@end\n"
+        ),
+        concat!(
+            "@interface Store\n@end\n@implementation Store\n",
+            "#ifdef AVAILABLE\nstatic int selectItem(int x) { return x + 1; };\n#endif\n",
+            "- (int)next { return selectItem(1); }\n@end\n"
+        ),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(
+            function_names(&analysis),
+            ["selectItem", "next"],
+            "{source}"
+        );
+        let [call] = analysis.facts.calls.as_slice() else {
+            panic!("expected only the helper call in:\n{source}");
+        };
+        assert_eq!(
+            (call.callee, call.args.len()),
+            ("selectItem", 1),
+            "{source}"
+        );
+    }
+    let broken = concat!(
+        "@interface Store\n@end\n@implementation Store\n",
+        "static int selectItem(int x) { return x + 1; };\n",
+        "- (int)next { return selectItem(1); }\n",
+        "@interface\n",
+    );
+    let rejected = run(broken);
+    assert!(
+        rejected.parse_error.is_some() && !rejected.timed_out,
+        "a missing @end must be a parse error, not a timeout:\n{broken}"
+    );
+}

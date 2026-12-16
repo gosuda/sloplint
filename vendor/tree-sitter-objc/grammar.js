@@ -1213,7 +1213,7 @@ module.exports = grammar(C, {
     ),
 
     implementation_definition: $ => prec(1, choice(
-      $.function_definition,
+      seq($.function_definition, repeat(';')),
       $.declaration,
       $.property_implementation,
       seq($.struct_specifier, ';'),

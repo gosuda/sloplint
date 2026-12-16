@@ -217,6 +217,12 @@ The C grammar supplies the statement boundary for a macro with a balanced `(;)` 
 - The `preprocIf('')` arm set and C-base rules ride the vendored C
   grammar via `node_modules/tree-sitter-c`; regenerating pulls in the
   latest C fixes (bare `NAME` arms, `__ASM`, declaration-specifier arms).
+- Inside `@implementation`, a C function definition can end with one or more
+  semicolons after its closing brace, even with an intervening comment.
+  `crates/sloplint-syntax/tests/grammar_gaps/objc.rs` checks that the following
+  method and its call to the helper survive both plain and guarded definitions.
+  With the patched C grammar, tree-sitter-cli 0.27.1 and ABI 15, all 156
+  vendored cases passed.
 
 ## Adapter impact
 

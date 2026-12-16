@@ -850,6 +850,15 @@
        seq($.struct_specifier, ';'),
      ),
  
+@@ -638,7 +1213,7 @@
+     ),
+ 
+     implementation_definition: $ => prec(1, choice(
+-      $.function_definition,
++      seq($.function_definition, repeat(';')),
+       $.declaration,
+       $.property_implementation,
+       seq($.struct_specifier, ';'),
 @@ -647,11 +1222,15 @@
        $.macro_type_specifier,
        $.type_definition,
