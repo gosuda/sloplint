@@ -159,6 +159,7 @@ The published crate extended tree-sitter-javascript 0.23.1.
   bodies still accept comma-separated member signatures.
 
 - Both dialects accept keyword tuple labels and variance on class, interface and alias parameters. A parameter named `out` still denotes a type name. Functions do not admit variance modifiers.
+- A tuple can contain both a label such as `type: string` and a qualified type such as `type.Inner.Key`. An import type needs a call: `import("pkg").Key`, not `import.Key`.
 
 ## Verified fixed
 

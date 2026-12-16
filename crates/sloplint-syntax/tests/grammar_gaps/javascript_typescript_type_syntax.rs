@@ -512,6 +512,46 @@ fn class_separators_preserve_nested_commas_and_ambient_signatures() {
 }
 
 #[test]
+fn contextual_tuple_names_do_not_capture_qualified_types() {
+    let source = concat!(
+        "namespace type { export type Key = string; export namespace Inner { export type Tag = number } }\n",
+        "type Keys = [type.Key, type.Inner.Tag];\n",
+        "type Words = [type: type.Key, import: string, false?: boolean];\n",
+        "type Optional = [string?, undefined?, false?];\n",
+    );
+    for (lang, path) in TS_LANGS {
+        run_clean(lang, path, source);
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                source,
+                "(nested_type_identifier module: (_) @name) @match"
+            ),
+            ["type", "type.Inner", "type"]
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                source,
+                "(required_parameter name: (identifier) @name) @match"
+            ),
+            ["type", "import"]
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                source,
+                "(optional_parameter name: (identifier) @name) @match"
+            ),
+            ["false"]
+        );
+    }
+}
+
+#[test]
 fn declaration_variance_and_contextual_tuple_labels_preserve_names() {
     let source = concat!(
         "type Rows = readonly (readonly [type: string, function?: number])[];\n",

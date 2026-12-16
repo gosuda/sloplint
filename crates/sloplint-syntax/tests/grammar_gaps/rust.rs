@@ -457,25 +457,33 @@ fn turbofish_in_type_position_parses() {
 }
 
 #[test]
+fn only_nonempty_closure_parameters_allow_a_trailing_comma() {
+    run_clean(
+        "accepted.rs",
+        "fn run() { let f = |(x,y): (u8,u8),| x+y; let _ = f((1,2)); }",
+    );
+    for args in ["|,|", "|n: u8,,|", "|n: u8,"] {
+        let source = format!("fn run() {{ let _ = {args} 1; }}");
+        let bad = run("rejected.rs", &source);
+        assert!(bad.parse_error.is_some() && !bad.timed_out, "{args}");
+    }
+}
+
+#[test]
 fn numeric_tuple_field_patterns_parse() {
-    let a = run_clean(
-        "tuple_field_pattern.rs",
-        "fn f() {\n    let S { 0: a, 10: ref mut b, .. } = s;\n}\n",
-    );
-    assert!(
-        function_names(&a).contains(&"f"),
-        "function f recorded: {:?}",
-        function_names(&a)
-    );
-    let b = run_clean(
-        "tuple_field_pattern_attr.rs",
-        "fn f() {\n    let S { #[allow(unused)] 1: a } = s;\n}\n",
-    );
-    assert!(
-        function_names(&b).contains(&"f"),
-        "function f recorded: {:?}",
-        function_names(&b)
-    );
+    for (path, source) in [
+        (
+            "tuple_field_pattern.rs",
+            "fn f() {\n    let S { 0: a, 10: ref mut b, .. } = s;\n}\n",
+        ),
+        (
+            "tuple_field_pattern_attr.rs",
+            "fn f() {\n    let S { #[allow(unused)] 1: a } = s;\n}\n",
+        ),
+    ] {
+        let analysis = run_clean(path, source);
+        assert!(function_names(&analysis).contains(&"f"), "{path}");
+    }
 }
 
 // Constructs rustc rejects must stay parse errors here too.
@@ -583,10 +591,9 @@ fn invalid_code_still_reports_parse_error() {
         n.parse_error.is_some(),
         "numeric shorthand field must stay an error"
     );
-    // A missing expression is invalid in every grammar.
-    let d = run("empty_expr.rs", "fn broken() {\n    let x = ;\n}\n");
     assert!(
-        d.parse_error.is_some(),
-        "missing expression must stay an error"
+        run("empty_expr.rs", "fn broken() {\n    let x = ;\n}\n")
+            .parse_error
+            .is_some()
     );
 }

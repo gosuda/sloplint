@@ -230,17 +230,67 @@
       "type": "PREC_RIGHT",
       "value": 0,
       "content": {
-        "type": "SEQ",
+        "type": "CHOICE",
         "members": [
           {
-            "type": "CHOICE",
+            "type": "SEQ",
             "members": [
               {
                 "type": "CHOICE",
                 "members": [
                   {
-                    "type": "SYMBOL",
-                    "name": "modifiers"
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "modifiers"
+                      },
+                      {
+                        "type": "SEQ",
+                        "members": [
+                          {
+                            "type": "CHOICE",
+                            "members": [
+                              {
+                                "type": "SYMBOL",
+                                "name": "modifiers"
+                              },
+                              {
+                                "type": "BLANK"
+                              }
+                            ]
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "context_parameters"
+                          },
+                          {
+                            "type": "CHOICE",
+                            "members": [
+                              {
+                                "type": "SYMBOL",
+                                "name": "modifiers"
+                              },
+                              {
+                                "type": "BLANK"
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
+              },
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": "class"
                   },
                   {
                     "type": "SEQ",
@@ -249,8 +299,8 @@
                         "type": "CHOICE",
                         "members": [
                           {
-                            "type": "SYMBOL",
-                            "name": "modifiers"
+                            "type": "STRING",
+                            "value": "fun"
                           },
                           {
                             "type": "BLANK"
@@ -258,60 +308,74 @@
                         ]
                       },
                       {
-                        "type": "SYMBOL",
-                        "name": "context_parameters"
-                      },
-                      {
-                        "type": "CHOICE",
-                        "members": [
-                          {
-                            "type": "SYMBOL",
-                            "name": "modifiers"
-                          },
-                          {
-                            "type": "BLANK"
-                          }
-                        ]
+                        "type": "STRING",
+                        "value": "interface"
                       }
                     ]
                   }
                 ]
               },
               {
-                "type": "BLANK"
+                "type": "SYMBOL",
+                "name": "_class_header"
+              },
+              {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "class_body"
+                  },
+                  {
+                    "type": "BLANK"
+                  }
+                ]
               }
             ]
           },
           {
-            "type": "CHOICE",
+            "type": "SEQ",
             "members": [
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_enum_modifiers"
+                },
+                "named": true,
+                "value": "modifiers"
+              },
               {
                 "type": "STRING",
                 "value": "class"
               },
               {
-                "type": "SEQ",
+                "type": "SYMBOL",
+                "name": "_class_header"
+              },
+              {
+                "type": "CHOICE",
                 "members": [
                   {
-                    "type": "CHOICE",
-                    "members": [
-                      {
-                        "type": "STRING",
-                        "value": "fun"
-                      },
-                      {
-                        "type": "BLANK"
-                      }
-                    ]
+                    "type": "SYMBOL",
+                    "name": "enum_class_body"
                   },
                   {
-                    "type": "STRING",
-                    "value": "interface"
+                    "type": "BLANK"
                   }
                 ]
               }
             ]
-          },
+          }
+        ]
+      }
+    },
+    "_class_header": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
           {
             "type": "FIELD",
             "name": "name",
@@ -376,30 +440,37 @@
                 "type": "BLANK"
               }
             ]
-          },
-          {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "CHOICE",
-                "members": [
-                  {
-                    "type": "SYMBOL",
-                    "name": "class_body"
-                  },
-                  {
-                    "type": "SYMBOL",
-                    "name": "enum_class_body"
-                  }
-                ]
-              },
-              {
-                "type": "BLANK"
-              }
-            ]
           }
         ]
       }
+    },
+    "_enum_modifiers": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_modifier"
+          }
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "enum"
+          },
+          "named": true,
+          "value": "class_modifier"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_modifier"
+          }
+        }
+      ]
     },
     "object_declaration": {
       "type": "PREC_RIGHT",
@@ -3170,55 +3241,55 @@
       "content": {
         "type": "REPEAT1",
         "content": {
-          "type": "CHOICE",
-          "members": [
-            {
-              "type": "SYMBOL",
-              "name": "annotation"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "class_modifier"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "member_modifier"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "function_modifier"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "property_modifier"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "visibility_modifier"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "inheritance_modifier"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "parameter_modifier"
-            },
-            {
-              "type": "SYMBOL",
-              "name": "platform_modifier"
-            }
-          ]
+          "type": "SYMBOL",
+          "name": "_modifier"
         }
       }
+    },
+    "_modifier": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "annotation"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "class_modifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "member_modifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "function_modifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "property_modifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "visibility_modifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "inheritance_modifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "parameter_modifier"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "platform_modifier"
+        }
+      ]
     },
     "class_modifier": {
       "type": "CHOICE",
       "members": [
-        {
-          "type": "STRING",
-          "value": "enum"
-        },
         {
           "type": "STRING",
           "value": "sealed"
@@ -7324,6 +7395,10 @@
             },
             {
               "type": "STRING",
+              "value": "sealed"
+            },
+            {
+              "type": "STRING",
               "value": "override"
             }
           ]
@@ -7369,8 +7444,26 @@
   ],
   "conflicts": [
     [
-      "class_body",
-      "enum_class_body"
+      "_enum_modifiers",
+      "modifiers",
+      "type_modifiers",
+      "paren_type_modifiers",
+      "annotated_expression"
+    ],
+    [
+      "_enum_modifiers",
+      "modifiers",
+      "annotated_expression"
+    ],
+    [
+      "_enum_modifiers",
+      "modifiers",
+      "type_modifiers",
+      "annotated_expression"
+    ],
+    [
+      "_enum_modifiers",
+      "_reserved_identifier"
     ],
     [
       "declaration",
@@ -7425,10 +7518,6 @@
       "_reserved_identifier"
     ],
     [
-      "modifiers",
-      "annotated_expression"
-    ],
-    [
       "delegation_specifier",
       "type_modifiers",
       "paren_type_modifiers"
@@ -7444,17 +7533,6 @@
     [
       "annotated_expression",
       "type_modifiers",
-      "modifiers"
-    ],
-    [
-      "annotated_expression",
-      "type_modifiers",
-      "paren_type_modifiers"
-    ],
-    [
-      "annotated_expression",
-      "type_modifiers",
-      "modifiers",
       "paren_type_modifiers"
     ],
     [
@@ -7584,10 +7662,6 @@
     [
       "type_modifiers",
       "paren_type_modifiers"
-    ],
-    [
-      "secondary_constructor",
-      "_reserved_identifier"
     ]
   ],
   "precedences": [
@@ -7709,6 +7783,7 @@
     }
   ],
   "inline": [
+    "_modifier",
     "_statements",
     "_identifier"
   ],

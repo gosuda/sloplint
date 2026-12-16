@@ -704,6 +704,28 @@ fn explicit_backing_field_then_accessors_parse() {
 }
 
 #[test]
+fn sealed_is_a_modifier_or_a_value_by_position() {
+    let analysis = run_clean(
+        "sealed class Reply { object End : Reply() }\nclass Payload {\n    var sealed = false\n    fun finish() {\n        sealed = true\n    }\n}\n",
+    );
+    assert!(
+        analysis
+            .facts
+            .functions
+            .iter()
+            .any(|function| function.name == "finish")
+    );
+    run_invalid("class Payload { fun finish() { sealed = } }");
+    let facts = run_clean(
+        "@Deprecated(\"legacy\") internal enum class State { sealed, open; fun key(): State = this }\n",
+    ).facts;
+    assert_eq!(facts.functions[0].name, "key");
+    assert_eq!(facts.functions[0].visibility, Visibility::Restricted);
+    run_invalid("class Payload { sealed }");
+    run_invalid("class Payload { first, second }");
+}
+
+#[test]
 fn open_and_override_as_identifiers_parse() {
     run_clean(
         "fun a() { val open = 1; open(2) }\nclass A : SeekableByteChannel {\n    private var open = true\n    override fun close() { open = false }\n}\n",

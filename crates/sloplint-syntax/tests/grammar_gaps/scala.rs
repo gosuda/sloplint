@@ -565,6 +565,14 @@ fn braced_lambda_wildcard_and_eol_colon_call() {
 }
 
 #[test]
+fn decimal_continuations_preserve_the_whole_identifier() {
+    let analysis = run_clean("object Words { def x𝟏 = 1; def y١ = 2; def z１ = s\"$x𝟏$y١\" }\n");
+    assert_eq!(function_names(&analysis), ["x𝟏", "y١", "z１"]);
+    let bad = run("object Words { def ١x = 1 }\n");
+    assert!(bad.parse_error.is_some() && !bad.timed_out);
+}
+
+#[test]
 fn char_literal_and_comment_colon_and_unicode_symbol() {
     // `'/'` is a character literal, `x:/*note*/ T` still opens a typed
     // lambda colon, and `'op` quote names accept Unicode operator chars.

@@ -86,6 +86,7 @@ Grammar.js changes, one bullet per construct fixed:
   `variadic_parameter` nodes and their fields. The reproductions come
   from the public Rust corpus. No upstream patch was used.
 
+- Closure parameters accept a trailing comma after the last parameter. A comma without a parameter, doubled separators and a missing closing bar remain errors.
 - Type paths accept an explicit `::` before generic arguments. This
   includes nested applications such as `Vec::<Option::<u8>>::new()`,
   argument and result types, and trait bounds. These paths keep the

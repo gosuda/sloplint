@@ -113,6 +113,8 @@ also checks that the parser preserves commands and rejects invalid case patterns
   belongs to the same shell word.
   Empty substitutions are valid. The two quote flags share a byte so
   storing the backtick state does not reduce the space for delimiters.
+  In a legacy command substitution, a final literal dollar sign leaves the closing backtick intact.
+- A digit can touch a command substitution inside arithmetic expansion. The command still contributes a call. A space between the operands requires an operator.
 - A file redirect requires a word on the same logical line. A leading
   zero can be a descriptor, and functions can carry several redirects.
   The special parameters `!` and `#` accept a default word without

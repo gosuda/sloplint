@@ -40,6 +40,7 @@
 
 ## Changes to grammar.js
 
+- Scala 3 permits Unicode decimal digits after the first character of an identifier, including in string interpolation. A digit cannot start the identifier.
 - A single non-ASCII mathematical operator can name a value or method, including `⁄` and `⦁`. The Scala 2 arrow `⇒` remains a lambda arrow.
 
 Kept hunks (each names the shape it fixes; none of these parses cleanly

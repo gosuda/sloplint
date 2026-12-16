@@ -22,7 +22,10 @@ module.exports = grammar({
   name: 'kotlin',
 
   conflicts: $ => [
-    [$.class_body, $.enum_class_body],
+    [$._enum_modifiers, $.modifiers, $.type_modifiers, $.paren_type_modifiers, $.annotated_expression],
+    [$._enum_modifiers, $.modifiers, $.annotated_expression],
+    [$._enum_modifiers, $.modifiers, $.type_modifiers, $.annotated_expression],
+    [$._enum_modifiers, $._reserved_identifier],
     // `_file_statement` offers both `declaration` and `statement`, so a
     // top-level `class C {}` reduces under either supertype — the trees
     // are identical.
@@ -52,14 +55,11 @@ module.exports = grammar({
     [$.type, $._receiver_type],
     [$._dynamic_type, $._reserved_identifier],
 
-    [$.modifiers, $.annotated_expression],
 
     [$.delegation_specifier, $.type_modifiers, $.paren_type_modifiers],
     [$.delegation_specifier, $.paren_type_modifiers],
     [$.annotated_expression, $.type_modifiers],
-    [$.annotated_expression, $.type_modifiers, $.modifiers],
     [$.annotated_expression, $.type_modifiers, $.paren_type_modifiers],
-    [$.annotated_expression, $.type_modifiers, $.modifiers, $.paren_type_modifiers],
     [$.parameter_modifiers, $.type_modifiers],
     [$.parameter_modifiers, $.type_modifiers, $.paren_type_modifiers],
     // `suspend @Anno` — suspend is a function modifier, a type modifier,
@@ -100,7 +100,6 @@ module.exports = grammar({
     [$.modifiers, $.type_modifiers, $.paren_type_modifiers, $.annotated_expression],
     [$.type_modifiers, $.paren_type_modifiers, $.annotated_expression],
     [$.type_modifiers, $.paren_type_modifiers],
-    [$.secondary_constructor, $._reserved_identifier],
   ],
 
   extras: $ => [
@@ -147,6 +146,7 @@ module.exports = grammar({
   ],
 
   inline: $ => [
+    $._modifier,
     $._statements,
     $._identifier,
   ],
@@ -213,16 +213,29 @@ module.exports = grammar({
       $.type_alias,
     ),
 
-    class_declaration: $ => prec.right(seq(
-      optional(choice($.modifiers, seq(optional($.modifiers), $.context_parameters, optional($.modifiers)))),
-      choice('class', seq(optional('fun'), 'interface')),
+    class_declaration: $ => prec.right(choice(
+      seq(
+        optional(choice($.modifiers, seq(optional($.modifiers), $.context_parameters, optional($.modifiers)))),
+        choice('class', seq(optional('fun'), 'interface')),
+        $._class_header,
+        optional($.class_body),
+      ),
+      seq(alias($._enum_modifiers, $.modifiers), 'class', $._class_header, optional($.enum_class_body)),
+    )),
+
+    _class_header: $ => prec.right(seq(
       field('name', $.identifier),
       optional($.type_parameters),
       optional($.primary_constructor),
       optional(seq(':', $.delegation_specifiers)),
       optional($.type_constraints),
-      optional(choice($.class_body, $.enum_class_body)),
     )),
+
+    _enum_modifiers: $ => seq(
+      repeat($._modifier),
+      alias('enum', $.class_modifier),
+      repeat($._modifier),
+    ),
 
     object_declaration: $ => prec.right(seq(
       optional($.modifiers),
@@ -604,7 +617,9 @@ module.exports = grammar({
       $.statement,
     ),
 
-    modifiers: $ => prec.right(repeat1(choice(
+    modifiers: $ => prec.right(repeat1($._modifier)),
+
+    _modifier: $ => choice(
       $.annotation,
       $.class_modifier,
       $.member_modifier,
@@ -614,10 +629,9 @@ module.exports = grammar({
       $.inheritance_modifier,
       $.parameter_modifier,
       $.platform_modifier,
-    ))),
+    ),
 
     class_modifier: _ => choice(
-      'enum',
       'sealed',
       'annotation',
       'data',
@@ -1295,6 +1309,7 @@ module.exports = grammar({
         'value',
         'context',
         'open',
+        'sealed',
         'override',
       ),
       $.identifier,

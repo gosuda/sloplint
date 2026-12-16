@@ -69,6 +69,7 @@ module.exports = grammar({
     [$.redirected_statement, $._continued_redirected_statement],
     [$.redirected_statement, $._continued_redirected_statement, $.command],
     [$.redirected_statement, $.command, $.command_substitution],
+    [$.redirected_statement, $.command, $._immediate_command_substitution],
     [$.function_definition, $.command_name],
     [$.pipeline],
     [$._backtick_body],
@@ -868,12 +869,32 @@ module.exports = grammar({
     )),
 
     _arithmetic_concatenation: $ => seq(
-      choice($.simple_expansion, $.expansion, alias(choice('0x', '0X'), $.number)),
+      choice(
+        $.number,
+        $.simple_expansion,
+        $.expansion,
+        $._substitution,
+        alias(choice('0x', '0X'), $.number),
+      ),
       repeat1(choice(
         alias($._immediate_simple_expansion, $.simple_expansion),
         alias($._immediate_expansion, $.expansion),
+        alias($._immediate_command_substitution, $.command_substitution),
+        alias($._immediate_arithmetic_expansion, $.arithmetic_expansion),
         alias(token.immediate(/\d+/), $.number),
       )),
+    ),
+
+    _immediate_command_substitution: $ => choice(
+      seq(token.immediate('$('), $._statements, ')'),
+      seq(token.immediate('$('), field('redirect', $.file_redirect), ')'),
+      prec(1, seq(token.immediate('`'), $._backtick_command)),
+      seq(token.immediate('$`'), $._backtick_command),
+    ),
+
+    _immediate_arithmetic_expansion: $ => choice(
+      seq(token.immediate('$('), alias($._expansion_open, '('), $._arithmetic_body),
+      seq(token.immediate('$['), $._arithmetic_expression, ']'),
     ),
 
     _arithmetic_binary_expression: $ => {
@@ -990,8 +1011,9 @@ module.exports = grammar({
     number: $ => choice(
       /-?(0x)?[0-9]+(#[0-9A-Za-z@_]+)?/,
       seq(/-?(0x)?[0-9]+#/, choice(
-        $.expansion,
-        $._substitution,
+        alias($._immediate_expansion, $.expansion),
+        alias($._immediate_command_substitution, $.command_substitution),
+        alias($._immediate_arithmetic_expansion, $.arithmetic_expansion),
         alias($._immediate_simple_expansion, $.simple_expansion),
       )),
     ),

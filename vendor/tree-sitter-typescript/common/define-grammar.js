@@ -4,6 +4,18 @@
 // with `--js-runtime native` (no Node); both give byte-identical parser.c files.
 import JavaScript from '../../tree-sitter-javascript/grammar.js';
 
+const typeModuleKeywords = [
+  'abstract', 'any', 'boolean', 'function', 'never', 'number', 'object',
+  'string', 'symbol', 'type', 'undefined', 'unknown',
+];
+
+function tupleLabel($) {
+  return choice(reserved('type_name', $.identifier), alias(choice(
+    ...typeModuleKeywords, 'false', 'import', 'infer', 'keyof', 'new', 'null',
+    'readonly', 'this', 'true', 'typeof', 'unique', 'void',
+  ), $.identifier));
+}
+
 function classDeclaration($, body) {
   return prec.left('declaration', seq(
     repeat(field('decorator', $.decorator)),
@@ -58,6 +70,7 @@ export default function defineGrammar(dialect) {
     name: dialect,
 
     reserved: {
+      type_name: _ => [...JavaScript.grammar.reserved.global, 'enum'],
       type_query: _ => JavaScript.grammar.reserved.global.filter(word => word.value !== 'super'),
     },
 
@@ -131,6 +144,16 @@ export default function defineGrammar(dialect) {
     ]),
 
     conflicts: ($, previous) => previous.concat([
+      [$.undefined, $._type_module_name],
+      [$.true, $.optional_tuple_parameter],
+      [$.false, $.optional_tuple_parameter],
+      [$.null, $.optional_tuple_parameter],
+      [$.undefined, $.optional_tuple_parameter],
+      [$.this, $.optional_tuple_parameter],
+      [$._nested_type_module, $.nested_type_identifier],
+      [$.primary_expression, $._type_module_name],
+      [$.predefined_type, $._type_module_name],
+      [$._type_module_name, $.primary_type],
       [$.optional_tuple_parameter, $.predefined_type],
       [$.literal_type, $.pattern],
       [$.primary_expression, $.pattern, $.literal_type],
@@ -147,8 +170,6 @@ export default function defineGrammar(dialect) {
       // This appears to be necessary to parse a parenthesized class expression
       [$.class],
 
-      [$.nested_identifier, $.nested_type_identifier, $.primary_expression],
-      [$.nested_identifier, $.nested_type_identifier],
 
       [$._call_signature, $.function_type],
       [$._call_signature, $.constructor_type],
@@ -771,8 +792,16 @@ export default function defineGrammar(dialect) {
         $._semicolon,
       ),
 
+      _type_module_name: $ => choice(reserved('type_name', $.identifier), alias(choice(...typeModuleKeywords), $.identifier)),
+
+      _nested_type_module: $ => prec('member', seq(
+        field('object', choice($._type_module_name, alias($._nested_type_module, $.member_expression))),
+        '.',
+        field('property', reserved('properties', alias($.identifier, $.property_identifier))),
+      )),
+
       nested_type_identifier: $ => prec('member', seq(
-        field('module', choice($.identifier, $.nested_identifier)),
+        field('module', choice($._type_module_name, alias($._nested_type_module, $.nested_identifier))),
         '.',
         field('name', $._type_identifier),
       )),
@@ -872,7 +901,6 @@ export default function defineGrammar(dialect) {
       // but was a nightmare to get working.
       _type_query_member_expression_in_type_annotation: $ => seq(
         field('object', choice(
-          $.import,
           alias($._type_query_member_expression_in_type_annotation, $.member_expression),
           alias($._type_query_call_expression_in_type_annotation, $.call_expression),
           alias($._type_query_import_call_expression_in_type_annotation, $.call_expression),
@@ -916,12 +944,12 @@ export default function defineGrammar(dialect) {
       ),
 
       tuple_parameter: $ => seq(
-        field('name', choice($.identifier, alias(choice($._reserved_identifier, 'function', 'default'), $.identifier), $.rest_pattern)),
+        field('name', choice(tupleLabel($), $.rest_pattern)),
         field('type', $.type_annotation),
       ),
 
       optional_tuple_parameter: $ => seq(
-        field('name', choice($.identifier, alias(choice($._reserved_identifier, 'function', 'default'), $.identifier))),
+        field('name', tupleLabel($)),
         '?',
         field('type', $.type_annotation),
       ),

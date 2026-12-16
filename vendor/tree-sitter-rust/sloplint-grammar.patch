@@ -274,12 +274,12 @@
 -      sepBy(',', choice(
 -        $._pattern,
 -        $.parameter,
-+      sepBy(',', seq(
-+        repeat($.attribute_item),
-+        choice(
-+          $._pattern,
-+          $.parameter,
-+        ),
++      optional(seq(
++        sepBy1(',', seq(
++          repeat($.attribute_item),
++          choice($._pattern, $.parameter),
++        )),
++        optional(','),
        )),
        '|',
      ),

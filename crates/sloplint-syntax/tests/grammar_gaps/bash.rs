@@ -342,6 +342,18 @@ fn a_regex_match_with_grouping_spanning_a_continuation_parses() {
 }
 
 #[test]
+fn a_final_literal_dollar_leaves_the_backtick_for_the_active_substitution() {
+    let analysis = run_clean("item=`printf abc | grep ab$`\nprintf '%s' \"$item\"\n");
+    assert_eq!(callees(&analysis), ["printf", "grep", "printf"]);
+    assert_eq!(analysis.facts.calls[1].args.len(), 1);
+    let nested = run_clean("echo `echo $(echo `echo $`)`\n");
+    assert_eq!(callees(&nested), ["echo", "echo", "echo", "echo"]);
+    assert_eq!(nested.facts.calls[0].args.len(), 1);
+    let bad = run("item=`printf abc | grep ab$\n");
+    assert!(bad.parse_error.is_some() && !bad.timed_out);
+}
+
+#[test]
 fn a_backtick_substitution_concatenated_with_words_keeps_its_shape() {
     let analysis = run_clean("echo a`b`c\necho a`b` c\n");
     assert_eq!(callees(&analysis), ["echo", "b", "echo", "b"]);
@@ -441,6 +453,27 @@ fn an_unterminated_function_body_with_a_redirect_still_reports_a_parse_error() {
         analysis.parse_error.is_some(),
         "a missing closing brace must not parse"
     );
+}
+
+#[test]
+fn arithmetic_concatenation_retains_only_the_expanded_commands() {
+    for source in [
+        "value=$(( 1$(printf 2) ))\n",
+        "value=$(( $(printf 1)2 ))\n",
+        "value=$((0x1$(printf f)))\n",
+        "value=$((1`printf 2`))\n",
+        "value=$((16#$(printf ff)))\n",
+    ] {
+        assert_eq!(callees(&run_clean(source)), ["printf"], "{source}");
+    }
+    for source in [
+        "value=$((1 $(printf 2)))\n",
+        "value=$((1$(printf 2))\n",
+        "value=$((16# $(printf ff)))\n",
+    ] {
+        let bad = run(source);
+        assert!(bad.parse_error.is_some() && !bad.timed_out, "{source}");
+    }
 }
 
 #[test]

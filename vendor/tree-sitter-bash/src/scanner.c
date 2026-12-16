@@ -61,7 +61,7 @@ typedef struct {
     uint8_t last_glob_paren_depth;
     bool ext_was_in_double_quote;
     bool ext_saw_outside_quote;
-    bool in_backticks;
+    uint8_t backtick_depth;
     Array(Heredoc) heredocs;
 } Scanner;
 
@@ -83,7 +83,7 @@ static void reset(Scanner *scanner) {
     scanner->last_glob_paren_depth = 0;
     scanner->ext_was_in_double_quote = false;
     scanner->ext_saw_outside_quote = false;
-    scanner->in_backticks = 0;
+    scanner->backtick_depth = 0;
 }
 
 static unsigned serialize(Scanner *scanner, char *buffer) {
@@ -91,7 +91,7 @@ static unsigned serialize(Scanner *scanner, char *buffer) {
 
     buffer[size++] = (char)scanner->last_glob_paren_depth;
     buffer[size++] = (char)(scanner->ext_was_in_double_quote | (scanner->ext_saw_outside_quote << 1));
-    buffer[size++] = (char)scanner->in_backticks;
+    buffer[size++] = (char)scanner->backtick_depth;
     buffer[size++] = (char)scanner->heredocs.size;
 
     for (uint32_t i = 0; i < scanner->heredocs.size; i++) {
@@ -125,7 +125,7 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
         }
         uint8_t last_glob_paren_depth = buffer[size++];
         const uint8_t quotes = (uint8_t)buffer[size++];
-        bool in_backticks = buffer[size++];
+        uint8_t backtick_depth = (uint8_t)buffer[size++];
         uint32_t heredoc_count = (unsigned char)buffer[size++];
         for (uint32_t i = 0; i < heredoc_count; i++) {
             Heredoc *heredoc = NULL;
@@ -172,7 +172,7 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
         scanner->last_glob_paren_depth = last_glob_paren_depth;
         scanner->ext_was_in_double_quote = quotes & 1;
         scanner->ext_saw_outside_quote = quotes & 2;
-        scanner->in_backticks = in_backticks;
+        scanner->backtick_depth = backtick_depth;
     }
 }
 
@@ -246,12 +246,16 @@ static bool scan_heredoc_word(TSLexer *lexer, Heredoc *heredoc) {
     return !quote && (heredoc->is_raw || heredoc->delimiter.size > 0);
 }
 
-static inline bool scan_bare_dollar(TSLexer *lexer) {
+static inline bool scan_bare_dollar(const Scanner *scanner, TSLexer *lexer) {
     advance(lexer);
     lexer->result_symbol = BARE_DOLLAR;
     lexer->mark_end(lexer);
     const int32_t c = lexer->lookahead;
-    return iswspace(c) || lexer->eof(lexer) ||
+    if (scanner->backtick_depth && c == '\\') {
+        advance(lexer);
+        return lexer->lookahead == '\x60';
+    }
+    return iswspace(c) || lexer->eof(lexer) || (scanner->backtick_depth && c == '`') ||
            (c > 0 && c < 128 && ispunct(c) && !strchr("{([*@?!#-$_'`\\", c));
 }
 
@@ -673,13 +677,13 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         lexer->result_symbol = FILE_DESTINATION;
         return redirect_word_follows(lexer);
     }
-    if (valid_symbols[LEAVE_BACKTICKS] && scanner->in_backticks && !in_error_recovery(valid_symbols)) {
-        scanner->in_backticks = false;
+    if (valid_symbols[LEAVE_BACKTICKS] && scanner->backtick_depth && !in_error_recovery(valid_symbols)) {
+        scanner->backtick_depth--;
         lexer->result_symbol = LEAVE_BACKTICKS;
         return true;
     }
-    if (valid_symbols[ENTER_BACKTICKS] && !scanner->in_backticks && !in_error_recovery(valid_symbols)) {
-        scanner->in_backticks = true;
+    if (valid_symbols[ENTER_BACKTICKS] && scanner->backtick_depth < UINT8_MAX && !in_error_recovery(valid_symbols)) {
+        scanner->backtick_depth++;
         lexer->result_symbol = ENTER_BACKTICKS;
         return true;
     }
@@ -716,7 +720,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                 return !lexer->eof(lexer) && !heredoc_word_boundary(lexer->lookahead);
             }
             if (lexer->lookahead == '`') {
-                return !scanner->in_backticks;
+                return !scanner->backtick_depth;
             }
             // A final unpaired backslash is literal and stays in the current word.
             if (lexer->lookahead == '\\') {
@@ -786,7 +790,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
 
     if (scanner->heredocs.size > 0 && !in_error_recovery(valid_symbols)) {
         Heredoc *heredoc = array_back(&scanner->heredocs);
-        const bool backtick_end = scanner->in_backticks && (scanner->heredocs.size == 1 ||
+        const bool backtick_end = scanner->backtick_depth && (scanner->heredocs.size == 1 ||
             array_get(&scanner->heredocs, scanner->heredocs.size - 2)->phase != HEREDOC_PENDING);
         if (heredoc->phase == HEREDOC_OPENING && valid_symbols[HEREDOC_START]) {
             return scan_heredoc_start(scanner, lexer);
@@ -855,7 +859,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             if (valid_symbols[REGEX_NO_SPACE]) {
                 return scan_regex(lexer, REGEX_NO_SPACE);
             }
-            return scan_bare_dollar(lexer);
+            return scan_bare_dollar(scanner, lexer);
         }
         if (lexer->lookahead == '-') {
             advance(lexer);

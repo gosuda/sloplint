@@ -1358,12 +1358,12 @@ module.exports = grammar({
 
     closure_parameters: $ => seq(
       '|',
-      sepBy(',', seq(
-        repeat($.attribute_item),
-        choice(
-          $._pattern,
-          $.parameter,
-        ),
+      optional(seq(
+        sepBy1(',', seq(
+          repeat($.attribute_item),
+          choice($._pattern, $.parameter),
+        )),
+        optional(','),
       )),
       '|',
     ),
