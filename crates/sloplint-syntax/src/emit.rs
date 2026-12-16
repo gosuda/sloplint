@@ -378,6 +378,29 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         }
     }
 
+    fn in_nested_signature(&self, body_start: usize) -> bool {
+        self.make_cx()
+            .ancestors()
+            .take_while(|ancestor| ancestor.start_byte() >= body_start)
+            .any(|ancestor| {
+                matches!(
+                    ancestor.kind(),
+                    "formal_parameters"
+                        | "parameters"
+                        | "parameter_list"
+                        | "type_parameters"
+                        | "type_parameter_list"
+                        | "function_value_parameters"
+                        | "lambda_parameters"
+                        | "function_type"
+                        | "function_signature"
+                        | "method_signature"
+                        | "call_signature"
+                        | "construct_signature"
+                )
+            })
+    }
+
     fn push_body_comment(&mut self, node: tree_sitter::Node<'_>) {
         let Some(frame) = self.fn_stack.last().filter(|_| self.collect_facts) else {
             return;
@@ -386,7 +409,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             return;
         };
         let start = node.start_byte();
-        if start < body_start {
+        if start < body_start || self.in_nested_signature(body_start) {
             return;
         }
         let line_start = slice(self.src, 0, start).rfind('\n').map_or(0, |i| i + 1);

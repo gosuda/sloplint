@@ -5,3 +5,4 @@ build.py:2 info slop/step-comment
 deploy.ts:2 info slop/step-comment
 model.als:3 info slop/step-comment
 sync.ps1:3 info slop/step-comment
+deploy.ts:20 info slop/step-comment
