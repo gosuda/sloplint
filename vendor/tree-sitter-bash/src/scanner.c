@@ -16,7 +16,8 @@ enum TokenType {
     EMPTY_VALUE,
     CONCAT,
     VARIABLE_NAME,
-    TEST_OPERATOR,
+    TEST_UNARY_OPERATOR,
+    TEST_BINARY_OPERATOR,
     REGEX,
     REGEX_NO_SLASH,
     REGEX_NO_SPACE,
@@ -30,6 +31,7 @@ enum TokenType {
     EXTERNAL_EXPANSION_SYM_EQUAL,
     CLOSING_BRACE,
     CLOSING_BRACKET,
+    DOUBLE_CLOSING_BRACKET,
     HEREDOC_ARROW,
     HEREDOC_ARROW_DASH,
     HERESTRING_ARROW,
@@ -672,6 +674,54 @@ static bool scan_glob_tail(Scanner *scanner, TSLexer *lexer, bool has_glob) {
     return false;
 }
 
+static bool is_test_unary_operator_spelling(int32_t first, uint32_t count) {
+    if (count == 1) {
+        switch (first) {
+            case 'a':
+            case 'b':
+            case 'c':
+            case 'd':
+            case 'e':
+            case 'f':
+            case 'g':
+            case 'h':
+            case 'k':
+            case 'n':
+            case 'o':
+            case 'p':
+            case 'r':
+            case 's':
+            case 't':
+            case 'u':
+            case 'v':
+            case 'w':
+            case 'x':
+            case 'z':
+            case 'G':
+            case 'L':
+            case 'N':
+            case 'O':
+            case 'R':
+            case 'S':
+                return true;
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
+static bool is_test_binary_operator_spelling(int32_t first, int32_t second, uint32_t count) {
+    if (count == 2) {
+        return (first == 'e' && second == 'q') || (first == 'n' && second == 'e') ||
+               (first == 'l' && second == 't') || (first == 'l' && second == 'e') ||
+               (first == 'g' && second == 't') || (first == 'g' && second == 'e') ||
+               (first == 'e' && second == 'f') || (first == 'n' && second == 't') ||
+               (first == 'o' && second == 't');
+    }
+    return false;
+}
+
 static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     if (valid_symbols[FILE_DESTINATION] && !in_error_recovery(valid_symbols)) {
         lexer->result_symbol = FILE_DESTINATION;
@@ -710,7 +760,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
               (lexer->lookahead == '}' && valid_symbols[CLOSING_BRACE]) ||
               (lexer->lookahead == ']' && valid_symbols[CLOSING_BRACKET]))) {
             lexer->result_symbol = CONCAT;
-            if (lexer->lookahead == ']' && valid_symbols[TEST_OPERATOR] && lexer->get_column(lexer) == 0) {
+            if (lexer->lookahead == ']' && valid_symbols[DOUBLE_CLOSING_BRACKET] && lexer->get_column(lexer) == 0) {
                 lexer->mark_end(lexer);
                 advance(lexer);
                 if (lexer->lookahead != ']') {
@@ -813,7 +863,13 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
 
     const bool glob_suffix =
         valid_symbols[EXTGLOB_PATTERN] && !valid_symbols[BRACE_START] && !iswspace(lexer->lookahead);
-    if (valid_symbols[TEST_OPERATOR] && !valid_symbols[EXPANSION_WORD]) {
+    if (valid_symbols[BARE_DOLLAR] && !valid_symbols[EXPANSION_WORD] && !in_error_recovery(valid_symbols) && lexer->lookahead == '$') {
+        if (valid_symbols[REGEX_NO_SPACE]) {
+            return scan_regex(lexer, REGEX_NO_SPACE);
+        }
+        return scan_bare_dollar(scanner, lexer);
+    }
+    if ((valid_symbols[TEST_UNARY_OPERATOR] || valid_symbols[TEST_BINARY_OPERATOR]) && !valid_symbols[EXPANSION_WORD]) {
         while (iswspace(lexer->lookahead) && lexer->lookahead != '\n') {
             skip(lexer);
         }
@@ -864,13 +920,31 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         if (lexer->lookahead == '-') {
             advance(lexer);
 
-            bool advanced_once = false;
+            uint32_t count = 0;
+            int32_t first = 0;
+            int32_t second = 0;
             while (iswalpha(lexer->lookahead)) {
-                advanced_once = true;
+                if (count == 0) {
+                    first = lexer->lookahead;
+                } else if (count == 1) {
+                    second = lexer->lookahead;
+                }
+                count++;
                 advance(lexer);
             }
 
-            if (iswspace(lexer->lookahead) && advanced_once) {
+            const bool unary_spelling = is_test_unary_operator_spelling(first, count);
+            const bool binary_spelling = is_test_binary_operator_spelling(first, second, count);
+            const bool operator_spelling = unary_spelling || binary_spelling;
+            const enum TokenType operator_symbol =
+                unary_spelling ? TEST_UNARY_OPERATOR : TEST_BINARY_OPERATOR;
+            const bool operator_valid =
+                unary_spelling ? valid_symbols[TEST_UNARY_OPERATOR] : valid_symbols[TEST_BINARY_OPERATOR];
+
+            if (operator_spelling && iswspace(lexer->lookahead)) {
+                if (!operator_valid) {
+                    return false;
+                }
                 lexer->mark_end(lexer);
                 advance(lexer);
                 if (lexer->lookahead == '}' && valid_symbols[CLOSING_BRACE]) {
@@ -881,12 +955,25 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
                     }
                     return false;
                 }
-                lexer->result_symbol = TEST_OPERATOR;
+                lexer->result_symbol = operator_symbol;
                 return true;
             }
-            if (iswspace(lexer->lookahead) && valid_symbols[EXTGLOB_PATTERN]) {
+            if (operator_spelling &&
+                (lexer->lookahead == ')' || lexer->lookahead == ']')) {
+                if (!operator_valid) {
+                    return false;
+                }
+                lexer->mark_end(lexer);
+                lexer->result_symbol = operator_symbol;
+                return true;
+            }
+            if (iswspace(lexer->lookahead) && valid_symbols[EXTGLOB_PATTERN] && count == 0) {
                 lexer->result_symbol = EXTGLOB_PATTERN;
                 return true;
+            }
+            if (iswspace(lexer->lookahead) && valid_symbols[TEST_UNARY_OPERATOR] &&
+                valid_symbols[TEST_BINARY_OPERATOR]) {
+                return false;
             }
         }
     }
@@ -996,7 +1083,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             }
             if (lexer->lookahead == '=' || lexer->lookahead == '[' ||
                 (lexer->lookahead == ':' && !valid_symbols[CLOSING_BRACE] && !valid_symbols[OPENING_PAREN] &&
-                 !valid_symbols[TEST_OPERATOR]) ||
+                 !(valid_symbols[TEST_UNARY_OPERATOR] || valid_symbols[TEST_BINARY_OPERATOR])) ||
                 lexer->lookahead == '%' ||
                 (lexer->lookahead == '#' && !is_number) || lexer->lookahead == '@' ||
                 (lexer->lookahead == '-' && valid_symbols[CLOSING_BRACE])) {

@@ -654,6 +654,8 @@ fn a_continued_comparison_keeps_the_closing_brackets_at_column_zero() {
         "[[ $a == x\\\n ]]",
         "[[ $a == x \\\n  ]]",
         "[ \"$a\" = yes \\\n]",
+        "[[ -f \"$file\" \\\n]]",
+        "[[ $a -eq -1 \\\n]]",
     ] {
         assert_variable_calls(source, &[]);
     }
@@ -661,6 +663,15 @@ fn a_continued_comparison_keeps_the_closing_brackets_at_column_zero() {
         "if [[ \\\n$a == true || \\\n$b = yes \\\n]]; then send $a; fi",
         &[("send", &["a"])],
     );
+    let analysis = run_clean("[[ $a == x \\\n]] && printf ok");
+    assert_eq!(callees(&analysis), ["printf"]);
+    assert_eq!(analysis.facts.calls[0].args.len(), 1);
+    let analysis = run_clean("echo \"a\"\\\n]]");
+    assert_eq!(callees(&analysis), ["echo"]);
+    assert_eq!(analysis.facts.calls[0].args.len(), 1);
+    for source in ["[[ $a = x \\\n]", "[[ $a = x \\\n]]more"] {
+        run_known_gap(source);
+    }
 }
 
 #[test]
@@ -1074,4 +1085,338 @@ fn a_here_string_without_a_word_still_reports_a_parse_error() {
             "`<<<` needs a word in:\n{source}"
         );
     }
+}
+
+#[test]
+fn negated_case_alternatives_and_following_branch_keep_their_commands() {
+    let source = concat!(
+        "if ! case \"$value\" in\n",
+        "  one) printf '%s\\n' one ;;\n",
+        "  *) false ;;\n",
+        "esac; then\n",
+        "  printf '%s\\n' failed\n",
+        "fi\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(callees(&analysis), ["printf", "false", "printf"]);
+    let arg_counts: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| call.args.len())
+        .collect();
+    assert_eq!(arg_counts, [2, 0, 2]);
+    run_known_gap(concat!(
+        "if ! case \"$value\" in\n",
+        "  one) true ;;\n",
+        "then\n",
+        "  :\n",
+        "fi\n",
+    ));
+}
+
+#[test]
+fn test_dash_operand_does_not_consume_the_closing_bracket() {
+    for source in [
+        "check() { [ \"$value\" = - ] || printf '%s\\n' \"$value\"; }\n",
+        "check() { [[ \"$value\" = - ]] || printf '%s\\n' \"$value\"; }\n",
+        "check() { [ \"$value\" = '-' ] || printf '%s\\n' \"$value\"; }\n",
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), ["check"], "{source}");
+        assert_eq!(callees(&analysis), ["printf"], "{source}");
+        assert_eq!(analysis.facts.calls[0].args.len(), 2, "{source}");
+    }
+    for (source, argc) in [
+        ("check() { printf -- \"%s\" \"$value\"; }\n", 3),
+        ("check() { printf -v dest \"%s\" \"$value\"; }\n", 4),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), ["check"], "{source}");
+        assert_eq!(callees(&analysis), ["printf"], "{source}");
+        assert_eq!(analysis.facts.calls[0].args.len(), argc, "{source}");
+        assert_eq!(
+            analysis.facts.calls[0].args[0].shape,
+            ArgShape::Str { longest_static: 2 },
+            "{source}"
+        );
+    }
+    let source = "check() { [[ \"$value\" -eq -1 ]] || echo no; }\n";
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["check"]);
+    assert_eq!(callees(&analysis), ["echo"]);
+    let language: tree_sitter::Language = tree_sitter_bash::LANGUAGE.into();
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&language).expect("bash language loads");
+    let tree = parser.parse(source, None).expect("parser returns a tree");
+    let root = tree.root_node();
+    let mut stack = vec![root];
+    let binary = loop {
+        let node = stack.pop().expect("a binary_expression node exists");
+        if node.kind() == "binary_expression" {
+            break node;
+        }
+        for i in (0..node.child_count()).rev() {
+            if let Some(child) = node.child(i) {
+                stack.push(child);
+            }
+        }
+    };
+    let right = binary
+        .child_by_field_name("right")
+        .expect("comparator has a right operand");
+    assert_eq!(right.kind(), "unary_expression");
+    assert_eq!(
+        right
+            .utf8_text(source.as_bytes())
+            .expect("right operand is utf8"),
+        "-1"
+    );
+    run_known_gap("check() { [[ \"$value\" == ]] && :; }\n");
+}
+
+#[test]
+fn negated_case_compound_alternatives_keep_their_calls() {
+    let analysis = run_clean("! define() { printf inner; }\n");
+    assert_eq!(function_names(&analysis), ["define"]);
+    assert_eq!(callees(&analysis), ["printf"]);
+
+    let analysis = run_clean("! { printf grouped; }\n");
+    assert_eq!(callees(&analysis), ["printf"]);
+
+    let analysis = run_clean("check() {\n  ! if true; then printf branch; fi\n}\n");
+    assert_eq!(function_names(&analysis), ["check"]);
+    assert_eq!(callees(&analysis), ["true", "printf"]);
+
+    let analysis = run_clean("! while false; do printf loop; done\n");
+    assert_eq!(callees(&analysis), ["false", "printf"]);
+
+    let analysis = run_clean("! for _ in a; do printf each; done\n");
+    assert_eq!(callees(&analysis), ["printf"]);
+
+    let analysis = run_clean("! for ((i = 0; i < 1; i++)); do printf counted; done\n");
+    assert_eq!(callees(&analysis), ["printf"]);
+
+    let analysis = run_clean("check() { ! ((value > 0)) || printf no; }\n");
+    assert_eq!(function_names(&analysis), ["check"]);
+    assert_eq!(callees(&analysis), ["printf"]);
+
+    let analysis = run_clean("if ! { printf x; }; then printf y; fi\n");
+    assert_eq!(callees(&analysis), ["printf", "printf"]);
+    run_clean("! (( ))\n");
+}
+
+#[test]
+fn test_dash_operand_standalone_minus_stays_a_word() {
+    for source in [
+        "check() { [[ - ]] || printf no; }\n",
+        "check() { [[ -a - ]] || printf no; }\n",
+        "check() { [[ -n - ]] || printf no; }\n",
+        "check() { [[ 1 -eq - ]] || printf no; }\n",
+        "check() { [[ - -eq 1 ]] || printf no; }\n",
+        "check() { [[ - && - ]] || printf no; }\n",
+        "check() { [[ -l ]] || printf no; }\n",
+        "check() { [[ -abc ]] || printf no; }\n",
+        "check() { [[ -1 ]] || printf no; }\n",
+        "check() { [ - - ] || printf no; }\n",
+        "check() { [ -n ] || printf no; }\n",
+        "check() { [[ \"$value\" -eq -1 ]] || printf no; }\n",
+        "check() { [[ -n foo$ ]] || printf no; }\n",
+        "check() { [[ foo$ == x ]] || printf no; }\n",
+        "check() { [[ -n $ ]] || printf no; }\n",
+        "check() { [[ $x == $ ]] || printf no; }\n",
+        "check() { [[ -n ${x}$ ]] || printf no; }\n",
+        "check() { [[ $x = a$b$ ]] || printf no; }\n",
+        "check() { [[ $x = \"$b\"$ ]] || printf no; }\n",
+        "check() { [[ $x =~ ^foo$ ]] || printf no; }\n",
+        "check() { [[ -n ${x} ]] || printf no; }\n",
+        "check() { [[ -n a$z ]] || printf no; }\n",
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), ["check"], "{source}");
+        assert_eq!(callees(&analysis), ["printf"], "{source}");
+    }
+    for source in ["[[ $x = foo$\n", "[[ -n foo$ && ]]\n"] {
+        run_known_gap(source);
+    }
+}
+
+#[test]
+fn test_dash_operand_rejects_second_dash_and_bare_unary_operators() {
+    for source in [
+        "check() { [[ - - ]] || printf no; }\n",
+        "check() { [[ + - ]] || printf no; }\n",
+        "check() { [[ ~ - ]] || printf no; }\n",
+        "check() { [[ -- - ]] || printf no; }\n",
+        "check() { [[ - -- ]] || printf no; }\n",
+        "check() { [[ - + ]] || printf no; }\n",
+        "check() { [[ -n ]] || printf no; }\n",
+        "check() { [[ -v ]] || printf no; }\n",
+        "check() { [[ -x ]] || printf no; }\n",
+        "check() { [[ -z ]] || printf no; }\n",
+    ] {
+        run_known_gap(source);
+    }
+}
+
+#[test]
+fn test_dash_operand_binary_spellings_alone_are_words() {
+    for op in [
+        "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-ef", "-nt", "-ot",
+    ] {
+        run_clean(&format!("[[ {op} ]]\n"));
+        run_clean(&format!("[[ \"$arg\" {op} \"$file\" ]]\n"));
+        run_known_gap(&format!("[[ {op} \"$arg\" ]]\n"));
+    }
+    for source in [
+        "[[ ! -eq ]]\n",
+        "[[ -eq -eq -eq ]]\n",
+        "[[ -eq == -ne ]]\n",
+        "[[ a>=b ]]\n",
+    ] {
+        run_clean(source);
+    }
+    for source in [
+        "[[ -eq x ]]\n",
+        "[[ 1 -eq ]]\n",
+        "[[ a >= b ]]\n",
+        "[[ x <= y ]]\n",
+        "[[ x <> y ]]\n",
+        "[[ 1 + 2 ]]\n",
+    ] {
+        run_known_gap(source);
+    }
+}
+
+#[test]
+fn test_dash_operand_unary_spellings_are_not_binary_operators() {
+    for op in [
+        "-a", "-b", "-c", "-d", "-e", "-f", "-g", "-h", "-k", "-n", "-o", "-p", "-r", "-s", "-t",
+        "-u", "-v", "-w", "-x", "-z", "-G", "-L", "-N", "-O", "-R", "-S",
+    ] {
+        run_clean(&format!("[[ {op} \"$arg\" ]]\n"));
+        run_known_gap(&format!("[[ \"$arg\" {op} \"$file\" ]]\n"));
+    }
+    for source in [
+        "[[ -n -z ]]\n",
+        "[[ -n -1 ]]\n",
+        "[[ -n -- ]]\n",
+        "[[ -n -eq ]]\n",
+        "[[ -z -z ]]\n",
+        "[[ -e -a ]]\n",
+        "[[ x = -v ]]\n",
+    ] {
+        run_clean(source);
+    }
+    for source in [
+        "[[ -z = -n ]]\n",
+        "[[ \"$arg\" -abc \"$file\" ]]\n",
+        "[[ \"$arg\" -l \"$file\" ]]\n",
+    ] {
+        run_known_gap(source);
+    }
+}
+
+#[test]
+fn test_dash_operand_grouped_comparisons_are_rejected() {
+    for source in [
+        "[[ -z \"$x\" || ( $x == -n && $y != -1 ) ]]\n",
+        "[[ ! ( $x -lt 5 && $y -gt 2 ) ]]\n",
+        "[[ ( a == x ) || ( b != y ) ]]\n",
+        "[[ ( - ) ]]\n",
+        "[[ !( -n $x ) ]]\n",
+    ] {
+        run_clean(source);
+    }
+    for source in [
+        "[[ ( a ) == a ]]\n",
+        "[[ a == ( b ) ]]\n",
+        "[[ a -lt ( b ) ]]\n",
+        "[[ -n ( a ) ]]\n",
+    ] {
+        run_known_gap(source);
+    }
+}
+
+#[test]
+fn test_dash_operand_chained_comparisons_and_boolean_groups() {
+    for source in [
+        "[[ $a && $b || ! $c ]]\n",
+        "[[ -a \"$arg\" && -b \"$arg\" ]]\n",
+        "[[ -f \"$f\" && -r \"$f\" ]]\n",
+        "[[ 1 -eq -2 && 2 == 3 ]]\n",
+        "[[ ! a == x ]]\n",
+    ] {
+        run_clean(source);
+    }
+    for source in [
+        "[[ a == b == c ]]\n",
+        "[[ a < b < c ]]\n",
+        "[[ 1 -eq 1 -eq 1 ]]\n",
+        "[[ -n a = b ]]\n",
+        "[[ -n $var && ]]\n",
+        "[[ -n && - ]]\n",
+        "[[ -n && -f ]]\n",
+    ] {
+        run_known_gap(source);
+    }
+}
+
+#[test]
+fn test_dash_operand_single_bracket_arguments_stay_a_command() {
+    for source in [
+        "[ a b ]\n",
+        "[ \"$x\" -a \"$y\" ]\n",
+        "[ \"$x\" -o \"$y\" ]\n",
+        "[ -eq -gt ]\n",
+        "[ a b c ]\n",
+        "[ \"$x\" \"$y\" ]\n",
+        "[ a \"b c\" ]\n",
+        "[ \"(\" \"$a\" != x \")\" ]\n",
+        "[ a b ] >out\n",
+    ] {
+        run_clean(source);
+    }
+    let analysis = run_clean("if [ a b ]; then echo hi; fi\n");
+    assert_eq!(callees(&analysis), ["echo"]);
+    run_known_gap("[[ foo bar ]]\n");
+}
+
+#[test]
+fn negated_case_empty_brace_groups_are_rejected() {
+    for source in ["! { }\n", "f() { }\n"] {
+        run_known_gap(source);
+    }
+    let analysis = run_clean("! { printf grouped; }\n");
+    assert_eq!(callees(&analysis), ["printf"]);
+    run_clean("! { :; }\n");
+}
+
+#[test]
+fn a_dash_a_declaration_records_its_field_copy() {
+    let analysis = run_clean(
+        "declare -A seed=([aa]=1 [bb]=2)\n\
+         declare -A clone=([aa]=\"${seed[aa]}\" [bb]=${seed[bb]})\n",
+    );
+    assert_eq!(analysis.facts.field_copies.len(), 1);
+    assert_eq!(analysis.facts.field_copies[0].source, Some("seed"));
+    assert_eq!(analysis.facts.field_copies[0].fields, 2);
+
+    for source in [
+        "declare -A seed=([aa]=1 [bb]=2)\n\
+         declare -a clone=([aa]=\"${seed[aa]}\" [bb]=${seed[bb]})\n",
+        "declare -A seed=([aa]=1 [bb]=2)\n\
+         declare -A clone=([aa]=\"${seed[aa]}\" [cc]=${seed[bb]})\n",
+    ] {
+        let analysis = run_clean(source);
+        assert!(analysis.facts.field_copies.is_empty(), "{source}");
+    }
+
+    let analysis = run_clean("run -A -n target\n");
+    assert_eq!(callees(&analysis), ["run"]);
+    let args = &analysis.facts.calls[0].args;
+    assert_eq!(args.len(), 3);
+    assert_eq!(args[0].shape, ArgShape::Str { longest_static: 2 });
+    assert_eq!(args[1].shape, ArgShape::Str { longest_static: 2 });
+    assert_eq!(args[2].shape, ArgShape::Str { longest_static: 6 });
 }

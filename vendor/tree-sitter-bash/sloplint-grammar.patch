@@ -24,7 +24,15 @@ diff --git a/grammar.js b/grammar.js
  const PREC = {
    UPDATE: 0,
    ASSIGN: 1,
-@@ -48,10 +64,16 @@
+@@ -29,6 +45,7 @@
+   BITWISE_OR: 5,
+   BITWISE_XOR: 6,
+   BITWISE_AND: 7,
++  TEST_NEGATION: 7,
+   EQUALITY: 8,
+   COMPARE: 9,
+   TEST: 10,
+@@ -48,10 +65,16 @@
    conflicts: $ => [
      [$._expression, $.command_name],
      [$.command, $.variable_assignments],
@@ -42,12 +50,14 @@ diff --git a/grammar.js b/grammar.js
    ],
  
    inline: $ => [
-@@ -59,13 +81,19 @@
+@@ -59,13 +82,21 @@
      $._terminator,
      $._literal,
      $._terminated_statement,
 +    $._complete_statement,
      $._primary_expression,
++    $._test_literal,
++    $._test_primary_expression,
 +    $._substitution,
      $._simple_variable_name,
      $._multiline_variable_name,
@@ -62,8 +72,21 @@ diff --git a/grammar.js b/grammar.js
    ],
  
    externals: $ => [
-@@ -94,16 +122,22 @@
+@@ -78,7 +109,8 @@
+     $._empty_value,
+     $._concat,
+     $.variable_name, // Variable name followed by an operator like '=' or '+='
+-    $.test_operator,
++    $.test_unary_operator,
++    $.test_binary_operator,
+     $.regex,
+     $._regex_no_slash,
+     $._regex_no_space,
+@@ -92,18 +124,25 @@
+     $._external_expansion_sym_equal,
+     '}',
      ']',
++    ']]',
      '<<',
      '<<-',
 -    /\n/,
@@ -87,7 +110,7 @@ diff --git a/grammar.js b/grammar.js
      /\\( |\t|\v|\f)/,
    ],
  
-@@ -120,15 +154,15 @@
+@@ -120,15 +159,15 @@
  
      _statements: $ => prec(1, seq(
        repeat(seq(
@@ -106,7 +129,7 @@ diff --git a/grammar.js b/grammar.js
        $._terminator,
      )),
  
-@@ -182,29 +216,70 @@
+@@ -182,29 +221,70 @@
      redirected_statement: $ => prec.dynamic(-1, prec.right(-1, choice(
        seq(
          field('body', $._statement),
@@ -190,7 +213,7 @@ diff --git a/grammar.js b/grammar.js
        field('body', $.do_group),
      ),
  
-@@ -233,6 +308,7 @@
+@@ -233,6 +313,7 @@
      ),
      _c_expression_not_assignment: $ => choice(
        $._c_word,
@@ -198,7 +221,7 @@ diff --git a/grammar.js b/grammar.js
        $.simple_expansion,
        $.expansion,
        $.number,
-@@ -241,11 +317,18 @@
+@@ -241,11 +322,18 @@
        alias($._c_binary_expression, $.binary_expression),
        alias($._c_postfix_expression, $.postfix_expression),
        alias($._c_parenthesized_expression, $.parenthesized_expression),
@@ -219,7 +242,7 @@ diff --git a/grammar.js b/grammar.js
        '=',
        field('value', $._c_expression),
      ),
-@@ -383,27 +466,30 @@
+@@ -383,27 +471,39 @@
            $.if_statement,
          ),
        ),
@@ -230,24 +253,33 @@ diff --git a/grammar.js b/grammar.js
      compound_statement: $ => choice(
        seq(
          '{',
-         optional($._terminated_statement),
-+        optional(choice(
-+          $.compound_statement,
-+          $.subshell,
-+          alias($._group_ending_pipeline, $.pipeline),
-+        )),
-         token(prec(-1, '}')),
-       ),
+-        optional($._terminated_statement),
+-        token(prec(-1, '}')),
+-      ),
 -      seq(
 -        '((',
 -        repeat(
--          seq(
++        choice(
+           seq(
 -            $._arithmetic_expression,
 -            ',',
--          ),
--        ),
++            $._terminated_statement,
++            optional(choice(
++              $.compound_statement,
++              $.subshell,
++              alias($._group_ending_pipeline, $.pipeline),
++            )),
+           ),
++          choice(
++            $.compound_statement,
++            $.subshell,
++            alias($._group_ending_pipeline, $.pipeline),
++          ),
+         ),
 -        $._arithmetic_expression,
 -        '))'),
++        token(prec(-1, '}')),
++      ),
 +      seq('(', alias($._arithmetic_open, '('), $._arithmetic_body),
      ),
  
@@ -261,7 +293,7 @@ diff --git a/grammar.js b/grammar.js
      subshell: $ => seq(
        '(',
        $._statements,
-@@ -413,14 +499,14 @@
+@@ -413,14 +513,14 @@
      pipeline: $ => prec.right(seq(
        $._statement_not_pipeline,
        repeat1(seq(
@@ -278,7 +310,17 @@ diff --git a/grammar.js b/grammar.js
        $._statement,
      )),
  
-@@ -436,37 +522,26 @@
+@@ -433,40 +533,46 @@
+         prec(1, $.variable_assignment),
+         $.test_command,
+         $.subshell,
++        $.compound_statement,
++        $.case_statement,
++        $.if_statement,
++        $.while_statement,
++        $.for_statement,
++        $.c_style_for_statement,
++        $.function_definition,
        ),
      ),
  
@@ -288,15 +330,22 @@ diff --git a/grammar.js b/grammar.js
 -        seq(
 -          '[[',
 -          choice(
--            $._expression,
++    test_command: $ => choice(
++      seq(
++        '[',
++        optional(choice(
++          seq(
+             $._expression,
 -            alias($._test_command_binary_expression, $.binary_expression),
--          ),
++            prec(-1, repeat(field('argument', $._literal))),
+           ),
 -          ']]',
 -        ),
--      ),
-+    test_command: $ => choice(
-+      seq('[', optional(choice($._expression, $.redirected_statement)), ']'),
-+      seq('[[', $._expression, ']]'),
++          $.redirected_statement,
++        )),
++        ']',
+       ),
++      seq('[[', $._test_expression, ']]'),
      ),
  
 -    _test_command_binary_expression: $ => prec(PREC.ASSIGN,
@@ -325,7 +374,7 @@ diff --git a/grammar.js b/grammar.js
      unset_command: $ => prec.left(seq(
        choice('unset', 'unsetenv'),
        repeat(choice(
-@@ -476,10 +551,8 @@
+@@ -476,10 +582,8 @@
      )),
  
      command: $ => prec.left(seq(
@@ -338,7 +387,7 @@ diff --git a/grammar.js b/grammar.js
        field('name', $.command_name),
        choice(
          repeat(choice(
-@@ -529,47 +602,93 @@
+@@ -529,47 +633,93 @@
        field('descriptor', optional($.file_descriptor)),
        choice(
          seq(
@@ -451,7 +500,7 @@ diff --git a/grammar.js b/grammar.js
        $.heredoc_end,
      ),
  
-@@ -578,19 +697,14 @@
+@@ -578,19 +728,14 @@
        repeat(choice(
          $.expansion,
          $.simple_expansion,
@@ -473,7 +522,15 @@ diff --git a/grammar.js b/grammar.js
        $._literal,
      )),
  
-@@ -611,14 +725,14 @@
+@@ -600,6 +745,7 @@
+ 
+     _expression: $ => choice(
+       $._literal,
++      alias(tokenLiterals(1, '-'), $.word),
+       $.unary_expression,
+       $.ternary_expression,
+       $.binary_expression,
+@@ -611,15 +757,18 @@
      binary_expression: $ => {
        const table = [
          [choice('+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '&=', '^=', '|='), PREC.UPDATE],
@@ -486,11 +543,16 @@ diff --git a/grammar.js b/grammar.js
          ['&', PREC.BITWISE_AND],
          [choice('==', '!='), PREC.EQUALITY],
 -        [choice('<', '>', '<=', '>='), PREC.COMPARE],
+-        [$.test_operator, PREC.TEST],
 +        [choice('<', '>', '<=', '>=', '\\<', '\\>'), PREC.COMPARE],
-         [$.test_operator, PREC.TEST],
++        [choice(
++          alias($.test_unary_operator, $.test_operator),
++          alias($.test_binary_operator, $.test_operator),
++        ), PREC.TEST],
          [choice('<<', '>>'), PREC.SHIFT],
          [choice('+', '-'), PREC.ADD],
-@@ -636,9 +750,9 @@
+         [choice('*', '/', '%'), PREC.MULTIPLY],
+@@ -636,9 +785,9 @@
              field('right', $._expression),
            ));
          })),
@@ -502,16 +564,156 @@ diff --git a/grammar.js b/grammar.js
            field('right', alias($._regex_no_space, $.regex)),
          )),
          prec(PREC.EQUALITY, seq(
-@@ -697,6 +811,8 @@
+@@ -671,7 +820,10 @@
+         $._expression,
+       )),
+       prec.right(PREC.TEST, seq(
+-        field('operator', $.test_operator),
++        field('operator', choice(
++          alias($.test_unary_operator, $.test_operator),
++          alias($.test_binary_operator, $.test_operator),
++        )),
+         $._expression,
+       )),
+     ),
+@@ -687,6 +839,124 @@
+       ')',
+     ),
+ 
++    _test_expression: $ => choice(
++      alias($._test_binary_expression, $.binary_expression),
++      alias($._test_comparison_expression, $.binary_expression),
++      alias($._test_unary_expression, $.unary_expression),
++      alias($._test_parenthesized_expression, $.parenthesized_expression),
++      $._test_literal,
++    ),
++
++    _test_binary_expression: $ => choice(
++      prec.left(PREC.LOGICAL_OR, seq(
++        field('left', $._test_expression),
++        field('operator', '||'),
++        field('right', $._test_expression),
++      )),
++      prec.left(PREC.LOGICAL_AND, seq(
++        field('left', $._test_expression),
++        field('operator', '&&'),
++        field('right', $._test_expression),
++      )),
++    ),
++
++    _test_comparison_expression: $ => choice(
++      prec.left(PREC.EQUALITY, seq(
++        field('left', $._test_literal),
++        field('operator', choice('=', '==', '!=', '=~')),
++        field('right', $._test_operand),
++      )),
++      prec.left(PREC.EQUALITY, seq(
++        field('left', $._test_literal),
++        field('operator', choice('=', '=~')),
++        field('right', alias($._regex_no_space, $.regex)),
++      )),
++      prec.left(PREC.EQUALITY, seq(
++        field('left', $._test_literal),
++        field('operator', choice('==', '!=')),
++        field('right', $._extglob_blob),
++      )),
++      prec.left(PREC.COMPARE, seq(
++        field('left', $._test_literal),
++        field('operator', choice('<', '>', '\\<', '\\>')),
++        field('right', $._test_operand),
++      )),
++      prec.left(PREC.TEST, seq(
++        field('left', $._test_literal),
++        field('operator', alias($.test_binary_operator, $.test_operator)),
++        field('right', $._test_operand),
++      )),
++    ),
++
++    _test_unary_expression: $ => choice(
++      prec.right(PREC.TEST_NEGATION, seq(
++        field('operator', '!'),
++        $._test_expression,
++      )),
++      prec.right(PREC.TEST, seq(
++        field('operator', alias($.test_unary_operator, $.test_operator)),
++        $._test_operand,
++      )),
++    ),
++
++    _test_parenthesized_expression: $ => seq(
++      '(',
++      $._test_expression,
++      ')',
++    ),
++
++    _test_operand: $ => choice(
++      alias($._test_sign_expression, $.unary_expression),
++      $._test_literal,
++      alias(tokenLiterals(1, '-'), $.word),
++      alias($.test_unary_operator, $.word),
++      alias($.test_binary_operator, $.word),
++    ),
++
++    _test_sign_expression: $ => prec(PREC.UNARY, seq(
++      field('operator', tokenLiterals(1, '-', '+')),
++      $._test_literal,
++    )),
++
++    _test_literal: $ => choice(
++      alias($._test_concatenation, $.concatenation),
++      $._test_primary_expression,
++      alias($._bare_dollar, '$'),
++      alias(prec(-2, repeat1($._special_character)), $.word),
++    ),
++
++    _test_primary_expression: $ => choice(
++      $.word,
++      alias(token(prec(-9, '\\')), $.word),
++      $.string,
++      $.raw_string,
++      $.translated_string,
++      $.ansi_c_string,
++      $.number,
++      $.expansion,
++      $.simple_expansion,
++      $._substitution,
++      $.process_substitution,
++      $.brace_expression,
++    ),
++
++    _test_concatenation: $ => prec(-1, seq(
++      choice(
++        $._test_primary_expression,
++        alias($._special_character, $.word),
++        alias($._bare_dollar, '$'),
++      ),
++      repeat1(seq(
++        $._concat,
++        choice(
++          $._test_primary_expression,
++          alias($._special_character, $.word),
++          alias($._comment_word, $.word),
++          alias($._bare_dollar, '$'),
++        ),
++      )),
++    )),
++
+     // Literals
+ 
+     _literal: $ => choice(
+@@ -697,7 +967,10 @@
  
      _primary_expression: $ => choice(
        $.word,
+-      alias($.test_operator, $.word),
 +      // A lone backslash at EOF must lose to escapes and line continuations.
 +      alias(token(prec(-9, '\\')), $.word),
-       alias($.test_operator, $.word),
++      alias($.test_unary_operator, $.word),
++      alias($.test_binary_operator, $.word),
        $.string,
        $.raw_string,
-@@ -705,17 +821,23 @@
+       $.translated_string,
+@@ -705,17 +978,23 @@
        $.number,
        $.expansion,
        $.simple_expansion,
@@ -538,7 +740,7 @@ diff --git a/grammar.js b/grammar.js
      brace_expression: $ => seq(
        alias($._brace_start, '{'),
        alias(token.immediate(/\d+/), $.number),
-@@ -731,7 +853,7 @@
+@@ -731,7 +1010,7 @@
        alias($._arithmetic_binary_expression, $.binary_expression),
        alias($._arithmetic_postfix_expression, $.postfix_expression),
        alias($._arithmetic_parenthesized_expression, $.parenthesized_expression),
@@ -547,7 +749,7 @@ diff --git a/grammar.js b/grammar.js
      )),
  
      _arithmetic_literal: $ => prec(1, choice(
-@@ -739,12 +861,42 @@
+@@ -739,12 +1018,42 @@
        $.subscript,
        $.simple_expansion,
        $.expansion,
@@ -590,7 +792,7 @@ diff --git a/grammar.js b/grammar.js
      _arithmetic_binary_expression: $ => {
        const table = [
          [choice('+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '&=', '^=', '|='), PREC.UPDATE],
-@@ -812,9 +964,10 @@
+@@ -812,9 +1121,10 @@
        choice(
          $._primary_expression,
          alias($._special_character, $.word),
@@ -602,7 +804,7 @@ diff --git a/grammar.js b/grammar.js
          choice(
            $._primary_expression,
            alias($._special_character, $.word),
-@@ -822,7 +975,6 @@
+@@ -822,7 +1132,6 @@
            alias($._bare_dollar, '$'),
          ),
        )),
@@ -610,7 +812,7 @@ diff --git a/grammar.js b/grammar.js
      )),
  
      _special_character: _ => token(prec(-1, choice('{', '}', '[', ']'))),
-@@ -834,8 +986,7 @@
+@@ -834,8 +1143,7 @@
            seq(optional('$'), $.string_content),
            $.expansion,
            $.simple_expansion,
@@ -620,7 +822,7 @@ diff --git a/grammar.js b/grammar.js
          ),
          optional($._concat),
        )),
-@@ -859,8 +1010,12 @@
+@@ -859,8 +1167,12 @@
  
      number: $ => choice(
        /-?(0x)?[0-9]+(#[0-9A-Za-z@_]+)?/,
@@ -635,7 +837,7 @@ diff --git a/grammar.js b/grammar.js
      ),
  
      simple_expansion: $ => seq(
-@@ -875,8 +1030,26 @@
+@@ -875,8 +1187,26 @@
        ),
      ),
  
@@ -662,7 +864,7 @@ diff --git a/grammar.js b/grammar.js
      expansion: $ => seq(
        '${',
        optional($._expansion_body),
-@@ -893,6 +1066,10 @@
+@@ -893,6 +1223,10 @@
          ),
        )),
        seq(
@@ -673,7 +875,7 @@ diff --git a/grammar.js b/grammar.js
          optional(field('operator', token.immediate('!'))),
          choice($.variable_name, $._simple_variable_name, $._special_variable_name, $.subscript),
          choice(
-@@ -918,7 +1095,7 @@
+@@ -918,7 +1252,7 @@
            $.subscript,
            $._simple_variable_name,
            $._special_variable_name,
@@ -682,7 +884,7 @@ diff --git a/grammar.js b/grammar.js
          ),
          repeat(field(
            'operator',
-@@ -936,7 +1113,7 @@
+@@ -936,7 +1270,7 @@
        optional(seq(
          choice(
            alias($._concatenation_in_expansion, $.concatenation),
@@ -691,7 +893,7 @@ diff --git a/grammar.js b/grammar.js
            $.word,
            $.expansion,
            $.simple_expansion,
-@@ -965,8 +1142,9 @@
+@@ -965,8 +1299,9 @@
        optional(choice(
          alias($._regex_no_slash, $.regex),
          $.string,
@@ -703,7 +905,7 @@ diff --git a/grammar.js b/grammar.js
        )),
        // This can be elided
        optional(seq(
-@@ -975,7 +1153,7 @@
+@@ -975,7 +1310,7 @@
            choice(
              $._primary_expression,
              alias(prec(-2, repeat1($._special_character)), $.word),
@@ -712,7 +914,7 @@ diff --git a/grammar.js b/grammar.js
              alias($._expansion_word, $.word),
              alias($._concatenation_in_expansion, $.concatenation),
              $.array,
-@@ -992,55 +1170,13 @@
+@@ -992,55 +1327,13 @@
  
      _expansion_max_length: $ => seq(
        field('operator', ':'),
@@ -770,7 +972,7 @@ diff --git a/grammar.js b/grammar.js
      _expansion_operator: _ => seq(
        field('operator', token.immediate('@')),
        field('operator', immediateLiterals('U', 'u', 'L', 'Q', 'E', 'P', 'A', 'K', 'a', 'k')),
-@@ -1055,13 +1191,13 @@
+@@ -1055,13 +1348,13 @@
          $.string,
          $.raw_string,
          $.ansi_c_string,
@@ -786,7 +988,7 @@ diff --git a/grammar.js b/grammar.js
          choice(
            $.word,
            $.variable_name,
-@@ -1070,7 +1206,7 @@
+@@ -1070,7 +1363,7 @@
            $.string,
            $.raw_string,
            $.ansi_c_string,
@@ -795,7 +997,7 @@ diff --git a/grammar.js b/grammar.js
            alias($._expansion_word, $.word),
            $.array,
            $.process_substitution,
-@@ -1081,37 +1217,53 @@
+@@ -1081,37 +1374,53 @@
      command_substitution: $ => choice(
        seq('$(', $._statements, ')'),
        seq('$(', field('redirect', $.file_redirect), ')'),
@@ -863,7 +1065,7 @@ diff --git a/grammar.js b/grammar.js
      ))),
  
      _simple_variable_name: $ => alias(/\w+/, $.variable_name),
-@@ -1124,18 +1276,15 @@
+@@ -1124,18 +1433,15 @@
  
      word: _ => token(seq(
        choice(
@@ -890,8 +1092,21 @@ diff --git a/grammar.js b/grammar.js
 diff --git a/src/scanner.c b/src/scanner.c
 --- a/src/scanner.c
 +++ b/src/scanner.c
-@@ -32,35 +32,36 @@
+@@ -16,7 +16,8 @@
+     EMPTY_VALUE,
+     CONCAT,
+     VARIABLE_NAME,
+-    TEST_OPERATOR,
++    TEST_UNARY_OPERATOR,
++    TEST_BINARY_OPERATOR,
+     REGEX,
+     REGEX_NO_SLASH,
+     REGEX_NO_SPACE,
+@@ -30,37 +31,39 @@
+     EXTERNAL_EXPANSION_SYM_EQUAL,
+     CLOSING_BRACE,
      CLOSING_BRACKET,
++    DOUBLE_CLOSING_BRACKET,
      HEREDOC_ARROW,
      HEREDOC_ARROW_DASH,
 +    HERESTRING_ARROW,
@@ -939,7 +1154,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      Array(Heredoc) heredocs;
  } Scanner;
  
-@@ -70,32 +71,27 @@
+@@ -70,32 +73,27 @@
  
  static inline bool in_error_recovery(const bool *valid_symbols) { return valid_symbols[ERROR_RECOVERY]; }
  
@@ -984,7 +1199,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      buffer[size++] = (char)scanner->heredocs.size;
  
      for (uint32_t i = 0; i < scanner->heredocs.size; i++) {
-@@ -105,7 +101,7 @@
+@@ -105,7 +103,7 @@
          }
  
          buffer[size++] = (char)heredoc->is_raw;
@@ -993,7 +1208,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          buffer[size++] = (char)heredoc->allows_indent;
  
          memcpy(&buffer[size], &heredoc->delimiter.size, sizeof(uint32_t));
-@@ -123,9 +119,13 @@
+@@ -123,9 +121,13 @@
          reset(scanner);
      } else {
          uint32_t size = 0;
@@ -1010,7 +1225,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          uint32_t heredoc_count = (unsigned char)buffer[size++];
          for (uint32_t i = 0; i < heredoc_count; i++) {
              Heredoc *heredoc = NULL;
-@@ -137,12 +137,26 @@
+@@ -137,12 +139,26 @@
                  heredoc = array_back(&scanner->heredocs);
              }
  
@@ -1039,7 +1254,7 @@ diff --git a/src/scanner.c b/src/scanner.c
              array_reserve(&heredoc->delimiter, heredoc->delimiter.size);
  
              if (heredoc->delimiter.size > 0) {
-@@ -150,243 +164,577 @@
+@@ -150,243 +166,625 @@
                  size += heredoc->delimiter.size;
              }
          }
@@ -1697,6 +1912,54 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    return false;
  }
  
++static bool is_test_unary_operator_spelling(int32_t first, uint32_t count) {
++    if (count == 1) {
++        switch (first) {
++            case 'a':
++            case 'b':
++            case 'c':
++            case 'd':
++            case 'e':
++            case 'f':
++            case 'g':
++            case 'h':
++            case 'k':
++            case 'n':
++            case 'o':
++            case 'p':
++            case 'r':
++            case 's':
++            case 't':
++            case 'u':
++            case 'v':
++            case 'w':
++            case 'x':
++            case 'z':
++            case 'G':
++            case 'L':
++            case 'N':
++            case 'O':
++            case 'R':
++            case 'S':
++                return true;
++            default:
++                return false;
++        }
++    }
++    return false;
++}
++
++static bool is_test_binary_operator_spelling(int32_t first, int32_t second, uint32_t count) {
++    if (count == 2) {
++        return (first == 'e' && second == 'q') || (first == 'n' && second == 'e') ||
++               (first == 'l' && second == 't') || (first == 'l' && second == 'e') ||
++               (first == 'g' && second == 't') || (first == 'g' && second == 'e') ||
++               (first == 'e' && second == 'f') || (first == 'n' && second == 't') ||
++               (first == 'o' && second == 't');
++    }
++    return false;
++}
++
  static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
 +    if (valid_symbols[FILE_DESTINATION] && !in_error_recovery(valid_symbols)) {
 +        lexer->result_symbol = FILE_DESTINATION;
@@ -1739,7 +2002,7 @@ diff --git a/src/scanner.c b/src/scanner.c
 -            // 2nd backtick has whitespace after it, and if it does we
 -            // return concat.
 -            if (lexer->lookahead == '`') {
-+            if (lexer->lookahead == ']' && valid_symbols[TEST_OPERATOR] && lexer->get_column(lexer) == 0) {
++            if (lexer->lookahead == ']' && valid_symbols[DOUBLE_CLOSING_BRACKET] && lexer->get_column(lexer) == 0) {
                  lexer->mark_end(lexer);
                  advance(lexer);
 -                while (lexer->lookahead != '`' && !lexer->eof(lexer)) {
@@ -1783,7 +2046,7 @@ diff --git a/src/scanner.c b/src/scanner.c
              lexer->result_symbol = CONCAT;
              return true;
          }
-@@ -415,6 +763,11 @@
+@@ -415,6 +813,11 @@
                                                               : EXTERNAL_EXPANSION_SYM_EQUAL;
              advance(lexer);
              lexer->mark_end(lexer);
@@ -1795,7 +2058,7 @@ diff --git a/src/scanner.c b/src/scanner.c
              while (lexer->lookahead == '#' || lexer->lookahead == '=' || lexer->lookahead == '!') {
                  advance(lexer);
              }
-@@ -435,31 +788,31 @@
+@@ -435,32 +838,38 @@
          }
      }
  
@@ -1835,18 +2098,25 @@ diff --git a/src/scanner.c b/src/scanner.c
 -    if (valid_symbols[HEREDOC_CONTENT] && scanner->heredocs.size > 0 && array_back(&scanner->heredocs)->started &&
 -        !in_error_recovery(valid_symbols)) {
 -        return scan_heredoc_content(scanner, lexer, HEREDOC_CONTENT, HEREDOC_END);
--    }
++    const bool glob_suffix =
++        valid_symbols[EXTGLOB_PATTERN] && !valid_symbols[BRACE_START] && !iswspace(lexer->lookahead);
++    if (valid_symbols[BARE_DOLLAR] && !valid_symbols[EXPANSION_WORD] && !in_error_recovery(valid_symbols) && lexer->lookahead == '$') {
++        if (valid_symbols[REGEX_NO_SPACE]) {
++            return scan_regex(lexer, REGEX_NO_SPACE);
++        }
++        return scan_bare_dollar(scanner, lexer);
+     }
 -
 -    if (valid_symbols[HEREDOC_START] && !in_error_recovery(valid_symbols) && scanner->heredocs.size > 0) {
 -        return scan_heredoc_start(array_back(&scanner->heredocs), lexer);
 -    }
 -
-+    const bool glob_suffix =
-+        valid_symbols[EXTGLOB_PATTERN] && !valid_symbols[BRACE_START] && !iswspace(lexer->lookahead);
-     if (valid_symbols[TEST_OPERATOR] && !valid_symbols[EXPANSION_WORD]) {
+-    if (valid_symbols[TEST_OPERATOR] && !valid_symbols[EXPANSION_WORD]) {
++    if ((valid_symbols[TEST_UNARY_OPERATOR] || valid_symbols[TEST_BINARY_OPERATOR]) && !valid_symbols[EXPANSION_WORD]) {
          while (iswspace(lexer->lookahead) && lexer->lookahead != '\n') {
              skip(lexer);
-@@ -502,6 +855,12 @@
+         }
+@@ -502,16 +911,40 @@
              }
          }
  
@@ -1859,9 +2129,63 @@ diff --git a/src/scanner.c b/src/scanner.c
          if (lexer->lookahead == '-') {
              advance(lexer);
  
-@@ -530,13 +889,10 @@
+-            bool advanced_once = false;
++            uint32_t count = 0;
++            int32_t first = 0;
++            int32_t second = 0;
+             while (iswalpha(lexer->lookahead)) {
+-                advanced_once = true;
++                if (count == 0) {
++                    first = lexer->lookahead;
++                } else if (count == 1) {
++                    second = lexer->lookahead;
++                }
++                count++;
+                 advance(lexer);
+             }
+ 
+-            if (iswspace(lexer->lookahead) && advanced_once) {
++            const bool unary_spelling = is_test_unary_operator_spelling(first, count);
++            const bool binary_spelling = is_test_binary_operator_spelling(first, second, count);
++            const bool operator_spelling = unary_spelling || binary_spelling;
++            const enum TokenType operator_symbol =
++                unary_spelling ? TEST_UNARY_OPERATOR : TEST_BINARY_OPERATOR;
++            const bool operator_valid =
++                unary_spelling ? valid_symbols[TEST_UNARY_OPERATOR] : valid_symbols[TEST_BINARY_OPERATOR];
++
++            if (operator_spelling && iswspace(lexer->lookahead)) {
++                if (!operator_valid) {
++                    return false;
++                }
+                 lexer->mark_end(lexer);
+                 advance(lexer);
+                 if (lexer->lookahead == '}' && valid_symbols[CLOSING_BRACE]) {
+@@ -522,21 +955,31 @@
+                     }
+                     return false;
+                 }
+-                lexer->result_symbol = TEST_OPERATOR;
++                lexer->result_symbol = operator_symbol;
                  return true;
              }
+-            if (iswspace(lexer->lookahead) && valid_symbols[EXTGLOB_PATTERN]) {
++            if (operator_spelling &&
++                (lexer->lookahead == ')' || lexer->lookahead == ']')) {
++                if (!operator_valid) {
++                    return false;
++                }
++                lexer->mark_end(lexer);
++                lexer->result_symbol = operator_symbol;
++                return true;
++            }
++            if (iswspace(lexer->lookahead) && valid_symbols[EXTGLOB_PATTERN] && count == 0) {
+                 lexer->result_symbol = EXTGLOB_PATTERN;
+                 return true;
+             }
++            if (iswspace(lexer->lookahead) && valid_symbols[TEST_UNARY_OPERATOR] &&
++                valid_symbols[TEST_BINARY_OPERATOR]) {
++                return false;
++            }
          }
 -
 -        if (valid_symbols[BARE_DOLLAR] && !in_error_recovery(valid_symbols) && scan_bare_dollar(lexer)) {
@@ -1875,7 +2199,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          !valid_symbols[REGEX_NO_SLASH] && !in_error_recovery(valid_symbols)) {
          for (;;) {
              if ((lexer->lookahead == ' ' || lexer->lookahead == '\t' || lexer->lookahead == '\r' ||
-@@ -544,6 +900,9 @@
+@@ -544,6 +987,9 @@
                  !valid_symbols[EXPANSION_WORD]) {
                  skip(lexer);
              } else if (lexer->lookahead == '\\') {
@@ -1885,7 +2209,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  skip(lexer);
  
                  if (lexer->eof(lexer)) {
-@@ -558,9 +917,6 @@
+@@ -558,9 +1004,6 @@
                  if (lexer->lookahead == '\n') {
                      skip(lexer);
                  } else {
@@ -1895,7 +2219,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                      return false;
                  }
              } else {
-@@ -571,7 +927,7 @@
+@@ -571,7 +1014,7 @@
          // no '*', '@', '?', '-', '$', '0', '_'
          if (!valid_symbols[EXPANSION_WORD] &&
              (lexer->lookahead == '*' || lexer->lookahead == '@' || lexer->lookahead == '?' || lexer->lookahead == '-' ||
@@ -1904,7 +2228,7 @@ diff --git a/src/scanner.c b/src/scanner.c
              lexer->mark_end(lexer);
              advance(lexer);
              if (lexer->lookahead == '=' || lexer->lookahead == '[' || lexer->lookahead == ':' ||
-@@ -586,26 +942,8 @@
+@@ -586,26 +1029,8 @@
              }
          }
  
@@ -1933,7 +2257,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          }
  
          bool is_number = true;
-@@ -657,9 +995,8 @@
+@@ -657,9 +1082,8 @@
                  return false;
              }
              if (lexer->lookahead == '=' || lexer->lookahead == '[' ||
@@ -1941,11 +2265,11 @@ diff --git a/src/scanner.c b/src/scanner.c
 -                 !valid_symbols[OPENING_PAREN]) || // TODO(amaanq): more cases for regular word chars but not variable
 -                                                   // names for function words, only handling : for now? #235
 +                (lexer->lookahead == ':' && !valid_symbols[CLOSING_BRACE] && !valid_symbols[OPENING_PAREN] &&
-+                 !valid_symbols[TEST_OPERATOR]) ||
++                 !(valid_symbols[TEST_UNARY_OPERATOR] || valid_symbols[TEST_BINARY_OPERATOR])) ||
                  lexer->lookahead == '%' ||
                  (lexer->lookahead == '#' && !is_number) || lexer->lookahead == '@' ||
                  (lexer->lookahead == '-' && valid_symbols[CLOSING_BRACE])) {
-@@ -679,185 +1016,26 @@
+@@ -679,185 +1103,26 @@
          return false;
      }
  
@@ -2140,7 +2464,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          // first skip ws, then check for ? * + @ !
          while (iswspace(lexer->lookahead)) {
              skip(lexer);
-@@ -865,8 +1043,10 @@
+@@ -865,8 +1130,10 @@
  
          if (lexer->lookahead == '?' || lexer->lookahead == '*' || lexer->lookahead == '+' || lexer->lookahead == '@' ||
              lexer->lookahead == '!' || lexer->lookahead == '-' || lexer->lookahead == ')' || lexer->lookahead == '\\' ||
@@ -2153,7 +2477,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  advance(lexer);
                  if ((iswspace(lexer->lookahead) || lexer->lookahead == '"') && lexer->lookahead != '\r' &&
                      lexer->lookahead != '\n') {
-@@ -886,8 +1066,8 @@
+@@ -886,8 +1153,8 @@
              }
  
              lexer->mark_end(lexer);
@@ -2164,7 +2488,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  // no esac
                  if (lexer->lookahead == 'e') {
                      lexer->mark_end(lexer);
-@@ -929,7 +1109,7 @@
+@@ -929,7 +1196,7 @@
                  advance(lexer);
                  if (iswspace(lexer->lookahead)) {
                      lexer->result_symbol = EXTGLOB_PATTERN;
@@ -2173,7 +2497,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  }
              }
  
-@@ -943,7 +1123,7 @@
+@@ -943,7 +1210,7 @@
              if (lexer->lookahead == '$') {
                  lexer->mark_end(lexer);
                  advance(lexer);
@@ -2182,7 +2506,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                      lexer->result_symbol = EXTGLOB_PATTERN;
                      return true;
                  }
-@@ -958,110 +1138,12 @@
+@@ -958,110 +1225,12 @@
  
              if (!iswalnum(lexer->lookahead) && lexer->lookahead != '(' && lexer->lookahead != '"' &&
                  lexer->lookahead != '[' && lexer->lookahead != '?' && lexer->lookahead != '/' &&
@@ -2296,7 +2620,7 @@ diff --git a/src/scanner.c b/src/scanner.c
          }
          scanner->last_glob_paren_depth = 0;
  
-@@ -1070,9 +1152,32 @@
+@@ -1070,9 +1239,32 @@
  
  expansion_word:
      if (valid_symbols[EXPANSION_WORD]) {
@@ -2329,7 +2653,7 @@ diff --git a/src/scanner.c b/src/scanner.c
              if (lexer->lookahead == '\"') {
                  return false;
              }
-@@ -1207,11 +1312,7 @@
+@@ -1207,11 +1399,7 @@
  
  void tree_sitter_bash_external_scanner_destroy(void *payload) {
      Scanner *scanner = (Scanner *)payload;

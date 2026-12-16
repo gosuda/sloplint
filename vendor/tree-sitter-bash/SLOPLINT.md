@@ -77,6 +77,10 @@ also checks that the parser preserves commands and rejects invalid case patterns
   unnamed children. `command` reads its prefix with the same structure, so the parser
   decides only at the end of the line: a newline ends the statement, and a word on the
   same line, as in `A=1 <<<a cmd`, is the command name.
+- Negation preserves compound commands, including functions, loops and case
+  statements. Brace groups require a body. A single-bracket command can take
+  adjacent words, while `[[ ... ]]` distinguishes a lone `-` from an operator
+  and rejects chained comparisons.
 
 ## Changes to src/scanner.c
 
@@ -119,6 +123,12 @@ also checks that the parser preserves commands and rejects invalid case patterns
   zero can be a descriptor, and functions can carry several redirects.
   The special parameters `!` and `#` accept a default word without
   changing indirect name or length expansions.
+- The scanner distinguishes unary predicates such as `-n` from binary
+  predicates such as `-eq`. Both keep the `test_operator` node. At the start
+  of `[[ -eq ]]`, the spelling is a word. A continued `]]` at column zero
+  closes a conditional only where the parser accepts a closing token. A
+  literal `$` can end a word or stand alone in a conditional. Declaration
+  options such as `-A` stay separate from the next assignment.
 
 ## Withdrawn upstream changes
 
@@ -215,7 +225,7 @@ Inputs that are not Bash and are skipped, not analysed:
 
 - The earlier patch passed all 100 upstream cases with byte-identical trees,
   including fields and ranges. The vendored corpus does not include those cases.
-- All 80 local cases pass. The continued-word change preserves XML trees
+- All 84 local cases pass. The continued-word change preserves XML trees
   for all 76 Bash and Bats files under `scripts` and `crates`.
 - The 55 Bash and Bats files in the earlier check have
   byte-identical trees before and after the lone-assignment and heredoc-operator
@@ -230,5 +240,5 @@ Inputs that are not Bash and are skipped, not analysed:
 
 ## Size
 
-`src/parser.c`: 11,821,066 bytes (published: 9,912,254).
-States: 8641 (published: 7571).
+`src/parser.c`: 27,109,218 bytes (published: 9,912,254).
+States: 17,687 (published: 7571).

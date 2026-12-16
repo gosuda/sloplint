@@ -45,6 +45,7 @@ const PREC = {
   BITWISE_OR: 5,
   BITWISE_XOR: 6,
   BITWISE_AND: 7,
+  TEST_NEGATION: 7,
   EQUALITY: 8,
   COMPARE: 9,
   TEST: 10,
@@ -83,6 +84,8 @@ module.exports = grammar({
     $._terminated_statement,
     $._complete_statement,
     $._primary_expression,
+    $._test_literal,
+    $._test_primary_expression,
     $._substitution,
     $._simple_variable_name,
     $._multiline_variable_name,
@@ -106,7 +109,8 @@ module.exports = grammar({
     $._empty_value,
     $._concat,
     $.variable_name, // Variable name followed by an operator like '=' or '+='
-    $.test_operator,
+    $.test_unary_operator,
+    $.test_binary_operator,
     $.regex,
     $._regex_no_slash,
     $._regex_no_space,
@@ -120,6 +124,7 @@ module.exports = grammar({
     $._external_expansion_sym_equal,
     '}',
     ']',
+    ']]',
     '<<',
     '<<-',
     $._herestring_arrow,
@@ -472,12 +477,21 @@ module.exports = grammar({
     compound_statement: $ => choice(
       seq(
         '{',
-        optional($._terminated_statement),
-        optional(choice(
-          $.compound_statement,
-          $.subshell,
-          alias($._group_ending_pipeline, $.pipeline),
-        )),
+        choice(
+          seq(
+            $._terminated_statement,
+            optional(choice(
+              $.compound_statement,
+              $.subshell,
+              alias($._group_ending_pipeline, $.pipeline),
+            )),
+          ),
+          choice(
+            $.compound_statement,
+            $.subshell,
+            alias($._group_ending_pipeline, $.pipeline),
+          ),
+        ),
         token(prec(-1, '}')),
       ),
       seq('(', alias($._arithmetic_open, '('), $._arithmetic_body),
@@ -519,12 +533,29 @@ module.exports = grammar({
         prec(1, $.variable_assignment),
         $.test_command,
         $.subshell,
+        $.compound_statement,
+        $.case_statement,
+        $.if_statement,
+        $.while_statement,
+        $.for_statement,
+        $.c_style_for_statement,
+        $.function_definition,
       ),
     ),
 
     test_command: $ => choice(
-      seq('[', optional(choice($._expression, $.redirected_statement)), ']'),
-      seq('[[', $._expression, ']]'),
+      seq(
+        '[',
+        optional(choice(
+          seq(
+            $._expression,
+            prec(-1, repeat(field('argument', $._literal))),
+          ),
+          $.redirected_statement,
+        )),
+        ']',
+      ),
+      seq('[[', $._test_expression, ']]'),
     ),
 
     declaration_command: $ => prec.left(seq(
@@ -714,6 +745,7 @@ module.exports = grammar({
 
     _expression: $ => choice(
       $._literal,
+      alias(tokenLiterals(1, '-'), $.word),
       $.unary_expression,
       $.ternary_expression,
       $.binary_expression,
@@ -733,7 +765,10 @@ module.exports = grammar({
         ['&', PREC.BITWISE_AND],
         [choice('==', '!='), PREC.EQUALITY],
         [choice('<', '>', '<=', '>=', '\\<', '\\>'), PREC.COMPARE],
-        [$.test_operator, PREC.TEST],
+        [choice(
+          alias($.test_unary_operator, $.test_operator),
+          alias($.test_binary_operator, $.test_operator),
+        ), PREC.TEST],
         [choice('<<', '>>'), PREC.SHIFT],
         [choice('+', '-'), PREC.ADD],
         [choice('*', '/', '%'), PREC.MULTIPLY],
@@ -785,7 +820,10 @@ module.exports = grammar({
         $._expression,
       )),
       prec.right(PREC.TEST, seq(
-        field('operator', $.test_operator),
+        field('operator', choice(
+          alias($.test_unary_operator, $.test_operator),
+          alias($.test_binary_operator, $.test_operator),
+        )),
         $._expression,
       )),
     ),
@@ -801,6 +839,124 @@ module.exports = grammar({
       ')',
     ),
 
+    _test_expression: $ => choice(
+      alias($._test_binary_expression, $.binary_expression),
+      alias($._test_comparison_expression, $.binary_expression),
+      alias($._test_unary_expression, $.unary_expression),
+      alias($._test_parenthesized_expression, $.parenthesized_expression),
+      $._test_literal,
+    ),
+
+    _test_binary_expression: $ => choice(
+      prec.left(PREC.LOGICAL_OR, seq(
+        field('left', $._test_expression),
+        field('operator', '||'),
+        field('right', $._test_expression),
+      )),
+      prec.left(PREC.LOGICAL_AND, seq(
+        field('left', $._test_expression),
+        field('operator', '&&'),
+        field('right', $._test_expression),
+      )),
+    ),
+
+    _test_comparison_expression: $ => choice(
+      prec.left(PREC.EQUALITY, seq(
+        field('left', $._test_literal),
+        field('operator', choice('=', '==', '!=', '=~')),
+        field('right', $._test_operand),
+      )),
+      prec.left(PREC.EQUALITY, seq(
+        field('left', $._test_literal),
+        field('operator', choice('=', '=~')),
+        field('right', alias($._regex_no_space, $.regex)),
+      )),
+      prec.left(PREC.EQUALITY, seq(
+        field('left', $._test_literal),
+        field('operator', choice('==', '!=')),
+        field('right', $._extglob_blob),
+      )),
+      prec.left(PREC.COMPARE, seq(
+        field('left', $._test_literal),
+        field('operator', choice('<', '>', '\\<', '\\>')),
+        field('right', $._test_operand),
+      )),
+      prec.left(PREC.TEST, seq(
+        field('left', $._test_literal),
+        field('operator', alias($.test_binary_operator, $.test_operator)),
+        field('right', $._test_operand),
+      )),
+    ),
+
+    _test_unary_expression: $ => choice(
+      prec.right(PREC.TEST_NEGATION, seq(
+        field('operator', '!'),
+        $._test_expression,
+      )),
+      prec.right(PREC.TEST, seq(
+        field('operator', alias($.test_unary_operator, $.test_operator)),
+        $._test_operand,
+      )),
+    ),
+
+    _test_parenthesized_expression: $ => seq(
+      '(',
+      $._test_expression,
+      ')',
+    ),
+
+    _test_operand: $ => choice(
+      alias($._test_sign_expression, $.unary_expression),
+      $._test_literal,
+      alias(tokenLiterals(1, '-'), $.word),
+      alias($.test_unary_operator, $.word),
+      alias($.test_binary_operator, $.word),
+    ),
+
+    _test_sign_expression: $ => prec(PREC.UNARY, seq(
+      field('operator', tokenLiterals(1, '-', '+')),
+      $._test_literal,
+    )),
+
+    _test_literal: $ => choice(
+      alias($._test_concatenation, $.concatenation),
+      $._test_primary_expression,
+      alias($._bare_dollar, '$'),
+      alias(prec(-2, repeat1($._special_character)), $.word),
+    ),
+
+    _test_primary_expression: $ => choice(
+      $.word,
+      alias(token(prec(-9, '\\')), $.word),
+      $.string,
+      $.raw_string,
+      $.translated_string,
+      $.ansi_c_string,
+      $.number,
+      $.expansion,
+      $.simple_expansion,
+      $._substitution,
+      $.process_substitution,
+      $.brace_expression,
+    ),
+
+    _test_concatenation: $ => prec(-1, seq(
+      choice(
+        $._test_primary_expression,
+        alias($._special_character, $.word),
+        alias($._bare_dollar, '$'),
+      ),
+      repeat1(seq(
+        $._concat,
+        choice(
+          $._test_primary_expression,
+          alias($._special_character, $.word),
+          alias($._comment_word, $.word),
+          alias($._bare_dollar, '$'),
+        ),
+      )),
+    )),
+
     // Literals
 
     _literal: $ => choice(
@@ -813,7 +969,8 @@ module.exports = grammar({
       $.word,
       // A lone backslash at EOF must lose to escapes and line continuations.
       alias(token(prec(-9, '\\')), $.word),
-      alias($.test_operator, $.word),
+      alias($.test_unary_operator, $.word),
+      alias($.test_binary_operator, $.word),
       $.string,
       $.raw_string,
       $.translated_string,
