@@ -7400,6 +7400,22 @@
             {
               "type": "STRING",
               "value": "override"
+            },
+            {
+              "type": "STRING",
+              "value": "public"
+            },
+            {
+              "type": "STRING",
+              "value": "private"
+            },
+            {
+              "type": "STRING",
+              "value": "protected"
+            },
+            {
+              "type": "STRING",
+              "value": "internal"
             }
           ]
         },
@@ -7606,6 +7622,10 @@
     ],
     [
       "property_modifier",
+      "_reserved_identifier"
+    ],
+    [
+      "visibility_modifier",
       "_reserved_identifier"
     ],
     [

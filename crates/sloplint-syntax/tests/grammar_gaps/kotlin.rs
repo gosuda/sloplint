@@ -481,6 +481,43 @@ fn enum_entry_named_enum_parses() {
 }
 
 #[test]
+fn visibility_words_remain_soft_names_as_identifiers() {
+    let access = run_clean(
+        "private enum class Access {\n    public,\n    private;\n    fun label(): String = name\n}\n",
+    )
+    .facts;
+    let [label] = access.functions.as_slice() else {
+        panic!("{:?}", access.functions)
+    };
+    assert_eq!(label.name, "label");
+    assert_eq!(label.visibility, Visibility::Private);
+
+    let cache = run_clean(
+        "class Cache {\n    private val internal: MutableList<Int> = mutableListOf()\n    fun remove() {\n        internal.removeAt(0)\n    }\n    internal fun size(): Int = internal.size\n}\n",
+    )
+    .facts;
+    let size = cache
+        .functions
+        .iter()
+        .find(|function| function.name == "size")
+        .expect("Cache.size must be recorded");
+    assert_eq!(size.visibility, Visibility::Restricted);
+    assert!(
+        cache
+            .calls
+            .iter()
+            .any(|call| call.callee == "internal.removeAt"),
+        "internal.removeAt(0) must be recorded as a call: {:?}",
+        cache.calls
+    );
+
+    run_invalid(
+        "private enum class Access {\n    public,\n    private\n    fun label(): String = name\n}\n",
+    );
+    run_invalid("class Cache {\n    internal\n}\n");
+}
+
+#[test]
 fn when_entry_with_an_is_type_guard_parses() {
     run_clean(
         "fun f(e: Exception): Int = when (e) {\n    is RuntimeException if e.message != null -> 1\n    else -> 2\n}\n",

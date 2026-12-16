@@ -106,6 +106,8 @@ Every clean or error claim here comes from the raw tree: `tree.root_node().has_e
 
 ## Root cause fixed
 
+The visibility words `public`, `private`, `protected` and `internal` can name enum entries or local values. They still set visibility before a declaration.
+
 A class member followed by `}` on the same line. The scanner emitted `_class_member_semi` only after a newline. The parser recovered with a zero-width `MISSING _class_member_semi` inside `class_body`, which is hidden from the cursor. The fix in `src/scanner.c`: when `_class_member_semi` is valid, `_semi` is not, and the next token is `}`, emit a zero-width `_class_member_semi`.
 
 This one change also fixes enum entries whose bodies close on the same line (K22b), one-line local classes (K08, K08b, K08c), and `class A { fun f(): Int = 1 }`.

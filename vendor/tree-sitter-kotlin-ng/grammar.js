@@ -85,6 +85,7 @@ module.exports = grammar({
     [$.member_modifier, $._reserved_identifier],
     [$.platform_modifier, $._reserved_identifier],
     [$.property_modifier, $._reserved_identifier],
+    [$.visibility_modifier, $._reserved_identifier],
 
     [$.explicit_delegation, $.expression],
     [$.qualified_identifier],
@@ -1311,6 +1312,10 @@ module.exports = grammar({
         'open',
         'sealed',
         'override',
+        'public',
+        'private',
+        'protected',
+        'internal',
       ),
       $.identifier,
     )),

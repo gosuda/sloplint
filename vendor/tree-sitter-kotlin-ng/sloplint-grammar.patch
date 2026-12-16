@@ -32,7 +32,7 @@ diff --git a/grammar.js b/grammar.js
      [$.binary_expression, $.call_expression],
      [$.binary_expression, $.in_expression, $.call_expression],
      [$.binary_expression, $.infix_expression, $.call_expression],
-@@ -32,27 +53,36 @@
+@@ -32,29 +53,39 @@
      [$.user_type],
      [$._simple_user_type, $.primary_expression],
      [$.type, $._receiver_type],
@@ -77,8 +77,11 @@ diff --git a/grammar.js b/grammar.js
 +    [$.member_modifier, $._reserved_identifier],
      [$.platform_modifier, $._reserved_identifier],
      [$.property_modifier, $._reserved_identifier],
++    [$.visibility_modifier, $._reserved_identifier],
  
-@@ -63,6 +93,13 @@
+     [$.explicit_delegation, $.expression],
+     [$.qualified_identifier],
+@@ -63,6 +94,13 @@
      [$.non_nullable_type],
      [$.function_type],
      [$._receiver_type],
@@ -92,7 +95,7 @@ diff --git a/grammar.js b/grammar.js
    ],
  
    extras: $ => [
-@@ -85,9 +122,31 @@
+@@ -85,9 +123,31 @@
      'set',
      // used to check if we can parse a comment
      '$',
@@ -124,7 +127,7 @@ diff --git a/grammar.js b/grammar.js
      $._statements,
      $._identifier,
    ],
-@@ -115,7 +174,7 @@
+@@ -115,7 +175,7 @@
        repeat($.file_annotation),
        optional($.package_header),
        repeat($.import),
@@ -133,7 +136,7 @@ diff --git a/grammar.js b/grammar.js
      ),
  
      file_annotation: $ => seq(
-@@ -154,17 +213,30 @@
+@@ -154,17 +214,30 @@
        $.type_alias,
      ),
  
@@ -168,7 +171,7 @@ diff --git a/grammar.js b/grammar.js
      object_declaration: $ => prec.right(seq(
        optional($.modifiers),
        'object',
-@@ -174,7 +246,20 @@
+@@ -174,7 +247,20 @@
      )),
  
      property_declaration: $ => prec.right(seq(
@@ -190,7 +193,7 @@ diff --git a/grammar.js b/grammar.js
        choice('val', 'var'),
        optional($.type_parameters),
        optional(seq($._receiver_type, optional('.'))),
-@@ -184,13 +269,51 @@
+@@ -184,13 +270,51 @@
          seq('=', $.expression),
          $.property_delegate,
        )),
@@ -246,7 +249,7 @@ diff --git a/grammar.js b/grammar.js
      type_alias: $ => prec.right(seq(
        optional($.modifiers),
        'typealias',
-@@ -221,7 +344,7 @@
+@@ -221,7 +345,7 @@
  
      constructor_delegation_call: $ => seq(choice('this', 'super'), $.value_arguments),
  
@@ -255,7 +258,7 @@ diff --git a/grammar.js b/grammar.js
  
      type_parameter: $ => seq(
        optional($.type_parameter_modifiers),
-@@ -265,7 +388,7 @@
+@@ -265,7 +389,7 @@
      constructor_invocation: $ => seq($.type, $.value_arguments),
  
      function_declaration: $ => prec.right(1, seq(
@@ -264,7 +267,7 @@ diff --git a/grammar.js b/grammar.js
        'fun',
        optional($.type_parameters),
        optional(seq($._receiver_type, optional('.'))),
-@@ -276,6 +399,19 @@
+@@ -276,6 +400,19 @@
        optional($.function_body),
      )),
  
@@ -284,7 +287,7 @@ diff --git a/grammar.js b/grammar.js
      function_value_parameters: $ => seq(
        '(',
        optionalCommaSep1(seq(
-@@ -293,12 +429,18 @@
+@@ -293,12 +430,18 @@
      delegation_specifier: $ => prec.right(seq(
        repeat($.annotation),
        choice(
@@ -304,7 +307,7 @@ diff --git a/grammar.js b/grammar.js
      variable_declaration: $ => prec(1, seq(
        repeat($.annotation),
        $._identifier,
-@@ -322,6 +464,14 @@
+@@ -322,6 +465,14 @@
        $.primary_expression,
      ),
  
@@ -319,7 +322,7 @@ diff --git a/grammar.js b/grammar.js
      getter: $ => prec.right(seq(
        optional($.modifiers),
        'get',
-@@ -415,7 +565,7 @@
+@@ -415,7 +566,7 @@
  
      enum_entry: $ => seq(
        optional($.modifiers),
@@ -328,7 +331,7 @@ diff --git a/grammar.js b/grammar.js
        optional($.value_arguments),
        optional($.class_body),
      ),
-@@ -427,7 +577,7 @@
+@@ -427,7 +578,7 @@
      ),
  
      value_argument: $ => seq(
@@ -337,7 +340,7 @@ diff --git a/grammar.js b/grammar.js
        optional('*'),
        $.expression,
      ),
-@@ -438,8 +588,19 @@
+@@ -438,8 +589,19 @@
        optional($._semi),
      ),
  
@@ -358,7 +361,7 @@ diff --git a/grammar.js b/grammar.js
        $.assignment,
        $.for_statement,
        $.while_statement,
-@@ -447,7 +608,18 @@
+@@ -447,7 +609,18 @@
        $.expression,
      ),
  
@@ -378,7 +381,7 @@ diff --git a/grammar.js b/grammar.js
        $.annotation,
        $.class_modifier,
        $.member_modifier,
-@@ -457,10 +629,9 @@
+@@ -457,10 +630,9 @@
        $.inheritance_modifier,
        $.parameter_modifier,
        $.platform_modifier,
@@ -390,7 +393,7 @@ diff --git a/grammar.js b/grammar.js
        'sealed',
        'annotation',
        'data',
-@@ -547,9 +718,11 @@
+@@ -547,9 +719,11 @@
        $.function_type,
        $.non_nullable_type,
        $.parenthesized_type,
@@ -403,7 +406,7 @@ diff --git a/grammar.js b/grammar.js
      user_type: $ => seq(
        optional($.type_modifiers),
        sep1(
-@@ -578,13 +751,13 @@
+@@ -578,13 +752,13 @@
        optional($.type_modifiers),
        choice(
          $.user_type,
@@ -419,7 +422,7 @@ diff --git a/grammar.js b/grammar.js
  
      type_projection: $ => choice(
        seq(repeat($.variance_modifier), $.type),
-@@ -593,6 +766,7 @@
+@@ -593,6 +767,7 @@
  
      function_type: $ => seq(
        optional($.type_modifiers),
@@ -427,7 +430,7 @@ diff --git a/grammar.js b/grammar.js
        optional(seq($._receiver_type, '.')),
        $.function_type_parameters,
        '->',
-@@ -605,8 +779,22 @@
+@@ -605,8 +780,22 @@
        ')',
      ),
  
@@ -451,7 +454,7 @@ diff --git a/grammar.js b/grammar.js
      assignment: $ => seq(
        field('left', $.expression),
        field('operator', choice(
-@@ -752,6 +940,7 @@
+@@ -752,6 +941,7 @@
      ),
  
      lambda_literal: $ => seq(
@@ -459,7 +462,7 @@ diff --git a/grammar.js b/grammar.js
        '{',
        optional(seq(optional($.lambda_parameters), '->')),
        optionalSep1($.statement, $._semi),
-@@ -768,7 +957,7 @@
+@@ -768,7 +958,7 @@
      anonymous_function: $ => prec.right(seq(
        'fun',
        optional(seq($.type, '.')),
@@ -468,7 +471,7 @@ diff --git a/grammar.js b/grammar.js
        optional(seq(':', $.type)),
        optional($.type_constraints),
        optional($.function_body),
-@@ -804,12 +993,18 @@
+@@ -804,12 +994,18 @@
          $.block,
          $.expression,
          $.assignment,
@@ -487,7 +490,7 @@ diff --git a/grammar.js b/grammar.js
            )),
            optional(';'),
            'else',
-@@ -817,6 +1012,9 @@
+@@ -817,6 +1013,9 @@
              $.block,
              $.expression,
              $.assignment,
@@ -497,7 +500,7 @@ diff --git a/grammar.js b/grammar.js
              ';',
            ),
          ),
-@@ -825,7 +1023,9 @@
+@@ -825,7 +1024,9 @@
  
      parenthesized_expression: $ => seq('(', $.expression, ')'),
  
@@ -508,7 +511,7 @@ diff --git a/grammar.js b/grammar.js
  
      when_expression: $ => seq(
        'when',
-@@ -853,6 +1053,11 @@
+@@ -853,6 +1054,11 @@
            commaSep1(field('condition', $._when_condition)),
            optional(','),
          ),
@@ -520,7 +523,7 @@ diff --git a/grammar.js b/grammar.js
          'else',
        ),
        '->',
-@@ -922,14 +1127,20 @@
+@@ -922,14 +1128,20 @@
      ),
  
      callable_reference: $ => seq(
@@ -543,7 +546,7 @@ diff --git a/grammar.js b/grammar.js
        $.identifier,
      )),
  
-@@ -939,31 +1150,67 @@
+@@ -939,31 +1151,67 @@
        $.class_body,
      ),
  
@@ -632,7 +635,7 @@ diff --git a/grammar.js b/grammar.js
      interpolation: $ => choice(
        seq('$', $._identifier),
        seq('${', $.expression, '}'),
-@@ -1045,13 +1292,14 @@
+@@ -1045,13 +1293,14 @@
        /`[^\r\n`]+`/,
      )),
  
@@ -648,7 +651,7 @@ diff --git a/grammar.js b/grammar.js
          'enum',
          'expect',
          'inner',
-@@ -1059,6 +1307,10 @@
+@@ -1059,6 +1308,14 @@
          'set',
          'operator',
          'value',
@@ -656,6 +659,10 @@ diff --git a/grammar.js b/grammar.js
 +        'open',
 +        'sealed',
 +        'override',
++        'public',
++        'private',
++        'protected',
++        'internal',
        ),
        $.identifier,
      )),
