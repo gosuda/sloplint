@@ -67,6 +67,10 @@ export default grammar({
   name: 'c_sharp',
 
   conflicts: $ => [
+    [$._type_declaration_name, $.preproc_else_in_class_head],
+    [$._type_declaration_name, $.preproc_if_in_class_head],
+    [$.preproc_else_in_class_head],
+    [$.preproc_if_in_class_head],
     [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_argument_list_tail],
     [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list_tail],
     [$.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list, $.preproc_elif_in_argument_list_tail],
@@ -105,6 +109,7 @@ export default grammar({
     [$._record_declaration_initializer, $.preproc_else_in_class_head],
     [$._interface_declaration_initializer, $.preproc_else_in_class_head],
     [$._struct_declaration_initializer, $.preproc_else_in_class_head],
+    [$._enum_declaration_initializer, $.preproc_else_in_class_head],
     [$._class_declaration_initializer, $.preproc_else_in_class_head],
     [$._constraint_clause],
     [$.preproc_else_in_function_body, $.preproc_else_in_constraints],
@@ -114,6 +119,7 @@ export default grammar({
     [$._record_declaration_initializer, $.preproc_if_in_class_head],
     [$._interface_declaration_initializer, $.preproc_if_in_class_head],
     [$._struct_declaration_initializer, $.preproc_if_in_class_head],
+    [$._enum_declaration_initializer, $.preproc_if_in_class_head],
     [$._class_declaration_initializer, $.preproc_if_in_class_head],
     [$.switch_section],
     [$._simple_name, $.generic_name],
@@ -425,13 +431,17 @@ export default grammar({
       $._declaration_list_body,
     ),
 
+    _type_declaration_name: $ => choice(
+      $.identifier, alias($.preproc_if_in_class_name, $.preproc_if),
+    ),
+
     _class_declaration_initializer: $ => seq(
       repeat($._attribute_list),
       optional(alias($.preproc_if_in_access, $.preproc_if)),
       repeat($.modifier),
       'class',
-      field('name', $.identifier),
-      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list)),
+      field('name', $._type_declaration_name),
+      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
       repeat($._constraint_clause),
     ),
 
@@ -451,8 +461,8 @@ export default grammar({
       // the modifier repeat without swallowing ref types elsewhere.
       optional(seq('ref', optional('partial'))),
       'struct',
-      field('name', $.identifier),
-      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list)),
+      field('name', $._type_declaration_name),
+      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
       repeat($._constraint_clause),
     ),
 
@@ -471,8 +481,8 @@ export default grammar({
       repeat($._attribute_list),
       repeat($.modifier),
       'enum',
-      field('name', $.identifier),
-      optional($.base_list),
+      field('name', $._type_declaration_name),
+      optional(choice($.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
     ),
 
     enum_member_declaration_list: $ => seq(
@@ -503,9 +513,9 @@ export default grammar({
       repeat($._attribute_list),
       repeat($.modifier),
       'interface',
-      field('name', $.identifier),
+      field('name', $._type_declaration_name),
       field('type_parameters', optional($.type_parameter_list)),
-      optional($.base_list),
+      optional(choice($.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
       repeat($._constraint_clause),
     ),
 
@@ -520,7 +530,7 @@ export default grammar({
       repeat($.modifier),
       'delegate',
       field('type', $.type),
-      field('name', $.identifier),
+      field('name', $._type_declaration_name),
       field('type_parameters', optional($.type_parameter_list)),
       field('parameters', $.parameter_list),
     ),
@@ -538,9 +548,9 @@ export default grammar({
       repeat($.modifier),
       'record',
       optional(choice('class', 'struct')),
-      field('name', $.identifier),
+      field('name', $._type_declaration_name),
       repeat(choice($.type_parameter_list, $.parameter_list)),
-      optional(alias($.record_base, $.base_list)),
+      optional(choice(alias($.record_base, $.base_list), alias($.preproc_if_in_guarded_record_base, $.preproc_if))),
       repeat($._constraint_clause),
     ),
 
@@ -1317,7 +1327,12 @@ export default grammar({
       field('alternative', alias($.preproc_if_in_statement_tail, $.preproc_if)),
     ),
 
-    lock_statement: $ => seq('lock', '(', $.expression, ')', $.statement),
+    lock_statement: $ => choice(
+      seq($._lock_head, $.statement),
+      seq(alias($.preproc_if_in_lock_head, $.preproc_if), field('body', $.statement)),
+    ),
+
+    _lock_head: $ => seq('lock', '(', $.expression, ')'),
 
     yield_statement: $ => seq(
       'yield',
@@ -2566,10 +2581,18 @@ export default grammar({
     ...preprocChoice('_in_switch_labels', $ => repeat1($.switch_section)),
     ...preprocChoice('_in_namespace_head', $ => seq('namespace', field('name', $._name))),
     ...preprocChoice('_in_namespace_name', $ => field('name', $._name)),
+    ...preprocChoice('_in_guarded_base', $ => choice(
+      $.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if),
+    )),
+    ...preprocChoice('_in_guarded_record_base', $ => choice(
+      alias($.record_base, $.base_list), alias($.preproc_if_in_guarded_record_base, $.preproc_if),
+    )),
+    ...preprocChoice('_in_class_name', $ => field('name', $.identifier)),
     ...preprocChoice('_in_if_head', $ => seq('if', '(', $.expression, ')')),
     ...preprocChoice('_in_while_head', $ => seq('while', '(', $.expression, ')')),
     ...preprocChoice('_in_foreach_head', $ => $._foreach_statement_initializer),
     ...preprocChoice('_in_fixed_head', $ => $._fixed_head),
+    ...preprocChoice('_in_lock_head', $ => choice($._lock_head, alias($.preproc_if_in_lock_head, $.preproc_if))),
     ...preprocChoice('_in_access', $ => alias($._access_modifier, $.modifier)),
     ...preprocChoice('_in_member_chain', $ => repeat1($._chain_member)),
     preproc_if_in_else_head: $ => seq(
@@ -2618,7 +2641,7 @@ export default grammar({
         'enum',
       ),
       field('name', $.identifier),
-      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list)),
+      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
       repeat($.type_parameter_constraints_clause),
     )),
 
@@ -2847,7 +2870,7 @@ function preprocChoice(suffix, content) {
       field('condition', $._preproc_expression),
       /\n/,
       content($),
-      field('alternative', suffix === '_in_access' ? optional(alternative) : alternative),
+      field('alternative', ['_in_access', '_in_lock_head', '_in_guarded_base', '_in_guarded_record_base'].includes(suffix) ? optional(alternative) : alternative),
     );
   }
 

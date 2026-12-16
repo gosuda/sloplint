@@ -93,6 +93,9 @@ impl<'s> PartialParts<'s> {
 
     fn type_part(&mut self, cx: &Cx<'_, 's>, node: Node<'_>, scope: usize) -> Option<usize> {
         let name = child_by_field(node, "name")?;
+        let Some(name) = super::items::stable_name(cx, name) else {
+            return Some(self.scope(scope, Segment::FileChoice(node.id())));
+        };
         let part = self.scope(scope, Segment::Type(text(cx, name), arity(node)));
         if has_mod(cx, node, "partial") {
             if let Some(access) = declared_access(cx, node) {

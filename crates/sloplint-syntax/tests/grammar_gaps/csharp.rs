@@ -619,6 +619,159 @@ fn guarded_parameters_still_require_separators_and_closing_parentheses() {
 }
 
 #[test]
+fn conditional_nonclass_headers_do_not_create_directive_names() {
+    for (keyword, body) in [
+        ("struct", "public int Read() { return 1; }"),
+        ("record", "public int Read() { return 1; }"),
+        ("interface", "int Read();"),
+        ("enum", "Read"),
+    ] {
+        let source =
+            format!("public {keyword}\n#if FAST\nLeft\n#else\nRight\n#endif\n{{ {body} }}");
+        let analysis = run_clean("Names.cs", &source);
+        assert!(type_names(&analysis).is_empty());
+        if keyword != "enum" {
+            assert_eq!(function_names(&analysis), ["Read"]);
+        }
+        run_error("Empty.cs", &source.replace("Right", ""));
+    }
+    let source = "enum E\n#if FAST\n: byte\n#else\n: int\n#endif\n{ A }";
+    let analysis = run_clean("Units.cs", source);
+    assert_eq!(type_names(&analysis), ["E"]);
+    assert!(analysis.facts.impls.is_empty());
+}
+
+#[test]
+fn record_constructor_arguments_are_not_implemented_types() {
+    let analysis = run_clean("Records.cs", "record B(int X); record R(int Y) : B(Y) {}");
+    let bases: Vec<_> = analysis.facts.impls.iter().map(|v| v.name).collect();
+    assert_eq!(bases, ["B"]);
+}
+
+#[test]
+fn equivalent_base_tokens_have_one_declaration_across_alternatives() {
+    for (argument, count) in [("int", 1), ("long", 2)] {
+        let source = format!(
+            "class Alpha<T>{{}}\nclass C\n#if FAST\n: Alpha<int>\n#else\n: Alpha /* type */ < {argument} >\n#endif\n{{}}"
+        );
+        let analysis = run_clean("Types.cs", &source);
+        let names: Vec<_> = analysis.facts.impls.iter().map(|v| v.name).collect();
+        assert_eq!(names, vec!["Alpha"; count]);
+    }
+}
+
+#[test]
+fn nested_lock_directives_share_one_statement_body() {
+    let source = "class C { void Work() {} void F() {\n#if X\n#if Y\nlock(this)\n#endif\n#endif\n{ Work(); } } }";
+    let analysis = run_clean("Guard.cs", source);
+    let calls: Vec<_> = analysis.facts.calls.iter().map(|v| v.callee).collect();
+    assert_eq!(calls, ["Work"]);
+    run_error("Guard.cs", &source.replace("lock(this)", "lock()"));
+}
+
+#[test]
+fn partial_visibility_follows_a_common_name_not_one_possible_spelling() {
+    for (second, exported) in [("Entry", true), ("Alternative", false)] {
+        let source = format!(
+            "public partial class Entry {{}}\npartial class\n#if FAST\n Entry\n#else\n {second}\n#endif\n{{ public int Read() {{ return 1; }} }}"
+        );
+        let analysis = run_clean("Entry.cs", &source);
+        assert_eq!(function_names(&analysis), ["Read"]);
+        assert_eq!(analysis.facts.functions[0].exported(), exported, "{second}");
+    }
+}
+
+#[test]
+fn nested_base_guards_retain_only_types_in_source_order() {
+    let source = concat!(
+        "class Root<T>{} class Alpha<T>{} class Beta<T>{} class C\n",
+        "#if FAST\n#if EXTRA\n: Alpha<int>\n#else\n: Beta<int>\n#endif\n",
+        "#else\n: Root<int>\n#endif\n{}",
+    );
+    let analysis = run_clean("C.cs", source);
+    let bases: Vec<_> = analysis
+        .facts
+        .impls
+        .iter()
+        .map(|v| (v.name, v.is_generic))
+        .collect();
+    assert_eq!(bases, [("Alpha", true), ("Beta", true), ("Root", true)]);
+    for second in ["A", "B"] {
+        let source = format!(
+            "interface A{{}} interface B{{}}\nclass C:\n#if FAST\n A\n#else\n {second}\n#endif\n{{}}"
+        );
+        let analysis = run_clean("C.cs", &source);
+        let names: Vec<_> = analysis.facts.impls.iter().map(|v| v.name).collect();
+        let expected = if second == "A" {
+            &["A"][..]
+        } else {
+            &["A", "B"][..]
+        };
+        assert_eq!(names, expected);
+    }
+}
+
+#[test]
+fn conditional_base_lists_keep_each_distinct_base_once() {
+    for keyword in ["class", "struct", "interface"] {
+        let source = format!(
+            "interface IStore {{}}\n{keyword} Store\n#if FAST\n : IStore\n#else\n : IStore\n#endif\n{{}}\n"
+        );
+        let analysis = run_clean("Store.cs", &source);
+        assert_eq!(type_names(&analysis), ["IStore", "Store"]);
+        let bases: Vec<_> = analysis.facts.impls.iter().map(|base| base.name).collect();
+        assert_eq!(bases, ["IStore"], "{keyword}");
+    }
+    let optional = run_clean(
+        "Entry.cs",
+        "interface IItem {}\npublic struct Item\n#if FEATURE\n : IItem\n#endif\n{ public int Id; }",
+    );
+    let [base] = optional.facts.impls.as_slice() else {
+        panic!("single guarded base")
+    };
+    assert_eq!(base.name, "IItem");
+    run_error("Broken.cs", "class C\n#if X\n : A,, B\n#endif\n{}");
+}
+
+#[test]
+fn conditional_type_names_never_become_directive_text() {
+    for other in ["Right", "Left"] {
+        let source = format!(
+            "public class\n#if FAST\n Left\n#else\n {other}\n#endif\n{{ public int Read() {{ return 1; }} }}"
+        );
+        let analysis = run_clean("Names.cs", &source);
+        assert_eq!(function_names(&analysis), ["Read"]);
+        assert!(analysis.facts.functions[0].exported());
+        let stable = if other == "Left" {
+            &["Left"][..]
+        } else {
+            &[][..]
+        };
+        assert_eq!(type_names(&analysis), stable);
+    }
+    run_error(
+        "Empty.cs",
+        "internal class\n#if DEBUG\n Alpha\n#else\n#endif\n {}",
+    );
+}
+
+#[test]
+fn optional_lock_headers_own_the_operand_but_not_a_second_body() {
+    let source = "class C { object Gate() => this; void Work() {} void F() {\n#if GUARD\n lock (Gate())\n#endif\n { Work(); } } }";
+    let analysis = run_clean("Lock.cs", source);
+    let calls: Vec<_> = analysis.facts.calls.iter().map(|c| c.callee).collect();
+    assert_eq!(calls, ["Gate", "Work"]);
+    run_error(
+        "Missing.cs",
+        "class C { void F() {\n#if FLAG\nlock()\n#endif\n{} } }",
+    );
+    run_error(
+        "NoBody.cs",
+        "class C { void F() {\n#if FLAG\nlock(this)\n#endif\n} }",
+    );
+}
+
+#[test]
 fn preproc_class_and_method_heads() {
     // `#if` branches carry complete alternate class/method heads; the body
     // after `#endif` is shared (messagepack-csharp, unity-mcp).

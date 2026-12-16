@@ -62,6 +62,8 @@ its position is covered by upstream's scanner-gated `preproc_if_in_else`.
 
 ## Grammar.js changes
 
+Directives can select a type name, a base list or a lock header. The adapter reads each shared body once. A partial type inherits access only when the names agree. Directives and their conditions do not become base types.
+
 An `#if` group can supply arguments before a shared argument. Each active arm must supply the comma after its last argument. A group after an argument without a comma can still provide its own leading comma. The call and assertion checks count only the argument positions present in every arm. Without an `#else`, a group supplies no guaranteed arguments.
 
 `sloplint-grammar.patch` is the unified diff against the 0.24.0 crate,
