@@ -1082,10 +1082,10 @@ module.exports = grammar({
     ),
 
     range_expression: $ => prec.left(PREC.range, choice(
-      seq($._expression, choice('..', '...', '..='), $._expression),
-      seq($._expression, '..'),
-      seq('..', $._expression),
-      seq('..=', $._expression),
+      seq($._expression_except_range, choice('..', '...', '..='), $._expression_except_range),
+      seq($._expression_except_range, '..'),
+      seq('..', $._expression_except_range),
+      seq('..=', $._expression_except_range),
       '..',
     )),
 
@@ -1374,7 +1374,7 @@ module.exports = grammar({
 
     continue_expression: $ => prec.left(seq('continue', optional($.label))),
 
-    index_expression: $ => prec(PREC.call, seq($._expression, '[', $._expression, ']')),
+    index_expression: $ => prec(PREC.call, seq($._expression_except_range, '[', $._expression, ']')),
 
     await_expression: $ => prec(PREC.field, seq(
       $._expression,

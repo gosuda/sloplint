@@ -239,11 +239,17 @@
        )),
        '!',
        alias($.delim_token_tree, $.token_tree),
-@@ -1036,6 +1085,7 @@
-       seq($._expression, choice('..', '...', '..='), $._expression),
-       seq($._expression, '..'),
-       seq('..', $._expression),
-+      seq('..=', $._expression),
+@@ -1033,9 +1082,10 @@
+     ),
+ 
+     range_expression: $ => prec.left(PREC.range, choice(
+-      seq($._expression, choice('..', '...', '..='), $._expression),
+-      seq($._expression, '..'),
+-      seq('..', $._expression),
++      seq($._expression_except_range, choice('..', '...', '..='), $._expression_except_range),
++      seq($._expression_except_range, '..'),
++      seq('..', $._expression_except_range),
++      seq('..=', $._expression_except_range),
        '..',
      )),
  
@@ -283,6 +289,15 @@
        )),
        '|',
      ),
+@@ -1321,7 +1374,7 @@
+ 
+     continue_expression: $ => prec.left(seq('continue', optional($.label))),
+ 
+-    index_expression: $ => prec(PREC.call, seq($._expression, '[', $._expression, ']')),
++    index_expression: $ => prec(PREC.call, seq($._expression_except_range, '[', $._expression, ']')),
+ 
+     await_expression: $ => prec(PREC.field, seq(
+       $._expression,
 @@ -1396,6 +1449,7 @@
      generic_pattern: $ => seq(
        choice(

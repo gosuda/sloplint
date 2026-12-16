@@ -341,6 +341,78 @@ fn prefix_inclusive_range_parses() {
     );
 }
 
+#[test]
+fn indexed_array_range_half_open_endpoint_parses() {
+    for (path, source, function) in [
+        (
+            "indexed_array_range_for.rs",
+            "pub fn count(i: usize) -> usize { let mut n = 0; for _ in 0..[1, 2, 5][i] { n += 1; } n }",
+            "count",
+        ),
+        (
+            "indexed_array_range_expr.rs",
+            "pub fn count(i: usize) -> usize { (0..[1, 2, 5][i]).count() }",
+            "count",
+        ),
+        (
+            "indexed_array_range_inclusive.rs",
+            "pub fn count(i: usize) -> usize { (0..=[1, 2, 5][i]).count() }",
+            "count",
+        ),
+        (
+            "indexed_array_range_parenthesized.rs",
+            "pub fn count(i: usize) -> usize { let mut n = 0; for _ in 0..([1, 2, 5][i]) { n += 1; } n }",
+            "count",
+        ),
+        (
+            "indexed_array_range_prefix.rs",
+            "pub fn count(i: usize) -> std::ops::RangeTo<u32> { ..[2, 3][i] }",
+            "count",
+        ),
+        (
+            "suffix_slice.rs",
+            "pub fn take(a: &[u8], i: usize) -> &[u8] { &a[i..] }",
+            "take",
+        ),
+    ] {
+        let analysis = run_clean(path, source);
+        assert!(!analysis.timed_out, "{path} must not time out");
+        assert!(
+            function_names(&analysis).contains(&function),
+            "{path}: function {function} recorded: {:?}",
+            function_names(&analysis)
+        );
+    }
+    for (path, source) in [
+        (
+            "indexed_array_range_incomplete.rs",
+            "pub fn count(i: usize) -> usize { for _ in 0..[1, 2, 5][i { } 0 }",
+        ),
+        (
+            "double_range_unparenthesized.rs",
+            "pub fn range() { let _ = 0..1..3; }",
+        ),
+    ] {
+        let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&language).expect("rust language loads");
+        let tree = parser.parse(source, None).expect("parser returns a tree");
+        let root = tree.root_node();
+        assert!(
+            root.has_error(),
+            "{path}: malformed raw tree must have an error (including missing), sexp: {}",
+            root.to_sexp()
+        );
+        let analysis = run(path, source);
+        assert!(
+            analysis.parse_error.is_some() && !analysis.timed_out,
+            "{path}: malformed source must be a public parse error without timeout, parse_error: {:?}, timed_out: {}",
+            analysis.parse_error,
+            analysis.timed_out
+        );
+    }
+}
+
 // Row 19: empty bounds in a where predicate.
 #[test]
 fn empty_where_bounds_parse() {

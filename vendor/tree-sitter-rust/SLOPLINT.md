@@ -66,6 +66,12 @@ Grammar.js changes, one bullet per construct fixed:
 - Row 18: `range_expression` accepts a prefix `..=` (`..=5`,
   `|end| ..=end`). Without it `..=5` silently misparsed as an
   assignment of `5` to the range `..`, and `..=end` failed outright.
+- Row 18 (cont.): In `0..[1, 2, 5][i]`, the index belongs to the
+  range endpoint. This also applies to `..=` and to ranges with no
+  lower bound. An incomplete index and `0..1..3` remain syntax
+  errors. See `indexed_array_range_half_open_endpoint_parses` in
+  `crates/sloplint-syntax/tests/grammar_gaps/rust.rs`. With
+  tree-sitter-cli 0.27.1 and ABI 15, all 27 local cases passed.
 - Row 19: a where predicate may end in a bare colon with empty bounds
   (`where C: {}`). This is a declared conflict; the empty branch only
   applies before `,` or a block and never before a bound.
