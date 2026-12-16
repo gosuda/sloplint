@@ -756,3 +756,24 @@ fn the_next_case_does_not_turn_a_result_into_a_modifier() {
     let source = "object X { def f(p: Int) = p match {\n  case erased if erased > 0 =>\n    erased\n  case _ => 0\n} }\n";
     assert_eq!(function_names(&run_clean(source)), ["f"]);
 }
+
+#[test]
+fn repeated_if_guards_without_semicolons_keep_both_guard_calls() {
+    let source = concat!(
+        "object GuardCheck {\n",
+        "  def run(values: List[Int]) = for (value <- values if keepPositive(value) if belowLimit(value)) yield report(value)\n",
+        "}\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["run"]);
+    assert_eq!(callees(&analysis), ["keepPositive", "belowLimit", "report"]);
+    let bad = concat!(
+        "object GuardCheck {\n",
+        "  def run(values: List[Int]) = for (value <- values if keepPositive(value) if) yield report(value)\n",
+        "}\n",
+    );
+    assert!(
+        run(bad).parse_error.is_some(),
+        "a guard missing its expression after the second if must not parse"
+    );
+}

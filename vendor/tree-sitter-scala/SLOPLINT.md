@@ -40,6 +40,8 @@
 
 ## Changes to grammar.js
 
+A generator can have consecutive guards without a semicolon. For example, `for (x <- xs if present(x) if allowed(x)) yield send(x)` retains both guard calls.
+
 - Scala 3 permits Unicode decimal digits after the first character of an identifier, including in string interpolation. A digit cannot start the identifier.
 - A single non-ASCII mathematical operator can name a value or method, including `⁄` and `⦁`. The Scala 2 arrow `⇒` remains a lambda arrow.
 

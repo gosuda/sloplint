@@ -3798,7 +3798,7 @@ module.exports = grammar({
           // A generator or `=` binding can bind a braceless indented block, as
           // the guard and the `for` body already do.
           choice($.expression, $.indented_block),
-          optional($.guard),
+          repeat($.guard),
         ),
         repeat1($.guard),
       ),

@@ -758,6 +758,15 @@ diff --git a/grammar.js b/grammar.js
  
      // XML literals (SLS §10). The external token $._xml_tag_start decides
      // where markup starts. Comment, CDATA and processing instruction
+@@ -3523,7 +3798,7 @@
+           // A generator or `=` binding can bind a braceless indented block, as
+           // the guard and the `for` body already do.
+           choice($.expression, $.indented_block),
+-          optional($.guard),
++          repeat($.guard),
+         ),
+         repeat1($.guard),
+       ),
 diff --git a/src/scanner.c b/src/scanner.c
 --- a/src/scanner.c
 +++ b/src/scanner.c
