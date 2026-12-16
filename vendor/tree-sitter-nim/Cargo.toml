@@ -5,7 +5,7 @@
 [package]
 name = "sloplint-grammar-nim"
 description = "Nim parser for tree-sitter, vendored for sloplint"
-version = "0.1.5"
+version = "0.2.0"
 authors = ["Leorize <leorize+oss@disroot.org>"]
 license = "MPL-2.0"
 readme = "readme.md"
