@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
 use sloplint_core::facts::{
-    Barrel, FieldCopy, Handler, Import, ImportKind, ImportScope, Pos, ScrutineeKind, TypeDef,
-    Visibility, WildcardArm,
+    Barrel, FieldCopy, Handler, ImplRef, Import, ImportKind, ImportScope, Pos, ScrutineeKind,
+    TypeDef, Visibility, WildcardArm,
 };
 use sloplint_core::lang::Lang;
 use tree_sitter::Node;
@@ -182,13 +182,78 @@ fn typedef_at(name: &str, pos: Pos, visibility: Visibility, abstraction: bool) -
     }
 }
 
+fn local_module_impl<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
+    if cx.lang != Lang::Ocaml {
+        return None;
+    }
+    let mut ancestors = cx.ancestors();
+    let binding = ancestors.next()?;
+    let module_definition = ancestors.next()?;
+    let impl_let = ancestors.next()?;
+    if binding.kind() != "module_binding"
+        || module_definition.kind() != "module_definition"
+        || impl_let.kind() != "let_expression"
+    {
+        return None;
+    }
+    if child_by_field(binding, "body").is_none_or(|b| b.id() != n.id()) {
+        return None;
+    }
+    if has_child_kind(binding, "module_parameter") {
+        return None;
+    }
+    let module_name = first_of_kind(binding, &["module_name"])?;
+    if text(cx, module_name) == "_" {
+        return None;
+    }
+    let annotation = child_by_field(binding, "module_type")?;
+    if annotation.kind() != "module_type_path" {
+        return None;
+    }
+    let annotation_name = crate::hooks::only_named_child_matching(annotation, |n| !n.is_extra())
+        .filter(|n| n.kind() == "module_type_name")?;
+    let annotation_text = text(cx, annotation_name);
+    for outer in ancestors.take_while(|ancestor| ancestor.kind() == "let_expression") {
+        if has_child_kind(outer, "open_module") {
+            return None;
+        }
+        let Some(definition) = find_named_child(outer, |c| c.kind() == "module_type_definition")
+        else {
+            continue;
+        };
+        let Some(def_name) = first_of_kind(definition, &["module_type_name"]) else {
+            continue;
+        };
+        if text(cx, def_name) != annotation_text {
+            continue;
+        }
+        let accepted = child_by_field(definition, "body")
+            .is_some_and(|body| body.kind() == "signature")
+            && has_child_kind(definition, "=");
+        return accepted.then_some(TypeHead {
+            def: None,
+            impls: vec![ImplRef {
+                name: annotation_text,
+                pos: pos_of(annotation_name),
+                is_generic: false,
+                child_is_abstract: false,
+            }],
+            container: None,
+        });
+    }
+    None
+}
+
 pub(crate) fn typedef_head<'s>(
     hooks: &OcamlHooks,
     n: Node<'_>,
     cx: &Cx<'_, 's>,
 ) -> Option<TypeHead<'s>> {
+    if n.kind() == "structure" {
+        return local_module_impl(n, cx);
+    }
     if n.kind() == "module_type_definition" {
-        let name_node = child_by_field(n, "module_type_name")?;
+        let name_node = first_of_kind(n, &["module_type_name"])?;
         let visibility = if cx.lang == Lang::OcamlInterface {
             Visibility::Exported
         } else {

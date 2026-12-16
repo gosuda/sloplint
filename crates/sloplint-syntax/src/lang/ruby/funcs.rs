@@ -8,7 +8,7 @@ use crate::hooks::{
     text, trimmed,
 };
 
-mod sorbet;
+pub(super) mod sorbet;
 
 pub(crate) fn node_id(n: Node<'_>) -> usize {
     n.id()

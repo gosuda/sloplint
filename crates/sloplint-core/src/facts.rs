@@ -7,6 +7,7 @@ use crate::finding::source_column;
 use crate::lang::Lang;
 use crate::role::{CodeRole, RoleRegion, role_at};
 
+pub mod implementation;
 pub mod logos;
 mod type_module;
 

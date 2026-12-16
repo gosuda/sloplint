@@ -149,6 +149,83 @@ fn warm_unfiltered_matches_cold_after_filtered_warmup() {
 }
 
 #[test]
+fn cached_implementation_counts_follow_package_peers() {
+    let (_tmp, root) = tempdir();
+    write(&root, "sloplint.toml", "");
+    write(
+        &root,
+        "contract.go",
+        include_str!("../fixtures/slop/single-impl-abstraction__go/contract.go"),
+    );
+    write(
+        &root,
+        "device.go",
+        include_str!("../fixtures/slop/single-impl-abstraction__go/device.go"),
+    );
+    let home = CacheHome::new();
+    let rules = [
+        "--rule",
+        "slop/single-impl-abstraction",
+        "--rule",
+        "meta/parse-error",
+    ];
+    for (peer, report) in [
+        (
+            "package stream_test\ntype sender interface { send() }\ntype fake struct{}\nfunc (fake) send() {}\nvar _ sender = fake{}\n",
+            true,
+        ),
+        (
+            "package stream\ntype fake struct{}\nfunc (fake) send() {}\n",
+            false,
+        ),
+        (
+            "package stream\ntype fake struct{}\nfunc (fake) other() {}\n",
+            true,
+        ),
+    ] {
+        write(&root, "peer_test.go", peer);
+        let warm = home.check(&root, &rules);
+        assert_eq!(warm, CacheHome::new().check(&root, &rules));
+        assert!(!warm.contains("[meta/parse-error]"), "{warm}");
+        assert_eq!(warm.contains("contract.go:2"), report, "{warm}");
+    }
+    assert!(!home.cache_files().is_empty());
+}
+
+#[test]
+fn cached_protocols_follow_inherited_implementations_in_other_files() {
+    let (_tmp, root) = tempdir();
+    write(&root, "sloplint.toml", "");
+    write(
+        &root,
+        "Source.m",
+        include_str!("../fixtures/slop/single-impl-abstraction-near-miss__objc/Source.m"),
+    );
+    let home = CacheHome::new();
+    let rules = [
+        "--rule",
+        "slop/single-impl-abstraction",
+        "--rule",
+        "meta/parse-error",
+    ];
+    for (source, report) in [
+        ("@class Chapter;\n", true),
+        (
+            include_str!("../fixtures/slop/single-impl-abstraction-near-miss__objc/Child.m"),
+            false,
+        ),
+        ("@class Chapter;\n", true),
+    ] {
+        write(&root, "Child.m", source);
+        let warm = home.check(&root, &rules);
+        assert_eq!(warm, CacheHome::new().check(&root, &rules));
+        assert!(!warm.contains("[meta/parse-error]"), "{warm}");
+        assert_eq!(warm.contains("Source.m:6"), report, "{warm}");
+    }
+    assert!(!home.cache_files().is_empty());
+}
+
+#[test]
 fn cached_aliases_follow_the_current_declaring_package() {
     let (_tmp, root) = tempdir();
     write(&root, "sloplint.toml", "");

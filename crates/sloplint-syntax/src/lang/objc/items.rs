@@ -102,19 +102,15 @@ pub(crate) fn alias_typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead
     }
 }
 pub(crate) fn class_typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
-    if child_by_field(n, "category").is_some() {
-        return None;
-    }
     let superclass = child_by_field(n, "superclass");
     let name_node = find_named_child(n, |c| c.kind() == "identifier" && Some(c) != superclass)?;
     let adoptions = interface_adoptions(cx, n);
-    let impls = if adoptions.category || adoptions.poisoned {
+    let impls = if adoptions.poisoned {
         Vec::new()
     } else {
         adoptions
             .entries
             .into_iter()
-            .filter(|entry| is_eligible_protocol(cx, entry.0))
             .map(|(name, pos)| ImplRef {
                 name,
                 pos,
@@ -124,7 +120,7 @@ pub(crate) fn class_typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead
             .collect()
     };
     Some(TypeHead {
-        def: Some(TypeDef {
+        def: (!adoptions.category).then(|| TypeDef {
             name: text(cx, name_node),
             pos: pos_of(name_node),
             visibility: Visibility::Exported,

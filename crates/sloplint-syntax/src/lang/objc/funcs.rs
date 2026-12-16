@@ -32,6 +32,16 @@ pub(crate) fn method<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s
         signature_forced |= !c_family::same_tokens(cx, header, other);
     }
     let (doc, doc_pos) = preceding_comments(cx, n, &["comment"], &[]);
+    let params = method_params(cx, header);
+    let return_type = method_return(cx, header);
+    let mut missing_annotations: Vec<&'s str> = params
+        .iter()
+        .filter(|param| param.ty.is_none())
+        .map(|param| param.name)
+        .collect();
+    if return_type.is_none() {
+        missing_annotations.push("return");
+    }
     Some(FunctionHead {
         shadow_params: Vec::new(),
         name: text(cx, name_node),
@@ -50,9 +60,9 @@ pub(crate) fn method<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s
         is_trait_item: false,
         region: None,
         receiver: None,
-        params: method_params(cx, header),
-        return_type: method_return(cx, header),
-        missing_annotations: Vec::new(),
+        params,
+        return_type,
+        missing_annotations,
         doc,
         doc_pos,
         sole_call: sole_call(body),
@@ -384,8 +394,10 @@ fn keyword_param<'s>(cx: &Cx<'_, 's>, kd: Node<'_>) -> Option<Param<'s>> {
     Some(defaulted_param(cx, kd, text(cx, name_node), ty))
 }
 fn method_param<'s>(cx: &Cx<'_, 's>, mp: Node<'_>) -> Option<Param<'s>> {
-    let name_node = first_named_child_matching(mp, &["identifier"])?;
-    let ty = child_by_field(mp, "type").map(|t| text(cx, t));
+    let name_node = first_named_child_matching(mp, &["identifier", "keyword_identifier"])?;
+    let ty = first_named_child_matching(mp, &["method_type"])
+        .map(|t| parens(text(cx, t)))
+        .or_else(|| child_by_field(mp, "type").map(|t| text(cx, t)));
     Some(defaulted_param(cx, mp, text(cx, name_node), ty))
 }
 fn method_return<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {

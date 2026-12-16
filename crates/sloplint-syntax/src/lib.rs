@@ -20,6 +20,7 @@ use std::ops::ControlFlow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
+use sloplint_core::facts::implementation::Implementation;
 use sloplint_core::facts::{FileFacts, WorldFacts};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
@@ -199,7 +200,7 @@ pub struct ProjectAnalysis<'s> {
     pub analysis: Analysis<'s>,
     pub world: WorldFacts,
     pub swift_scopes: SwiftScopes,
-    pub properties: Option<Box<sloplint_core::facts::logos::PropertyFile>>,
+    pub implementation: Option<Implementation>,
 }
 
 pub fn analyze_project_file<'s>(
@@ -209,26 +210,30 @@ pub fn analyze_project_file<'s>(
 ) -> ProjectAnalysis<'s> {
     let (analysis, tree) = analyze_file(parsers, input, custom);
     let mut world = WorldFacts::from_facts(&analysis.facts);
-    let mut properties = None;
-    let swift_scopes = match (input.lang, tree) {
-        (Lang::Swift, Some(tree)) => {
-            lang::swift::qualify_protocols(tree.root_node(), &analysis.facts, &mut world)
+    let facts = &analysis.facts;
+    let mut swift_scopes = SwiftScopes::default();
+    let implementation = tree.and_then(|tree| {
+        let root = tree.root_node();
+        match facts.lang {
+            Lang::Swift => {
+                swift_scopes = lang::swift::qualify_protocols(root, facts, &mut world);
+                None
+            }
+            Lang::Dafny => {
+                lang::dafny::traits::resolve(root, facts, &mut world);
+                None
+            }
+            Lang::Logos => lang::logos::properties::collect(root, facts).map(Implementation::Logos),
+            Lang::Go => lang::go::contracts::collect(root, facts).map(Implementation::Go),
+            Lang::ObjC => lang::objc::classes::collect(root, facts).map(Implementation::Objc),
+            _ => None,
         }
-        (Lang::Dafny, Some(tree)) => {
-            lang::dafny::traits::resolve(tree.root_node(), &analysis.facts, &mut world);
-            SwiftScopes::default()
-        }
-        (Lang::Logos, Some(tree)) => {
-            properties = lang::logos::properties::collect(tree.root_node(), &analysis.facts);
-            SwiftScopes::default()
-        }
-        _ => SwiftScopes::default(),
-    };
+    });
     ProjectAnalysis {
         analysis,
         world,
         swift_scopes,
-        properties,
+        implementation,
     }
 }
 
@@ -247,13 +252,14 @@ fn analyze_file<'s>(
     if !tree.root_node().has_error() {
         return (
             clean_analysis(parsers, input, input.lang, &tree, custom),
-            matches!(input.lang, Lang::Swift | Lang::Dafny | Lang::Logos).then_some(tree),
+            matches!(
+                input.lang,
+                Lang::Swift | Lang::Dafny | Lang::Logos | Lang::Go | Lang::ObjC
+            )
+            .then_some(tree),
         );
     }
-    (
-        retry_analysis(parsers, input, &tree, custom, deadline),
-        None,
-    )
+    retry_analysis(parsers, input, &tree, custom, deadline)
 }
 
 /// The first parse failed: try each fallback grammar, then the rescue, and
@@ -267,13 +273,16 @@ fn retry_analysis<'s>(
     tree: &Tree,
     custom: &'s CustomRules,
     deadline: Instant,
-) -> Analysis<'s> {
+) -> (Analysis<'s>, Option<Tree>) {
     for &fallback in input.lang.parse_fallbacks(input.path) {
         let Some(retried) = parsers.parse(fallback, input.source, deadline) else {
-            return timeout_analysis(input);
+            return (timeout_analysis(input), None);
         };
         if !retried.root_node().has_error() {
-            return clean_analysis(parsers, input, fallback, &retried, custom);
+            return (
+                clean_analysis(parsers, input, fallback, &retried, custom),
+                (fallback == Lang::ObjC).then_some(retried),
+            );
         }
     }
     // Lean's error nodes can split strings into apparent commands. Excising
@@ -284,21 +293,24 @@ fn retry_analysis<'s>(
         rescue_analysis(parsers, input, input.lang, tree, custom, deadline)
     };
     if let Some(rescued) = rescued {
-        return rescued;
+        return (rescued, None);
     }
     let root = tree.root_node();
     let hooks = lang::hooks_for(input.lang, input.path, parsers.ocaml_interfaces);
     let comments = spec(input.lang).walk_comments(hooks, input, root).comments;
-    Analysis {
-        facts: walk::empty_facts(input, input.lang),
-        comments,
-        parse_error: Some(first_error_pos(root).unwrap_or_else(|| root_end_pos(root))),
-        partial: false,
-        tainted: TaintedLines::default(),
-        timed_out: false,
-        custom_hits: Vec::new(),
-        custom_capped: Vec::new(),
-    }
+    (
+        Analysis {
+            facts: walk::empty_facts(input, input.lang),
+            comments,
+            parse_error: Some(first_error_pos(root).unwrap_or_else(|| root_end_pos(root))),
+            partial: false,
+            tainted: TaintedLines::default(),
+            timed_out: false,
+            custom_hits: Vec::new(),
+            custom_capped: Vec::new(),
+        },
+        None,
+    )
 }
 
 /// Rounds of excise-and-reparse the rescue gets before giving up. Each round
@@ -516,13 +528,18 @@ mod tests {
             source,
             role: CodeRole::Library,
         };
-        retry_analysis(
+        let (analysis, retained) = retry_analysis(
             &mut Parsers::new(),
             &input,
             &tree,
             &NO_CUSTOM,
             Instant::now(),
-        )
+        );
+        assert!(
+            retained.is_none(),
+            "{path}: timed-out trees cannot contribute package evidence"
+        );
+        analysis
     }
 
     fn assert_timed_out(analysis: &Analysis<'_>, path: &str) {

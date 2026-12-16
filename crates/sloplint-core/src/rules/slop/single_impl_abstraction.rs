@@ -23,7 +23,9 @@ const APPLICABLE: &[Lang] = &[
     Lang::Dart,
     Lang::Lean,
     Lang::Dafny,
+    Lang::Go,
     Lang::Logos,
+    Lang::Ocaml,
     Lang::ObjC,
     Lang::Racket,
 ];

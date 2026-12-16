@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use sloplint_core::facts::NamedSite;
+use sloplint_core::facts::implementation::Implementation;
 use sloplint_core::facts::logos::{Access, Claim, Contract, PropertyFile};
 
 use super::Analyzed;
@@ -8,7 +9,7 @@ use super::Analyzed;
 pub(super) fn resolve_properties(files: &mut [Analyzed]) {
     let mut packages = HashMap::new();
     for file in files {
-        let Some(props) = file.output.properties.as_deref() else {
+        let Some(Implementation::Logos(props)) = &file.output.implementation else {
             continue;
         };
         let world = &mut file.output.world;

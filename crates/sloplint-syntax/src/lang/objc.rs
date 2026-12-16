@@ -16,6 +16,7 @@ use crate::spec::Role;
 
 mod barrel;
 mod calls;
+pub(crate) mod classes;
 mod funcs;
 mod items;
 mod sleeps;
@@ -23,6 +24,7 @@ mod sleeps;
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_definition", Role::Function),
     ("method_definition", Role::Function),
+    ("return_statement", Role::Return),
     ("block_literal", Role::Closure),
     ("if_statement", Role::If),
     ("else_clause", Role::ElseClause),

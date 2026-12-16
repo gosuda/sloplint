@@ -289,16 +289,25 @@ pub(crate) fn closure_head<'s>(
         && child_by_field(parent, "body").is_some_and(|b| b.id() == n.id())
     {
         if n.kind() == "function_expression" {
-            return Some(let_head(
-                cx,
-                parent,
-                parent,
-                n,
-                hooks.visibility_at(cx, parent),
-            ));
+            let mut head = let_head(cx, parent, parent, n, hooks.visibility_at(cx, parent));
+            head.return_type = spec_signature(cx, parent).1;
+            head.missing_annotations = missing_of(&head.params, head.return_type);
+            return Some(head);
         }
         let fun_body = child_by_field(n, "body")?;
         let mut head = let_head(cx, parent, n, fun_body, hooks.visibility_at(cx, parent));
+        if child_by_field(parent, "type").is_some() {
+            let (signature, result) = spec_signature(cx, parent);
+            for (param, declared) in head.params.iter_mut().zip(signature) {
+                if param.ty.is_none() {
+                    param.ty = declared.ty;
+                    param.primitive_kind = declared.primitive_kind;
+                }
+            }
+            head.return_type = result;
+        } else {
+            head.return_type = child_by_field(n, "type").map(|ty| text(cx, ty));
+        }
         let mut params = ocaml_params(cx, parent);
         params.append(&mut head.params);
         head.params = params;

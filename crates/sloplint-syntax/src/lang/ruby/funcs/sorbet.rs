@@ -58,6 +58,100 @@ pub(super) fn annotate<'s>(
     }
 }
 
+pub(in crate::lang::ruby) fn missing_annotations<'s>(
+    cx: &Cx<'_, 's>,
+    method: Node<'_>,
+    params: &[Param<'s>],
+) -> Vec<&'s str> {
+    if !typed_strict_or_strong(cx)
+        || adjacent_sig(cx)
+        || field_text(cx, method, "object").is_some_and(|name| name != "self")
+        || !in_sig_scope(cx, method.start_byte())
+    {
+        return Vec::new();
+    }
+    let mut missing: Vec<&'s str> = params.iter().map(|param| param.name).collect();
+    missing.push("return");
+    missing
+}
+
+fn typed_strict_or_strong(cx: &Cx<'_, '_>) -> bool {
+    cx.src
+        .lines()
+        .map(str::trim)
+        .take_while(|line| line.is_empty() || line.starts_with('#'))
+        .find_map(|line| {
+            let value = line
+                .strip_prefix('#')?
+                .trim_start()
+                .strip_prefix("typed:")?;
+            Some(matches!(value.trim(), "strict" | "strong"))
+        })
+        .unwrap_or(false)
+}
+
+fn adjacent_sig(cx: &Cx<'_, '_>) -> bool {
+    let Some(level) = cx.levels.last() else {
+        return false;
+    };
+    let Some((_, earlier)) = level.split_last() else {
+        return false;
+    };
+    let Some(previous) = earlier
+        .iter()
+        .rev()
+        .copied()
+        .find(|node| node.is_named() && node.kind() != "comment")
+    else {
+        return false;
+    };
+    if field_text(cx, previous, "method") != Some("sig")
+        || child_by_field(previous, "receiver").is_some_and(|receiver| text(cx, receiver) != "self")
+    {
+        return false;
+    }
+    let Some(body) =
+        child_by_field(previous, "block").and_then(|block| child_by_field(block, "body"))
+    else {
+        return false;
+    };
+    let Some(result) = only_named_child_matching(body, |child| child.kind() != "comment") else {
+        return false;
+    };
+    matches!(field_text(cx, result, "method"), Some("returns" | "void"))
+        || text(cx, result) == "void"
+}
+
+fn in_sig_scope(cx: &Cx<'_, '_>, before: usize) -> bool {
+    let mut ancestors = cx.ancestors();
+    let Some(body) = ancestors.next() else {
+        return false;
+    };
+    if body.kind() != "body_statement" {
+        return false;
+    }
+    let Some(parent) = ancestors.next() else {
+        return false;
+    };
+    if !matches!(parent.kind(), "class" | "module") {
+        return false;
+    }
+    extends_sig(cx, body, before) && !shadowed(cx, "T") && !shadowed(cx, "T::Sig")
+}
+
+fn extends_sig(cx: &Cx<'_, '_>, body: Node<'_>, before: usize) -> bool {
+    cx.members.decl_pieces(
+        body,
+        || bindings(cx, body),
+        |decl| {
+            !decl.skipped
+                && decl.names.iter().any(|&(start, len, _)| {
+                    start < before && slice(cx.src, start, start + len) == "extend"
+                })
+        },
+    )
+}
+
 fn matched_type<'s>(
     cx: &Cx<'_, 's>,
     formal: Node<'_>,
@@ -120,22 +214,7 @@ fn signature<'t>(cx: &Cx<'t, '_>, method: Node<'_>) -> Option<Node<'t>> {
     if !bare_call(cx, params, "params") || child_by_field(params, "block").is_some() {
         return None;
     }
-    let mut ancestors = cx.ancestors();
-    let body = ancestors.next()?;
-    if body.kind() != "body_statement" || !matches!(ancestors.next()?.kind(), "class" | "module") {
-        return None;
-    }
-    let extension = cx.members.decl_pieces(
-        body,
-        || bindings(cx, body),
-        |decl| {
-            !decl.skipped
-                && decl.names.iter().any(|&(start, len, _)| {
-                    start < sig.start_byte() && slice(cx.src, start, start + len) == "extend"
-                })
-        },
-    );
-    if !extension || shadowed(cx, "T") || shadowed(cx, "T::Sig") {
+    if !in_sig_scope(cx, sig.start_byte()) {
         return None;
     }
     child_by_field(params, "arguments")

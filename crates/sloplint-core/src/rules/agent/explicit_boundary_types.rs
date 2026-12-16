@@ -14,6 +14,9 @@ const APPLICABLE: &[Lang] = &[
     Lang::Scala,
     Lang::Dart,
     Lang::Nim,
+    Lang::ObjC,
+    Lang::Ocaml,
+    Lang::Ruby,
     Lang::Php,
     Lang::PowerShell,
     Lang::Quint,
@@ -82,7 +85,10 @@ impl FileRule for ExplicitBoundaryTypes {
                 .filter(|annotation| {
                     *annotation != "return"
                         || function.has_value_return
-                        || matches!(facts.lang, Lang::Quint | Lang::Racket)
+                        || matches!(
+                            facts.lang,
+                            Lang::Quint | Lang::Racket | Lang::Ocaml | Lang::Ruby
+                        )
                 })
                 .collect();
             if missing.is_empty() {
@@ -99,7 +105,9 @@ impl FileRule for ExplicitBoundaryTypes {
                 INFO.id,
                 Severity::Minor,
                 message,
-                if matches!(facts.lang, Lang::Nim | Lang::PowerShell) {
+                if facts.lang == Lang::Ruby {
+                    "add a Sorbet signature for this public method".to_string()
+                } else if matches!(facts.lang, Lang::Nim | Lang::PowerShell) {
                     "annotate the exported parameter types".to_string()
                 } else {
                     FIX.to_string()

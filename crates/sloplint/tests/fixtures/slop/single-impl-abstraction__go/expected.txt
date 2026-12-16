@@ -1,0 +1,1 @@
+contract.go:2 minor slop/single-impl-abstraction

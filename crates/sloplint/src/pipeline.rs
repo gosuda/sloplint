@@ -1,7 +1,9 @@
 //! Per-file analysis, world facts, and the merge that produces the run's findings.
 
 mod dart;
+mod go;
 mod logos;
+mod objc;
 mod swift;
 mod world;
 
@@ -231,7 +233,7 @@ fn file_output(
         ref analysis,
         mut world,
         swift_scopes,
-        properties,
+        implementation,
     } = project;
     world::discard_partial_sites(analysis, &mut world);
     let text = SourceText {
@@ -283,7 +285,7 @@ fn file_output(
         suppressions,
         world,
         swift_scopes,
-        properties,
+        implementation,
     }
 }
 
@@ -347,6 +349,8 @@ pub(crate) fn merge<'a>(
     }
     if pipe.rules.is_active("slop/single-impl-abstraction") {
         world::discard_incomplete_abstractions(pipe, &mut analyzed, unexamined);
+        go::resolve_assertions(&mut analyzed);
+        objc::resolve_protocols(&mut analyzed);
         swift::resolve_protocols(&mut analyzed);
         logos::resolve_properties(&mut analyzed);
     }

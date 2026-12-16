@@ -10,6 +10,7 @@ use crate::spec::Role;
 
 mod barrel;
 mod calls;
+pub(crate) mod contracts;
 mod dispatch;
 mod flow;
 mod funcs;

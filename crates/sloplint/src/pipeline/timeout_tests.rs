@@ -76,7 +76,7 @@ fn fresh(pipe: &Pipeline<'_>, rel: &str, source: &str, analysis: Analysis<'_>) -
                 world: WorldFacts::from_facts(&analysis.facts),
                 analysis,
                 swift_scopes: Box::default(),
-                properties: None,
+                implementation: None,
             },
         ),
         from_cache: false,

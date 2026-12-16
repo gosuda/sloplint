@@ -154,16 +154,24 @@ impl LangHooks for RubyHooks {
         let name = text(cx, name_node);
         let (doc, doc_pos) = preceding_comments(cx, n, &["comment"], &[]);
         let tested = ruby_in_test_class(cx, n);
+        let public = ruby_public(cx, n);
+        let forced = is_protocol_method(name);
+        let params = ruby_params(cx, n);
+        let missing_annotations = if public && !tested && !forced {
+            funcs::sorbet::missing_annotations(cx, n, &params)
+        } else {
+            Vec::new()
+        };
         Some(FunctionHead {
             shadow_params: Vec::new(),
             name,
             name_pos: pos_of(name_node),
-            visibility: if ruby_public(cx, n) {
+            visibility: if public {
                 Visibility::Exported
             } else {
                 Visibility::Private
             },
-            signature_forced: is_protocol_method(name),
+            signature_forced: forced,
             entry_point: false,
             in_test: tested,
             is_overload: false,
@@ -172,9 +180,9 @@ impl LangHooks for RubyHooks {
             is_trait_item: false,
             region: tested.then(|| region_of(n, CodeRole::Test)),
             receiver: None,
-            params: ruby_params(cx, n),
+            params,
             return_type: None,
-            missing_annotations: Vec::new(),
+            missing_annotations,
             doc,
             doc_pos,
             sole_call: ruby_sole_call(n),
