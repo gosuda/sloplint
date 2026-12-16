@@ -277,22 +277,19 @@ fn exported_closure_head<'s>(
     name: Option<Node<'_>>,
     body: Node<'_>,
 ) -> FunctionHead<'s> {
-    if let Some(name) = name {
-        let site = HeadSite {
-            name,
-            node: n,
-            header,
-            visibility: Visibility::Exported,
-            body,
-        };
-        let mut head = head_for(cx, site, closure_params(cx, n));
-        head.shadow_params = closure_shadow_params(cx, n);
-        hoisted_shadows_for(cx, body, &mut head.shadow_params);
-        return head;
+    let site = HeadSite {
+        name: name.unwrap_or(n),
+        node: n,
+        header,
+        visibility: Visibility::Exported,
+        body,
+    };
+    let mut head = head_for(cx, site, closure_params(cx, n));
+    if name.is_none() {
+        head.name = "default";
     }
-    let mut head = anonymous_head(cx, n, body);
-    head.name = "default";
-    head.visibility = Visibility::Exported;
+    head.shadow_params = closure_shadow_params(cx, n);
+    hoisted_shadows_for(cx, body, &mut head.shadow_params);
     head
 }
 
@@ -443,7 +440,8 @@ pub(crate) fn closure_head<'s>(
     }
     if let Some(assignment) = export_assignment(cx, value) {
         let name = export_property(cx, assignment).or_else(|| closure_export_name(n));
-        return Some(exported_closure_head(cx, n, assignment, name, body));
+        let header = cx.parent_of(assignment)?;
+        return Some(exported_closure_head(cx, n, header, name, body));
     }
     let bound = parent
         .is_some_and(|parent| matches!(parent.kind(), "variable_declarator" | "field_definition"));

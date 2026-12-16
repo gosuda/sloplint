@@ -1,1 +1,2 @@
 counters.star:1 info agent/ambient-global-state
+defaults.star:1 info agent/ambient-global-state

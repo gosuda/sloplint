@@ -196,16 +196,24 @@ fn call_names<'s>(cx: &Cx<'_, 's>, root: Node<'_>) -> Vec<&'s str> {
     let mut names = Vec::new();
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        match node.kind() {
-            "function_definition" | "lambda" => {}
-            "call" => {
-                if let Some(callee) = call_name(cx, node) {
-                    names.push(callee);
-                }
-                stack.extend(named_children(node));
+        if matches!(node.kind(), "function_definition" | "lambda") {
+            if let Some(parameters) = child_by_field(node, "parameters") {
+                let mut cursor = parameters.walk();
+                stack.extend(
+                    parameters
+                        .named_children(&mut cursor)
+                        .filter_map(|p| child_by_field(p, "value")),
+                );
             }
-            _ => stack.extend(named_children(node)),
+            continue;
         }
+        if node.kind() == "call"
+            && let Some(callee) = call_name(cx, node)
+        {
+            names.push(callee);
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.named_children(&mut cursor));
     }
     names
 }
@@ -283,6 +291,7 @@ fn load_called<'a, 's>(cx: &'a Cx<'_, 's>) -> &'a [&'s str] {
             };
             for callee in call_names(cx, body) {
                 if def_index(&callable, callee).is_some_and(|def_at| def_at < seed)
+                    && !function_binds(cx, func, callee)
                     && !reached.contains(&(callee, seed))
                 {
                     reached.push((callee, seed));

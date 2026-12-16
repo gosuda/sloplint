@@ -1,1 +1,2 @@
 Loader.scala:2 info agent/typed-error-boundary
+Sources.scala:6 info agent/typed-error-boundary

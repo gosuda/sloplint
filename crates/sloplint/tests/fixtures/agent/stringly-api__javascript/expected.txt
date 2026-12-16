@@ -1,1 +1,2 @@
+connection.js:6 info agent/stringly-api
 endpoint.js:7 info agent/stringly-api

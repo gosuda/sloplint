@@ -106,12 +106,60 @@ fn directly_imports_standard(cx: &Cx<'_, '_>, node: Node<'_>, name: &str) -> boo
                 }
                 path.clear();
             }
+            "namespace_wildcard" => {
+                path.clear();
+            }
+            "namespace_selectors" => {
+                if selectors_import_standard(cx, &path, child, name) {
+                    return true;
+                }
+                path.clear();
+            }
+            "as_renamed_identifier" | "arrow_renamed_identifier" => {
+                if rename_parts(cx, child).is_some_and(|(original, alias)| {
+                    alias == name
+                        && path
+                            .with_extra(original)
+                            .is_some_and(|(full, total)| standard_member_path(name, &full[..total]))
+                }) {
+                    return true;
+                }
+                path.clear();
+            }
             _ if child.is_extra() => {}
             _ => return false,
         }
     }
     path.slice()
         .is_some_and(|parts| standard_member_path(name, parts))
+}
+
+fn selectors_import_standard(
+    cx: &Cx<'_, '_>,
+    prefix: &ImportPrefix<'_>,
+    node: Node<'_>,
+    name: &str,
+) -> bool {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).any(|selector| {
+        let member = match selector.kind() {
+            "identifier" | "operator_identifier" => unquote(text(cx, selector)),
+            "as_renamed_identifier" | "arrow_renamed_identifier" => {
+                let Some((original, alias)) = rename_parts(cx, selector) else {
+                    return false;
+                };
+                if alias != name {
+                    return false;
+                }
+                original
+            }
+            _ => return false,
+        };
+        member == name
+            && prefix
+                .with_extra(member)
+                .is_some_and(|(path, len)| standard_member_path(name, &path[..len]))
+    })
 }
 
 fn standard_member_path(name: &str, path: &[&str]) -> bool {
@@ -190,7 +238,7 @@ fn selectors_bind_name(
                     if renamed_binds_name(prefix, original, alias, name) {
                         return true;
                     }
-                    if original == name && alias == "_" {
+                    if original == name && alias != name {
                         hidden = true;
                     }
                 }

@@ -239,8 +239,10 @@ fn is_named_container(n: Node<'_>) -> bool {
 
 // Whether a selector list `{...}` imports `name` as a type: a listed
 // name, a rename whose alias is `name` (the original is the member to
-// look up), or a wildcard. Renaming or hiding `name` itself (`name => _`)
-// takes it out of the wildcard; a `given` selector brings no types.
+// look up), or a wildcard. An explicit selector for the final name wins
+// over a hide of the same original regardless of order, and
+// renaming/hiding the name removes it from the wildcard; a `given`
+// selector brings no types.
 fn selectors_import_type(
     cx: &Cx<'_, '_>,
     selectors: Node<'_>,
@@ -248,6 +250,7 @@ fn selectors_import_type(
     declares: impl Fn(&str) -> bool,
 ) -> bool {
     let mut wildcard = false;
+    let mut hidden = false;
     for sel in named_children(selectors) {
         match sel.kind() {
             "identifier" | "operator_identifier" if unquote(text(cx, sel)) == name => {
@@ -256,13 +259,13 @@ fn selectors_import_type(
             "namespace_wildcard" => wildcard |= text(cx, sel) != "given",
             "as_renamed_identifier" | "arrow_renamed_identifier" => match rename_parts(cx, sel) {
                 Some((original, alias)) if alias == name => return declares(original),
-                Some((original, _)) if original == name => return false,
+                Some((original, _)) if original == name => hidden = true,
                 _ => {}
             },
             _ => {}
         }
     }
-    wildcard && declares(name)
+    wildcard && !hidden && declares(name)
 }
 
 // The original member and the local alias of a rename (`a as b`,

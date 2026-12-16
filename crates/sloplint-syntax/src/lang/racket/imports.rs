@@ -14,7 +14,7 @@ use tree_sitter::Node;
 use crate::hooks::{Cx, last_segment, named_children, pos_of, strip_quotes, text};
 
 use super::head::{Head, lookup_head};
-use super::{code_children, define_name, flow, head_child, head_name};
+use super::{code_child, code_children, define_name, flow, head_child, head_name};
 
 /// Which names a spec binds. The outermost narrowing wrapper decides.
 #[derive(Clone)]
@@ -466,8 +466,8 @@ fn contract_item_name<'s>(cx: &Cx<'_, 's>, item: Node<'_>) -> Option<&'s str> {
 /// visibility resolves against the definition: `rename-out` and a
 /// contract `rename` record the internal name, `prefix-out` renames only
 /// external spellings, and `except-out` drops the bindings its later
-/// specs name. `(all-defined-out)` expands to the functions defined in
-/// `forms`. A keyword in `contract-out` consumes the next datum, a
+/// specs name. `(all-defined-out)` expands to local definitions, including
+/// interfaces. A keyword in `contract-out` consumes the next datum, a
 /// type variable or submodule name. `provide/contract` is the legacy
 /// shorthand for one `contract-out` spec. Struct, phase-shifted and
 /// re-export specs export no function defined at module level.
@@ -503,7 +503,14 @@ pub(super) fn provide_names<'s, 't>(
                         head_name(cx, **form)
                             .is_some_and(|head| lookup_head(head) == Some(Head::Define))
                     })
-                    .filter_map(|form| define_name(cx, *form));
+                    .filter_map(|form| {
+                        let name = code_child(*form, 1)?;
+                        if name.kind() == "symbol" {
+                            Some(text(cx, name))
+                        } else {
+                            define_name(cx, *form)
+                        }
+                    });
                 for name in defined {
                     deposit(&mut frames, frame, name, out);
                 }

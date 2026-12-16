@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    Cx, FileSetKind, any_named_child, child_by_field, find_named_child, has_child_kind,
-    only_named_child_matching, text,
+    Cx, FileSetKind, child_by_field, find_named_child, has_child_kind, only_named_child_matching,
+    text,
 };
 
 use super::{type_shadowed, unwrapped_type as unwrapped};
@@ -13,17 +13,14 @@ pub(super) fn untyped(cx: &Cx<'_, '_>, function: Node<'_>) -> bool {
     let Some(ret) = child_by_field(function, "return_type").and_then(unwrapped) else {
         return false;
     };
-    let Some(args) = child_by_field(ret, "type_arguments") else {
-        return false;
-    };
-    let Some(name) = child_by_field(ret, "name").filter(|id| id.kind() == "type_identifier") else {
+    let Some(name) = child_by_field(ret, "name")
+        .or_else(|| (ret.kind() == "type_identifier").then_some(ret))
+        .filter(|id| id.kind() == "type_identifier")
+    else {
         return false;
     };
     let wrapper = text(cx, name);
-    if !any_named_child(args, |arg| simple_name(cx, arg) == Some("Error"))
-        || type_shadowed(cx, wrapper)
-        || type_shadowed(cx, "Error")
-    {
+    if type_shadowed(cx, wrapper) || type_shadowed(cx, "Error") {
         return false;
     }
     let names = cx.file_names(FileSetKind::Module, || aliases(cx));
@@ -40,7 +37,7 @@ pub(super) fn untyped(cx: &Cx<'_, '_>, function: Node<'_>) -> bool {
     else {
         return false;
     };
-    failure_argument(cx, alias, args) == Some("Error")
+    failure_is_error(cx, alias, ret) == Some(true)
 }
 
 fn aliases<'s>(cx: &Cx<'_, 's>) -> Vec<&'s str> {
@@ -114,7 +111,7 @@ fn simple_name<'s>(cx: &Cx<'_, 's>, node: Node<'_>) -> Option<&'s str> {
     (ty.kind() == "type_identifier").then(|| text(cx, ty))
 }
 
-fn failure_argument<'s>(cx: &Cx<'_, 's>, alias: Node<'_>, args: Node<'_>) -> Option<&'s str> {
+fn failure_is_error<'s>(cx: &Cx<'_, 's>, alias: Node<'_>, ret: Node<'_>) -> Option<bool> {
     let body = unwrapped(child_by_field(alias, "value")?)?;
     if body.kind() != "union_type" {
         return None;
@@ -129,29 +126,46 @@ fn failure_argument<'s>(cx: &Cx<'_, 's>, alias: Node<'_>, args: Node<'_>) -> Opt
         (Arm::Success, Arm::Failure(p), None) | (Arm::Failure(p), Arm::Success, None) => p,
         _ => return None,
     };
-    let params = child_by_field(alias, "type_parameters")?;
-    let mut parameters = params.walk();
-    let mut arguments = args.walk();
+    let Some(params) = child_by_field(alias, "type_parameters") else {
+        return child_by_field(ret, "type_arguments")
+            .is_none()
+            .then_some(parameter == "Error");
+    };
+    let args = child_by_field(ret, "type_arguments");
+    let mut cursor = args.unwrap_or(ret).walk();
     let mut supplied = args
-        .named_children(&mut arguments)
+        .as_ref()
+        .map(|args| args.named_children(&mut cursor))
+        .into_iter()
+        .flatten()
         .filter(|n| !n.is_extra());
-    let mut found = None;
-    for param in params
-        .named_children(&mut parameters)
-        .filter(|n| !n.is_extra())
-    {
-        let arg = supplied.next()?;
-        if text(cx, child_by_field(param, "name")?) == parameter {
-            if found.is_some() {
-                return None;
+    let mut bindings = HashMap::new();
+    let mut cursor = params.walk();
+    for param in params.named_children(&mut cursor).filter(|n| !n.is_extra()) {
+        let name = text(cx, child_by_field(param, "name")?);
+        let is_error = match supplied.next() {
+            Some(arg) => simple_name(cx, arg) == Some("Error"),
+            None => {
+                let default = child_by_field(param, "value")?;
+                let ty = only_named_child_matching(default, |child| !child.is_extra())?;
+                simple_name(cx, ty).is_some_and(|ty| {
+                    bindings
+                        .get(ty)
+                        .copied()
+                        .unwrap_or(ty == "Error" && ty != name)
+                })
             }
-            found = Some(simple_name(cx, arg)?);
+        };
+        if bindings.insert(name, is_error).is_some() {
+            return None;
         }
     }
-    if supplied.next().is_some() {
-        return None;
-    }
-    found
+    supplied.next().is_none().then(|| {
+        bindings
+            .get(parameter)
+            .copied()
+            .unwrap_or(parameter == "Error")
+    })
 }
 
 enum Arm<'s> {

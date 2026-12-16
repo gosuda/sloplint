@@ -7,8 +7,6 @@ use crate::hooks::{Cx, FileSetKind, TypeHead, pos_of, text};
 use super::context::in_non_code;
 use super::{code_child, code_children, head_name, module_forms, module_level_list, scope};
 
-const ALL_DEFINED_OUT: &str = "\0all-defined-out";
-
 pub(super) fn typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
     if n.kind() != "list" || in_non_code(cx) {
         return None;
@@ -52,10 +50,9 @@ fn interface_typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
         return None;
     }
     let name = text(cx, *name_node);
-    let exported = (!scope::bound(cx, "provide")
+    let exported = !scope::bound(cx, "provide")
         && !scope::required_name(cx, "provide")
-        && cx.is_exported(name))
-        || local_interfaces(cx).binary_search(&ALL_DEFINED_OUT).is_ok();
+        && cx.is_exported(name);
     Some(TypeHead {
         def: Some(TypeDef {
             name,
@@ -154,40 +151,16 @@ fn local_interfaces<'c, 's>(cx: &'c Cx<'_, 's>) -> &'c [&'s str] {
             return out;
         }
         for form in module_forms(cx, root) {
-            match head_name(cx, form) {
-                Some("define") => {
-                    let kids = code_children(form);
-                    if let [_, name, init] = kids.as_slice()
-                        && name.kind() == "symbol"
-                        && head_name(cx, *init) == Some("interface")
-                    {
-                        out.push(text(cx, *name));
-                    }
-                }
-                Some("provide")
-                    if !scope::bound(cx, "provide")
-                        && !scope::required_name(cx, "provide")
-                        && !scope::bound(cx, "all-defined-out")
-                        && mentions_all_defined_out(cx, form) =>
-                {
-                    out.push(ALL_DEFINED_OUT);
-                }
-                _ => {}
+            if head_name(cx, form) == Some("define")
+                && let [_, name, init] = code_children(form).as_slice()
+                && name.kind() == "symbol"
+                && head_name(cx, *init) == Some("interface")
+            {
+                out.push(text(cx, *name));
             }
         }
         out.sort_unstable();
         out.dedup();
         out
     })
-}
-
-fn mentions_all_defined_out(cx: &Cx<'_, '_>, form: Node<'_>) -> bool {
-    let mut pending = vec![form];
-    while let Some(node) = pending.pop() {
-        if node.kind() == "list" && head_name(cx, node) == Some("all-defined-out") {
-            return true;
-        }
-        pending.extend(code_children(node));
-    }
-    false
 }
