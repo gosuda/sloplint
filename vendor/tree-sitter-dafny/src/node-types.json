@@ -6107,6 +6107,10 @@
       "required": false,
       "types": [
         {
+          "type": "actual_binding",
+          "named": true
+        },
+        {
           "type": "array_type",
           "named": true
         },

@@ -685,3 +685,32 @@ fn if_inside_an_else_operand_still_counts_as_nesting() {
         f.max_depth
     );
 }
+
+#[test]
+fn named_constructor_bindings_keep_nested_call() {
+    let analysis = run_clean(concat!(
+        "class Plan {\n",
+        "  var title: string\n",
+        "  var weight: int\n",
+        "  constructor(title: string, weight: int)\n",
+        "  {\n",
+        "    this.title := title;\n",
+        "    this.weight := weight;\n",
+        "  }\n",
+        "}\n",
+        "function Scale(factor: int): int { factor * 2 }\n",
+        "method Probe() {\n",
+        "  var plan := new Plan(title := \"ok\", weight := Scale(factor := 3));\n",
+        "}\n",
+    ));
+    assert!(function_names(&analysis).contains(&"Scale"));
+    assert!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .any(|call| call.callee == "Scale")
+    );
+    run_error("method Probe() { var broken := new Plan(title := , weight := 3); }\n");
+    run_error("method Probe() { var broken := new int[size := 3]; }\n");
+}

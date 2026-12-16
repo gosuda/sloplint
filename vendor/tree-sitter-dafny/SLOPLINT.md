@@ -76,6 +76,8 @@ implication. The expression after the semicolon is required.
 
 ## Node kinds the sloplint adapter reads
 
+Constructor calls accept named arguments such as `new Plan(weight := Scale(factor := 3))`. Array dimensions still require expressions.
+
 From `src/node-types.json` (324 entries, 178 named; the pinned revision
 has 326, and the token `string_literal` drops its anonymous `"` and `""`
 entries).

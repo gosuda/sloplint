@@ -5323,7 +5323,7 @@
                           "members": [
                             {
                               "type": "SYMBOL",
-                              "name": "_expression"
+                              "name": "actual_binding"
                             },
                             {
                               "type": "REPEAT",
@@ -5336,7 +5336,7 @@
                                   },
                                   {
                                     "type": "SYMBOL",
-                                    "name": "_expression"
+                                    "name": "actual_binding"
                                   }
                                 ]
                               }

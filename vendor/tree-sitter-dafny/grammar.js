@@ -611,7 +611,7 @@ module.exports = grammar({
 
     rhs: $ => choice(
       seq('new', $._allocation_type,
-        optional(seq('(', commaSep($._expression), ')'))),
+        optional(seq('(', commaSep($.actual_binding), ')'))),
       seq('new', optional($._allocation_type), '[', commaSep($._expression), ']',
         repeat(seq('[', commaSep($._expression), ']')),
         optional(seq('(', $._expression, ')'))),

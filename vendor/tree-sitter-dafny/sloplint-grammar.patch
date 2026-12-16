@@ -153,9 +153,10 @@
 +
      rhs: $ => choice(
 -      seq('new', $._type, repeat(seq('.', $.identifier, optional($.generic_instantiation))),
-+      seq('new', $._allocation_type,
-         optional(seq('(', commaSep($._expression), ')'))),
+-        optional(seq('(', commaSep($._expression), ')'))),
 -      seq('new', optional($._type), '[', commaSep($._expression), ']',
++      seq('new', $._allocation_type,
++        optional(seq('(', commaSep($.actual_binding), ')'))),
 +      seq('new', optional($._allocation_type), '[', commaSep($._expression), ']',
          repeat(seq('[', commaSep($._expression), ']')),
          optional(seq('(', $._expression, ')'))),
