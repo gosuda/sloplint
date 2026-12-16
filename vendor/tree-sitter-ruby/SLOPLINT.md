@@ -134,6 +134,12 @@ than call arguments.
   `:$`. The symbol now ends after the first punctuation character. Ordinary
   operator symbols still reject `:=`. See
   `test/corpus/sloplint_global_symbols.txt`.
+- Symbol names and short `#@` interpolations use the full code point.
+  Truncating U+4E2C to its low byte produced an ASCII comma and cut the
+  symbol short. `crates/sloplint-syntax/tests/grammar_gaps/ruby.rs` checks
+  that punctuation after a Unicode symbol still ends the name. Only
+  `src/scanner.c` changed. Regeneration produced a byte-identical
+  `src/parser.c`, and all 48 vendored cases passed.
 
 ## Constructs verified fixed
 

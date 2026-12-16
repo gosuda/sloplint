@@ -497,3 +497,51 @@ fn incomplete_chains_and_invalid_endless_bodies_report_errors() {
         assert!(run(source).parse_error.is_some(), "{source}");
     }
 }
+
+#[test]
+fn unicode_symbol_names_parse_without_swallowing_following_punctuation() {
+    for source in [
+        "value = :\u{10400}\n",
+        "value = :\u{6F22}\u{5B57}\n",
+        "value = :\u{222B}\n",
+        "value = :\u{1D49C}\n",
+        "value = :a\u{301}\n",
+    ] {
+        run_clean(source);
+    }
+    let source = concat!(
+        "register(:\u{10400}, label: :\u{222B}, other: :a\u{301})\n",
+        "after(:\u{1D49C})\n",
+        "values = [:\u{6F22}\u{5B57}]\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(callees(&analysis), ["register", "after"]);
+    assert_eq!(analysis.facts.calls[0].args.len(), 3);
+    assert_eq!(analysis.facts.calls[1].args.len(), 1);
+    let analysis = run("value = :\n");
+    assert!(
+        analysis.parse_error.is_some() && !analysis.timed_out,
+        "a lone colon must report a parse error instead of timing out"
+    );
+    let mut batch = String::new();
+    let mut calls = 0;
+    for code in 0x4E00..=0x4EFF {
+        let c = char::from_u32(code).expect("CJK range yields valid chars");
+        batch.push_str(&format!("register(:{c}, :next)\n"));
+        calls += 1;
+    }
+    for c in ['\u{4E2C}', '\u{4E3A}', '\u{4E29}', '\u{4E3D}'] {
+        batch.push_str(&format!("register(:a{c}, :next)\n"));
+        calls += 1;
+    }
+    let analysis = run_clean(&batch);
+    assert_eq!(analysis.facts.calls.len(), calls);
+    assert!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .all(|call| call.callee == "register" && call.args.len() == 2),
+        "every register call keeps :next as its second argument"
+    );
+}

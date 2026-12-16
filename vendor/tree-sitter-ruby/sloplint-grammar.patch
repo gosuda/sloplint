@@ -481,7 +481,18 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
                  if (iswspace(lexer->lookahead)) {
                      skip(scanner, lexer);
                  } else {
-@@ -345,6 +362,10 @@
+@@ -333,8 +350,8 @@
+     }
+ }
+ 
+-static inline bool is_iden_char(char c) {
+-    return memchr(&NON_IDENTIFIER_CHARS, c, sizeof(NON_IDENTIFIER_CHARS)) == NULL;
++static inline bool is_iden_char(int32_t c) {
++    return c > 127 || memchr(&NON_IDENTIFIER_CHARS, c, sizeof(NON_IDENTIFIER_CHARS)) == NULL;
+ }
+ 
+ static inline bool scan_symbol_identifier(TSLexer *lexer) {
+@@ -345,15 +362,19 @@
          }
      } else if (lexer->lookahead == '$') {
          advance(lexer);
@@ -491,7 +502,27 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
 +        }
      }
  
-     if (is_iden_char((char)lexer->lookahead)) {
+-    if (is_iden_char((char)lexer->lookahead)) {
++    if (is_iden_char(lexer->lookahead)) {
+         advance(lexer);
+     } else if (!scan_operator(lexer)) {
+         return false;
+     }
+ 
+-    while (is_iden_char((char)lexer->lookahead)) {
++    while (is_iden_char(lexer->lookahead)) {
+         advance(lexer);
+     }
+ 
+@@ -653,7 +674,7 @@
+             if (lexer->lookahead == '@') {
+                 advance(lexer);
+             }
+-            is_short_interpolation = is_iden_char((char)lexer->lookahead) && !iswdigit(lexer->lookahead);
++            is_short_interpolation = is_iden_char(lexer->lookahead) && !iswdigit(lexer->lookahead);
+         }
+ 
+         if (is_short_interpolation) {
 @@ -664,10 +685,12 @@
      return false;
  }
