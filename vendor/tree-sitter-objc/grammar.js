@@ -634,16 +634,17 @@ module.exports = grammar(C, {
     argument_list: $ => seq(
       '(',
       choice(
-        commaSep(choice(
-          seq(optional($.type_qualifier), choice($.expression, $.typeof_specifier)),
-          $.compound_statement,
-        )),
+        commaSep(choice($._argument_list_item, $.selector_argument)),
         seq($._type_identifier, token.immediate('<'), commaSep1($.type_name), '>'),
         $.objc_bridge,
         $.availability,
       ),
       ')',
     ),
+
+    _argument_list_item: $ => choice(seq(optional($.type_qualifier), choice($.expression, $.typeof_specifier)), $.compound_statement),
+
+    selector_argument: $ => seq($.identifier, ':'),
 
     objc_bridge: $ => seq(
       'objc_bridge_related',

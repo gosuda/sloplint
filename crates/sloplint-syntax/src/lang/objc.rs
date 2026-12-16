@@ -19,6 +19,7 @@ mod calls;
 pub(crate) mod classes;
 mod funcs;
 mod items;
+pub(crate) mod selectors;
 mod sleeps;
 
 pub(crate) static TABLE: crate::lang::Table = &[

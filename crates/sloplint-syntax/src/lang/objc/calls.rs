@@ -8,6 +8,10 @@ use crate::hooks::{
 };
 use crate::lang::c::string_shape;
 
+pub(super) fn argument_value(node: Node<'_>) -> bool {
+    !node.is_extra() && node.kind() != "type_qualifier"
+}
+
 const RECEIVER_CHAIN: u8 = 14;
 const RECEIVER_IDENT: u8 = 15;
 
@@ -102,7 +106,7 @@ fn mk_arg<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Arg<'s> {
 pub(crate) fn call_args<'s>(cx: &Cx<'_, 's>, args_node: Node<'_>) -> Vec<Arg<'s>> {
     let mut args = Vec::new();
     for c in named_children(args_node) {
-        if c.kind() == "comment" {
+        if !argument_value(c) {
             continue;
         }
         args.push(mk_arg(cx, c));

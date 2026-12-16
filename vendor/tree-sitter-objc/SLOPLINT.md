@@ -82,6 +82,8 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
 
 ## Changes to grammar.js
 
+A selector fragment such as `copy:` occupies one macro argument. The analyzer requires an earlier function-like macro definition in the file and checks its arity. It recognizes definitions in function bodies. A call after a conditional group must have a valid argument count in every possible arm. The analyzer ignores directives in inactive arms of literal `#if 0` and `#if 1` groups. An `#undef` cancels that definition. Ordinary calls cannot take bare selector fragments.
+
 The C grammar supplies the statement boundary for a macro with a balanced `(;)` argument. In a `do` loop, the macro statement ends before `while`.
 
 - Conditional directives can enclose an ivar block, select individual

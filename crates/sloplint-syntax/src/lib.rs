@@ -249,17 +249,32 @@ fn analyze_file<'s>(
     let Some(tree) = parsers.parse(input.lang, input.source, deadline) else {
         return (timeout_analysis(input), None);
     };
-    if !tree.root_node().has_error() {
+    if tree.root_node().has_error() {
+        return retry_analysis(parsers, input, &tree, custom, deadline);
+    }
+    if let Some(pos) = context_error(input.lang, input.source, &tree) {
         return (
-            clean_analysis(parsers, input, input.lang, &tree, custom),
-            matches!(
-                input.lang,
-                Lang::Swift | Lang::Dafny | Lang::Logos | Lang::Go | Lang::ObjC
-            )
-            .then_some(tree),
+            syntax_failure(parsers, input, (input.lang, &tree), pos),
+            None,
         );
     }
-    retry_analysis(parsers, input, &tree, custom, deadline)
+    (
+        clean_analysis(parsers, input, input.lang, &tree, custom),
+        matches!(
+            input.lang,
+            Lang::Swift | Lang::Dafny | Lang::Logos | Lang::Go | Lang::ObjC
+        )
+        .then_some(tree),
+    )
+}
+
+fn context_error(lang: Lang, source: &str, tree: &Tree) -> Option<Pos> {
+    match lang {
+        Lang::C => lang::c_family::flow::orphan_alternative(tree.root_node(), source),
+        Lang::ObjC => lang::c_family::flow::orphan_alternative(tree.root_node(), source)
+            .or_else(|| lang::objc::selectors::error(tree.root_node(), source)),
+        _ => None,
+    }
 }
 
 /// The first parse failed: try each fallback grammar, then the rescue, and
@@ -279,6 +294,12 @@ fn retry_analysis<'s>(
             return (timeout_analysis(input), None);
         };
         if !retried.root_node().has_error() {
+            if let Some(pos) = context_error(fallback, input.source, &retried) {
+                return (
+                    syntax_failure(parsers, input, (fallback, &retried), pos),
+                    None,
+                );
+            }
             return (
                 clean_analysis(parsers, input, fallback, &retried, custom),
                 (fallback == Lang::ObjC).then_some(retried),
@@ -296,21 +317,34 @@ fn retry_analysis<'s>(
         return (rescued, None);
     }
     let root = tree.root_node();
-    let hooks = lang::hooks_for(input.lang, input.path, parsers.ocaml_interfaces);
-    let comments = spec(input.lang).walk_comments(hooks, input, root).comments;
+    let pos = first_error_pos(root).unwrap_or_else(|| root_end_pos(root));
     (
-        Analysis {
-            facts: walk::empty_facts(input, input.lang),
-            comments,
-            parse_error: Some(first_error_pos(root).unwrap_or_else(|| root_end_pos(root))),
-            partial: false,
-            tainted: TaintedLines::default(),
-            timed_out: false,
-            custom_hits: Vec::new(),
-            custom_capped: Vec::new(),
-        },
+        syntax_failure(parsers, input, (input.lang, tree), pos),
         None,
     )
+}
+
+fn syntax_failure<'s>(
+    parsers: &Parsers<'_>,
+    input: &FileInput<'s>,
+    parsed: (Lang, &Tree),
+    pos: Pos,
+) -> Analysis<'s> {
+    let (lang, tree) = parsed;
+    let hooks = lang::hooks_for(lang, input.path, parsers.ocaml_interfaces);
+    let comments = spec(lang)
+        .walk_comments(hooks, input, tree.root_node())
+        .comments;
+    Analysis {
+        facts: walk::empty_facts(input, lang),
+        comments,
+        parse_error: Some(pos),
+        partial: false,
+        tainted: TaintedLines::default(),
+        timed_out: false,
+        custom_hits: Vec::new(),
+        custom_capped: Vec::new(),
+    }
 }
 
 /// Rounds of excise-and-reparse the rescue gets before giving up. Each round
@@ -360,7 +394,7 @@ fn rescue_analysis<'s>(
             return Some(timeout_analysis(input));
         };
         tree = reparsed;
-        if !tree.root_node().has_error() {
+        if !tree.root_node().has_error() && context_error(lang, source, &tree).is_none() {
             // A program excised to nothing keeps the old contract: the file
             // is judged by its syntax error alone.
             if tree.root_node().named_child_count() == 0 {

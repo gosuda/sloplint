@@ -64,6 +64,186 @@ fn type_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
 }
 
 #[test]
+fn guarded_else_follows_the_statement_inside_a_label_or_attribute() {
+    for prefix in ["done: ", "[[likely]] ", "while (x) done: ", ""] {
+        let source = format!(
+            "int f(int x) {{ {prefix}if (x > 2) return 1;\n#\n#if ACTIVE\nelse return 2;\n#endif\nreturn 0; }}"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["f"]);
+    }
+    let broken = run("int f(int x) { done: x++;\n#if ACTIVE\nelse return 2;\n#endif\nreturn 0; }");
+    assert!(broken.parse_error.is_some() && !broken.timed_out);
+}
+
+#[test]
+fn guarded_else_requires_a_preceding_runtime_if() {
+    for arm in [
+        "else { return 1; }",
+        "else if(x) return 2;",
+        "else return 3;",
+    ] {
+        for prefix in ["", "x++;", "if(x) return 0; else return 4;"] {
+            let source =
+                format!("int f(int x) {{ {prefix}\n#if ACTIVE\n{arm}\n#endif\nreturn 0; }}");
+            let analysis = run(&source);
+            assert!(
+                !analysis.timed_out && analysis.parse_error.is_some(),
+                "{source}"
+            );
+        }
+        for prefix in [
+            "if (x) return 1;",
+            "if (x) return 1; /* note */",
+            "#if A\nif(x) return 1;\n#else\nif(!x) return 3;\n#endif",
+        ] {
+            let source =
+                format!("int f(int x) {{\n{prefix}\n#if ACTIVE\n{arm}\n#endif\nreturn 0; }}");
+            let analysis = run_clean(&source);
+            assert_eq!(function_names(&analysis), ["f"]);
+        }
+    }
+    let nested = "int f(int x){if(x) return 3;\n#if ACTIVE\n#if INNER\nelse {return 1;}\n#endif\n#endif\nreturn 0;}";
+    assert_eq!(function_names(&run_clean(nested)), ["f"]);
+}
+
+#[test]
+fn a_guard_can_select_between_a_runtime_branch_and_a_statement() {
+    for alternate in [
+        "#else\nreturn c();",
+        "#elif LIGHT\nreturn c();",
+        "#else\nelse return c();",
+    ] {
+        let source = format!(
+            "int a(void); int b(void); int c(void); int d(void);\nint f(int n) {{ if (n>3) return a();\n#if FAST\nelse if (n==3) return b();\n{alternate}\n#endif\nreturn d(); }}"
+        );
+        let analysis = run_clean(&source);
+        let calls: Vec<_> = analysis
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .collect();
+        assert_eq!(calls, ["a", "b", "c", "d"], "{alternate}");
+        assert_eq!(analysis.facts.functions[0].max_depth, 1);
+    }
+}
+
+#[test]
+fn conditional_alternatives_preserve_fallthrough_and_each_branch_call() {
+    let head = "int a(void); int b(void); int c(void); int d(void);\nint f(int n) { if (n > 3) return a();\n";
+    for (group, calls) in [
+        (
+            "#if FAST\nelse if(n==3) return b();\n#endif\n",
+            &["a", "b", "d"][..],
+        ),
+        (
+            "#if FAST\nelse if(n==3) return b();\n#endif\n#ifdef REST\nelse\n#endif\n",
+            &["a", "b", "d"][..],
+        ),
+        (
+            "#if FAST\nelse if(n==3) return b();\n#else\nelse if(n==2) return c();\n#endif\nelse ",
+            &["a", "b", "c", "d"][..],
+        ),
+        (
+            "#if FAST\nelse if(n==3) return b();\n#elif SMALL\nelse if(n==2) return c();\n#else\nelse if(n==1) return a();\n#endif\n",
+            &["a", "b", "c", "a", "d"][..],
+        ),
+    ] {
+        let source = format!("{head}{group}return d(); }}");
+        let analysis = run_clean(&source);
+        let found: Vec<_> = analysis
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .collect();
+        assert_eq!(found, calls, "{source}");
+        assert_eq!(analysis.facts.functions[0].max_depth, 1);
+    }
+    let broken = format!(
+        "{head}#if FAST\nelse if(n==3) return b();\n#else\nelse if() return c();\n#endif\nreturn d(); }}"
+    );
+    assert!(run(&broken).parse_error.is_some());
+}
+
+#[test]
+fn shared_else_binds_to_the_nearest_unbraced_if() {
+    for (inner, depth) in [("if (z) return 2;", 3), ("{ if (z) return 2; }", 2)] {
+        let source = format!(
+            "int f(int y, int z) {{ if(y>3) return 1;\n#if FAST\nelse if(y==3) {inner}\n#endif\nelse while(z) {{ return 3; }}\nreturn 0; }}"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(analysis.facts.functions[0].max_depth, depth, "{source}");
+    }
+}
+
+#[test]
+fn chained_guarded_branches_are_alternatives_not_nested_conditions() {
+    let source = concat!(
+        "int a(void); int b(void); int c(void); int d(void); int e(void);\n",
+        "int f(int n) { if (n > 3) return a();\n",
+        "#if FAST\nelse if (n == 3) return b();\n#endif\n",
+        "#ifdef FAST\nelse if (n == 2) return c();\n#endif\n",
+        "#ifndef FAST\nelse if (n == 1) return d();\n#endif\n",
+        "else return e(); }\n",
+    );
+    let analysis = run_clean(source);
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| call.callee)
+        .collect();
+    assert_eq!(calls, ["a", "b", "c", "d", "e"]);
+    assert_eq!(analysis.facts.functions[0].max_depth, 1);
+    assert!(analysis.facts.redundant_elses.is_empty());
+}
+
+#[test]
+fn guarded_else_if_keeps_conditions_and_the_shared_tail() {
+    for guard in ["#if FAST", "#ifdef FAST", "#ifndef FAST"] {
+        let source = format!(
+            "int a(void); int b(void); int c(void);\n\
+             int choose(int n) {{\n if (n > 1) {{ return a(); }}\n{guard}\n\
+             else if (n == 1) {{ return b(); }}\n#endif\n else {{ return c(); }}\n}}\n"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["choose"]);
+        let calls: Vec<_> = analysis
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .collect();
+        assert_eq!(calls, ["a", "b", "c"], "{guard}");
+        let tree = parse_clean(&source);
+        let offset = source.find("n == 1").expect("second predicate");
+        let mut current = tree
+            .root_node()
+            .descendant_for_byte_range(offset, offset + 1)
+            .expect("operand");
+        while current.kind() != "if_statement" {
+            current = current.parent().expect("predicate owner");
+        }
+        let test = current
+            .child_by_field_name("condition")
+            .expect("runtime guard");
+        assert_eq!(&source[test.byte_range()], "(n == 1)");
+    }
+    for branch in ["else if () return 2;", "else if (x)"] {
+        let source = format!(
+            "int f(int x) {{ if (x) return 1;\n#if FAST\n{branch}\n#endif\nelse return 3; }}"
+        );
+        let analysis = run(&source);
+        assert!(
+            analysis.parse_error.is_some() && !analysis.timed_out,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn complex_spellings_parse() {
     let source = concat!(
         "double complex z;\n",

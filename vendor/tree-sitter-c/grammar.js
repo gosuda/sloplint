@@ -59,6 +59,8 @@ module.exports = grammar({
   name: 'c',
 
   conflicts: $ => [
+    [$.if_statement, $._conditional_branch],
+    [$.preproc_guard, $.guarded_else_clause],
     [$._separator_arguments, $.sized_type_specifier],
     [$.macro_qualifier, $.macro_argument_list, $._separator_arguments, $.enum_specifier],
     [$.macro_argument_list, $._separator_arguments, $.enum_specifier],
@@ -468,7 +470,7 @@ module.exports = grammar({
     // `NAME(args);` there is a call_expression, never a macro_declaration
     // (the file-scope fallback arm in _top_level_item). Used via
     // _block_item and _statement_or_preproc.
-    ...preprocIf('_in_statement', $ => choice($._block_item, $.dangling_else, $.dangling_label, '__extension__')),
+    ...preprocIf('_in_statement', $ => choice($._block_item, $.else_clause, $.dangling_else, $.dangling_label, '__extension__')),
     // `#ifdef X\nextern\n#else\nIDENT\n#endif` arms inside declaration
     // specifiers (MiG-generated headers switch the linkage qualifier).
     ...preprocIf('_in_declaration_specifiers', $ => choice(
@@ -1788,8 +1790,42 @@ module.exports = grammar({
         start,
         prec.right(1, seq(start, field('alternative', $.else_clause))),
         seq(start, field('alternative', $.guarded_else_clause)),
+        seq(start, field('alternative', alias($._guarded_else_if, $.else_clause))),
       );
     },
+    preproc_guard: $ => $._linkage_guard,
+
+    _guarded_else_if: $ => prec.dynamic(4, seq(
+      $.preproc_guard,
+      repeat(seq('else', alias($._branch_arm, $.if_statement), $.preproc_branch_guard)),
+      optional(seq('else', alias($._branch_arm, $.if_statement), preprocessor('else'))),
+      'else', alias($._conditional_branch, $.if_statement),
+    )),
+
+    preproc_branch_guard: $ => choice(
+      seq(preprocessor('elif'), field('condition', $._preproc_expression), '\n'),
+      seq(choice(preprocessor('elifdef'), preprocessor('elifndef')), field('name', $.identifier)),
+    ),
+
+    _branch_arm: $ => seq(
+      'if', field('condition', $.parenthesized_expression),
+      field('consequence', $._statement_or_preproc),
+    ),
+
+    _conditional_branch: $ => prec.right(seq(
+      'if', field('condition', $.parenthesized_expression),
+      choice(
+        prec.dynamic(1, field('consequence', alias($._conditional_branch, $.if_statement))),
+        seq(
+          field('consequence', $._statement_or_preproc),
+          preprocessor('endif'), '\n',
+          optional(field('alternative', choice(
+            $.else_clause, $.guarded_else_clause, alias($._guarded_else_if, $.else_clause),
+          ))),
+        ),
+      ),
+    )),
+
     guarded_else_clause: $ => seq(
       $._linkage_guard, 'else', preprocessor('endif'), '\n', $._statement_or_preproc,
     ),

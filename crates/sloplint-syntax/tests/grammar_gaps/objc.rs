@@ -71,6 +71,151 @@ fn type_names<'a>(analysis: &Analysis<'a>) -> Vec<&'a str> {
 }
 
 #[test]
+fn selector_arity_must_hold_on_every_route_to_the_call() {
+    let declaration = "#define Invoke(a, name) (a)\n";
+    let call = "int f(int a) { return Invoke(a, copy:); }";
+    for header in [
+        format!("#if FAST\n{declaration}#else\n{declaration}#endif\n"),
+        format!("{declaration}#if FAST\n{declaration}#endif\n"),
+        format!(
+            "#if FAST\n{declaration}#elif OTHER\n#define Invoke(a, name, ...) a\n#else\n{declaration}#endif\n"
+        ),
+        format!(
+            "#if OUTER\n#if INNER\n{declaration}#else\n{declaration}#endif\n#else\n{declaration}#endif\n"
+        ),
+    ] {
+        let source = format!("{header}{call}");
+        let analysis = run_clean(&source);
+        let [invocation] = analysis.facts.calls.as_slice() else {
+            panic!("one invocation")
+        };
+        assert_eq!((invocation.callee, invocation.args.len()), ("Invoke", 2));
+    }
+    for header in [
+        format!("#if FAST\n{declaration}#else\n#define Invoke(a) a\n#endif\n"),
+        format!("{declaration}#if FAST\n#undef Invoke\n#endif\n"),
+        format!("#if FAST\n{declaration}#elif SLOW\n{declaration}#endif\n"),
+    ] {
+        let source = format!("{header}{call}");
+        let rejected = run(&source);
+        assert!(
+            rejected.parse_error.is_some() && !rejected.timed_out,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_macro_defined_inside_a_function_is_visible_from_its_directive() {
+    let source = "@interface Adapter\n- (int)copy:(Adapter*)a;\n@end\nint f(Adapter *a) {\n#define Invoke(object, name) [object name object]\nreturn Invoke(a, copy:); }\nint g(Adapter *a) { return Invoke(a, copy:); }";
+    let analysis = run_clean(source);
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|v| (v.callee, v.args.len()))
+        .collect();
+    assert_eq!(calls, [("Invoke", 2), ("Invoke", 2)]);
+}
+
+#[test]
+fn inactive_directives_cannot_define_or_cancel_a_selector_macro() {
+    let declaration = "#define Choose(a,name) (a)\n";
+    let call = "int f(void) { return Choose(1, len:); }";
+    for header in [
+        format!("{declaration}#if 0\n#undef Choose\n#endif\n"),
+        format!("#if 0\n#undef Choose\n#else\n{declaration}#endif\n"),
+    ] {
+        let source = format!("{header}{call}");
+        let analysis = run_clean(&source);
+        assert_eq!(analysis.facts.calls[0].callee, "Choose");
+    }
+    for header in [
+        format!("#if 0\n{declaration}#endif\n"),
+        format!("{declaration}#if 1\n#undef Choose\n#endif\n"),
+    ] {
+        let source = format!("{header}int Choose(int,int); {call}");
+        assert!(run(&source).parse_error.is_some());
+    }
+}
+
+#[test]
+fn selector_calls_count_argument_slots_not_qualifiers_or_variadic_names() {
+    for (params, first) in [
+        ("a, name, args...", "a"),
+        ("a, name", "const a"),
+        ("a, name, ...", "a"),
+    ] {
+        let source = format!(
+            "#define Invoke({params}) 1\nint f(int a) {{ return Invoke({first}, copy:); }}"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(analysis.facts.calls[0].args.len(), 2);
+    }
+}
+
+#[test]
+fn objective_c_header_errors_point_to_the_invalid_selector() {
+    let source = "@interface A\n- (int)copy:(int)a;\n@end\nint Invoke(int,int);\nint f(int a){int copy=1;return Invoke(a,copy:);}";
+    let header = analyze(
+        &mut Parsers::new(),
+        &FileInput {
+            lang: Lang::C,
+            path: "api.h",
+            source,
+            role: CodeRole::Library,
+        },
+        &NO_CUSTOM,
+    );
+    let direct = run(source);
+    let error = direct
+        .parse_error
+        .expect("ordinary call cannot accept a selector");
+    assert_eq!(error.line, 5);
+    assert_eq!(header.parse_error, Some(error));
+    assert!(!header.partial && !header.timed_out && header.facts.calls.is_empty());
+}
+
+#[test]
+fn selector_fragments_are_single_arguments_of_visible_macros() {
+    for (params, arguments, selector) in [
+        ("object, name", "a, copy:", 1),
+        ("name, object", "copy:, a", 0),
+        ("object, name, other", "a, copy:, a", 1),
+    ] {
+        let source = format!(
+            "#define Invoke({params}) [object name object]\n@interface A\n- (int)copy:(A*)a;\n@end\nint f(A*a) {{ return Invoke({arguments}); }}\n"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["f"]);
+        let [call] = analysis.facts.calls.as_slice() else {
+            panic!("one macro invocation")
+        };
+        assert_eq!(call.callee, "Invoke");
+        assert_eq!(call.args.len(), params.split(',').count());
+        assert!(matches!(call.args[selector].shape, ArgShape::Other));
+    }
+    let declaration = "#define Invoke(a, name) [a name a]\n";
+    let call = "int Invoke(int, int); int f(int a) { int copy = 1; return Invoke(a, copy:); }\n";
+    for source in [
+        call.to_owned(),
+        format!("{call}{declaration}"),
+        format!("{declaration}#undef Invoke /* end */\n{call}"),
+        format!("#if FAST\n{declaration}#endif\n{call}"),
+        format!(
+            "{declaration}int f(int a) {{\n#undef Invoke\nint Invoke(int,int); int copy=1; return Invoke(a,copy:); }}\n"
+        ),
+        format!("{declaration}int f(int a) {{ return Invoke(a,copy:,a); }}\n"),
+    ] {
+        let analysis = run(&source);
+        assert!(
+            analysis.parse_error.is_some() && !analysis.timed_out,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn guarded_ivar_blocks_and_fields_keep_the_following_method() {
     for definition in [
         "#if FEATURE\n{ int value; }\n#endif\n",

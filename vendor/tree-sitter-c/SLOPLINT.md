@@ -41,6 +41,8 @@ Every repro below was first checked with `gcc -fsyntax-only -std=gnu2x`
 
 ## Changes to grammar.js
 
+A conditional directive can enclose one or more `else if` branches with or without a shared `else`. The directive belongs to the alternative. The `condition` field of each `if_statement` holds the runtime test, not the build flag.
+
 A macro argument can use the balanced separator `(;)`. A bare semicolon is not a separator. In a `do` loop, the following semicolon belongs to the macro statement. In a compound block, the expansion can supply the terminator.
 
 - `typeof` and `typeof_unqual` accept type and expression operands,
