@@ -817,8 +817,17 @@
                       {
                         "type": "ALIAS",
                         "content": {
-                          "type": "STRING",
-                          "value": "type"
+                          "type": "CHOICE",
+                          "members": [
+                            {
+                              "type": "STRING",
+                              "value": "type"
+                            },
+                            {
+                              "type": "STRING",
+                              "value": "defer"
+                            }
+                          ]
                         },
                         "named": true,
                         "value": "identifier"
@@ -11271,6 +11280,15 @@
                 },
                 "named": true,
                 "value": "string_fragment"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_template_escape_sequence"
+                },
+                "named": true,
+                "value": "escape_sequence"
               },
               {
                 "type": "SYMBOL",

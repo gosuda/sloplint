@@ -181,6 +181,11 @@ fn tagged_template_invalid_escapes_parse_in_every_script_grammar() {
 
 #[test]
 fn template_escapes_keep_the_escape_sequence_node() {
+    for (lang, path) in TS_LANGS {
+        let source = r#"type Label = `Pay \x and \${literal}`;"#;
+        let query = "(template_literal_type (escape_sequence) @name) @match";
+        assert_eq!(captures(lang, path, source, query), [r"\x", r"\$"]);
+    }
     let query = "(template_string (escape_sequence) @name) @match";
     for (lang, path) in SCRIPT_LANGS {
         let invalid = captures(lang, path, "String.raw`[0]\\x`;\n", query);
@@ -506,7 +511,7 @@ fn deferred_imports_keep_the_namespace_and_optional_options() {
 
 #[test]
 fn import_facts_keep_keyword_names() {
-    let source = "import { default as d, instanceof as i, plain } from './m';\n";
+    let source = "import { default as d, instanceof as i, defer as runLater, plain } from './m';\n";
     for (lang, path) in SCRIPT_LANGS {
         let analysis = run_clean(lang, path, source);
         let named: Vec<_> = analysis
@@ -520,6 +525,7 @@ fn import_facts_keep_keyword_names() {
             [
                 ("default", Some("d")),
                 ("instanceof", Some("i")),
+                ("defer", Some("runLater")),
                 ("plain", None)
             ],
             "{lang:?}: import facts"
@@ -985,6 +991,9 @@ fn environment_near_misses_stay_reads_or_silent() {
 
 #[test]
 fn invalid_code_still_reports_a_parse_error() {
+    for (lang, path) in TS_LANGS {
+        assert_parse_error(lang, path, r#"type Label = `Pay \`;"#);
+    }
     for (lang, path) in SCRIPT_LANGS {
         assert_parse_error(lang, path, "function (\n");
         assert_parse_error(lang, path, "const = 1;\n");

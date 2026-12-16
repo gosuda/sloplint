@@ -36,7 +36,8 @@ The published crate extended tree-sitter-javascript 0.23.1.
 
 ## Grammar changes
 
-- A deferred import binds a namespace: `import defer * as lazy from "./work.js";`. A dynamic `import.defer(path, options)` accepts an optional second argument. A default binding named `defer` is an ordinary import.
+- A deferred import binds a namespace: `import defer * as lazy from "./work.js";`. A dynamic `import.defer(path, options)` accepts an optional second argument. The name `defer` still works in ordinary default and named imports, including `import { defer as runLater } from "./work.js";`.
+- Template literal types accept escaped backticks and dollar signs. Only an unescaped interpolation opens a type expression.
 - A line break before `<` can start another call signature in an object
   type or interface. The scanner emits a member separator only after a
   completed signature or a typed property. A bare name still takes its

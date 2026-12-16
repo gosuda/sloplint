@@ -341,7 +341,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        _augmented_assignment_lhs: ($, previous) => choice(previous, $.non_null_expression),
  
        _lhs_expression: ($, previous) => choice(previous, $.non_null_expression),
-@@ -274,7 +488,7 @@
+@@ -274,21 +488,21 @@
          previous,
        ),
  
@@ -350,7 +350,14 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
  
        import_specifier: $ => seq(
          optional(choice('type', 'typeof')),
-@@ -288,7 +502,7 @@
+         choice(
+           field('name', $._import_identifier),
+           seq(
+-            field('name', choice($._module_export_name, alias('type', $.identifier))),
++            field('name', choice($._module_export_name, alias(choice('type', 'defer'), $.identifier))),
+             'as',
+             field('alias', $._import_identifier),
+           ),
          ),
        ),
  
@@ -637,7 +644,15 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          $.generic_type,
          $.object_type,
          $.array_type,
-@@ -804,20 +1036,13 @@
+@@ -790,6 +1022,7 @@
+         '`',
+         repeat(choice(
+           alias($._template_chars, $.string_fragment),
++          alias($._template_escape_sequence, $.escape_sequence),
+           $.template_type,
+         )),
+         '`',
+@@ -804,20 +1037,13 @@
          )),
        )),
  
@@ -660,7 +675,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          )),
          field('type_arguments', $.type_arguments),
        )),
-@@ -844,33 +1069,40 @@
+@@ -844,33 +1070,40 @@
        // Type query expressions are more restrictive than regular expressions
        _type_query_member_expression: $ => seq(
          field('object', choice(
@@ -708,7 +723,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_subscript_expression, $.subscript_expression),
          )),
-@@ -879,7 +1111,7 @@
+@@ -879,7 +1112,7 @@
        _type_query_instantiation_expression: $ => seq(
          field('function', choice(
            $.import,
@@ -717,7 +732,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_subscript_expression, $.subscript_expression),
          )),
-@@ -890,9 +1122,10 @@
+@@ -890,9 +1123,10 @@
          choice(
            alias($._type_query_subscript_expression, $.subscript_expression),
            alias($._type_query_member_expression, $.member_expression),
@@ -729,7 +744,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            $.this,
          ),
        )),
-@@ -935,8 +1168,58 @@
+@@ -935,8 +1169,58 @@
  
        flow_maybe_type: $ => prec.right(seq('?', $.primary_type)),
  
@@ -789,7 +804,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        predefined_type: _ => choice(
          'any',
          'number',
-@@ -958,36 +1241,42 @@
+@@ -958,36 +1242,42 @@
          '>',
        ),
  
@@ -858,7 +873,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        ),
  
        _call_signature: $ => seq(
-@@ -998,6 +1287,18 @@
+@@ -998,6 +1288,18 @@
          )),
        ),
  
@@ -877,7 +892,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        type_parameters: $ => seq(
          '<', commaSep1($.type_parameter), optional(','), '>',
        ),
-@@ -1055,7 +1356,10 @@
+@@ -1055,7 +1357,10 @@
          )),
        ),
  
@@ -889,7 +904,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        tuple_type: $ => seq(
          '[', commaSep($._tuple_type_member), optional(','), ']',
        ),
-@@ -1074,6 +1378,7 @@
+@@ -1074,6 +1379,7 @@
        _type_identifier: $ => alias($.identifier, $.type_identifier),
  
        _reserved_identifier: (_, previous) => choice(
@@ -897,7 +912,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          'declare',
          'namespace',
          'type',
-@@ -1090,13 +1395,15 @@
+@@ -1090,13 +1396,15 @@
          'symbol',
          'export',
          'object',

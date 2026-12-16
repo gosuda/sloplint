@@ -495,7 +495,7 @@ export default function defineGrammar(dialect) {
         choice(
           field('name', $._import_identifier),
           seq(
-            field('name', choice($._module_export_name, alias('type', $.identifier))),
+            field('name', choice($._module_export_name, alias(choice('type', 'defer'), $.identifier))),
             'as',
             field('alias', $._import_identifier),
           ),
@@ -1022,6 +1022,7 @@ export default function defineGrammar(dialect) {
         '`',
         repeat(choice(
           alias($._template_chars, $.string_fragment),
+          alias($._template_escape_sequence, $.escape_sequence),
           $.template_type,
         )),
         '`',

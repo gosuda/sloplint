@@ -111,6 +111,7 @@ fn keyof_and_template_types_keep_only_the_import_reference() {
     let sources = [
         "type K = keyof import('m').T;",
         "type K = `${import('m').T}`;",
+        r#"type K = `Use \`${import('m').T}\` and \${literal}`;"#,
     ];
     for (lang, path) in TS_LANGS {
         for source in sources {
