@@ -7,7 +7,7 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     Cx, find_named_child, first_named_child, first_named_child_matching, first_of_kind,
-    last_named_child, named_children, narrow, pos_of, strip_quotes, text, trimmed,
+    last_named_child, named_children, narrow, pos_of, text, trimmed,
 };
 
 use super::calls::{pipeline_operand, ps_arg_value, ps_command_call, ps_invokation_call};
@@ -201,7 +201,7 @@ pub(crate) fn ps_struct_lit<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCop
     for &entry in &entries {
         let key = find_named_child(entry, |c| c.kind() == "key_expression")?;
         let value = find_named_child(entry, |c| c.kind() != "key_expression")?;
-        let want = strip_quotes(text(cx, key));
+        let want = super::unquote(text(cx, key));
         let unwrapped = ps_arg_value(value);
         if unwrapped.kind() != "member_access" {
             return None;

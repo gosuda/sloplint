@@ -63,7 +63,7 @@ pub(super) fn module_exports<'s>(cx: &Cx<'_, 's>) -> PsModuleExports<'s> {
         if let Some(name_node) = first_of_kind(statement, &["function_name"]) {
             let raw = text(cx, name_node);
             defined.push(raw);
-            let bare = ps_var_name(raw.trim_matches(['\'', '"']));
+            let bare = ps_var_name(super::unquote(raw));
             if bare != raw {
                 defined.push(bare);
             }
@@ -96,13 +96,9 @@ pub(super) fn module_exports<'s>(cx: &Cx<'_, 's>) -> PsModuleExports<'s> {
             return PsModuleExports::Unknown;
         };
         if !invokes(invoked, "Export-ModuleMember") {
-            let bare = ps_var_name(
-                invoked
-                    .rsplit('\\')
-                    .next()
-                    .unwrap_or(invoked)
-                    .trim_matches(['\'', '"']),
-            );
+            let bare = ps_var_name(super::unquote(
+                invoked.rsplit('\\').next().unwrap_or(invoked),
+            ));
             if defined.iter().any(|name| name.eq_ignore_ascii_case(bare)) {
                 return PsModuleExports::Unknown;
             }

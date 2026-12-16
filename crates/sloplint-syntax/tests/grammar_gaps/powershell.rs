@@ -311,6 +311,450 @@ fn an_argument_may_start_with_a_variable_and_continue_as_a_path() {
 }
 
 #[test]
+fn invoked_receivers_keep_method_arguments_out_of_the_command() {
+    for (name, arity) in [
+        ("$obj.Load()", 0),
+        ("$obj.Load(1)", 1),
+        ("$obj.Load(1,2)", 2),
+    ] {
+        let source = format!("& {name} $value");
+        let analysis = run_clean(&source);
+        assert_eq!(call(&analysis, name).args.len(), 1, "{source}");
+        assert_eq!(call(&analysis, "$obj.Load").args.len(), arity, "{source}");
+        assert_eq!(analysis.facts.dynamic_symbols.len(), 1, "{source}");
+    }
+    let source = "& $obj[0].Load(1) $value";
+    let analysis = run_clean(source);
+    assert_eq!(call(&analysis, "$obj[0].Load(1)").args.len(), 1);
+    assert_eq!(call(&analysis, "$obj[0].Load").args.len(), 1);
+    for path in ["$base/child.ps1", "$base\\child.ps1"] {
+        let source = format!(". {path} $arg");
+        let analysis = run_clean(&source);
+        assert_eq!(analysis.facts.calls.len(), 1);
+        assert_eq!(call(&analysis, path).args.len(), 1);
+    }
+    assert_rejected("& $obj.Load(1 $x");
+}
+
+#[test]
+fn invocation_operators_expand_words_but_bare_command_names_are_literal() {
+    for name in [
+        "Read-Value${suffix}",
+        "Read-Value$part",
+        "Read-Value$(Get-Suffix)",
+        "Read-Value$($(Get-Suffix))",
+    ] {
+        let source = format!("{name} $arg");
+        let literal = run_clean(&source);
+        assert_eq!(literal.facts.calls.len(), 1, "{source}");
+        assert_eq!(call(&literal, name).args.len(), 1);
+        assert!(literal.facts.dynamic_symbols.is_empty());
+        for operator in ["&", "."] {
+            let source = format!("{operator} {name} $arg");
+            let computed = run_clean(&source);
+            let invocation = call(&computed, name);
+            assert!(!invocation.is_simple_path, "{source}");
+            assert_eq!(invocation.callee_root, None);
+            assert_eq!(invocation.args.len(), 1);
+            assert_eq!(computed.facts.dynamic_symbols.len(), 1, "{source}");
+            if name.contains("Get-Suffix") {
+                assert!(call(&computed, "Get-Suffix").args.is_empty());
+            }
+        }
+    }
+    let quoted = run_clean(r#"& "Read-Value$(Get-Suffix)" $arg"#);
+    assert_eq!(quoted.facts.dynamic_symbols.len(), 1);
+    assert!(call(&quoted, "Get-Suffix").args.is_empty());
+    for source in [
+        r#"& "Read-Value" $arg"#,
+        "& Read-Value`$literal $arg",
+        "& Read-Value$ $arg",
+    ] {
+        assert!(
+            run_clean(source).facts.dynamic_symbols.is_empty(),
+            "{source}"
+        );
+    }
+    assert_rejected("& Read-Value${part $arg");
+    assert_rejected("Read-Value$(Get-Label");
+}
+
+#[test]
+fn assignments_bind_each_local_name_without_claiming_receiver_writes() {
+    for (targets, expected) in [
+        ("$left, $right", &["left", "right"][..]),
+        ("$bag[0], $count", &["count"][..]),
+        ("[int]$left, [string]$right", &["left", "right"][..]),
+        ("$bag.Name, $items[1]", &[][..]),
+        ("$script:shared, $localValue", &["localValue"][..]),
+    ] {
+        let source = format!("function Read-Pair {{ {targets} = Get-Values }}");
+        let analysis = run_clean(&source);
+        let bindings: Vec<_> = analysis.facts.bindings.iter().map(|b| b.name).collect();
+        assert_eq!(bindings, expected, "{source}");
+        assert!(!call(&analysis, "Get-Values").initializes_binding);
+    }
+    let source = "function Count { [int]$total = Get-Count; $total += 1; Write-Output $total }";
+    let analysis = run_clean(source);
+    assert!(call(&analysis, "Get-Count").initializes_binding);
+    let [binding] = analysis.facts.bindings.as_slice() else {
+        panic!("{source}")
+    };
+    assert_eq!(binding.name, "total");
+    assert_eq!(
+        binding.pos.byte as usize,
+        source.find("$total").expect("declaration")
+    );
+}
+
+#[test]
+fn indexed_and_grouped_receivers_stay_one_argument() {
+    for arg in [
+        "$items[0,-1]",
+        "$items[$i % $items.Count].Name",
+        "$items[$i + $j].Name",
+    ] {
+        let source = format!("Show-Item {arg} -Mode text");
+        let analysis = run_clean(&source);
+        assert_eq!(call(&analysis, "Show-Item").args.len(), 3, "{source}");
+    }
+    for suffix in [".Count", ".Name[0]", ".ToString()", ".ToString().Trim()"] {
+        let source = format!("Show-Item($x){suffix} | Write-Result");
+        let analysis = run_clean(&source);
+        assert_eq!(call(&analysis, "Show-Item").args.len(), 1, "{source}");
+        assert_eq!(call(&analysis, "Write-Result").args.len(), 1, "{source}");
+        if suffix.ends_with("()") {
+            assert!(call(&analysis, "($x).ToString").args.is_empty());
+        }
+    }
+    assert_rejected("Show-Item $items[$i + ]");
+    assert_rejected("Show-Item($x).Method(");
+}
+
+#[test]
+fn scoped_parameter_text_does_not_add_a_positional_value() {
+    for source in [
+        "Get-Item -Tag$env:Example -Mode ok",
+        "Get-Item -Tag$script:Name.extra -Mode ok",
+        "Get-Item -Tag$env:Example,other -Mode ok",
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(call(&analysis, "Get-Item").args.len(), 3, "{source}");
+    }
+    let analysis = run_clean("Show-Item -n$script:$(Read-Value)");
+    assert_eq!(call(&analysis, "Show-Item").args.len(), 1);
+    assert!(call(&analysis, "Read-Value").args.is_empty());
+    let block = run_clean("Show-Item -n${value}");
+    assert_eq!(call(&block, "Show-Item").args.len(), 2);
+    assert_rejected("Write-Host -p$env:");
+}
+
+#[test]
+fn numeric_suffixes_and_unary_expressions_do_not_synthesize_calls() {
+    for source in [
+        "1u-1u",
+        "1. + [int]2u",
+        "1u..5u",
+        "1u,2u",
+        "$x = 0x",
+        "(0X)",
+        "@{a=0x2auL}",
+        "1 + 2UL",
+        "1e3u",
+        "0b101U",
+        "-isplit $value",
+        "-csplit $value",
+    ] {
+        assert!(run_clean(source).facts.calls.is_empty(), "{source}");
+    }
+    let analysis = run_clean("0xBEuy, 0xEFuy | Write-Output");
+    assert_eq!(analysis.facts.calls.len(), 1);
+    assert_eq!(call(&analysis, "Write-Output").args.len(), 1);
+    for expression in ["$values.\n ForEach{ $_ }", "0xBEuy, 0xEFuy"] {
+        let analysis = run_clean(expression);
+        assert!(
+            !analysis
+                .facts
+                .calls
+                .iter()
+                .any(|c| c.callee == "ForEach" || c.callee.starts_with("0x"))
+        );
+    }
+    assert_rejected("7-zip -h");
+    assert_rejected("-isplit");
+}
+
+#[test]
+fn conditional_access_and_automatic_variables_preserve_the_receiver() {
+    let source = "${v}?.ToString()";
+    let analysis = run_clean(source);
+    let invocation = call(&analysis, "${v}?.ToString");
+    assert_eq!(invocation.callee_root, Some("v"));
+    assert!(invocation.args.is_empty());
+    for expression in ["${v}?[0]", "$???$false", "$flag? ? 1 : 2", "($x)?5:8"] {
+        assert!(run_clean(expression).facts.calls.is_empty(), "{expression}");
+    }
+    assert_rejected("${v}?.");
+    assert_rejected("${v}?[");
+    assert_rejected("($x) ? 1 :");
+}
+
+#[test]
+fn native_declaration_headers_keep_their_own_names() {
+    let source = "enum Color : byte { Blue; Red }\nenum Mode : System.UInt32 { Read; Write }\nfunction Get-`u{41}($x) { $x }\n";
+    let analysis = run_clean(source);
+    let names: Vec<_> = analysis.facts.types.iter().map(|ty| ty.name).collect();
+    assert_eq!(names, ["Color", "Mode"]);
+    assert_eq!(analysis.facts.functions[0].name, "Get-`u{41}");
+    assert!(analysis.facts.calls.is_empty());
+    let analysis = run_clean("Write-Host ${x`u{41}}");
+    assert_eq!(analysis.facts.calls.len(), 1);
+    assert_eq!(call(&analysis, "Write-Host").args.len(), 1);
+    assert_rejected("Write-Host ${x`u{}}");
+    assert_rejected("enum Broken : { Missing }");
+    assert_rejected("function Foo`u{XYZ} { }");
+}
+
+#[test]
+fn qualified_types_and_post_type_attributes_keep_bindings() {
+    for target in [
+        "[A()] [string] [B()]$x",
+        "[ValidateNotNull()] [string] [ValidateNotNull()]$x",
+        "[int, System.Runtime]$x",
+        "[System.Collections.Generic.List[string], System.Collections]$x",
+    ] {
+        let source = format!("{target} = Read-Value");
+        let analysis = run_clean(&source);
+        assert!(
+            call(&analysis, "Read-Value").initializes_binding,
+            "{source}"
+        );
+        assert_eq!(analysis.facts.calls.len(), 1);
+    }
+    for target in ["[string]$row.Name", "[int]$items[0]", "[int]$x, $y"] {
+        let source = format!("{target} = Read-Value");
+        let analysis = run_clean(&source);
+        assert!(
+            !call(&analysis, "Read-Value").initializes_binding,
+            "{source}"
+        );
+    }
+    assert_rejected("[A()]$thing[0] = Read-Value");
+    assert_rejected("[string,]$x = 0");
+    assert_rejected("[A()] [string] [B()] = 42");
+}
+
+#[test]
+fn cleanup_blocks_and_grouped_background_pipelines_keep_their_commands() {
+    let source = "function Select-Value { process { Read-Value $_ } clean { Write-Report 1 } }";
+    let analysis = run_clean(source);
+    let calls: Vec<_> = analysis.facts.calls.iter().map(|c| c.callee).collect();
+    assert_eq!(calls, ["Read-Value", "Write-Report"]);
+    assert_eq!(
+        call(&run_clean("Clean-Item 'target'"), "Clean-Item")
+            .args
+            .len(),
+        1
+    );
+    let grouped = run_clean("(Get-Value &) | Out-String");
+    assert!(call(&grouped, "Get-Value").args.is_empty());
+    assert_eq!(call(&grouped, "Out-String").args.len(), 1);
+    for head in ["clean$var", "process$value", "Do-Thing${x}"] {
+        let source = format!("{head} $argument");
+        let analysis = run_clean(&source);
+        assert_eq!(analysis.facts.calls.len(), 1);
+        assert_eq!(call(&analysis, head).args.len(), 1);
+    }
+    assert_rejected("function F { clean {} clean {} }");
+    assert_rejected("(Get-Value &&)");
+}
+
+#[test]
+fn command_words_do_not_leak_into_expressions() {
+    for (source, count) in [
+        ("Write-Item -Name [a-z] -Tag ok", 4),
+        ("Write-Item -Name -123-456-789", 2),
+        ("Write-Item + | Out-String", 1),
+        ("Write-Item [a-z]*.md", 1),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(call(&analysis, "Write-Item").args.len(), count, "{source}");
+    }
+    let analysis = run_clean("$x = += \"abc\"");
+    assert_eq!(call(&analysis, "+=").args.len(), 1);
+    assert_rejected("1 +");
+    assert_rejected("[a-z]$x");
+}
+
+#[test]
+fn numeric_ranges_never_become_tool_invocations() {
+    for range in ["1..3", "0x1..0x03", "1KB..2MB"] {
+        let source = format!("foreach ($i in {range}) {{ Write-Item $i }}");
+        let analysis = run_clean(&source);
+        let calls: Vec<_> = analysis.facts.calls.iter().map(|c| c.callee).collect();
+        assert_eq!(calls, ["Write-Item"], "{source}");
+    }
+    for head in ["7z", "2to3", "-0xbeta"] {
+        let source = format!("{head} $value");
+        let analysis = run_clean(&source);
+        assert_eq!(call(&analysis, head).args.len(), 1);
+    }
+    assert_rejected("-&");
+    assert_rejected("1.2.");
+}
+
+#[test]
+fn inline_argument_starts_after_the_command_colon() {
+    let analysis = run_clean("-Tag:one -Mode t");
+    let command = call(&analysis, "-Tag:");
+    assert_eq!(command.args.len(), 3);
+    assert_eq!(str_len(&command.args[0]), Some(3));
+    let analysis = run_clean("-x:$(Read-Value)");
+    assert_eq!(call(&analysis, "-x:").args.len(), 1);
+    assert!(call(&analysis, "Read-Value").args.is_empty());
+}
+
+#[test]
+fn word_quotes_and_here_strings_keep_their_literal_text() {
+    for (source, shape) in [
+        ("Write-Output \"\"", ArgShape::Str { longest_static: 0 }),
+        (
+            "Write-Output @\"\n\"@",
+            ArgShape::Concat { longest_static: 0 },
+        ),
+        (
+            "Write-Output @'\nabc\n\n'@",
+            ArgShape::Str { longest_static: 4 },
+        ),
+        (
+            "Write-Output ab“${x}”c",
+            ArgShape::Concat { longest_static: 2 },
+        ),
+        (
+            "Write-Output $r/‘abc’’def’“$id”",
+            ArgShape::Concat { longest_static: 8 },
+        ),
+        (
+            "Write-Output @‘\n$name\n’@",
+            ArgShape::Str { longest_static: 5 },
+        ),
+        (
+            "Write-Output @“\n\"\"\n”@",
+            ArgShape::Concat { longest_static: 2 },
+        ),
+    ] {
+        let analysis = run_clean(source);
+        let [arg] = call(&analysis, "Write-Output").args.as_slice() else {
+            panic!("{source}")
+        };
+        assert_eq!(arg.shape, shape, "{source}");
+    }
+    assert_rejected("@“\nabc\n  ”@");
+}
+
+#[test]
+fn dash_command_heads_do_not_replace_unary_operators() {
+    for head in ["-Label", "-notable", "-9lives", "-3.4kg"] {
+        let source = format!("Write-Output -Kind plain\n  {head} $value\n");
+        let facts = run_clean(&source);
+        assert_eq!(call(&facts, "Write-Output").args.len(), 2);
+        assert_eq!(call(&facts, head).args.len(), 1);
+    }
+    for expression in [
+        "-not $ready -and $next",
+        "-bnot 1",
+        "-join $names",
+        "-2MB",
+        "-1.2e-7",
+    ] {
+        let facts = run_clean(expression).facts;
+        assert!(facts.calls.is_empty(), "{expression}");
+    }
+    assert_rejected("-not");
+    assert_rejected("-bnot");
+}
+
+#[test]
+fn attached_words_do_not_steal_parameters_or_nested_commands() {
+    for (source, arity) in [
+        ("Show-Item -p$label -Mode plain", 3),
+        ("Show-Item -p$label.ext -Mode plain", 4),
+        ("Show-Item --path$name -Mode plain", 3),
+        ("Show-Item -#value,one -Mode plain", 3),
+        ("Show-Item 1,2\"seconds\" -Name ok", 3),
+        ("Show-Item 1,\"two\"3", 2),
+        ("Show-Item 1,\"foo\"3,4", 2),
+        ("Show-Item -o$x.y,x", 2),
+        ("Show-Item -3/4 -10seconds", 2),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(call(&analysis, "Show-Item").args.len(), arity, "{source}");
+    }
+    let analysis = run_clean("Show-Item --file$(Get-Value) next");
+    let args = &call(&analysis, "Show-Item").args;
+    assert_eq!(args.len(), 2);
+    assert_eq!(args[0].shape, ArgShape::Concat { longest_static: 6 });
+    assert_eq!(call(&analysis, "Get-Value").args.len(), 0);
+    assert_rejected("Show-Item 1,2\"unfinished");
+    assert_rejected("Show-Item -Name value.Method()");
+}
+
+#[test]
+fn unicode_quote_boundaries_keep_variable_spans_and_module_names() {
+    for (source, shape) in [
+        (
+            "Write-Output “abc界${name}pq”",
+            ArgShape::Concat { longest_static: 4 },
+        ),
+        ("Write-Output ‘$name’", ArgShape::Str { longest_static: 5 }),
+        ("Write-Output “a””b”", ArgShape::Str { longest_static: 3 }),
+        ("Write-Output ‘a’’b’", ArgShape::Str { longest_static: 3 }),
+        ("Write-Output \"text“", ArgShape::Str { longest_static: 4 }),
+    ] {
+        let analysis = run_clean(source);
+        let [arg] = call(&analysis, "Write-Output").args.as_slice() else {
+            panic!("{source}")
+        };
+        assert_eq!(arg.shape, shape, "{source}");
+    }
+    let analysis = run_clean("Import-Module ‘Book.Tools’\nImport-Module “Clock.Tools”\n");
+    let names: Vec<_> = analysis
+        .facts
+        .imports
+        .iter()
+        .filter_map(|i| i.external_root)
+        .collect();
+    assert_eq!(names, ["Book.Tools", "Clock.Tools"]);
+    assert_rejected("$label = “open");
+}
+
+#[test]
+fn doubled_interpolation_quotes_keep_only_the_nested_call() {
+    let analysis = run_clean(r#"Trace "$(if ($x) { ""$(Read-Value)..."" } else { ""none"" })""#);
+    assert_eq!(call(&analysis, "Trace").args.len(), 1);
+    assert_eq!(call(&analysis, "Read-Value").args.len(), 0);
+    let nested = run_clean(r#"Trace "$(Write-Item ""$x"")""#);
+    assert_eq!(
+        call(&nested, "Write-Item").args[0].shape,
+        ArgShape::Concat { longest_static: 0 }
+    );
+    assert_rejected(r#"Trace "$(if ($x) { ""$($x)... })""#);
+    for source in [
+        r#"Trace "$(Write-Item ""value"")""#,
+        r#"Trace "$(Write-Item `"value`")""#,
+        r#"Trace "$(Write-Item `"value")""#,
+        r#"Trace "$(Write-Item "value`")""#,
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(
+            str_len(&call(&analysis, "Write-Item").args[0]),
+            Some(5),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn attached_variable_segments_form_one_word_and_stop_at_whitespace() {
     for (source, longest) in [
         ("x $a/${b}:$c", "/"),

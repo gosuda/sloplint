@@ -12,11 +12,12 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     Cx, FileSetKind, child_by_field, code_children, first_of_kind, named_children,
-    only_named_child_matching, pos_of, strip_quotes, text,
+    only_named_child_matching, pos_of, text,
 };
 
 use super::calls::{ps_arg_value, static_word};
 use super::funcs::single_named;
+use super::{Quote, unquote, word_syntax};
 
 /// Modules shipped in `$PSHOME/Modules` by PowerShell 7 or Windows PowerShell 5.1.
 const INBOX_MODULES: &[&str] = &[
@@ -245,19 +246,18 @@ fn script_relative<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Source<'s>> {
     let value = ps_arg_value(n);
     let raw = match value.kind() {
         "generic_token" => text(cx, value),
-        "string_literal" => text(cx, value).strip_circumfix('"', '"')?,
+        "string_literal" => Quote::Expandable.body(text(cx, value))?,
         _ => return None,
     };
     let rest = strip_ignore_case(raw, "$PSScriptRoot")
         .or_else(|| strip_ignore_case(raw, "${PSScriptRoot}"))?;
     let rel = rest.strip_prefix(['/', '\\'])?;
-    (!rel.is_empty() && !rel.contains(['$', '`', '"', '\'']))
-        .then_some(Source::ScriptRelative { raw, rel })
+    (!rel.is_empty() && !rel.contains(word_syntax)).then_some(Source::ScriptRelative { raw, rel })
 }
 
 fn source<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Source<'s>> {
     if n.kind() == "string_literal"
-        && let Some(literal) = text(cx, n).strip_circumfix('\'', '\'')
+        && let Some(literal) = Quote::Verbatim.body(text(cx, n))
         && literal.contains('$')
         && literal.contains(['/', '\\'])
         && !is_pattern(literal)
@@ -290,7 +290,7 @@ fn using_target<'a>(cx: &Cx<'_, '_>, directive: Node<'a>) -> Option<Node<'a>> {
     let body = first_of_kind(spec, &["hash_literal_body"])?;
     let entry = only_named_child_matching(body, |node| {
         first_of_kind(node, &["key_expression"])
-            .is_some_and(|key| strip_quotes(text(cx, key)).eq_ignore_ascii_case("ModuleName"))
+            .is_some_and(|key| unquote(text(cx, key)).eq_ignore_ascii_case("ModuleName"))
     })?;
     let value = first_of_kind(entry, &["pipeline"])?;
     let literal = ps_arg_value(value);

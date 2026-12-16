@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use sloplint_core::facts::ArgShape;
 
+use super::Quote;
 use crate::hooks::narrow;
 
 #[cfg(test)]
@@ -33,13 +34,6 @@ fn reset_word_scan_steps() {
 #[cfg(test)]
 fn word_scan_steps() -> u64 {
     WORD_SCAN_STEPS.with(|steps| steps.get())
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PsWordQuote {
-    Bare,
-    Expandable,
-    Verbatim,
 }
 
 // PowerShell scans variable names as UTF-16 chars in the Letter and
@@ -95,15 +89,16 @@ fn ps_unicode_escape_len(raw: &str) -> Option<usize> {
     None
 }
 
-pub(super) fn ps_expandable_run(mut body: &str) -> u32 {
+pub(super) fn ps_expandable_run(mut body: &str, quote: Option<Quote>) -> u32 {
+    let length = |s: &str| quote.map_or_else(|| s.chars().count(), |q| q.literal_len(s));
     let mut best = 0;
     while let Some((literal, escaped)) = body.split_once('`') {
-        best = best.max(literal.chars().count());
+        best = best.max(length(literal));
         let width = ps_unicode_escape_len(escaped)
             .unwrap_or_else(|| escaped.chars().next().map_or(0, char::len_utf8));
         body = &escaped[width..];
     }
-    narrow(best.max(body.chars().count()))
+    narrow(best.max(length(body)))
 }
 
 // PowerShell's ScanSubExpression balances raw parentheses before parsing the
@@ -177,11 +172,26 @@ fn ps_word_dynamic_end(closes: &HashMap<usize, usize>, raw: &str, offset: usize)
     }
 }
 
+fn quote_width(ch: char, tail: &str, active: &mut Option<Quote>) -> Option<usize> {
+    let mark = Quote::of(ch)?;
+    match *active {
+        None => *active = Some(mark),
+        Some(current) if current != mark => return None,
+        Some(_) => {
+            if let Some(rest) = tail.strip_prefix(|next| Quote::of(next) == Some(mark)) {
+                return Some(tail.len() - rest.len());
+            }
+            *active = None;
+        }
+    }
+    Some(0)
+}
+
 // Named AST holes are disjoint and sorted, and their byte offsets are relative
 // to this UTF-8 word. Quotes change lexical mode without breaking a literal run.
 pub(super) fn ps_word_shape(raw: &str, dynamics: &[(usize, usize)]) -> ArgShape<'static> {
     let closes = ps_word_close_ends(raw);
-    let mut quote = PsWordQuote::Bare;
+    let mut quote = None;
     let mut offset = 0;
     let mut dynamic = 0;
     let mut interpolated = false;
@@ -205,39 +215,18 @@ pub(super) fn ps_word_shape(raw: &str, dynamics: &[(usize, usize)]) -> ArgShape<
             .next()
             .expect("offset is before the end");
         offset += ch.len_utf8();
-        if quote == PsWordQuote::Verbatim {
-            if ch == '\'' {
-                if raw[offset..].starts_with('\'') {
-                    run += 1;
-                    offset += 1;
-                } else {
-                    quote = PsWordQuote::Bare;
-                }
-            } else {
-                run += 1;
-            }
-            continue;
-        }
-        if ch == '`' {
+        if let Some(extra) = quote_width(ch, &raw[offset..], &mut quote) {
+            offset += extra;
+            run += usize::from(extra != 0);
+        } else if quote == Some(Quote::Verbatim) {
+            run += 1;
+        } else if ch == '`' {
             best = best.max(run);
             run = 0;
             let unicode_escape = ps_unicode_escape_len(&raw[offset..]);
             has_unicode_escape |= unicode_escape.is_some();
             offset += unicode_escape
                 .unwrap_or_else(|| raw[offset..].chars().next().map_or(0, char::len_utf8));
-        } else if ch == '\'' && quote == PsWordQuote::Bare {
-            quote = PsWordQuote::Verbatim;
-        } else if ch == '"' {
-            if quote == PsWordQuote::Expandable && raw[offset..].starts_with('"') {
-                run += 1;
-                offset += 1;
-            } else {
-                quote = if quote == PsWordQuote::Bare {
-                    PsWordQuote::Expandable
-                } else {
-                    PsWordQuote::Bare
-                };
-            }
         } else if ch == '$'
             && let Some(end) = ps_word_dynamic_end(&closes, raw, offset)
         {
@@ -249,17 +238,14 @@ pub(super) fn ps_word_shape(raw: &str, dynamics: &[(usize, usize)]) -> ArgShape<
             run += 1;
         }
     }
+    let longest_static = narrow(best.max(run));
     if interpolated {
-        ArgShape::Concat {
-            longest_static: narrow(best.max(run)),
-        }
+        ArgShape::Concat { longest_static }
+    } else if has_unicode_escape {
+        ArgShape::Str { longest_static }
     } else {
         ArgShape::Str {
-            longest_static: narrow(if has_unicode_escape {
-                best.max(run)
-            } else {
-                raw.chars().count()
-            }),
+            longest_static: narrow(raw.chars().count()),
         }
     }
 }

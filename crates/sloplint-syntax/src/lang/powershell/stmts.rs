@@ -3,49 +3,66 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     Cx, any_named_child, first_named_child, first_named_child_matching, first_of_kind,
-    named_children, pos_of, text, trimmed,
+    named_children, pos_of, text,
 };
 
-use super::funcs::ps_var_name;
+use super::funcs::{ps_var_name, single_named};
 
-fn is_plain_ps_var(t: &str) -> bool {
-    if !t.starts_with('$') {
-        return false;
+fn target_expression(mut node: Node<'_>) -> Option<Node<'_>> {
+    loop {
+        node = match node.kind() {
+            "variable" | "array_literal_expression" => return Some(node),
+            "attributed_variable" => return first_of_kind(node, &["variable"]),
+            "cast_expression" => first_of_kind(node, &["unary_expression", "attributed_variable"])?,
+            "member_access" | "element_access" | "invokation_expression" => return None,
+            _ => single_named(node)?,
+        };
     }
-    let s = ps_var_name(t);
-    if s.is_empty()
-        || !s
+}
+
+pub(super) fn assignment_variable(statement: Node<'_>) -> Option<Node<'_>> {
+    let mut target = first_of_kind(statement, &["left_assignment_expression"])?;
+    loop {
+        target = target_expression(target)?;
+        if target.kind() == "variable" {
+            return Some(target);
+        }
+        target = single_named(target)?;
+    }
+}
+
+fn push_local<'s>(node: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
+    let raw = text(cx, node);
+    let name = ps_var_name(raw);
+    if raw.starts_with('$')
+        && !raw.contains(':')
+        && !name.is_empty()
+        && name
             .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == ':')
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '?')
     {
-        return false;
+        out.push((name, pos_of(node)));
     }
-    !s.starts_with("env:")
-        && !s.starts_with("global:")
-        && !s.starts_with("script:")
-        && !s.starts_with("using:")
-        && !s.starts_with("local:")
 }
 
 pub(crate) fn ps_decl_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
-    if n.kind() == "foreach_statement" {
-        if let Some(var) = first_named_child_matching(n, &["variable"]) {
-            let t = text(cx, var);
-            if is_plain_ps_var(t) {
-                out.push((ps_var_name(t), pos_of(var)));
-            }
+    let target = match n.kind() {
+        "foreach_statement" => first_named_child_matching(n, &["variable"]),
+        "assignment_expression" => {
+            first_of_kind(n, &["left_assignment_expression"]).and_then(target_expression)
         }
-        return;
-    }
-    if n.kind() != "assignment_expression" {
-        return;
-    }
-    let Some(left) = first_named_child_matching(n, &["left_assignment_expression"]) else {
-        return;
+        _ => None,
     };
-    let t = trimmed(cx, left);
-    if is_plain_ps_var(t) {
-        out.push((ps_var_name(t), pos_of(left)));
+    let Some(target) = target else { return };
+    if target.kind() == "variable" {
+        push_local(target, cx, out);
+        return;
+    }
+    let mut cursor = target.walk();
+    for element in target.named_children(&mut cursor) {
+        if let Some(variable) = target_expression(element).filter(|n| n.kind() == "variable") {
+            push_local(variable, cx, out);
+        }
     }
 }
 

@@ -14,6 +14,51 @@ use tree_sitter::Node;
 use crate::hooks::{CallHead, Cx, FunctionHead, LangHooks, TypeHead};
 use crate::spec::Role;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quote {
+    Verbatim,
+    Expandable,
+}
+
+impl Quote {
+    fn of(ch: char) -> Option<Self> {
+        match ch {
+            '\'' | '\u{2018}'..='\u{201b}' => Some(Self::Verbatim),
+            '"' | '\u{201c}'..='\u{201e}' => Some(Self::Expandable),
+            _ => None,
+        }
+    }
+
+    fn body(self, raw: &str) -> Option<&str> {
+        let matches = |ch| Self::of(ch) == Some(self);
+        raw.strip_circumfix(matches, matches)
+    }
+
+    fn literal_len(self, body: &str) -> usize {
+        let mut chars = body.chars().peekable();
+        let mut len = 0;
+        while let Some(ch) = chars.next() {
+            if Self::of(ch) == Some(self) {
+                chars.next_if(|&next| Self::of(next) == Some(self));
+            }
+            len += 1;
+        }
+        len
+    }
+}
+
+fn unquote(raw: &str) -> &str {
+    raw.chars()
+        .next()
+        .and_then(Quote::of)
+        .and_then(|quote| quote.body(raw))
+        .unwrap_or(raw)
+}
+
+fn word_syntax(ch: char) -> bool {
+    matches!(ch, '$' | '`') || Quote::of(ch).is_some()
+}
+
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_statement", Role::Function),
     ("class_method_definition", Role::Function),

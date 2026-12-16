@@ -35,6 +35,28 @@ also end analysis with a timeout.
   to include the sloplint corpus.
 - The regenerated parser uses ABI 15.
 
+## Command names, expressions and quoted text
+
+PowerShell reads `Read-Value${suffix}` as a literal command name. In
+`& Read-Value${suffix}`, it expands the variable before it calls the
+command. The same distinction applies to `$()` inside a command name.
+A call inside a computed name contributes its own call site.
+
+A leading dash may start a command name, an operator or a number.
+`-Label $x` is a command. `-not $x` and `1u..4u` are expressions.
+The index in `Show-Item $items[0,-1]` belongs to one argument.
+A typed assignment binds a local variable, but an assignment to an
+indexed element or a property does not declare the receiver.
+
+PowerShell accepts straight and curly delimiters of the same quote
+class. A doubled delimiter counts as one character in ordinary
+strings. In a here-string it counts as two. The closing delimiter
+of a here-string must start in the first column.
+
+The grammar accepts typed enum bases and assembly-qualified names.
+It does not load modules, resolve the enum base or check that a
+numeric value fits its target type.
+
 ## Backtick quotes inside interpolation
 
 PowerShell 7.7.1 accepts the following format string in a double-quoted
@@ -314,7 +336,7 @@ the grammar and scanner changes.
 
 ## Round 1 grammar changes
 
-- `program` takes optional named blocks (`begin`, `process`, `end`, `dynamicparam`)
+- `program` takes optional named blocks (`begin`, `process`, `end`, `dynamicparam`, `clean`)
   after the param block. It also accepts an empty body, so a script that holds only
   a param block, only a comment, or nothing parses. Reused node: `named_block_list`.
 - `generic_token` has two more forms.
@@ -422,15 +444,12 @@ More valid code that the same sweep files turned up, fixed because it blocked fi
 ## Round 3 grammar changes
 
 - Leading `using namespace`, `using module` and `using assembly` directives can precede a parameter block, and only literal module names contribute external module roots.
-- Attributes may stand before any statement, not only `class` and `enum`:
-  `[SuppressMessageAttribute('x','')] $x = 1`. The `[Name(args)]` form is the
-  hidden rule `_parenthesized_attribute`, aliased to `attribute`; a bare
-  `[Name]` stays the `type_literal` attribute alternative. One conflict
-  `[_statement, attribute]` is declared. An attribute before `function`,
-  `filter` or `workflow` (`[Alias('x')] function f { }`) is not the statement
-  form: it attaches inside `function_statement` via `optional(attribute_list)`,
-  as `class` and `enum` already did, so the parse keeps the declaration rather
-  than a command named `function`.
+- Attributes can precede a variable or follow its type, as in
+  `[ValidateNotNull()] [string] $name = 'Ada'`. They do not turn an
+  indexed assignment into a declaration. An attribute before `function`,
+  `filter` or `workflow` still belongs to the declaration. This preserves
+  the existing query behavior for `[Alias('x')] function f { }`, even
+  though PowerShell 7.7.1 reports `UnexpectedAttribute` for that form.
 - `type_identifier` accepts a generic arity of more than one digit: `[Action``2]`.
   The backtick run is ``[`+]+``, not a single `` ` ``.
 - A redirect may follow its operator with no separator, `'/r'>null`: the file

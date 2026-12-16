@@ -10,12 +10,38 @@ use crate::hooks::{
 };
 
 use super::funcs::{ps_var_name, single_named};
+use super::{Quote, word_syntax};
 use words::{ps_expandable_run, ps_word_shape};
 
 #[derive(Clone, Copy)]
 enum StringUse {
     Literal,
     Format,
+}
+
+fn here_body(raw: &str) -> &str {
+    let Some((_, body)) = raw.split_once('\n') else {
+        return "";
+    };
+    body.rsplit_once('\n').map_or("", |(content, _)| {
+        content.strip_suffix('\r').unwrap_or(content)
+    })
+}
+
+fn expandable_body<'s>(raw: &'s str, inner: Node<'_>) -> &'s str {
+    if inner.kind() == "expandable_here_string_literal" {
+        return here_body(raw);
+    }
+    if inner.child(0).is_some_and(|node| node.kind() == "\"\"") {
+        return raw.strip_circumfix("\"\"", "\"\"").unwrap_or_default();
+    }
+    let mark = |ch| Quote::of(ch) == Some(Quote::Expandable);
+    let Some(body) = raw.strip_prefix("`\"").or_else(|| raw.strip_prefix(mark)) else {
+        return "";
+    };
+    body.strip_suffix("`\"")
+        .or_else(|| body.strip_suffix(mark))
+        .unwrap_or_default()
 }
 
 fn ps_string_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>, usage: StringUse) -> ArgShape<'s> {
@@ -27,33 +53,27 @@ fn ps_string_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>, usage: StringUse) -> ArgSha
             "verbatim_here_string_characters",
         ],
     ) else {
+        let body = Quote::Verbatim.body(text(cx, n)).unwrap_or_default();
         return ArgShape::Str {
-            longest_static: narrow(text(cx, n).chars().count().saturating_sub(2)),
+            longest_static: narrow(Quote::Verbatim.literal_len(body)),
         };
-    };
-    if inner.kind() == "verbatim_here_string_characters" {
-        return ArgShape::Str {
-            longest_static: ps_verbatim_here_len(text(cx, inner)),
-        };
-    }
-    let measure = |segment: &str| match usage {
-        StringUse::Literal => ps_expandable_run(segment),
-        StringUse::Format => longest_static_chunk_with_escape(&[segment], b'`'),
     };
     let raw = text(cx, inner);
-    let mut start = inner.start_byte().saturating_add(1);
-    let mut end = inner.end_byte().saturating_sub(1);
-    let mut interpolated = inner.kind() == "expandable_here_string_literal";
-    if interpolated {
-        if let Some(nl) = raw.find('\n') {
-            start = inner.start_byte() + nl + 1;
-        }
-        if let Some(close) = raw.rfind("\"@") {
-            end = inner.start_byte() + raw[..close].trim_end_matches(['\r', '\n']).len();
-        }
+    if inner.kind() == "verbatim_here_string_characters" {
+        return ArgShape::Str {
+            longest_static: narrow(here_body(raw).chars().count()),
+        };
     }
+    let here = inner.kind() == "expandable_here_string_literal";
+    let body = expandable_body(raw, inner);
+    let measure = |segment: &str| match usage {
+        StringUse::Literal => ps_expandable_run(segment, (!here).then_some(Quote::Expandable)),
+        StringUse::Format => longest_static_chunk_with_escape(&[segment], b'`'),
+    };
+    let mut cursor = inner.start_byte() + raw.substr_range(body).map_or(0, |range| range.start);
+    let end = cursor + body.len();
+    let mut interpolated = here;
     let mut longest_static = 0;
-    let mut cursor = start.min(end);
     let mut walk = inner.walk();
     for child in inner.named_children(&mut walk) {
         if !matches!(child.kind(), "variable" | "sub_expression") {
@@ -73,15 +93,6 @@ fn ps_string_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>, usage: StringUse) -> ArgSha
     } else {
         ArgShape::Str { longest_static }
     }
-}
-
-fn ps_verbatim_here_len(raw: &str) -> u32 {
-    let start = raw.find('\n').map(|i| i + 1).unwrap_or(raw.len());
-    let end = raw.rfind("'@").unwrap_or(start).min(raw.len());
-    let start = start.min(end);
-    narrow(raw.get(start..end).map_or(0, |body| {
-        body.trim_end_matches(['\r', '\n']).chars().count()
-    }))
 }
 
 fn ps_concat_static(cx: &Cx<'_, '_>, n: Node<'_>) -> u32 {
@@ -123,7 +134,7 @@ fn ps_concat_static(cx: &Cx<'_, '_>, n: Node<'_>) -> u32 {
 }
 
 fn ps_collection_shape(n: Node<'_>) -> ArgShape<'static> {
-    if subtree_has_kind(n, "script_block_expression") {
+    if subtree_contains(n, &["script_block_expression"]) {
         ArgShape::CodeBody
     } else {
         ArgShape::Collection
@@ -313,20 +324,6 @@ fn ps_command_callee<'s>(name: Node<'_>, callee: &'s str) -> (Option<&'s str>, b
     (Some(callee), true)
 }
 
-fn ps_plain_variable_target(parent: Node<'_>) -> bool {
-    let Some(left) = first_of_kind(parent, &["left_assignment_expression"]) else {
-        return false;
-    };
-    let mut node = left;
-    for _ in 0..16 {
-        let Some(one) = single_named(node) else {
-            break;
-        };
-        node = one;
-    }
-    node.kind() == "variable"
-}
-
 fn ps_reaches_target(mut node: Node<'_>, target: Node<'_>) -> bool {
     for _ in 0..16 {
         if node.id() == target.id() {
@@ -348,7 +345,7 @@ fn ps_initializes_binding(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
         };
         if parent.kind() == "assignment_expression" {
             return child_by_field(parent, "value").is_some_and(|v| ps_reaches_target(v, current))
-                && ps_plain_variable_target(parent);
+                && super::stmts::assignment_variable(parent).is_some();
         }
         if single_named(parent).is_none_or(|one| one.id() != current.id()) {
             return false;
@@ -380,8 +377,7 @@ pub(crate) fn ps_command_call<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHe
                 let bare_value = prev_param
                     && arg.kind() == "generic_token"
                     && !text(cx, arg)
-                        .bytes()
-                        .any(|b| matches!(b, b'$' | b'"' | b'\'' | b'`' | b'=' | b'/' | b'\\'));
+                        .contains(|ch| word_syntax(ch) || matches!(ch, '=' | '/' | '\\'));
                 prev_param = arg.kind() == "command_parameter";
                 if bare_value {
                     args.push(ps_other_arg(arg));
@@ -502,18 +498,16 @@ pub(super) fn static_word<'s>(cx: &Cx<'_, 's>, arg: Node<'_>) -> Option<&'s str>
     let raw = text(cx, arg);
     let word = match arg.kind() {
         "generic_token" | "using_path" => raw,
-        "string_literal" => raw
-            .strip_circumfix('\'', '\'')
-            .or_else(|| raw.strip_circumfix('"', '"'))?,
+        "string_literal" => Quote::of(raw.chars().next()?)?.body(raw)?,
         _ => return None,
     };
-    (!word.is_empty() && !word.contains(['$', '`', '\'', '"'])).then_some(word)
+    (!word.is_empty() && !word.contains(word_syntax)).then_some(word)
 }
 
-fn subtree_has_kind(n: Node<'_>, kind: &str) -> bool {
+fn subtree_contains(n: Node<'_>, kinds: &[&str]) -> bool {
     let mut stack = vec![n];
     while let Some(current) = stack.pop() {
-        if current.kind() == kind {
+        if kinds.contains(&current.kind()) {
             return true;
         }
         stack.extend(named_children(current));
@@ -561,7 +555,9 @@ pub(crate) fn ps_dynamic(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
             }
             return Some("Invoke-Expression");
         }
-        if name.kind() == "command_name_expr" && subtree_has_kind(name, "variable") {
+        if name.kind() == "command_name_expr"
+            && subtree_contains(name, &["variable", "sub_expression"])
+        {
             return Some("computed command name");
         }
         return None;

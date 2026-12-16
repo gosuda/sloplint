@@ -19,7 +19,13 @@ enum TOKEN_TYPE {
     COMMAND_LIST_GAP,
     ENTER_INTERPOLATION,
     LEAVE_INTERPOLATION,
-    INTERPOLATION_QUOTE
+    INTERPOLATION_QUOTE,
+    DOUBLED_INTERPOLATION_OPEN,
+    DOUBLED_INTERPOLATION_CLOSE,
+    DASH_COMMAND_NAME,
+    DASH_COLON_NAME,
+    OPTION_HEAD,
+    DECIMAL_POINT_NUMBER
 };
 
 /* --- API --- */
@@ -278,7 +284,17 @@ static bool scan_bare_dashes(TSLexer *lexer, const bool *valid_symbols)
 
     if (lexer->lookahead != '-') return false;
     lexer->advance(lexer, false);
-    if (lexer->lookahead == '-') lexer->advance(lexer, false);
+    if (lexer->lookahead == '-') {
+        lexer->advance(lexer, false);
+        if (valid_symbols[OPTION_HEAD] && iswalpha(lexer->lookahead)) {
+            while (is_parameter_name_character(lexer->lookahead)) lexer->advance(lexer, false);
+            if (lexer->lookahead != '$') return false;
+            lexer->mark_end(lexer);
+            lexer->advance(lexer, false);
+            lexer->result_symbol = OPTION_HEAD;
+            return lexer->lookahead == '(';
+        }
+    }
     lexer->mark_end(lexer);
 
     if (is_powershell_space(lexer->lookahead)) {
@@ -318,6 +334,9 @@ static bool scan_method_block_head(TSLexer *lexer)
         lexer->advance(lexer, false);
     } else {
         return false;
+    }
+    while (lexer->lookahead == '\r' || lexer->lookahead == '\n' || is_powershell_space(lexer->lookahead)) {
+        lexer->advance(lexer, false);
     }
     if (!(iswalpha(lexer->lookahead) || lexer->lookahead == '_')) return false;
     while (iswalnum(lexer->lookahead) || lexer->lookahead == '_') {
@@ -385,6 +404,150 @@ static bool scan_interpolation_quote(TSLexer *lexer)
     return true;
 }
 
+static bool command_letter(int32_t ch)
+{
+    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+}
+
+static void consume_letters(TSLexer *lexer, char *text, size_t capacity)
+{
+    size_t used = 0;
+    while (command_letter(lexer->lookahead)) {
+        if (used + 1 < capacity) text[used++] = (char)(lexer->lookahead | 32);
+        lexer->advance(lexer, false);
+    }
+    text[used] = 0;
+}
+
+static bool number_suffix(const char *suffix)
+{
+    if (*suffix == 'u') {
+        suffix++;
+        if (*suffix == 'l' || *suffix == 'y' || *suffix == 's') suffix++;
+    } else if (*suffix && strchr("ldnsy", *suffix)) {
+        suffix++;
+    }
+    return !*suffix || (strchr("kmgtp", *suffix) && suffix[1] == 'b' && !suffix[2]);
+}
+
+static bool decimal_digit(int32_t ch)
+{
+    return ch >= '0' && ch <= '9';
+}
+
+static bool trailing_number_word(TSLexer *lexer)
+{
+    char suffix[6];
+    consume_letters(lexer, suffix, sizeof(suffix));
+    int32_t ch = lexer->lookahead;
+    return !number_suffix(suffix) || decimal_digit(ch) || ch == '_' || ch == '?' || ch == '$';
+}
+
+static bool radix_command_word(TSLexer *lexer, int32_t base)
+{
+    lexer->advance(lexer, false);
+    while (base == 16 ? iswxdigit(lexer->lookahead) : lexer->lookahead == '0' || lexer->lookahead == '1') {
+        lexer->advance(lexer, false);
+    }
+    return trailing_number_word(lexer);
+}
+
+static void consume_digits(TSLexer *lexer)
+{
+    while (decimal_digit(lexer->lookahead)) lexer->advance(lexer, false);
+}
+
+static bool scan_decimal_point(TSLexer *lexer)
+{
+    consume_digits(lexer);
+    if (lexer->lookahead != '.') return false;
+    lexer->advance(lexer, false);
+    int32_t ch = lexer->lookahead;
+    if (!ends_powershell_word(ch) && ch != '+' && ch != '-' && ch != '*' && ch != '/') return false;
+    lexer->mark_end(lexer);
+    lexer->result_symbol = DECIMAL_POINT_NUMBER;
+    return true;
+}
+
+static bool decimal_command_word(TSLexer *lexer)
+{
+    consume_digits(lexer);
+    if (lexer->lookahead == '.') {
+        lexer->advance(lexer, false);
+        consume_digits(lexer);
+    }
+    if (lexer->lookahead == 'e' || lexer->lookahead == 'E') {
+        lexer->advance(lexer, false);
+        if (lexer->lookahead == '-' || lexer->lookahead == '+') lexer->advance(lexer, false);
+        if (!decimal_digit(lexer->lookahead)) return true;
+        consume_digits(lexer);
+    }
+    return trailing_number_word(lexer);
+}
+
+static bool numeric_command_word(TSLexer *lexer)
+{
+    bool leading_zero = lexer->lookahead == '0';
+    lexer->advance(lexer, false);
+    if (leading_zero) {
+        if (lexer->lookahead == 'x' || lexer->lookahead == 'X') return radix_command_word(lexer, 16);
+        if (lexer->lookahead == 'b' || lexer->lookahead == 'B') return radix_command_word(lexer, 2);
+    }
+    return decimal_command_word(lexer);
+}
+
+static bool named_command_word(TSLexer *lexer)
+{
+    if (!command_letter(lexer->lookahead)) return false;
+    char word[8];
+    consume_letters(lexer, word, sizeof(word));
+    const char *const unary[] = {"not", "bnot", "split", "isplit", "csplit", "join"};
+    for (size_t i = 0; i < sizeof(unary) / sizeof(unary[0]); i++) {
+        if (strcmp(word, unary[i]) == 0) return false;
+    }
+    return true;
+}
+
+static bool scan_dash_name(TSLexer *lexer)
+{
+    lexer->advance(lexer, false);
+    bool number = decimal_digit(lexer->lookahead);
+    if (!(number ? numeric_command_word(lexer) : named_command_word(lexer))) return false;
+    while (is_parameter_name_character(lexer->lookahead) || lexer->lookahead == '$' ||
+           (number && lexer->lookahead == '.')) {
+        lexer->advance(lexer, false);
+    }
+    lexer->result_symbol = DASH_COMMAND_NAME;
+    if (lexer->lookahead == ':') {
+        lexer->advance(lexer, false);
+        lexer->result_symbol = DASH_COLON_NAME;
+    }
+    lexer->mark_end(lexer);
+    return true;
+}
+
+static bool scan_doubled_interpolation_quote(TSLexer *lexer, const bool *valid_symbols, uint32_t *depth)
+{
+    if (!depth || *depth == 0) return false;
+    if (lexer->lookahead != '"') return false;
+    lexer->advance(lexer, false);
+    if (lexer->lookahead != '"') return false;
+    lexer->advance(lexer, false);
+    if (valid_symbols[DOUBLED_INTERPOLATION_OPEN]) {
+        lexer->mark_end(lexer);
+        lexer->result_symbol = DOUBLED_INTERPOLATION_OPEN;
+        return true;
+    }
+    int32_t c = lexer->lookahead;
+    if (c == 0 || is_powershell_space(c) || c == '\r' || c == '\n' ||
+        c == '}' || c == ')' || c == ';' || c == ',' || c == ']' || c == '|') {
+        lexer->mark_end(lexer);
+        lexer->result_symbol = DOUBLED_INTERPOLATION_CLOSE;
+        return true;
+    }
+    return false;
+}
+
 bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols)
 {
     uint32_t *depth = payload;
@@ -418,12 +581,26 @@ bool tree_sitter_powershell_external_scanner_scan(void *payload, TSLexer *lexer,
     bool comment_at_entry = lexer->lookahead == '<';
     lexer->mark_end(lexer);
     while (is_powershell_space(lexer->lookahead)) skip(lexer);
+    if ((valid_symbols[DOUBLED_INTERPOLATION_OPEN] || valid_symbols[DOUBLED_INTERPOLATION_CLOSE]) &&
+        !recovering && lexer->lookahead == '"') {
+        return scan_doubled_interpolation_quote(lexer, valid_symbols, depth);
+    }
     if (valid_symbols[INTERPOLATION_QUOTE] && !recovering && depth && *depth != 0) {
         bool continued_argument = !valid_symbols[STATEMENT_TERMINATOR] && !valid_symbols[LOOSE_DOLLAR] &&
             (lexer->lookahead == '\r' || lexer->lookahead == '\n');
         if (lexer->lookahead == '`' || continued_argument) return scan_interpolation_quote(lexer);
     }
     // A failed consuming probe must return to tree-sitter before another probe.
+    if (!recovering && valid_symbols[DASH_COMMAND_NAME] && !valid_symbols[BARE_DASHES]) {
+        if (!valid_symbols[STATEMENT_TERMINATOR]) {
+            while (lexer->lookahead == '\n' || lexer->lookahead == '\r' ||
+                   is_powershell_space(lexer->lookahead)) skip(lexer);
+        }
+        if (lexer->lookahead == '-') return scan_dash_name(lexer);
+    }
+    if (!recovering && valid_symbols[DECIMAL_POINT_NUMBER] && decimal_digit(lexer->lookahead)) {
+        return scan_decimal_point(lexer);
+    }
     if (valid_symbols[BARE_DASHES] && lexer->lookahead == '-') {
         return scan_bare_dashes(lexer, valid_symbols);
     }
