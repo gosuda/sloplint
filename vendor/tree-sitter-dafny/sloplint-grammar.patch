@@ -11,7 +11,7 @@
  module.exports = grammar({
    name: 'dafny',
  
-@@ -51,6 +55,7 @@
+@@ -51,11 +55,13 @@
      $._caret,           // ^  bitwise XOR
      $._ampersand,       // &  bitwise AND
      $._amp_amp,         // && logical AND
@@ -19,7 +19,13 @@
    ],
  
    word: $ => $.identifier,
-@@ -180,13 +185,15 @@
+ 
+   conflicts: $ => [
++    [$.attribute, $._label_name],
+     // Chain self-conflicts
+     [$.equiv_expression],
+     [$.implies_explies_expression],
+@@ -180,13 +186,15 @@
    rules: {
      source_file: $ => seq(
        repeat($.include_directive),
@@ -37,7 +43,7 @@
  
      // ========== Include ==========
  
-@@ -235,7 +242,7 @@
+@@ -235,7 +243,7 @@
      refines_clause: $ => seq('refines', $.qualified_name),
      replaces_clause: $ => seq('replaces', $.qualified_name),
  
@@ -46,7 +52,7 @@
  
      module_import: $ => seq(
        'import', repeat($.attribute), optional('opened'),
-@@ -362,8 +369,8 @@
+@@ -362,8 +370,8 @@
        optional($.block_statement),
      ),
  
@@ -57,7 +63,16 @@
  
      // ========== Methods ==========
  
-@@ -448,7 +455,7 @@
+@@ -433,7 +441,7 @@
+     )),
+ 
+     fn_assert_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
+-      'assert', repeat($.attribute), $._expression,
++      'assert', repeat($.attribute), optional(seq($._label_name, ':')), $._expression,
+       choice(seq('by', $.block_statement), ';'), $._function_body_expression)),
+     fn_assume_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
+       'assume', repeat($.attribute), $._expression, ';', $._function_body_expression)),
+@@ -448,7 +456,7 @@
        '{', repeat($.calc_line), '}', $._function_body_expression)),
      fn_let_expression: $ => seq(
        choice('var', 'ghost', seq('ghost', 'var')), commaSep1($.case_pattern),
@@ -66,7 +81,7 @@
        ';', $._function_body_expression),
      fn_if_expression: $ => prec.right(seq(
        'if', $._expression, 'then', $._function_body_expression,
-@@ -466,30 +473,46 @@
+@@ -466,30 +474,46 @@
  
      // ========== Fields ==========
  
@@ -114,19 +129,19 @@
 +    ),
  
 +    requires_clause: $ => prec.right(seq('requires', repeat($.attribute),
-+      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
++      optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
 +    ensures_clause: $ => prec.right(seq('ensures', repeat($.attribute),
-+      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
++      optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
 +    modifies_clause: $ => prec.right(seq('modifies', repeat($.attribute), commaSep1($.frame_expression), optional(';'))),
 +    reads_clause: $ => prec.right(seq('reads', repeat($.attribute), commaSep1($.possible_wild_frame_expression), optional(';'))),
 +    decreases_clause: $ => prec.right(seq('decreases', repeat($.attribute), choice('*', commaSep1($._expression)), optional(';'))),
 +    invariant_clause: $ => prec.right(seq('invariant', repeat($.attribute),
-+      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
++      optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
 +
      frame_expression: $ => choice(
        seq($._expression, optional(seq('`', $.identifier))),
        seq('`', $.identifier),
-@@ -567,10 +590,13 @@
+@@ -567,10 +591,13 @@
  
      var_decl_statement: $ => prec.dynamic(25, seq(
        choice('var', 'ghost', seq('ghost', 'var')), repeat($.attribute),
@@ -142,7 +157,7 @@
          seq(':-', optional(seq(choice('expect', 'assert', 'assume'), repeat($.attribute))), commaSep1($.rhs)),
        )),
        choice(seq('by', $.block_statement), ';'),
-@@ -578,10 +604,15 @@
+@@ -578,13 +605,19 @@
  
      local_var_decl: $ => seq(field('name', $.identifier), optional(seq(':', $._type))),
  
@@ -161,7 +176,41 @@
          repeat(seq('[', commaSep($._expression), ']')),
          optional(seq('(', $._expression, ')'))),
        seq('*'),
-@@ -715,8 +746,9 @@
++      $.assert_expression,
+       $._expression,
+     ),
+ 
+@@ -645,7 +678,7 @@
+ 
+     assert_statement: $ => seq('assert', repeat($.attribute),
+       choice(
+-        seq(optional(seq(choice($.identifier, $.integer_literal), ':')), $._expression,
++        seq(optional(seq($._label_name, ':')), $._expression,
+           choice(seq('by', $.block_statement), ';')),
+         seq('...', ';'),
+       )),
+@@ -655,8 +688,8 @@
+     print_statement: $ => seq('print', commaSep1($._expression), ';'),
+     return_statement: $ => seq('return', repeat($.attribute), optional(commaSep1($.rhs)), ';'),
+     yield_statement: $ => seq('yield', optional(commaSep1($.rhs)), ';'),
+-    break_statement: $ => seq('break', repeat($.attribute), optional(choice($.identifier, repeat1('break'))), ';'),
+-    continue_statement: $ => seq('continue', repeat($.attribute), optional($.identifier), ';'),
++    break_statement: $ => seq('break', repeat($.attribute), optional(choice($._label_name, repeat1('break'))), ';'),
++    continue_statement: $ => seq('continue', repeat($.attribute), optional($._label_name), ';'),
+ 
+     forall_statement: $ => prec.right(seq(
+       'forall', choice(seq('(', optional($.quantifier_domain), ')'), optional($.quantifier_domain)),
+@@ -690,7 +723,8 @@
+ 
+     _reveal_target: $ => choice($._expression, 'nat', 'int', 'bool', 'char', 'real', 'string', 'ORDINAL'),
+ 
+-    labeled_statement: $ => prec.right(seq(repeat1(seq('label', $.identifier, ':')), $._statement)),
++    _label_name: $ => choice($.identifier, alias(/[0-9](_?[0-9])*/, $.integer_literal)),
++    labeled_statement: $ => prec.right(seq(repeat1(seq('label', $._label_name, ':')), $._statement)),
+     bare_bind_statement: $ => seq(':-', optional(choice('expect', 'assert', 'assume')), commaSep1($._expression), ';'),
+     ellipsis_statement: _ => seq('...', ';'),
+ 
+@@ -715,8 +749,9 @@
  
      // ========== Stmt-expression ==========
  
@@ -173,7 +222,7 @@
        $.reveal_expression, $.assert_expression, $.assume_expression,
        $.expect_expression, $.calc_expression,
      ),
-@@ -731,38 +763,38 @@
+@@ -731,38 +766,38 @@
      // 17.2.7.2 Equivalence
      equiv_expression: $ => seq(
        $.implies_explies_expression,
@@ -221,7 +270,7 @@
      ),
  
      rel_op: $ => choice(
-@@ -772,25 +804,25 @@
+@@ -772,25 +807,25 @@
      ),
  
      // 17.2.7.6 Shift
@@ -254,7 +303,16 @@
        $._primary_expression,
      ),
  
-@@ -919,7 +951,7 @@
+@@ -874,7 +909,7 @@
+           optional($.generic_instantiation)),
+         seq('(', commaSep1(seq(choice($.identifier, $.integer_literal), ':=', $._expression)), ')'),
+       )),
+-      seq($._expression, '@', $.identifier),
++      seq($._expression, '@', $._label_name),
+       seq($._expression, '`', $.identifier),
+       seq($._expression, '(', commaSep($.actual_binding), ')'),
+       seq($._expression, '[', choice(
+@@ -919,7 +954,7 @@
  
      let_expression: $ => seq(
        choice('var', 'ghost', seq('ghost', 'var')), commaSep1($.case_pattern),
@@ -263,7 +321,40 @@
        ';', $._stmt_expression,
      ),
  
-@@ -1017,10 +1049,10 @@
+@@ -974,10 +1009,10 @@
+     map_display: $ => seq(choice('map', 'imap'), '[', commaSep($.map_display_entry), ']'),
+     map_display_entry: $ => seq($._expression, ':=', $._expression),
+ 
+-    old_expression: $ => seq('old', optional(seq('@', $.identifier)), '(', $._expression, ')'),
+-    unchanged_expression: $ => seq('unchanged', optional(seq('@', $.identifier)),
++    old_expression: $ => seq('old', optional(seq('@', $._label_name)), '(', $._expression, ')'),
++    unchanged_expression: $ => seq('unchanged', optional(seq('@', $._label_name)),
+       '(', commaSep1($.frame_expression), ')'),
+-    fresh_expression: $ => seq('fresh', optional(seq('@', $.identifier)), '(', $._expression, ')'),
++    fresh_expression: $ => seq('fresh', optional(seq('@', $._label_name)), '(', $._expression, ')'),
+ 
+     // Cardinality: scanner-confirmed path (BAR_OPEN/BAR_CLOSE) + GLR fallback (BAR)
+     cardinality_expression: $ => choice(
+@@ -993,7 +1028,7 @@
+     reveal_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
+       choice('reveal', 'hide'), choice('*', commaSep1($._reveal_target)), ';', $._stmt_expression)),
+     assert_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
+-      'assert', repeat($.attribute), $._expression,
++      'assert', repeat($.attribute), optional(seq($._label_name, ':')), $._expression,
+       choice(seq('by', $.block_statement), ';'), $._stmt_expression)),
+     assume_expression: $ => prec.right(PREC.SEMI_EXPR, seq('assume', $._expression, ';', $._stmt_expression)),
+     expect_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
+@@ -1010,17 +1045,17 @@
+       seq('-', $.integer_literal), seq('-', $.real_literal),
+     ),
+ 
+-    integer_literal: _ => token(choice(/[0-9]([0-9_]*[0-9])?/, /0x[0-9a-fA-F]([0-9a-fA-F_]*[0-9a-fA-F])?/)),
++    integer_literal: _ => token(choice(/[0-9](_?[0-9])*/, /0x[0-9a-fA-F](_?[0-9a-fA-F])*/)),
+     real_literal: _ => token(choice(
+-      /[0-9]([0-9_]*[0-9])?\.[0-9]([0-9_]*[0-9])?(e[+-]?[0-9]([0-9_]*[0-9])?)?/,
+-      /[0-9]([0-9_]*[0-9])?e[+-]?[0-9]([0-9_]*[0-9])?/,
++      /[0-9](_?[0-9])*\.[0-9](_?[0-9])*(e[+-]?[0-9](_?[0-9])*)?/,
++      /[0-9](_?[0-9])*e[+-]?[0-9](_?[0-9])*/,
      )),
      boolean_literal: _ => choice('true', 'false'),
      char_literal: _ => seq("'", choice(/[^'\\]/, /\\U\{[0-9a-fA-F]+\}/, /\\u[0-9a-fA-F]{4}/, seq('\\', /./)), "'"),

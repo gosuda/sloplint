@@ -54,6 +54,8 @@ Dafny proof statements can precede an operand. In `a ==> assert b; b`, the
 assertion and the resulting expression belong to the right side of the
 implication. The expression after the semicolon is required.
 
+Decimal labels can name loops and assertions. A label can contain a single underscore between digits. Hexadecimal literals remain valid numbers, but cannot name labels. An assertion in an initializer must have a result expression.
+
 ## Regenerating src/
 
 - Regenerate with `tree-sitter generate --abi 15` from this directory

@@ -276,6 +276,14 @@
           "named": true
         },
         {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
           "type": "reveal_expression",
           "named": true
         }
@@ -667,6 +675,10 @@
         },
         {
           "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
           "named": true
         }
       ]
@@ -1449,6 +1461,10 @@
         {
           "type": "identifier",
           "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
         }
       ]
     }
@@ -2199,6 +2215,14 @@
         },
         {
           "type": "ghost_call_chain",
+          "named": true
+        },
+        {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
           "named": true
         },
         {
@@ -3103,6 +3127,10 @@
         },
         {
           "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
           "named": true
         }
       ]
@@ -4499,6 +4527,10 @@
           "named": true
         },
         {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
           "type": "labeled_statement",
           "named": true
         },
@@ -5530,6 +5562,10 @@
         {
           "type": "identifier",
           "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
         }
       ]
     }
@@ -6116,6 +6152,10 @@
         },
         {
           "type": "arrow_type",
+          "named": true
+        },
+        {
+          "type": "assert_expression",
           "named": true
         },
         {
@@ -7214,6 +7254,10 @@
         },
         {
           "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
           "named": true
         }
       ]

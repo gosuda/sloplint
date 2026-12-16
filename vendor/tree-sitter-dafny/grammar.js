@@ -61,6 +61,7 @@ module.exports = grammar({
   word: $ => $.identifier,
 
   conflicts: $ => [
+    [$.attribute, $._label_name],
     // Chain self-conflicts
     [$.equiv_expression],
     [$.implies_explies_expression],
@@ -440,7 +441,7 @@ module.exports = grammar({
     )),
 
     fn_assert_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
-      'assert', repeat($.attribute), $._expression,
+      'assert', repeat($.attribute), optional(seq($._label_name, ':')), $._expression,
       choice(seq('by', $.block_statement), ';'), $._function_body_expression)),
     fn_assume_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
       'assume', repeat($.attribute), $._expression, ';', $._function_body_expression)),
@@ -504,14 +505,14 @@ module.exports = grammar({
     ),
 
     requires_clause: $ => prec.right(seq('requires', repeat($.attribute),
-      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
+      optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
     ensures_clause: $ => prec.right(seq('ensures', repeat($.attribute),
-      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
+      optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
     modifies_clause: $ => prec.right(seq('modifies', repeat($.attribute), commaSep1($.frame_expression), optional(';'))),
     reads_clause: $ => prec.right(seq('reads', repeat($.attribute), commaSep1($.possible_wild_frame_expression), optional(';'))),
     decreases_clause: $ => prec.right(seq('decreases', repeat($.attribute), choice('*', commaSep1($._expression)), optional(';'))),
     invariant_clause: $ => prec.right(seq('invariant', repeat($.attribute),
-      optional(seq(choice($.identifier, $.integer_literal), ':')), $._spec_expression, optional(';'))),
+      optional(seq($._label_name, ':')), $._spec_expression, optional(';'))),
 
     frame_expression: $ => choice(
       seq($._expression, optional(seq('`', $.identifier))),
@@ -616,6 +617,7 @@ module.exports = grammar({
         repeat(seq('[', commaSep($._expression), ']')),
         optional(seq('(', $._expression, ')'))),
       seq('*'),
+      $.assert_expression,
       $._expression,
     ),
 
@@ -676,7 +678,7 @@ module.exports = grammar({
 
     assert_statement: $ => seq('assert', repeat($.attribute),
       choice(
-        seq(optional(seq(choice($.identifier, $.integer_literal), ':')), $._expression,
+        seq(optional(seq($._label_name, ':')), $._expression,
           choice(seq('by', $.block_statement), ';')),
         seq('...', ';'),
       )),
@@ -686,8 +688,8 @@ module.exports = grammar({
     print_statement: $ => seq('print', commaSep1($._expression), ';'),
     return_statement: $ => seq('return', repeat($.attribute), optional(commaSep1($.rhs)), ';'),
     yield_statement: $ => seq('yield', optional(commaSep1($.rhs)), ';'),
-    break_statement: $ => seq('break', repeat($.attribute), optional(choice($.identifier, repeat1('break'))), ';'),
-    continue_statement: $ => seq('continue', repeat($.attribute), optional($.identifier), ';'),
+    break_statement: $ => seq('break', repeat($.attribute), optional(choice($._label_name, repeat1('break'))), ';'),
+    continue_statement: $ => seq('continue', repeat($.attribute), optional($._label_name), ';'),
 
     forall_statement: $ => prec.right(seq(
       'forall', choice(seq('(', optional($.quantifier_domain), ')'), optional($.quantifier_domain)),
@@ -721,7 +723,8 @@ module.exports = grammar({
 
     _reveal_target: $ => choice($._expression, 'nat', 'int', 'bool', 'char', 'real', 'string', 'ORDINAL'),
 
-    labeled_statement: $ => prec.right(seq(repeat1(seq('label', $.identifier, ':')), $._statement)),
+    _label_name: $ => choice($.identifier, alias(/[0-9](_?[0-9])*/, $.integer_literal)),
+    labeled_statement: $ => prec.right(seq(repeat1(seq('label', $._label_name, ':')), $._statement)),
     bare_bind_statement: $ => seq(':-', optional(choice('expect', 'assert', 'assume')), commaSep1($._expression), ';'),
     ellipsis_statement: _ => seq('...', ';'),
 
@@ -906,7 +909,7 @@ module.exports = grammar({
           optional($.generic_instantiation)),
         seq('(', commaSep1(seq(choice($.identifier, $.integer_literal), ':=', $._expression)), ')'),
       )),
-      seq($._expression, '@', $.identifier),
+      seq($._expression, '@', $._label_name),
       seq($._expression, '`', $.identifier),
       seq($._expression, '(', commaSep($.actual_binding), ')'),
       seq($._expression, '[', choice(
@@ -1006,10 +1009,10 @@ module.exports = grammar({
     map_display: $ => seq(choice('map', 'imap'), '[', commaSep($.map_display_entry), ']'),
     map_display_entry: $ => seq($._expression, ':=', $._expression),
 
-    old_expression: $ => seq('old', optional(seq('@', $.identifier)), '(', $._expression, ')'),
-    unchanged_expression: $ => seq('unchanged', optional(seq('@', $.identifier)),
+    old_expression: $ => seq('old', optional(seq('@', $._label_name)), '(', $._expression, ')'),
+    unchanged_expression: $ => seq('unchanged', optional(seq('@', $._label_name)),
       '(', commaSep1($.frame_expression), ')'),
-    fresh_expression: $ => seq('fresh', optional(seq('@', $.identifier)), '(', $._expression, ')'),
+    fresh_expression: $ => seq('fresh', optional(seq('@', $._label_name)), '(', $._expression, ')'),
 
     // Cardinality: scanner-confirmed path (BAR_OPEN/BAR_CLOSE) + GLR fallback (BAR)
     cardinality_expression: $ => choice(
@@ -1025,7 +1028,7 @@ module.exports = grammar({
     reveal_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
       choice('reveal', 'hide'), choice('*', commaSep1($._reveal_target)), ';', $._stmt_expression)),
     assert_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
-      'assert', repeat($.attribute), $._expression,
+      'assert', repeat($.attribute), optional(seq($._label_name, ':')), $._expression,
       choice(seq('by', $.block_statement), ';'), $._stmt_expression)),
     assume_expression: $ => prec.right(PREC.SEMI_EXPR, seq('assume', $._expression, ';', $._stmt_expression)),
     expect_expression: $ => prec.right(PREC.SEMI_EXPR, seq(
@@ -1042,10 +1045,10 @@ module.exports = grammar({
       seq('-', $.integer_literal), seq('-', $.real_literal),
     ),
 
-    integer_literal: _ => token(choice(/[0-9]([0-9_]*[0-9])?/, /0x[0-9a-fA-F]([0-9a-fA-F_]*[0-9a-fA-F])?/)),
+    integer_literal: _ => token(choice(/[0-9](_?[0-9])*/, /0x[0-9a-fA-F](_?[0-9a-fA-F])*/)),
     real_literal: _ => token(choice(
-      /[0-9]([0-9_]*[0-9])?\.[0-9]([0-9_]*[0-9])?(e[+-]?[0-9]([0-9_]*[0-9])?)?/,
-      /[0-9]([0-9_]*[0-9])?e[+-]?[0-9]([0-9_]*[0-9])?/,
+      /[0-9](_?[0-9])*\.[0-9](_?[0-9])*(e[+-]?[0-9](_?[0-9])*)?/,
+      /[0-9](_?[0-9])*e[+-]?[0-9](_?[0-9])*/,
     )),
     boolean_literal: _ => choice('true', 'false'),
     char_literal: _ => seq("'", choice(/[^'\\]/, /\\U\{[0-9a-fA-F]+\}/, /\\u[0-9a-fA-F]{4}/, seq('\\', /./)), "'"),

@@ -384,6 +384,48 @@ fn statement_expressions_in_specs_stay_out_of_runtime_calls() {
 }
 
 #[test]
+fn each_numeric_separator_requires_two_adjacent_digits() {
+    for statement in [
+        "assert 1__0: true;",
+        "label 1__2: while false {}",
+        "var x := 1__0;",
+        "var x := 0x0__A;",
+        "var x := 1.0__2;",
+        "var x := 1__0.02;",
+    ] {
+        run_error(&format!("method N() {{ {statement} }}"));
+    }
+    let analysis = run_clean(
+        "method Lead() { assert 007: true; var x := 0x0_A; var y := 1_0.0_2; var z := 1e0_1; }",
+    );
+    assert_eq!(function_names(&analysis), ["Lead"]);
+    assert_eq!(analysis.facts.assertions.len(), 1);
+}
+
+#[test]
+fn decimal_labels_keep_their_statement_and_proof_continuations() {
+    for label in ["24", "1_000", "Loop"] {
+        let source = format!(
+            "method Count() {{ label {label}: while true {{ break {label}; }} }}\nfunction Score(): int {{ assert 5: true; 7 }}\nmethod Store() {{ var x := assert 3: true; 4; }}\n"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["Count", "Score", "Store"]);
+        let lines: Vec<_> = analysis
+            .facts
+            .assertions
+            .iter()
+            .map(|a| a.pos.line)
+            .collect();
+        assert_eq!(lines, [2, 3]);
+        assert!(analysis.facts.calls.is_empty());
+    }
+    for bad in ["0x1", "1.5", "-2", ""] {
+        run_error(&format!("method Bad() {{ label {bad}: while false {{}} }}"));
+    }
+    run_error("method Bad() { var n := assert 3: true; ; }");
+}
+
+#[test]
 fn proof_operands_keep_the_guard_and_result() {
     let source = concat!(
         "ghost predicate Verified(a: bool, b: bool) { a ==> assert b; b }\n",
