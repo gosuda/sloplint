@@ -418,6 +418,29 @@ register(@[1], {1, 2}, (1, 2), [1], {"a": 1})
 }
 
 #[test]
+fn sibling_indented_leading_dot_chain_preserves_every_method_call() {
+    for chain in [
+        "computeValue().withFirstKey().withSecondKey()",
+        "computeValue()\n  .withFirstKey()\n  .withSecondKey()",
+    ] {
+        let source =
+            format!("proc checkValue(): int =\n  let total = {chain}\n  echo total\n  total\n");
+        let facts = run_clean(&source);
+        let mut calls: Vec<_> = facts
+            .calls
+            .iter()
+            .map(|call| call.callee.rsplit('.').next().unwrap())
+            .collect();
+        calls.sort_unstable();
+        assert_eq!(
+            calls,
+            ["computeValue", "echo", "withFirstKey", "withSecondKey"]
+        );
+    }
+    assert_rejected("proc checkValue(): int =\n  .withFirstKey()\n  0\n");
+}
+
+#[test]
 fn generalized_strings_call_the_routine_with_a_raw_literal() {
     let facts = run_clean(
         r#"proc report() = stderr.writeLine"id="

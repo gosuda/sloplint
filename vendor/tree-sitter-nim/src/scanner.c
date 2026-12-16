@@ -779,6 +779,23 @@ const struct valid_tokens NO_LAYOUT_END_CTX = VALID_TOKENS(
     TO_VT_BIT(INHIBIT_LAYOUT_END) | TO_VT_BIT(LONG_STRING_QUOTE) |
     TO_VT_BIT(PAREN_LAYOUT_END));
 
+_const_ static bool is_operator(uint32_t character);
+
+_const_ static bool is_symbol_start(uint32_t chr)
+{
+  return chr == '`' || is_keyword(chr) || (chr >= 128 && !is_operator(chr));
+}
+
+LEX_FN(scan_leading_method_dot)
+{
+  if (context_lookahead(ctx) != '.') {
+    return false;
+  }
+
+  const uint32_t next = context_advance(ctx, false);
+  return is_symbol_start(next);
+}
+
 // This function is big by design.
 //
 // NOLINTNEXTLINE(*-cognitive-complexity)
@@ -836,6 +853,11 @@ LEX_FN(lex_indent)
           DBG("found continuing keyword");
           return false;
         }
+        if (!valid_tokens_is_error(ctx->valid_tokens) &&
+            last_count == ctx->advance_counter &&
+            scan_leading_method_dot(ctx)) {
+          return false;
+        }
         if (last_count == ctx->advance_counter) {
           if (lex_case_of(ctx)) {
             return true;
@@ -874,6 +896,20 @@ LEX_FN(lex_indent)
   return false;
 }
 
+// Check for a hanging dot whose following symbol starts at the sibling
+// indent (dot already advanced, no mark_end). Scan any following
+// spaces/newlines, then succeed only for a sibling-indent follower:
+// dedented followers keep baseline (upstream hanging-dot error tree
+// preserved), deeper followers keep baseline continuation.
+LEX_FN(scan_sibling_hanging_dot)
+{
+  scan_spaces(ctx, false);
+  return ctx->state->layout_stack.len > 0 &&
+         context_indent(ctx) ==
+             indent_vec_back(&ctx->state->layout_stack) &&
+         is_symbol_start(context_lookahead(ctx));
+}
+
 LEX_FN(lex_inline_layout)
 {
   if (ctx->state->layout_stack.len == 0 || (ctx->flags & FLAG_AFTER_NEWLINE)) {
@@ -892,6 +928,10 @@ LEX_FN(lex_inline_layout)
     break;
   case '.':
     if (context_advance(ctx, false) == '}') {
+      break;
+    }
+    if (valid_tokens_test(ctx->valid_tokens, LAYOUT_TERMINATOR) &&
+        scan_sibling_hanging_dot(ctx)) {
       break;
     }
     return false;

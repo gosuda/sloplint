@@ -99,6 +99,8 @@ Every value below was fetched on 2026-12-12.
 
 ## Construct mapping
 
+A leading method dot at the same indentation continues the preceding expression. A range operator or a dot at the start of a statement does not start a method chain.
+
 | Nim syntax | Linter fact |
 |---|---|
 | `proc`, `func`, `method`, `iterator`, `converter`, `template`, `macro` | Named functions. A `*` marks an export. A method without `{.base.}` has a forced signature. |
