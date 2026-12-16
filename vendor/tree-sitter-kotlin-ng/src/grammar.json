@@ -6052,8 +6052,17 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "SYMBOL",
-              "name": "_semi"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_semi"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "_when_entry_semi"
+                }
+              ]
             },
             {
               "type": "BLANK"
@@ -7724,6 +7733,10 @@
     {
       "type": "SYMBOL",
       "name": "_class_member_semi"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_when_entry_semi"
     },
     {
       "type": "SYMBOL",

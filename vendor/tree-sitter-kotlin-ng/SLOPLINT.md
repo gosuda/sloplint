@@ -2,6 +2,8 @@
 
 Status: PARTIAL. The residual counts below describe the rounds that measured them.
 
+A plus or minus sign at the start of a new `when` entry can introduce a signed condition such as `-Limit.MAX`. A minus sign at the end of a line still joins the expression to the next line.
+
 Round 17 fixes a nested class whose primary constructor starts on the next
 line (K-NESTEDCTOR): `public class Builder\n  internal constructor(...) :`
 inside a class body, and the same head split by a comment. Kotlin binds

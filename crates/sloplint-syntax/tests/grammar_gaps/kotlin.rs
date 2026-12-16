@@ -518,6 +518,46 @@ fn visibility_words_remain_soft_names_as_identifiers() {
 }
 
 #[test]
+fn signed_when_conditions_require_their_own_arrow() {
+    for sign in ["+", "-"] {
+        let source = format!(
+            "object Limit {{ const val MAX=3 }}\nfun whole(x:Int)=x\nfun pick(x:Int)=when(x){{\n 1 -> whole(x)\n {sign}Limit.MAX -> whole(-x)\n else -> 0\n}}"
+        );
+        let analysis = run_clean(&source);
+        let calls: Vec<_> = analysis.facts.calls.iter().map(|c| c.callee).collect();
+        assert_eq!(calls, ["whole", "whole"]);
+        run_invalid(&source.replace(" -> whole(-x)", ""));
+    }
+}
+
+#[test]
+fn negative_qualified_conditions_start_another_when_arm() {
+    for expression in ["whole(x)", "whole(x) -\n Limit.MAX"] {
+        let source = format!(
+            "object Limit {{ const val MAX = 3 }}\nfun whole(x: Int) = x\nfun pick(x: Int) = when (x) {{\n Limit.MAX -> {expression}\n -Limit.MAX -> whole(-x)\n else -> 0\n}}\n"
+        );
+        let analysis = run_clean(&source);
+        let calls: Vec<_> = analysis.facts.calls.iter().map(|c| c.callee).collect();
+        assert_eq!(calls, ["whole", "whole"]);
+        let tree = raw_tree(&source);
+        let at = source.find("-Limit.MAX").expect("negative condition");
+        let mut arm = tree
+            .root_node()
+            .descendant_for_byte_range(at, at + 1)
+            .expect("minus");
+        while arm.kind() != "when_entry" {
+            arm = arm.parent().expect("arm owns minus");
+        }
+        let condition = arm
+            .child_by_field_name("condition")
+            .expect("negative condition");
+        assert_eq!(&source[condition.byte_range()], "-Limit.MAX");
+    }
+    run_invalid("fun bad(n: Int) = when (n) {\n 1 -> 2\n -Limit. -> 3\n else -> 0\n}");
+    run_invalid("fun bad(n: Int) = when (n) {\n 1 -> 2\n -Limit.MAX ->\n}");
+}
+
+#[test]
 fn when_entry_with_an_is_type_guard_parses() {
     run_clean(
         "fun f(e: Exception): Int = when (e) {\n    is RuntimeException if e.message != null -> 1\n    else -> 2\n}\n",

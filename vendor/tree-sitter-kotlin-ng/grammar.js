@@ -112,6 +112,7 @@ module.exports = grammar({
   externals: $ => [
     $._semi,
     $._class_member_semi,
+    $._when_entry_semi,
     $.block_comment,
     $._not_is,
     $._in,
@@ -1063,7 +1064,7 @@ module.exports = grammar({
       ),
       '->',
       choice($.block, $.statement),
-      optional($._semi),
+      optional(choice($._semi, $._when_entry_semi)),
     ),
 
     _when_condition: $ => choice(

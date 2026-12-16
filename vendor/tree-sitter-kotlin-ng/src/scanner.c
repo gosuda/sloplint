@@ -7,6 +7,7 @@
 enum TokenType {
     SEMI,
     CLASS_MEMBER_SEMI,
+    WHEN_ENTRY_SEMI,
     BLOCK_COMMENT,
     NOT_IS,
     IN,
@@ -777,17 +778,15 @@ bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, con
             // Insert a semicolon before `--` and `++`, but not before binary `+` or `-`.
             // Insert before +/-{float}
             case '+':
-                skip(lexer);
-                if (lexer->lookahead == '+') {
+            case '-': {
+                if (valid_symbols[WHEN_ENTRY_SEMI]) {
+                    lexer->result_symbol = WHEN_ENTRY_SEMI;
                     return true;
                 }
-                return iswdigit(lexer->lookahead);
-            case '-':
+                const int32_t sign = lexer->lookahead;
                 skip(lexer);
-                if (lexer->lookahead == '-') {
-                    return true;
-                }
-                return iswdigit(lexer->lookahead);
+                return lexer->lookahead == sign || iswdigit(lexer->lookahead);
+            }
             // Don't insert a semicolon before `!=`, but do insert one before a unary `!`.
             case '!':
                 skip(lexer);

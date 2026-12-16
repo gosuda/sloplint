@@ -95,7 +95,15 @@ diff --git a/grammar.js b/grammar.js
    ],
  
    extras: $ => [
-@@ -85,9 +123,31 @@
+@@ -74,6 +112,7 @@
+   externals: $ => [
+     $._semi,
+     $._class_member_semi,
++    $._when_entry_semi,
+     $.block_comment,
+     $._not_is,
+     $._in,
+@@ -85,9 +124,31 @@
      'set',
      // used to check if we can parse a comment
      '$',
@@ -127,7 +135,7 @@ diff --git a/grammar.js b/grammar.js
      $._statements,
      $._identifier,
    ],
-@@ -115,7 +175,7 @@
+@@ -115,7 +176,7 @@
        repeat($.file_annotation),
        optional($.package_header),
        repeat($.import),
@@ -136,7 +144,7 @@ diff --git a/grammar.js b/grammar.js
      ),
  
      file_annotation: $ => seq(
-@@ -154,17 +214,30 @@
+@@ -154,17 +215,30 @@
        $.type_alias,
      ),
  
@@ -171,7 +179,7 @@ diff --git a/grammar.js b/grammar.js
      object_declaration: $ => prec.right(seq(
        optional($.modifiers),
        'object',
-@@ -174,7 +247,20 @@
+@@ -174,7 +248,20 @@
      )),
  
      property_declaration: $ => prec.right(seq(
@@ -193,7 +201,7 @@ diff --git a/grammar.js b/grammar.js
        choice('val', 'var'),
        optional($.type_parameters),
        optional(seq($._receiver_type, optional('.'))),
-@@ -184,13 +270,51 @@
+@@ -184,13 +271,51 @@
          seq('=', $.expression),
          $.property_delegate,
        )),
@@ -249,7 +257,7 @@ diff --git a/grammar.js b/grammar.js
      type_alias: $ => prec.right(seq(
        optional($.modifiers),
        'typealias',
-@@ -221,7 +345,7 @@
+@@ -221,7 +346,7 @@
  
      constructor_delegation_call: $ => seq(choice('this', 'super'), $.value_arguments),
  
@@ -258,7 +266,7 @@ diff --git a/grammar.js b/grammar.js
  
      type_parameter: $ => seq(
        optional($.type_parameter_modifiers),
-@@ -265,7 +389,7 @@
+@@ -265,7 +390,7 @@
      constructor_invocation: $ => seq($.type, $.value_arguments),
  
      function_declaration: $ => prec.right(1, seq(
@@ -267,7 +275,7 @@ diff --git a/grammar.js b/grammar.js
        'fun',
        optional($.type_parameters),
        optional(seq($._receiver_type, optional('.'))),
-@@ -276,6 +400,19 @@
+@@ -276,6 +401,19 @@
        optional($.function_body),
      )),
  
@@ -287,7 +295,7 @@ diff --git a/grammar.js b/grammar.js
      function_value_parameters: $ => seq(
        '(',
        optionalCommaSep1(seq(
-@@ -293,12 +430,18 @@
+@@ -293,12 +431,18 @@
      delegation_specifier: $ => prec.right(seq(
        repeat($.annotation),
        choice(
@@ -307,7 +315,7 @@ diff --git a/grammar.js b/grammar.js
      variable_declaration: $ => prec(1, seq(
        repeat($.annotation),
        $._identifier,
-@@ -322,6 +465,14 @@
+@@ -322,6 +466,14 @@
        $.primary_expression,
      ),
  
@@ -322,7 +330,7 @@ diff --git a/grammar.js b/grammar.js
      getter: $ => prec.right(seq(
        optional($.modifiers),
        'get',
-@@ -415,7 +566,7 @@
+@@ -415,7 +567,7 @@
  
      enum_entry: $ => seq(
        optional($.modifiers),
@@ -331,7 +339,7 @@ diff --git a/grammar.js b/grammar.js
        optional($.value_arguments),
        optional($.class_body),
      ),
-@@ -427,7 +578,7 @@
+@@ -427,7 +579,7 @@
      ),
  
      value_argument: $ => seq(
@@ -340,7 +348,7 @@ diff --git a/grammar.js b/grammar.js
        optional('*'),
        $.expression,
      ),
-@@ -438,8 +589,19 @@
+@@ -438,8 +590,19 @@
        optional($._semi),
      ),
  
@@ -361,7 +369,7 @@ diff --git a/grammar.js b/grammar.js
        $.assignment,
        $.for_statement,
        $.while_statement,
-@@ -447,7 +609,18 @@
+@@ -447,7 +610,18 @@
        $.expression,
      ),
  
@@ -381,7 +389,7 @@ diff --git a/grammar.js b/grammar.js
        $.annotation,
        $.class_modifier,
        $.member_modifier,
-@@ -457,10 +630,9 @@
+@@ -457,10 +631,9 @@
        $.inheritance_modifier,
        $.parameter_modifier,
        $.platform_modifier,
@@ -393,7 +401,7 @@ diff --git a/grammar.js b/grammar.js
        'sealed',
        'annotation',
        'data',
-@@ -547,9 +719,11 @@
+@@ -547,9 +720,11 @@
        $.function_type,
        $.non_nullable_type,
        $.parenthesized_type,
@@ -406,7 +414,7 @@ diff --git a/grammar.js b/grammar.js
      user_type: $ => seq(
        optional($.type_modifiers),
        sep1(
-@@ -578,13 +752,13 @@
+@@ -578,13 +753,13 @@
        optional($.type_modifiers),
        choice(
          $.user_type,
@@ -422,7 +430,7 @@ diff --git a/grammar.js b/grammar.js
  
      type_projection: $ => choice(
        seq(repeat($.variance_modifier), $.type),
-@@ -593,6 +767,7 @@
+@@ -593,6 +768,7 @@
  
      function_type: $ => seq(
        optional($.type_modifiers),
@@ -430,7 +438,7 @@ diff --git a/grammar.js b/grammar.js
        optional(seq($._receiver_type, '.')),
        $.function_type_parameters,
        '->',
-@@ -605,8 +780,22 @@
+@@ -605,8 +781,22 @@
        ')',
      ),
  
@@ -454,7 +462,7 @@ diff --git a/grammar.js b/grammar.js
      assignment: $ => seq(
        field('left', $.expression),
        field('operator', choice(
-@@ -752,6 +941,7 @@
+@@ -752,6 +942,7 @@
      ),
  
      lambda_literal: $ => seq(
@@ -462,7 +470,7 @@ diff --git a/grammar.js b/grammar.js
        '{',
        optional(seq(optional($.lambda_parameters), '->')),
        optionalSep1($.statement, $._semi),
-@@ -768,7 +958,7 @@
+@@ -768,7 +959,7 @@
      anonymous_function: $ => prec.right(seq(
        'fun',
        optional(seq($.type, '.')),
@@ -471,7 +479,7 @@ diff --git a/grammar.js b/grammar.js
        optional(seq(':', $.type)),
        optional($.type_constraints),
        optional($.function_body),
-@@ -804,12 +994,18 @@
+@@ -804,12 +995,18 @@
          $.block,
          $.expression,
          $.assignment,
@@ -490,7 +498,7 @@ diff --git a/grammar.js b/grammar.js
            )),
            optional(';'),
            'else',
-@@ -817,6 +1013,9 @@
+@@ -817,6 +1014,9 @@
              $.block,
              $.expression,
              $.assignment,
@@ -500,7 +508,7 @@ diff --git a/grammar.js b/grammar.js
              ';',
            ),
          ),
-@@ -825,7 +1024,9 @@
+@@ -825,7 +1025,9 @@
  
      parenthesized_expression: $ => seq('(', $.expression, ')'),
  
@@ -511,7 +519,7 @@ diff --git a/grammar.js b/grammar.js
  
      when_expression: $ => seq(
        'when',
-@@ -853,6 +1054,11 @@
+@@ -853,11 +1055,16 @@
            commaSep1(field('condition', $._when_condition)),
            optional(','),
          ),
@@ -523,7 +531,13 @@ diff --git a/grammar.js b/grammar.js
          'else',
        ),
        '->',
-@@ -922,14 +1128,20 @@
+       choice($.block, $.statement),
+-      optional($._semi),
++      optional(choice($._semi, $._when_entry_semi)),
+     ),
+ 
+     _when_condition: $ => choice(
+@@ -922,14 +1129,20 @@
      ),
  
      callable_reference: $ => seq(
@@ -546,7 +560,7 @@ diff --git a/grammar.js b/grammar.js
        $.identifier,
      )),
  
-@@ -939,31 +1151,67 @@
+@@ -939,31 +1152,67 @@
        $.class_body,
      ),
  
@@ -635,7 +649,7 @@ diff --git a/grammar.js b/grammar.js
      interpolation: $ => choice(
        seq('$', $._identifier),
        seq('${', $.expression, '}'),
-@@ -1045,13 +1293,14 @@
+@@ -1045,13 +1294,14 @@
        /`[^\r\n`]+`/,
      )),
  
@@ -651,7 +665,7 @@ diff --git a/grammar.js b/grammar.js
          'enum',
          'expect',
          'inner',
-@@ -1059,6 +1308,14 @@
+@@ -1059,6 +1309,14 @@
          'set',
          'operator',
          'value',
@@ -675,7 +689,15 @@ diff --git a/src/scanner.c b/src/scanner.c
  
  #include <string.h>
  #include <wctype.h>
-@@ -15,10 +16,22 @@
+@@ -6,6 +7,7 @@
+ enum TokenType {
+     SEMI,
+     CLASS_MEMBER_SEMI,
++    WHEN_ENTRY_SEMI,
+     BLOCK_COMMENT,
+     NOT_IS,
+     IN,
+@@ -15,10 +17,22 @@
      GET,
      SET,
      DOLLAR,
@@ -699,7 +721,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  
  static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
  
-@@ -38,7 +51,7 @@
+@@ -38,7 +52,7 @@
                         uint8_t *index) {
      if (!scanned_word[0]) {
          for (uint8_t i = 0; i < MAX_WORD_SIZE - 1; i++) {
@@ -708,7 +730,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  if (i == 0) {
                      return false;
                  }
-@@ -61,15 +74,580 @@
+@@ -61,15 +75,580 @@
      return false;
  }
  
@@ -1293,7 +1315,7 @@ diff --git a/src/scanner.c b/src/scanner.c
      if (valid_symbols[MULTILINE_STRING_CONTENT]) {
          bool did_advance = false;
          lexer->result_symbol = MULTILINE_STRING_CONTENT;
-@@ -117,8 +695,7 @@
+@@ -117,8 +696,7 @@
              }
  
              if (lexer->lookahead == ';') {
@@ -1303,7 +1325,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  return true;
              }
  
-@@ -166,6 +743,10 @@
+@@ -166,6 +744,10 @@
                      return false;
                  case 'i':
                      return scan_word(lexer, "import");
@@ -1314,7 +1336,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  case ';':
                      advance(lexer);
                      lexer->mark_end(lexer);
-@@ -176,11 +757,12 @@
+@@ -176,11 +758,12 @@
          }
  
          char scanned_word[16] = {0};
@@ -1329,7 +1351,31 @@ diff --git a/src/scanner.c b/src/scanner.c
              case '*':
              case '%':
              case '>':
-@@ -224,6 +806,26 @@
+@@ -195,17 +778,15 @@
+             // Insert a semicolon before `--` and `++`, but not before binary `+` or `-`.
+             // Insert before +/-{float}
+             case '+':
+-                skip(lexer);
+-                if (lexer->lookahead == '+') {
++            case '-': {
++                if (valid_symbols[WHEN_ENTRY_SEMI]) {
++                    lexer->result_symbol = WHEN_ENTRY_SEMI;
+                     return true;
+                 }
+-                return iswdigit(lexer->lookahead);
+-            case '-':
++                const int32_t sign = lexer->lookahead;
+                 skip(lexer);
+-                if (lexer->lookahead == '-') {
+-                    return true;
+-                }
+-                return iswdigit(lexer->lookahead);
++                return lexer->lookahead == sign || iswdigit(lexer->lookahead);
++            }
+             // Don't insert a semicolon before `!=`, but do insert one before a unary `!`.
+             case '!':
+                 skip(lexer);
+@@ -224,6 +805,26 @@
                      goto q_dot_from_semi;
                  }
                  return true;
@@ -1356,7 +1402,7 @@ diff --git a/src/scanner.c b/src/scanner.c
              case 'e':
              case 'i':
              case 'g':
-@@ -238,32 +840,52 @@
+@@ -238,32 +839,52 @@
              case 'c':
              case 'b':
              case 'w':
@@ -1418,7 +1464,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  }
                  // Ordinarily, we should not insert a semicolon if there is an `else` on the next line,
                  // except for when it's a 'when entry', which has a `->` after the `else`.
-@@ -279,18 +901,22 @@
+@@ -279,18 +900,22 @@
                      }
                  }
                  // If `get` was found and the keyword is not valid, return a semi since it's being used as an identifier
@@ -1446,7 +1492,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  
                          while (iswspace(lexer->lookahead)) {
                              if (lexer->lookahead == '\n') {
-@@ -307,47 +933,137 @@
+@@ -307,47 +932,137 @@
                  else if (index == 1 && valid_symbols[IN]) {
                      return true;
                  }
