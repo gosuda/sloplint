@@ -94,20 +94,34 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         let body_start = node
             .child_by_field_name("body")
             .or_else(|| {
-                // PowerShell, Objective-C methods and Dafny methods have no body field.
                 node.named_children(&mut node.walk()).find(|child| {
                     matches!(
                         child.kind(),
-                        "function_body" | "script_block" | "compound_statement" | "block_statement"
+                        "function_body"
+                            | "script_block"
+                            | "compound_statement"
+                            | "block_statement"
+                            | "block"
+                            | "block_expression"
                     )
                 })
             })
-            .map(|body| {
-                // A PowerShell `param()` block sits inside the script block.
-                Self::first_named_of_kind(body, "param_block")
-                    .map_or(body.start_byte(), |params| params.end_byte())
-            })
-            .or_else(|| (role == Role::Closure).then(|| node.start_byte()));
+            .map(
+                |body| match Self::first_named_of_kind(body, "param_block") {
+                    // A PowerShell `param()` block sits inside the script block.
+                    Some(params) => params.end_byte(),
+                    // Python puts a comment above the first statement outside the block.
+                    None => Self::head_end(node, body),
+                },
+            )
+            .or_else(|| {
+                // Kotlin and Swift lambdas have no body node.
+                (role == Role::Closure).then(|| {
+                    node.children(&mut node.walk())
+                        .find(|child| matches!(child.kind(), "->" | "=>" | "in"))
+                        .map_or(node.start_byte(), |arrow| arrow.end_byte())
+                })
+            });
         let untyped_throws = {
             let cx = self.make_cx();
             self.hooks.untyped_throws(node, &cx)
@@ -181,7 +195,6 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             scored: vec![false],
             block_scoped: self.hooks.block_scoped_decls(),
             body_start,
-            node: node.id(),
         });
         self.assert_mark_entered(node.id());
         self.marks.push((node.id(), Mark::Fn));
@@ -373,8 +386,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             return;
         };
         let start = node.start_byte();
-        // Python puts a comment above the first statement outside the block.
-        if start < body_start && node.parent().map(|p| p.id()) != Some(frame.node) {
+        if start < body_start {
             return;
         }
         let line_start = slice(self.src, 0, start).rfind('\n').map_or(0, |i| i + 1);
@@ -478,6 +490,15 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                 frame.only.register(name, depth);
             }
         }
+    }
+
+    /// `prev_sibling` would rescan from the root on every call.
+    fn head_end(node: tree_sitter::Node<'_>, body: tree_sitter::Node<'_>) -> usize {
+        node.children(&mut node.walk())
+            .take_while(|child| child.id() != body.id())
+            .filter(|child| !child.is_extra())
+            .last()
+            .map_or(body.start_byte(), |prev| prev.end_byte())
     }
 
     fn first_named_of_kind<'n>(
