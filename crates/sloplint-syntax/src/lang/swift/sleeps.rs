@@ -19,25 +19,7 @@ pub(crate) fn blocking_sleep(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
         return None;
     }
     let callee = super::calls::call_target(n)?;
-    let (key, label) = match callee.kind() {
-        "navigation_expression" => {
-            let target = child_by_field(callee, "target")?;
-            let member = member_name(callee, cx)?;
-            if matches!(target.kind(), "simple_identifier" | "user_type")
-                && let Some(key) = qualified_c(text(cx, target), member)
-            {
-                (key, None)
-            } else if member == "sleep" {
-                (thread_root(target, cx)?, Some("forTimeInterval"))
-            } else {
-                return None;
-            }
-        }
-        "simple_identifier" if matches!(text(cx, callee), "usleep" | "sleep") => {
-            (text(cx, callee), None)
-        }
-        _ => return None,
-    };
+    let (key, label) = sleep_api(callee, cx)?;
     let suffix = first_named_child_matching(n, &["call_suffix"])?;
     let list = only_named_child_matching(suffix, |c| !COMMENT_KINDS.contains(&c.kind()))?;
     if list.kind() != "value_arguments" || list.child(0)?.kind() != "(" {
@@ -51,7 +33,33 @@ pub(crate) fn blocking_sleep(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
     }
     let root = cx.root()?;
     let imports = cx.file_names(FileSetKind::SleepFunctions, || sleep_names(root, cx));
-    (imports.contains(&key) && !shadowed(n, cx, binding_root(key))).then(|| pos_of(n))
+    let receiver = child_by_field(callee, "target").unwrap_or(callee);
+    let explicit = child_by_field(receiver, "module").is_some();
+    (imports.contains(&key) && (explicit || !shadowed(n, cx, binding_root(key)))).then(|| pos_of(n))
+}
+
+fn sleep_api<'s>(callee: Node<'_>, cx: &Cx<'_, 's>) -> Option<(&'s str, Option<&'static str>)> {
+    match callee.kind() {
+        "simple_identifier" => match text(cx, callee) {
+            name @ ("sleep" | "usleep") => Some((name, None)),
+            name => {
+                let (module, function) = name.split_once("::")?;
+                Some((qualified_c(module, function)?, None))
+            }
+        },
+        "navigation_expression" => {
+            let target = child_by_field(callee, "target")?;
+            let member = member_name(callee, cx)?;
+            if let Some(key) = qualified_c(text(cx, target), member) {
+                return Some((key, None));
+            }
+            if member != "sleep" {
+                return None;
+            }
+            Some((thread_root(target, cx)?, Some("forTimeInterval")))
+        }
+        _ => None,
+    }
 }
 
 fn member_name<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<&'s str> {
@@ -62,6 +70,9 @@ fn member_name<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<&'s str> {
 fn thread_root(target: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
     match target.kind() {
         "simple_identifier" | "user_type" if text(cx, target) == "Thread" => Some("Thread"),
+        "simple_identifier" | "user_type" if text(cx, target) == "Foundation::Thread" => {
+            Some("Foundation")
+        }
         "navigation_expression" if member_name(target, cx)? == "Thread" => {
             let root = child_by_field(target, "target")?;
             (matches!(root.kind(), "simple_identifier" | "user_type")

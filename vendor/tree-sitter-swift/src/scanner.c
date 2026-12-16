@@ -1,10 +1,9 @@
 #include "tree_sitter/parser.h"
+#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wctype.h>
-
-#define TOKEN_COUNT 40
 
 enum TokenType {
     BLOCK_COMMENT,
@@ -46,10 +45,17 @@ enum TokenType {
     STRING_INTERPOLATION,
     BARE_REGEX,
     EXTENDED_REGEX,
-    CLOSURE_LABEL
+    CLOSURE_LABEL,
+    STAR_THEN_WS,
+    KEY_PATH_POSTFIX_DOT,
+    POSTFIX_OPERATOR,
+    PAIR_INFIX,
+    TOKEN_COUNT
 };
 
-#define OPERATOR_COUNT 20
+static_assert(TOKEN_COUNT <= 64, "operator suppressors use a 64-bit mask");
+
+#define OPERATOR_COUNT 21
 
 /// Identifies fixed operators by their position in the shared lookup tables.
 enum OperatorIndex {
@@ -92,7 +98,8 @@ enum OperatorIndex {
     /// Identifies the forced cast operator.
     OPERATOR_INDEX_AS_BANG,
     /// Identifies the async keyword.
-    OPERATOR_INDEX_ASYNC
+    OPERATOR_INDEX_ASYNC,
+    OPERATOR_INDEX_STAR_THEN_WHITESPACE
 };
 
 const char* OPERATORS[OPERATOR_COUNT] = {
@@ -115,7 +122,8 @@ const char* OPERATORS[OPERATOR_COUNT] = {
     "as",
     "as?",
     "as!",
-    "async"
+    "async",
+    "*"
 };
 
 enum IllegalTerminatorGroup {
@@ -145,7 +153,8 @@ const enum IllegalTerminatorGroup OP_ILLEGAL_TERMINATORS[OPERATOR_COUNT] = {
     ALPHANUMERIC,     // as
     OPERATOR_SYMBOLS, // as?
     OPERATOR_SYMBOLS, // as!
-    ALPHANUMERIC      // async
+    ALPHANUMERIC,     // async
+    NON_WHITESPACE,
 };
 
 const enum TokenType OP_SYMBOLS[OPERATOR_COUNT] = {
@@ -168,7 +177,8 @@ const enum TokenType OP_SYMBOLS[OPERATOR_COUNT] = {
     AS_KEYWORD,
     AS_QUEST,
     AS_BANG,
-    ASYNC_KEYWORD
+    ASYNC_KEYWORD,
+    STAR_THEN_WS
 };
 
 const uint64_t OP_SYMBOL_SUPPRESSOR[OPERATOR_COUNT] = {
@@ -191,7 +201,8 @@ const uint64_t OP_SYMBOL_SUPPRESSOR[OPERATOR_COUNT] = {
         0, // AS_KEYWORD,
         0, // AS_QUEST,
         0, // AS_BANG,
-        0, // ASYNC_KEYWORD
+        0, // ASYNC_KEYWORD,
+        0,
 };
 
 #define RESERVED_OP_COUNT 30
@@ -237,6 +248,7 @@ static bool is_cross_semi_token(enum TokenType op) {
     case EQ_EQ:
     case PLUS_THEN_WS:
     case MINUS_THEN_WS:
+    case STAR_THEN_WS:
     case THROWS_KEYWORD:
     case RETHROWS_KEYWORD:
     case DEFAULT_KEYWORD:
@@ -279,12 +291,17 @@ enum ParseDirective {
     STOP_PARSING_END_OF_FILE
 };
 
-#define MAX_RAW_DEPTH (TREE_SITTER_SERIALIZATION_BUFFER_SIZE / sizeof(uint32_t) - 1)
+struct CommentBoundary {
+    uint32_t end_column;
+    uint32_t semi_column;
+};
+
+#define MAX_RAW_DEPTH ((TREE_SITTER_SERIALIZATION_BUFFER_SIZE - sizeof(struct CommentBoundary)) / sizeof(uint32_t))
 
 struct ScannerState {
-    uint32_t raw_hash_counts[MAX_RAW_DEPTH];
+    uint32_t raw_delimiters[MAX_RAW_DEPTH];
     unsigned raw_depth;
-    uint32_t pending_semi_column;
+    struct CommentBoundary comment;
 };
 
 void *tree_sitter_swift_external_scanner_create() {
@@ -303,15 +320,15 @@ void tree_sitter_swift_external_scanner_destroy(void *payload) {
 void tree_sitter_swift_external_scanner_reset(void *payload) {
     struct ScannerState *state = payload;
     state->raw_depth = 0;
-    state->pending_semi_column = 0;
+    state->comment = (struct CommentBoundary){0};
 }
 
 unsigned tree_sitter_swift_external_scanner_serialize(void *payload, char *buffer) {
     const struct ScannerState *state = payload;
     unsigned raw_bytes = state->raw_depth * sizeof(uint32_t);
-    memcpy(buffer, &state->pending_semi_column, sizeof(uint32_t));
-    memcpy(buffer + sizeof(uint32_t), state->raw_hash_counts, raw_bytes);
-    return sizeof(uint32_t) + raw_bytes;
+    memcpy(buffer, &state->comment, sizeof(state->comment));
+    memcpy(buffer + sizeof(state->comment), state->raw_delimiters, raw_bytes);
+    return sizeof(state->comment) + raw_bytes;
 }
 
 void tree_sitter_swift_external_scanner_deserialize(
@@ -321,13 +338,13 @@ void tree_sitter_swift_external_scanner_deserialize(
 ) {
     struct ScannerState *state = payload;
     tree_sitter_swift_external_scanner_reset(state);
-    if (length < sizeof(uint32_t) || length > TREE_SITTER_SERIALIZATION_BUFFER_SIZE ||
+    if (length < sizeof(state->comment) || length > TREE_SITTER_SERIALIZATION_BUFFER_SIZE ||
         length % sizeof(uint32_t) != 0) {
         return;
     }
-    memcpy(&state->pending_semi_column, buffer, sizeof(uint32_t));
-    unsigned raw_bytes = length - sizeof(uint32_t);
-    memcpy(state->raw_hash_counts, buffer + sizeof(uint32_t), raw_bytes);
+    memcpy(&state->comment, buffer, sizeof(state->comment));
+    unsigned raw_bytes = length - sizeof(state->comment);
+    memcpy(state->raw_delimiters, buffer + sizeof(state->comment), raw_bytes);
     state->raw_depth = raw_bytes / sizeof(uint32_t);
 }
 
@@ -470,6 +487,11 @@ static uint32_t collect_fixed_operator_candidates(
             candidates[count++] = OPERATOR_INDEX_EQUALITY;
         }
         break;
+    case '*':
+        if (valid_symbols[STAR_THEN_WS] && !valid_symbols[FAKE_TRY_BANG]) {
+            candidates[count++] = OPERATOR_INDEX_STAR_THEN_WHITESPACE;
+        }
+        break;
     case '+':
         if (valid_symbols[PLUS_THEN_WS]) {
             candidates[count++] = OPERATOR_INDEX_PLUS_THEN_WHITESPACE;
@@ -528,6 +550,11 @@ static uint32_t collect_fixed_operator_candidates(
         break;
     }
     return count;
+}
+
+static bool has_right_space(int32_t ch) {
+    return !ch || iswspace(ch) || ch == ')' || ch == ']' ||
+        ch == '}' || ch == ',' || ch == ';' || ch == ':';
 }
 
 static bool eat_operators(
@@ -694,6 +721,9 @@ static bool eat_operators(
             }
         }
         enum TokenType matched_symbol = OP_SYMBOLS[full_match];
+        if (matched_symbol == STAR_THEN_WS && token_is_immediate) {
+            return false;
+        }
         if (
             matched_symbol == NIL_COALESCING_OPERATOR &&
             valid_symbols[DOUBLE_OPTIONAL]
@@ -709,6 +739,16 @@ static bool eat_operators(
         return true;
     }
 
+    if (valid_symbols[PAIR_INFIX] && !valid_symbols[FAKE_TRY_BANG] &&
+        (first_char == '+' || first_char == '-') && str_idx == 2 &&
+        last_examined_char == first_char && token_is_immediate != has_right_space(lexer->lookahead) &&
+        !(token_is_immediate && lexer->lookahead == '.')) {
+        if (mark_end) {
+            lexer->mark_end(lexer);
+        }
+        *symbol_result = PAIR_INFIX;
+        return true;
+    }
     if (possible_custom_operator && !any_reserved_ops(reserved_operators)) {
         bool generic_start = last_examined_char == '<' && valid_symbols[EQ_EQ] &&
             valid_symbols[EQUAL_SIGN] && !valid_symbols[DOT_OPERATOR] &&
@@ -924,27 +964,52 @@ static enum ParseDirective eat_whitespace(
     return CONTINUE_PARSING_NOTHING_FOUND;
 }
 
-static bool eat_raw_str_part(TSLexer *lexer, uint32_t hash_count) {
+#define RAW_MULTILINE (UINT32_C(1) << 31)
+
+static uint32_t quote_run(TSLexer *lexer) {
+    uint32_t count = 0;
+    while (lexer->lookahead == '"') {
+        advance(lexer);
+        count++;
+    }
+    return count;
+}
+
+static bool raw_hashes(TSLexer *lexer, uint32_t count) {
+    while (count && lexer->lookahead == '#') {
+        advance(lexer);
+        count--;
+    }
+    return count == 0;
+}
+
+static bool finish_raw_string(TSLexer *lexer) {
+    if (lexer->lookahead == '#') {
+        return false;
+    }
+    lexer->mark_end(lexer);
+    lexer->result_symbol = RAW_STR_END_PART;
+    return true;
+}
+
+static bool eat_raw_str_part(TSLexer *lexer, uint32_t delimiter) {
+    uint32_t hashes = delimiter & ~RAW_MULTILINE;
+    uint32_t quotes = (delimiter & RAW_MULTILINE) ? 3 : 1;
     while (lexer->lookahead) {
-        int32_t ch = lexer->lookahead;
-        if (ch != '\\' && ch != '"') {
+        if (lexer->lookahead == '"') {
+            if (quote_run(lexer) >= quotes && raw_hashes(lexer, hashes)) {
+                return finish_raw_string(lexer);
+            }
+            continue;
+        }
+        if (lexer->lookahead != '\\') {
             advance(lexer);
             continue;
         }
         lexer->mark_end(lexer);
         advance(lexer);
-        uint32_t hashes = 0;
-        while (hashes < hash_count && lexer->lookahead == '#') {
-            advance(lexer);
-            hashes++;
-        }
-        if (hashes != hash_count) {
+        if (!raw_hashes(lexer, hashes)) {
             continue;
-        }
-        if (ch == '"') {
-            lexer->mark_end(lexer);
-            lexer->result_symbol = RAW_STR_END_PART;
-            return true;
         }
         if (lexer->lookahead == '(') {
             lexer->result_symbol = RAW_STR_PART;
@@ -1005,11 +1070,17 @@ static bool start_raw_str_or_directive(struct ScannerState *state, TSLexer *lexe
         lexer->result_symbol = token;
         return valid_symbols[token];
     }
-    if (!valid_symbols[RAW_STR_PART]) {
+    if (!valid_symbols[RAW_STR_PART] || hash_count >= RAW_MULTILINE) {
         return false;
     }
 
     advance(lexer);
+    uint32_t opening = quote_run(lexer);
+    if (opening == 2 && is_line_break(lexer->lookahead)) {
+        hash_count |= RAW_MULTILINE;
+    } else if (opening && raw_hashes(lexer, hash_count)) {
+        return finish_raw_string(lexer);
+    }
     if (!eat_raw_str_part(lexer, hash_count)) {
         return false;
     }
@@ -1017,13 +1088,13 @@ static bool start_raw_str_or_directive(struct ScannerState *state, TSLexer *lexe
         if (state->raw_depth == MAX_RAW_DEPTH) {
             return false;
         }
-        state->raw_hash_counts[state->raw_depth++] = hash_count;
+        state->raw_delimiters[state->raw_depth++] = hash_count;
     }
     return true;
 }
 
 static bool resume_raw_str(struct ScannerState *state, TSLexer *lexer) {
-    if (!eat_raw_str_part(lexer, state->raw_hash_counts[state->raw_depth - 1])) {
+    if (!eat_raw_str_part(lexer, state->raw_delimiters[state->raw_depth - 1])) {
         return false;
     }
     if (lexer->result_symbol == RAW_STR_END_PART) {
@@ -1061,8 +1132,9 @@ bool tree_sitter_swift_external_scanner_scan(
     if (valid_symbols[STRING_INTERPOLATION] && !valid_symbols[FAKE_TRY_BANG]) {
         return false;
     }
-    uint32_t pending_column = state->pending_semi_column;
-    state->pending_semi_column = 0;
+    struct CommentBoundary boundary = state->comment;
+    state->comment = (struct CommentBoundary){0};
+    uint32_t pending_column = boundary.semi_column;
     if (pending_column && valid_symbols[IMPLICIT_SEMI] &&
         lexer->get_column(lexer) == pending_column) {
         lexer->mark_end(lexer);
@@ -1075,7 +1147,8 @@ bool tree_sitter_swift_external_scanner_scan(
     }
 
     // Consume any whitespace at the start.
-    bool token_is_immediate = !should_treat_as_wspace(lexer->lookahead);
+    bool after_comment = boundary.end_column && boundary.end_column == lexer->get_column(lexer);
+    bool token_is_immediate = !after_comment && !should_treat_as_wspace(lexer->lookahead);
     enum TokenType ws_result;
     enum ParseDirective ws_directive = eat_whitespace(lexer, valid_symbols, &ws_result);
     if (ws_directive == STOP_PARSING_TOKEN_FOUND) {
@@ -1099,14 +1172,12 @@ bool tree_sitter_swift_external_scanner_scan(
 
         lexer->mark_end(lexer);
         lexer->result_symbol = BLOCK_COMMENT;
+        state->comment.end_column = lexer->get_column(lexer);
         if (valid_symbols[IMPORT_PATH_COMMENT] && !valid_symbols[FAKE_TRY_BANG] &&
             lexer->lookahead == '.') {
             lexer->result_symbol = IMPORT_PATH_COMMENT;
-        } else if (needs_separator) {
-            uint32_t column = lexer->get_column(lexer);
-            if (needs_semi_after_comment(lexer, valid_symbols)) {
-                state->pending_semi_column = column;
-            }
+        } else if (needs_separator && needs_semi_after_comment(lexer, valid_symbols)) {
+            state->comment.semi_column = state->comment.end_column;
         }
         return true;
     }
@@ -1123,6 +1194,21 @@ bool tree_sitter_swift_external_scanner_scan(
         }
         lexer->result_symbol = CLOSURE_LABEL;
         return look_past_label_trivia(lexer) && (is_identifier_head(lexer->lookahead) || lexer->lookahead == '`');
+    }
+    if (valid_symbols[KEY_PATH_POSTFIX_DOT] && !valid_symbols[FAKE_TRY_BANG] &&
+        comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '.') {
+        advance(lexer);
+        if (lexer->lookahead == '!' || lexer->lookahead == '?') {
+            lexer->mark_end(lexer);
+            lexer->result_symbol = KEY_PATH_POSTFIX_DOT;
+            return true;
+        }
+        if (!valid_symbols[DOT_OPERATOR] || is_legal_custom_operator(1, '.', lexer->lookahead)) {
+            return false;
+        }
+        lexer->mark_end(lexer);
+        lexer->result_symbol = DOT_OPERATOR;
+        return true;
     }
     if (valid_symbols[SPACED_IMPORT_DOT] && !valid_symbols[FAKE_TRY_BANG] &&
         comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '.' &&
@@ -1155,6 +1241,12 @@ bool tree_sitter_swift_external_scanner_scan(
     if (saw_operator && operator_result == CUSTOM_OPERATOR && comment == CONTINUE_PARSING_SLASH_CONSUMED &&
         valid_symbols[BARE_REGEX] && !valid_symbols[FAKE_TRY_BANG] && ends_regex_literal(lexer)) {
         return false;
+    }
+    if (saw_operator && operator_result == CUSTOM_OPERATOR && token_is_immediate &&
+        valid_symbols[POSTFIX_OPERATOR] && !valid_symbols[FAKE_TRY_BANG] &&
+        has_right_space(lexer->lookahead)) {
+        lexer->result_symbol = POSTFIX_OPERATOR;
+        return true;
     }
     if (saw_operator && (!has_ws_result || is_cross_semi_token(operator_result))) {
         lexer->result_symbol = operator_result;

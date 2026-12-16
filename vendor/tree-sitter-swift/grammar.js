@@ -119,6 +119,17 @@ function non_keyword_words(words) {
 module.exports = grammar({
   name: "swift",
   conflicts: ($) => [
+    [$._nominal_reference, $.array_type],
+    [$._nominal_reference],
+    [$.user_type, $.array_type],
+    [$.statements],
+    [$._unary_expression, $._unsafe_comparison_condition],
+    [$._attributed_macro_invocation, $._lambda_type_declaration, $._local_property_declaration, $._local_typealias_declaration, $._local_function_declaration, $._local_class_declaration, $._local_protocol_declaration, $.type_parameter_modifiers],
+    [$._lambda_type_declaration, $._local_property_declaration, $._local_typealias_declaration, $._local_function_declaration, $._local_class_declaration, $._local_protocol_declaration, $.type_parameter_modifiers],
+    [$._binary_expression, $._unsafe_condition_infix],
+    [$._binary_expression, $._unsafe_condition_arithmetic_comparison],
+    [$.tuple_type, $._optional_parenthesized_type],
+    [$._tuple_pattern_item, $._unapplied_function_labels],
     // @Type(... could either be an annotation constructor invocation or an annotated expression
     [$.attribute],
     [$._attribute_argument],
@@ -143,7 +154,7 @@ module.exports = grammar({
     // After a `{` in a function or switch context, it's ambigous whether we're starting a set of local statements or
     // applying some modifiers to a capture or pattern.
     [$.modifiers],
-    [$.modifiers, $._extern_modifiers],
+    [$.modifiers, $._optional_body_modifiers],
     ...attributed_macro_conflicts($),
     // A directive after the opening brace can start a switch case list or a trailing closure.
     [$._unary_expression, $.switch_statement],
@@ -181,6 +192,8 @@ module.exports = grammar({
     [$.unsafe_expression, $._unary_expression],
     [$.unsafe_expression, $._expression],
     [$._expression, $._unsafe_comparison_operand],
+    [$._expression, $._infix_pair_operand],
+    [$._primary_expression, $._infix_pair_primary],
     // `unsafe try foo()!` / `unsafe await foo()!` have the same postfix-operator ambiguity as `try await foo()!`
     // above.
     [$.unsafe_expression, $._primary_expression],
@@ -290,6 +303,7 @@ module.exports = grammar({
     [$._contextual_simple_identifier, $._consume_operator],
     // `unsafe` is a contextual keyword: identifier in most positions, operator in `unsafe x`.
     [$._contextual_simple_identifier, $._unsafe_operator],
+    [$._contextual_simple_identifier, $._local_modifier],
   ],
   extras: ($) => [
     $.comment,
@@ -362,6 +376,10 @@ module.exports = grammar({
     $._oneline_regex_literal,
     $._multi_hash_regex,
     $._closure_label,
+    $._star_then_ws,
+    $._key_path_postfix_dot,
+    $._custom_postfix,
+    $._pair_infix,
   ],
   inline: ($) => [$._locally_permitted_modifiers],
   rules: {
@@ -528,8 +546,14 @@ module.exports = grammar({
       ),
     _unannotated_type: ($) => prec.right(PRECS.ty, type_choices($, $.user_type)),
     // The grammar just calls this whole thing a `type-identifier` but that's a bit confusing.
-    user_type: ($) =>
-      seq($._simple_user_type, repeat(seq($._dot, $._member_type))),
+    module_selector: () => token(seq(choice(LEXICAL_IDENTIFIER, /`[^\r\n`]+`/), "::")),
+    user_type: ($) => $._nominal_reference,
+    _nominal_reference: ($) =>
+      seq(
+        optional(field("module", $.module_selector)),
+        $._simple_user_type,
+        repeat(seq($._dot, $._member_type))
+      ),
     _member_type: ($) =>
       prec.right(
         PRECS.ty,
@@ -629,7 +653,7 @@ module.exports = grammar({
         seq(
           optional($._tuple_type_item_identifier),
           optional($.parameter_modifiers),
-          field("type", $._type)
+          field("type", choice($._type, $.wildcard_pattern))
         )
       ),
     _tuple_type_item_identifier: ($) =>
@@ -681,6 +705,15 @@ module.exports = grammar({
         seq(
           "[",
           field("count", choice($.integer_literal, $.simple_identifier)),
+          "of",
+          field("element", $._type),
+          "]"
+        ),
+        seq(
+          "[",
+          "(",
+          field("count", alias($._simple_user_type, $.simple_identifier)),
+          ")",
           "of",
           field("element", $._type),
           "]"
@@ -754,28 +787,13 @@ module.exports = grammar({
     ////////////////////////////////
     // Expressions - https://docs.swift.org/swift-book/ReferenceManual/Expressions.html
     ////////////////////////////////
-    _expression: ($) =>
-      prec(
-        PRECS.expr,
-        choice(
-          $.simple_identifier,
-          $._unary_expression,
-          $._binary_expression,
-          $.ternary_expression,
-          $._primary_expression,
-          $.if_statement,
-          $.switch_statement,
-          $.assignment,
-          $.value_parameter_pack,
-          $.value_pack_expansion,
-          seq($._expression, alias($._immediate_quest, "?"))
-        )
-      ),
+    _expression: ($) => expression($, $._primary_expression, $._expression),
     // Unary expressions
     _unary_expression: ($) =>
       choice(
         $.postfix_expression,
         $.call_expression,
+        alias($._module_value, $.simple_identifier),
         $.macro_invocation,
         $.constructor_expression,
         $.navigation_expression,
@@ -816,6 +834,7 @@ module.exports = grammar({
         ),
         ")"
       ),
+    _optional_parenthesized_type: ($) => seq($._parenthesized_type, alias($._immediate_quest, "?")),
     navigation_expression: ($) =>
       prec.left(
         PRECS.navigation,
@@ -826,6 +845,7 @@ module.exports = grammar({
               $._navigable_type_expression,
               $._expression,
               $._parenthesized_type,
+              alias($._optional_parenthesized_type, $.optional_type),
               alias($._parenthesized_function_type, $.tuple_type)
             )
           ),
@@ -928,12 +948,22 @@ module.exports = grammar({
         )
       ),
     infix_expression: ($) =>
-      prec.left(
-        PRECS.infix_operations,
-        seq(
-          field("lhs", $._expression),
-          field("op", $.custom_operator),
-          field("rhs", $._expr_hack_at_ternary_binary_suffix)
+      choice(
+        prec.left(
+          PRECS.infix_operations,
+          seq(
+            field("lhs", $._expression),
+            field("op", $.custom_operator),
+            field("rhs", $._expr_hack_at_ternary_binary_suffix)
+          )
+        ),
+        prec.left(
+          PRECS.infix_operations,
+          seq(
+            field("lhs", $._expression),
+            field("op", alias($._pair_infix, $.custom_operator)),
+            field("rhs", $._infix_pair_operand)
+          )
         )
       ),
     nil_coalescing_expression: ($) =>
@@ -1189,6 +1219,8 @@ module.exports = grammar({
       ),
     expr_hack_at_ternary_binary_call_suffix: ($) =>
       prec(PRECS.call_suffix, $.value_arguments),
+    _module_value: ($) =>
+      seq(field("module", $.module_selector), $.simple_identifier),
     call_expression: ($) =>
       prec(
         PRECS.call,
@@ -1202,40 +1234,34 @@ module.exports = grammar({
           seq(
             $._hash_symbol,
             $.simple_identifier,
-            optional($.type_parameters),
+            optional(alias($._macro_arguments, $.type_parameters)),
             // A freestanding macro may take no arguments at all: `#isolation`
             optional($.call_suffix)
           )
+        )
+      ),
+    _macro_arguments: ($) =>
+      seq("<", sep1Opt(alias($._macro_type_argument, $.type_parameter), ","), ">"),
+    _macro_type_argument: ($) =>
+      choice(
+        seq($._nominal_reference, optional($._immediate_quest)),
+        $.dictionary_type,
+        $.array_type,
+        $.bracket_qualified_type,
+        $.tuple_type,
+        $.function_type,
+        seq(
+          choice($.array_type, $.dictionary_type, $.bracket_qualified_type, $.tuple_type),
+          repeat1(choice(alias($._immediate_quest, "?"), alias($._double_optional, "??")))
         )
       ),
     _attributed_macro_invocation: ($) =>
       seq($.attribute, choice($.macro_invocation, $._attributed_macro_invocation)),
     // `()` (Void value) parses as an empty `tuple_expression` (explicit empty choice
     // below). A token("()") instead hijacks type-position parens (`() -> Void`).
-    _primary_expression: ($) =>
-      choice(
-        $.tuple_expression,
-        $._basic_literal,
-        $.lambda_literal,
-        $.special_literal,
-        $.playground_literal,
-        $.array_literal,
-        $.dictionary_literal,
-        $.self_expression,
-        $.super_expression,
-        $.try_expression,
-        $.await_expression,
-        $.consume_expression,
-        $.unsafe_expression,
-        $.discard_statement,
-        $._referenceable_operator,
-        $.key_path_expression,
-        $.key_path_string_expression,
-        prec.right(
-          PRECS.fully_open_range,
-          alias($._three_dot_operator, $.fully_open_range)
-        )
-      ),
+    _primary_expression: ($) => primary_expression($, $._referenceable_operator),
+    _infix_pair_operand: ($) => expression($, $._infix_pair_primary, $._infix_pair_operand),
+    _infix_pair_primary: ($) => primary_expression($),
     // `()` is a value of type Void (`let x = ()`, `return ()`, `f(())`). The empty case
     // is an explicit choice so the non-empty path matches upstream exactly.
     tuple_expression: ($) =>
@@ -1394,11 +1420,20 @@ module.exports = grammar({
           field(
             "expr",
             choice(
-              alias($._unsafe_condition_equality, $.equality_expression),
-              alias($._unsafe_condition_comparison, $.comparison_expression)
+              $._unsafe_condition_boolean_expression,
+              $.simple_identifier,
+              $.prefix_expression,
+              alias($._unsafe_navigation, $.navigation_expression),
+              alias($._unsafe_operand_disjunction, $.disjunction_expression)
             )
           )
         )
+      ),
+    _unsafe_condition_infix: ($) =>
+      seq(
+        field("lhs", $._unsafe_comparison_operand),
+        field("op", $.custom_operator),
+        field("rhs", choice($._unsafe_comparison_operand, $.additive_expression))
       ),
     _unsafe_condition_equality: ($) =>
       seq(
@@ -1412,6 +1447,51 @@ module.exports = grammar({
         field("op", $._comparison_operator),
         field("rhs", $._unsafe_comparison_operand)
       ),
+    _unsafe_condition_arithmetic_comparison: ($) =>
+      seq(
+        field(
+          "lhs",
+          choice(
+            $.additive_expression,
+            alias($._unsafe_condition_infix, $.infix_expression)
+          )
+        ),
+        field("op", choice($._comparison_operator, $.custom_operator)),
+        field("rhs", $._unsafe_comparison_operand)
+      ),
+    _unsafe_condition_conjunction: ($) =>
+      prec.left(
+        PRECS.conjunction,
+        seq(
+          field("lhs", $._unsafe_condition_boolean_expression),
+          field("op", $._conjunction_operator),
+          field("rhs", choice($._unsafe_condition_boolean_expression, $.call_expression))
+        )
+      ),
+    _unsafe_operand_disjunction: ($) =>
+      seq(
+        field("lhs", $._unsafe_comparison_operand),
+        field("op", $._disjunction_operator),
+        field("rhs", $._unsafe_comparison_operand)
+      ),
+    _unsafe_condition_disjunction: ($) =>
+      prec.left(
+        PRECS.disjunction,
+        seq(
+          field("lhs", $._unsafe_condition_boolean_expression),
+          field("op", $._disjunction_operator),
+          field("rhs", $._unsafe_condition_boolean_expression)
+        )
+      ),
+    _unsafe_condition_boolean_expression: ($) =>
+      choice(
+        alias($._unsafe_condition_conjunction, $.conjunction_expression),
+        alias($._unsafe_condition_disjunction, $.disjunction_expression),
+        alias($._unsafe_condition_infix, $.infix_expression),
+        alias($._unsafe_condition_equality, $.equality_expression),
+        alias($._unsafe_condition_comparison, $.comparison_expression),
+        alias($._unsafe_condition_arithmetic_comparison, $.comparison_expression)
+      ),
     _unsafe_comparison_operand: ($) =>
       prec(
         PRECS.expr,
@@ -1420,11 +1500,38 @@ module.exports = grammar({
     _if_condition_sequence_item: ($) =>
       choice($._if_let_binding, $._expression, $.availability_condition),
     _if_binding_initializer: ($) =>
-      choice($._expression, alias($.for_statement_unsafe, $.unsafe_expression)),
+      choice(
+        $._expression,
+        alias($.for_statement_unsafe, $.unsafe_expression),
+        alias($._if_binding_try, $.try_expression),
+        alias($._if_binding_await, $.await_expression),
+        alias($._if_binding_try_await, $.try_expression)
+      ),
+    _if_binding_try: ($) =>
+      prec(PRECS.block, seq($.try_operator, field("expr", choice($.simple_identifier, $.navigation_expression)))),
+    _if_binding_await: ($) =>
+      prec(PRECS.block, seq($._await_operator, field("expr", choice($.simple_identifier, $.navigation_expression)))),
+    _if_binding_try_await: ($) =>
+      prec(
+        PRECS.block,
+        seq($.try_operator, field("expr", alias($._if_binding_await, $.await_expression)))
+      ),
     _if_let_binding: ($) =>
       seq(
-        $._direct_or_indirect_binding,
-        optional(seq($._equal_sign, $._if_binding_initializer)),
+        choice(
+          seq(
+            $._binding_kind_and_pattern,
+            optional($.type_annotation),
+            optional(seq($._equal_sign, $._if_binding_initializer))
+          ),
+          seq(
+            "case",
+            choice($._binding_pattern_no_expr, $._string_literal),
+            optional($.type_annotation),
+            $._equal_sign,
+            $._if_binding_initializer
+          )
+        ),
         optional($.where_clause)
       ),
     guard_statement: ($) =>
@@ -1446,7 +1553,10 @@ module.exports = grammar({
             "expr",
             choice(
               $._expression,
-              alias($._switch_bare_consume_subject, $.consume_expression)
+              alias($._switch_bare_consume_subject, $.consume_expression),
+              alias($._switch_bare_unsafe_subject, $.unsafe_expression),
+              alias($._switch_bare_await_subject, $.await_expression),
+              alias($._switch_bare_try_await_subject, $.try_expression)
             )
           ),
           "{",
@@ -1465,9 +1575,13 @@ module.exports = grammar({
           field("expr", choice($.simple_identifier, $.self_expression))
         )
       ),
+    _switch_bare_unsafe_subject: ($) => prec(PRECS.block, seq($._unsafe_operator, field("expr", choice($.simple_identifier, $.self_expression, alias($._unsafe_navigation, $.navigation_expression))))),
+    _switch_bare_await_subject: ($) => prec(PRECS.block, seq($._await_operator, field("expr", choice($.simple_identifier, $.self_expression)))),
+    _switch_bare_try_await_subject: ($) => prec(PRECS.block, seq($.try_operator, field("expr", alias($._switch_bare_await_subject, $.await_expression)))),
+    _unsafe_navigation: ($) => prec.left(PRECS.navigation, seq(field("target", choice($.simple_identifier, $.self_expression, alias($._unsafe_navigation, $.navigation_expression))), field("suffix", $.navigation_suffix))),
     switch_entry: ($) =>
       seq(
-        optional($.modifiers),
+        optional(alias($.type_parameter_modifiers, $.modifiers)),
         choice(
           seq(
             "case",
@@ -1482,8 +1596,7 @@ module.exports = grammar({
           $.default_keyword
         ),
         ":",
-        $.statements,
-        optional("fallthrough")
+        $.statements
       ),
     switch_pattern: ($) => alias($._binding_pattern_with_expr, $.pattern),
     do_statement: ($) =>
@@ -1517,14 +1630,24 @@ module.exports = grammar({
     key_path_expression: ($) =>
       prec(
         PRECS.keypath,
-        seq(
-          "\\",
-          optional(
-            choice($._simple_user_type, $.array_type, $.dictionary_type)
+        choice(
+          seq(
+            "\\",
+            optional(
+              seq(
+                choice($._simple_user_type, $.array_type, $.dictionary_type),
+                optional(alias($._immediate_quest, "?"))
+              )
+            ),
+            choice(
+              repeat(seq(choice(".", alias($._key_path_postfix_dot, ".")), $._key_path_component)),
+              seq($._dot, $._key_path_subscript_component)
+            )
           ),
-          choice(
-            repeat(seq(".", $._key_path_component)),
-            seq($._dot, $._key_path_subscript_component)
+          seq(
+            alias(token(prec(PRECS.regex, "/")), "/"),
+            $._simple_user_type,
+            repeat1(seq(".", $.simple_identifier))
           )
         )
       ),
@@ -1591,7 +1714,7 @@ module.exports = grammar({
     // The `/` operator conflicts with a regex literal (which itself appears to conflict with a
     // comment, for some reason), so we must give it equivalent token precedence.
     _multiplicative_operator: ($) =>
-      choice("*", alias(token(prec(PRECS.regex, "/")), "/"), "%"),
+      choice(alias($._star_then_ws, "*"), "*", alias(token(prec(PRECS.regex, "/")), "/"), "%"),
     as_operator: ($) => choice($._as, $._as_quest, $._as_bang),
     _prefix_unary_operator: ($) =>
       choice(
@@ -1600,23 +1723,21 @@ module.exports = grammar({
       ),
     _bitwise_binary_operator: ($) => choice("&", "|", "^", "<<", ">>"),
     _postfix_unary_operator: ($) =>
-      choice("++", "--", alias(token.immediate("!"), $.bang)),
+      choice("++", "--", alias(token.immediate("!"), $.bang), alias($._custom_postfix, $.custom_operator)),
     directly_assignable_expression: ($) => $._expression,
 
     ////////////////////////////////
     // Statements - https://docs.swift.org/swift-book/ReferenceManual/Statements.html
     ////////////////////////////////
     statements: ($) =>
-      prec.left(
-        // Left precedence is required in switch statements
-        seq(
-          $._local_statement,
-          repeat(seq($._semi, $._local_statement)),
-          optional($._semi)
-        )
+      seq(
+        $._local_statement,
+        repeat(seq($._semi, $._local_statement)),
+        optional($._semi)
       ),
     _local_statement: ($) =>
       choice(
+        alias("fallthrough", $.simple_identifier),
         $._attributed_macro_invocation,
         $._expression,
         $._local_declaration,
@@ -1670,10 +1791,15 @@ module.exports = grammar({
       // To fix that, we simply undo the special casing by defining our own `await_expression`/`unsafe_expression`.
       choice(
         $._expression,
+        alias($.for_statement_try, $.try_expression),
         alias($.for_statement_await, $.await_expression),
+        alias($._open_range_collection, $.open_end_range_expression),
         alias($.for_statement_unsafe, $.unsafe_expression)
       ),
-    for_statement_await: ($) => seq($._await_operator, $._expression),
+    _open_range_collection: ($) =>
+      prec(PRECS.block, seq(field("start", $._expression), $._three_dot_operator)),
+    for_statement_await: ($) => seq($._await_operator, field("expr", $._expression)),
+    for_statement_try: ($) => seq($.try_operator, field("expr", $._expression)),
     for_statement_unsafe: ($) => seq($._unsafe_operator, field("expr", $._expression)),
 
     while_statement: ($) =>
@@ -1782,6 +1908,7 @@ module.exports = grammar({
       ),
     _local_property_declaration: ($) =>
       seq(
+        optional($._local_modifier),
         optional($._locally_permitted_modifiers),
         $._modifierless_property_declaration
       ),
@@ -1851,17 +1978,23 @@ module.exports = grammar({
       seq(
         "{",
         repeat(
-          choice(
-            $.getter_specifier,
-            $.setter_specifier,
-            $.borrow_specifier,
-            $.mutate_specifier
+          seq(
+            accessor_attributes($),
+            choice(
+              $.getter_specifier,
+              $.setter_specifier,
+              $.borrow_specifier,
+              $.mutate_specifier
+            )
           )
         ),
         "}"
       ),
     property_declaration: ($) =>
-      seq(optional($.modifiers), $._modifierless_property_declaration),
+      seq(
+        optional(choice($.modifiers, alias($._optional_body_modifiers, $.modifiers))),
+        $._modifierless_property_declaration
+      ),
     _modifierless_property_declaration: ($) =>
       prec.right(
         seq(
@@ -1932,7 +2065,7 @@ module.exports = grammar({
         choice(
           seq($._bodyless_function_declaration, field("body", $.function_body)),
           seq(
-            alias($._extern_modifiers, $.modifiers),
+            alias($._optional_body_modifiers, $.modifiers),
             $._modifierless_function_declaration_no_body,
             optional(field("body", $.function_body))
           )
@@ -1956,7 +2089,7 @@ module.exports = grammar({
     abi_function_signature: ($) =>
       choice(
         seq(
-          optional(choice("mutating", "nonmutating", "consuming", "borrowing", "static", "class")),
+          optional(choice("mutating", "nonmutating", "consuming", "borrowing", "__consuming", "static", "class", $._nonisolated_modifier)),
           function_signature($, abi_parameters($))
         ),
         seq(
@@ -2152,7 +2285,7 @@ module.exports = grammar({
     _non_constructor_function_decl: ($) =>
       seq(
         "func",
-        field("name", choice($.simple_identifier, $._referenceable_operator))
+        field("name", choice($.simple_identifier, $._referenceable_operator, $._range_operator))
       ),
     _referenceable_operator: ($) => operator_name($, $._assignment_and_operator),
     // Hide the fact that certain symbols come from the custom scanner by aliasing them to their
@@ -2327,7 +2460,7 @@ module.exports = grammar({
     computed_getter: ($) =>
       seq(
         accessor_attributes($),
-        choice($.getter_specifier, $.borrow_specifier),
+        choice($.getter_specifier, $.borrow_specifier, $.read_specifier),
         optional($._block)
       ),
     computed_modify: ($) =>
@@ -2349,6 +2482,7 @@ module.exports = grammar({
     setter_specifier: ($) => seq(optional($.mutation_modifier), "set"),
     modify_specifier: ($) => seq(optional($.mutation_modifier), "_modify"),
     borrow_specifier: ($) => seq(optional($.mutation_modifier), "borrow"),
+    read_specifier: ($) => seq(optional($.mutation_modifier), "_read"),
     mutate_specifier: ($) => seq(optional($.mutation_modifier), "mutate"),
     unsafe_address_specifier: ($) =>
       seq(optional($.mutation_modifier), "unsafeAddress"),
@@ -2364,7 +2498,7 @@ module.exports = grammar({
             "operator",
             $._referenceable_operator
           ),
-          seq("postfix", "operator", $._three_dot_operator)
+          seq(choice("prefix", "infix", "postfix"), "operator", $._range_operator)
         ),
         optional(seq(":", $.simple_identifier)),
         optional($.deprecated_operator_declaration_body)
@@ -2432,7 +2566,7 @@ module.exports = grammar({
           seq(
             alias($._specialize_attribute_name, $.user_type),
             "(",
-            repeat(seq($._attribute_argument, ",")),
+            repeat(seq(choice($._attribute_argument, $._specialize_target), ",")),
             optional(
               seq(
                 alias("availability", $.simple_identifier),
@@ -2441,9 +2575,11 @@ module.exports = grammar({
                 ";"
               )
             ),
+            optional(seq($._specialize_target, ",")),
             $.type_constraints,
             ")"
           ),
+          seq(alias($._specialized_attribute_name, $.user_type), "(", $.type_constraints, ")"),
           seq(
             $.user_type,
             optional(seq("(", optional(sep1Opt($._attribute_argument, ",")), ")"))
@@ -2468,7 +2604,15 @@ module.exports = grammar({
           )
         )
       ),
+    _specialize_target: ($) =>
+      seq(
+        alias("target", $.simple_identifier),
+        ":",
+        $.identifier,
+        optional(choice(seq("(", ")"), $._unapplied_function_labels))
+      ),
     _specialize_attribute_name: ($) => alias("_specialize", $.type_identifier),
+    _specialized_attribute_name: ($) => alias("specialized", $.type_identifier),
     _extern_attribute: ($) =>
       seq(
         "@",
@@ -2489,6 +2633,8 @@ module.exports = grammar({
       ),
     _extern_attribute_name: ($) => alias("_extern", $.type_identifier),
     _silgen_attribute_name: ($) => alias("_silgen_name", $.type_identifier),
+    _nsmanaged_attribute: ($) => seq("@", alias($._nsmanaged_attribute_name, $.user_type)),
+    _nsmanaged_attribute_name: ($) => alias("NSManaged", $.type_identifier),
     _attribute_argument: ($) =>
       choice(
         // labeled function parameters, used in custom property wrappers
@@ -2569,14 +2715,6 @@ module.exports = grammar({
         choice($._universally_allowed_pattern, $._expression),
         optional($._quest)
       ),
-    _direct_or_indirect_binding: ($) =>
-      seq(
-        choice(
-          $._binding_kind_and_pattern,
-          seq("case", $._binding_pattern_no_expr)
-        ),
-        optional($.type_annotation)
-      ),
     value_binding_pattern: ($) => field("mutability", choice("var", "let")),
     _possibly_async_binding_pattern_kind: ($) =>
       seq(optional($._async_modifier), $.value_binding_pattern),
@@ -2601,10 +2739,36 @@ module.exports = grammar({
         optional($.user_type), // XXX this should just be _type but that creates ambiguity
         $._dot,
         choice($.simple_identifier, alias("self", $.simple_identifier)),
-        optional($._tuple_pattern)
+        repeat(seq($._dot, field("suffix", choice($.simple_identifier, alias("self", $.simple_identifier))))),
+        optional(choice($._tuple_pattern, $._unapplied_function_labels, seq("(", ")")))
       ),
+    _unapplied_function_labels: ($) =>
+      seq("(", repeat1(seq(field("label", choice($.simple_identifier, $.wildcard_pattern)), ":")), ")"),
     _range_bound_value: ($) =>
-      choice($._expression, alias($._parenthesized_range_bound, $.tuple_expression)),
+      choice(
+        $._expression,
+        alias($._parenthesized_range_bound, $.tuple_expression),
+        alias($._range_bound_sum, $.additive_expression),
+        alias($._range_bound_product, $.multiplicative_expression)
+      ),
+    _range_bound_product: ($) =>
+      prec.left(
+        PRECS.multiplication,
+        seq(
+          field("lhs", alias($._parenthesized_range_bound, $.tuple_expression)),
+          field("op", $._multiplicative_operator),
+          field("rhs", $._expression)
+        )
+      ),
+    _range_bound_sum: ($) =>
+      prec.left(
+        PRECS.addition,
+        seq(
+          field("lhs", alias($._parenthesized_range_bound, $.tuple_expression)),
+          field("op", $._additive_operator),
+          field("rhs", $._expression)
+        )
+      ),
     _parenthesized_range_bound: ($) =>
       seq("(", field("value", $._range_bound_value), ")"),
     _range_pattern_start: ($) =>
@@ -2637,9 +2801,12 @@ module.exports = grammar({
         seq(alias($._binding_pattern_no_expr, $.pattern), $._as, $._type)
       ),
     _binding_pattern: ($) =>
-      seq(
-        seq(optional("case"), $.value_binding_pattern),
-        $._no_expr_pattern_already_bound
+      choice(
+        seq(
+          seq(optional("case"), $.value_binding_pattern),
+          $._no_expr_pattern_already_bound
+        ),
+        seq("case", $._tuple_pattern)
       ),
 
     // ==========
@@ -2656,8 +2823,8 @@ module.exports = grammar({
         declaration_modifiers($),
         declaration_modifiers($, $._silgen_attribute)
       ),
-    _extern_modifiers: ($) =>
-      declaration_modifiers($, choice($._extern_attribute, $._silgen_attribute)),
+    _optional_body_modifiers: ($) =>
+      declaration_modifiers($, choice($._extern_attribute, $._silgen_attribute, $._nsmanaged_attribute)),
     _locally_permitted_modifiers: ($) =>
       repeat1(choice($.attribute, $._locally_permitted_modifier)),
     parameter_modifiers: ($) => repeat1($.parameter_modifier),
@@ -2682,6 +2849,7 @@ module.exports = grammar({
         $._nonsending_modifier
       ),
     _nonsending_modifier: ($) => seq("nonisolated", "(", "nonsending", ")"),
+    _local_modifier: ($) => "_local",
     _locally_permitted_modifier: ($) =>
       choice(
         $.ownership_modifier,
@@ -2805,6 +2973,8 @@ module.exports = grammar({
           seq("hasFeature", "(", $.simple_identifier, ")"),
           seq("_pointerBitWidth", "(", $.simple_identifier, ")"),
           seq("_hasAtomicBitWidth", "(", $.simple_identifier, ")"),
+          seq("_ptrauth", "(", $.simple_identifier, ")"),
+          seq("_endian", "(", $.simple_identifier, ")"),
           $.boolean_literal,
           $.simple_identifier,
           seq("(", $._compilation_condition, ")"),
@@ -2821,6 +2991,12 @@ module.exports = grammar({
           )
         )
       ),
+    _diagnostic_message: ($) =>
+      choice(
+        seq('"', repeat($._line_string_content), '"'),
+        seq('"""', repeat($._multi_line_string_content), '"""'),
+        $.raw_str_end_part
+      ),
     diagnostic: ($) =>
       prec(
         PRECS.comment,
@@ -2829,6 +3005,7 @@ module.exports = grammar({
           choice(
             // Using regexes here, rather than actually validating the string literal, because complex string literals
             // cannot be used inside `token()` and we need that to ensure we get the right precedence.
+            seq(token(seq(choice("error", "warning"), /[ \t]*\([ \t]*\r?\n/)), $._diagnostic_message, ")"),
             seq(/error([^\r\n]*)/),
             seq(/warning([^\r\n]*)/),
             seq(/sourceLocation([^\r\n]*)/)
@@ -2861,7 +3038,7 @@ function attributed_macro_conflicts($) {
   const inProperty = [macro, ...locals, $.computed_getter, $.computed_modify, $.computed_setter];
   return [
     [macro, $.modifiers],
-    [macro, $.modifiers, $._extern_modifiers],
+    [macro, $.modifiers, $._optional_body_modifiers],
     [macro, ...locals],
     inClosure,
     [...inClosure, $.modifiers],
@@ -2887,6 +3064,51 @@ function simple_identifier(name) {
   return choice(prec(PRECS.expr, name), "each", "repeat", new RegExp(RESERVED_WORDS.join("|")));
 }
 
+function expression($, primary, operand) {
+  return prec(
+    PRECS.expr,
+    choice(
+      $.simple_identifier,
+      $._unary_expression,
+      $._binary_expression,
+      $.ternary_expression,
+      primary,
+      $.if_statement,
+      $.switch_statement,
+      $.assignment,
+      $.value_parameter_pack,
+      $.value_pack_expansion,
+      seq(operand, alias($._immediate_quest, "?"))
+    )
+  );
+}
+
+function primary_expression($, ...operators) {
+  return choice(
+    $.tuple_expression,
+    $._basic_literal,
+    $.lambda_literal,
+    $.special_literal,
+    $.playground_literal,
+    $.array_literal,
+    $.dictionary_literal,
+    $.self_expression,
+    $.super_expression,
+    $.try_expression,
+    $.await_expression,
+    $.consume_expression,
+    $.unsafe_expression,
+    $.discard_statement,
+    ...operators,
+    $.key_path_expression,
+    $.key_path_string_expression,
+    prec.right(
+      PRECS.fully_open_range,
+      alias($._three_dot_operator, $.fully_open_range)
+    )
+  );
+}
+
 function named_identifier($) {
   return choice(
     TYPE_NAME,
@@ -2897,7 +3119,7 @@ function named_identifier($) {
 }
 
 function contextual_identifiers($) {
-  return ["actor", "async", "consume", "copy", "discard", "lazy", "final", "weak", "package", "unsafe", $._parameter_ownership_modifier];
+  return ["actor", "async", "consume", "copy", "discard", "lazy", "final", "weak", "package", "prefix", "unsafe", "_local", $._parameter_ownership_modifier];
 }
 
 function abi_parameters($) {

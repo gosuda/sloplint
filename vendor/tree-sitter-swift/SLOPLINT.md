@@ -100,11 +100,20 @@ grammar as the baseline for existing trees.
 - In `switch consume x {` and `switch copy self {`, the brace starts the
   switch body, not a trailing closure. This rule covers a bare identifier
   or `self`. A leading `#if` can precede the first case.
-- In `if let x = unsafe pointer {`, the initializer is an `unsafe_expression`
-  and the brace starts the if-body. Flat `unsafe` equality or comparison
-  conditions are accepted only as the final if/while condition, with mixed,
-  `await`, `switch`, and trailing-closure limits noted under Constructs known
-  still failing.
+- The brace after a binding or a simple `unsafe` condition starts the
+  statement body. This includes member paths, comparisons and combined
+  comparisons. A `try await` binding can read a property without a call.
+- A switch case can contain a local function with attributes. `prefix`
+  can be a binding name in the body. A `case` condition requires a value
+  to match. Nested tuple bindings shadow a name only in their own scope.
+- An inline array count may be parenthesized. `[(count) of Int]` is a
+  fixed array. `[(Int) -> Void]` is an array of callbacks.
+- Module selectors such as `Swift::Bool` work in declarations and macro
+  types. An explicit module selector bypasses local name lookup. The
+  blocking-sleep check still requires an import and ignores known
+  nonpositive durations.
+- A specialization target is a declaration reference, not a call.
+  A diagnostic on several lines takes a static string.
 - SW-ASSOCWHERE: `_modifierless_typealias_declaration` gains
   `optional($.type_constraints)` (`typealias R<B> = Range<B> where ...`);
   `associatedtype` bounds become `sep1(..., ",")`
@@ -202,6 +211,11 @@ grammar as the baseline for existing trees.
 
 ## Changes to src/scanner.c
 
+- A multiline raw string closes with three quotes and the same number
+  of hashes as its opener. Interpolation preserves the delimiter.
+- A block comment separates an operator from its left operand. An attached
+  `++` or `--` before a colon or dot stays postfix. A leading `*` can
+  continue a product across a newline. Key paths can end in `.!` or `.?`.
 - Explicit `;`: when `;` follows whitespace, the branch never assigned the result
   symbol and never marked the token end, emitting whatever was on the stack, so
   `{ 4 ; 5 }` and `let x = 4 ; let y = 5` failed while `{4; 5}` passed. The branch
@@ -225,28 +239,19 @@ grammar as the baseline for existing trees.
 
 Valid Swift, documented for follow-up (each confirmed with `swiftc -parse`):
 
-- In `if unsafe x {`, `if unsafe !x {` and `if unsafe o.f {`, the grammar
-  takes the brace as a trailing closure rather than the if-body.
-  `unsafe x = y` assignment operands regress
-  under CLI 0.27.1 regeneration itself (the published `parser.c` accepts them);
-  the operand-level `assignment` alternative was tried and did not restore them.
 - `class func` keeps parsing but resolves `class` to the anonymous slot instead
   of `property_modifier` on two files (`ServerSocket.swift`,
   `TestBigString.swift`), so the adapter's `global_scope` reads false there.
   Static and dynamic precedence both failed to flip it; the files parse cleanly
   and no error count changes.
-- Flat `unsafe` equality/comparison conditions parse only as the final
-  if/while condition, e.g. `if unsafe a == b {}` and `while unsafe a == b {}`;
-  mixed binary operands, `await` binary conditions e.g. `while await a + b {}`,
-  `switch` conditions e.g. `switch consume a == b { default: break }`, and
-  trailing-closure groupings e.g. `if await a + b { 1 } { 2 }` still report
-  errors or misgroup; not coverage of unsafe conditions in general.
+- Some mixed operands and trailing closures still parse incorrectly.
+  Examples include `while await a + b {}`, `switch consume a == b
+  { default: break }` and `if await a + b { 1 } { 2 }`.
 - Generic calls without a binary operator also lose coverage, including
   `if await Box<Int>(x) {}`, `switch consume Box<Int>(x) { default: break }`,
   and `while let b = await Queue<Job>(on: q) {}`. The earlier grammar
   often read type arguments as comparisons but still analyzed the file.
-- Case patterns with parenthesized lower bounds, such as `case (1 + 2)...10:`,
-  and implicit-member lower bounds other than a bare `.name` (see SW-IMPLICITRANGE).
+- Implicit-member lower bounds other than a bare `.name` still have limits (see SW-IMPLICITRANGE).
 - A newline before a constraint or bound separator, and value-generic
   typealiases such as `typealias A<let N: Int> = [N of Int] where N == 4`.
 

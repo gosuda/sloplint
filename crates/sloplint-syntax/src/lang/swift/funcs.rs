@@ -14,7 +14,8 @@ pub(crate) fn swift_primitive(ty: Option<&str>) -> PrimitiveKind {
     let Some(raw) = ty else {
         return PrimitiveKind::Other;
     };
-    let seg = raw.trim().trim_end_matches(['?', '!']);
+    let raw = raw.trim().trim_end_matches(['?', '!']);
+    let seg = raw.strip_prefix("Swift::").unwrap_or(raw);
     let seg = seg.rsplit('.').next().unwrap_or(seg);
     let seg = seg.split(['<', '(', ' ']).next().unwrap_or(seg);
     match seg.trim() {

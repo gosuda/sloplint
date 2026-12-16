@@ -1405,3 +1405,178 @@ fn malformed_new_forms_still_error() {
         "extension S: nonisolated {}\n",
     );
 }
+
+#[test]
+fn swift_raw_delimiters_survive_interpolation_and_partial_quotes() {
+    for source in [
+        "let text = ##\"\"\"\ntext \"## more\n\"\"\"##\nemit(text)",
+        "let text = #\"\"\"\ntext \"\"# more\n\"\"\"#\nemit(text)",
+        "let text = ##\"\"\"\n\\##(value) \"## more\n\"\"\"##\nemit(text)",
+    ] {
+        let analysis = run_clean("quotes.swift", source);
+        assert_eq!(callees(&analysis), ["emit"]);
+    }
+    run_error(
+        "extra_hash.swift",
+        "let value = #\"\"\"\ntext \"\"\"## more\n\"\"\"#",
+    );
+}
+
+#[test]
+fn swift_operators_preserve_postfix_and_infix_roles() {
+    for expression in ["x ++ y", "x--y", "x /* gap */&+ y", "x\n  * y"] {
+        let source = format!("let result = {expression}\nemit(result)");
+        let analysis = run_clean("binary.swift", &source);
+        assert_eq!(callees(&analysis), ["emit"], "{expression}");
+    }
+    for source in ["let table = [x++: 1]", "let value = x--.member"] {
+        let tree = parse_raw(source);
+        assert!(!tree.root_node().has_error(), "{source}");
+        let expression = tree.root_node().to_sexp();
+        assert!(expression.contains("(postfix_expression"), "{expression}");
+        assert!(!expression.contains("(infix_expression"), "{expression}");
+    }
+    run_error("missing.swift", "let result = left ++ +");
+}
+
+#[test]
+fn swift_specialization_targets_and_diagnostics_are_not_calls() {
+    for options in [
+        "target: supplied(_:), availability: macOS 50, *;",
+        "availability: macOS 50, *; target: supplied(_:),",
+    ] {
+        let source =
+            format!("@_specialize({options} where T == Int)\nfunc use<T>(_ x: T) {{ keep(x) }}");
+        let analysis = run_clean("attribute.swift", &source);
+        assert_eq!(function_names(&analysis), ["use"]);
+        assert_eq!(callees(&analysis), ["keep"]);
+    }
+    let source = "#warning(\n\"older interface\"\n)\nfunc next() { keep() }";
+    let analysis = run_clean("warning.swift", source);
+    assert_eq!(function_names(&analysis), ["next"]);
+    assert_eq!(callees(&analysis), ["keep"]);
+    run_error("warning.swift", "#warning(\n\"\\(hidden())\"\n)");
+    run_error(
+        "target.swift",
+        "@_specialize(availability: macOS 50, *; target: run(1), where T == Int)\nfunc f<T>(_ x: T) { keep() }",
+    );
+}
+
+#[test]
+fn swift_inline_counts_and_callback_arrays_keep_distinct_parameter_types() {
+    for ty in [
+        "[(count) of UInt16]",
+        "[(Int) async throws -> Void]",
+        "[(Int) -> ()]",
+    ] {
+        let source = format!("func send(_ input: {ty}) {{ ship(input) }}");
+        let analysis = run_clean("buffer.swift", &source);
+        assert_eq!(analysis.facts.functions[0].params[0].ty, Some(ty));
+        assert_eq!(callees(&analysis), ["ship"]);
+    }
+    run_error("missing_element.swift", "typealias Buffer = [(count) of ]");
+    run_error("missing_return.swift", "typealias Hooks = [(Int) -> ]");
+}
+
+#[test]
+fn swift_condition_braces_and_range_loops_do_not_introduce_closures() {
+    for statement in [
+        "if unsafe ready { check() }",
+        "if unsafe !context.done { check() }",
+        "if unsafe a &+ 1 < b && a == 0 { check() }",
+        "while unsafe items.count + 1 < limit { check() }",
+        "if let item = try await source.value { check() }",
+        "while let item = await source.value { check() }",
+        "for item in try source.values { check() }",
+        "for n in start... { check() }",
+        "switch await state { case .success(): check(); default: break }",
+        "switch n { case ((n / 2) + 1)..<end: check(); default: break }",
+    ] {
+        let source = format!("func run() async throws {{ {statement} }}");
+        let analysis = run_clean("run.swift", &source);
+        assert_eq!(function_names(&analysis), ["run"], "{statement}");
+        assert_eq!(callees(&analysis), ["check"], "{statement}");
+    }
+    run_error("match.swift", "func f() { if case \"x\" { } }");
+}
+
+#[test]
+fn swift_case_attributes_do_not_consume_local_declarations() {
+    let analysis = run_clean(
+        "switch.swift",
+        concat!(
+            "func run(_ x: Int) {\n var prefix = 0\n switch x {\n",
+            " case 1: finish()\n prefix = 1\n @Sendable func local() { go() }\n local()\n",
+            " case 2:\n#if DEBUG\n fallthrough\n#else\n warn()\n#endif\n",
+            " @unknown default: stop()\n }\n}",
+        ),
+    );
+    assert_eq!(function_names(&analysis), ["run", "local"]);
+    assert_eq!(
+        callees(&analysis),
+        ["finish", "go", "local", "warn", "stop"]
+    );
+}
+
+#[test]
+fn swift_typed_macro_arguments_preserve_runtime_calls() {
+    for ty in [
+        "Wrapper<Int>",
+        "Outer.Inner<Int>",
+        "[String: [Int]]",
+        "Swift::Int",
+    ] {
+        let source = format!("func f() {{ let value = #emit<{ty}> {{ check($0) }} }}");
+        let analysis = run_clean("macro.swift", &source);
+        assert_eq!(callees(&analysis), ["check"], "{ty}");
+    }
+    run_error("macro.swift", "let value = #emit<Wrapper<Int>> { check($0)");
+}
+
+#[test]
+fn swift_module_qualification_selects_the_import_despite_local_names() {
+    use sloplint_core::facts::PrimitiveKind;
+
+    let analysis = run_clean(
+        "qualified.swift",
+        concat!(
+            "import Foundation\nenum Foundation {}\n",
+            "func run(_ flag: Swift::Bool) {\n",
+            " Foundation::Thread.sleep(forTimeInterval: 1)\n",
+            " Foundation.Thread.sleep(forTimeInterval: 2)\n",
+            " Foundation::Thread.sleep(forTimeInterval: 0)\n}\n",
+        ),
+    );
+    assert_eq!(
+        analysis.facts.functions[0].params[0].primitive_kind,
+        PrimitiveKind::Bool
+    );
+    let sites: Vec<_> = analysis
+        .facts
+        .blocking_sleeps
+        .iter()
+        .map(|pos| pos.line)
+        .collect();
+    assert_eq!(sites, [4]);
+}
+
+#[test]
+fn swift_nested_case_bindings_shadow_only_in_the_loop() {
+    let analysis = run_clean(
+        "tuple.swift",
+        concat!(
+            "final class Box { var count = 0 }\nvar state = Box()\n",
+            "func update(_ pairs: [(Box, Int)]) {\n",
+            " for case (let state, 0) in pairs { state.count += 1 }\n",
+            " state.count += 1\n}\n",
+        ),
+    );
+    let writes: Vec<_> = analysis
+        .facts
+        .ambient
+        .iter()
+        .filter(|item| item.kind == AmbientKind::GlobalWrite)
+        .map(|item| (item.name, item.pos.line))
+        .collect();
+    assert_eq!(writes, [("state", 5)]);
+}
