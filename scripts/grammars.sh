@@ -115,6 +115,9 @@ for g in entries:
     if not os.path.isfile(cargo):
         errors.append(f"{n}: missing vendor/{n}/Cargo.toml")
         continue
+    cargo_lock = os.path.join(root, "vendor", n, "Cargo.lock")
+    if os.path.isfile(cargo_lock):
+        errors.append(f"{n}: remove vendor/{n}/Cargo.lock; Cargo generates the publish lockfile")
 
 # The crates.io dependency entry (kind crate) has no vendor dir; check the lock.
 for g in entries:
