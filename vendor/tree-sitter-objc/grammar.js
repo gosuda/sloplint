@@ -29,6 +29,7 @@ module.exports = grammar(C, {
       && !(e.length == 2
         && e.map((x) => x.name).sort().join(',') == '_top_level_expression_statement,type_specifier'),
   ).concat([
+    [$._declaration_modifiers, $._old_style_pointer],
     [$.init_declarator, $.binary_expression],
     [$._linkage_guard, $.preproc_if_in_interface_declaration],
     [$.binary_expression, $._message_argument],
@@ -81,7 +82,6 @@ module.exports = grammar(C, {
     [$.embed_parameter_list, $.binary_expression],
     [$.preproc_if_in_argument_list, $._linkage_guard],
     [$.binary_expression, $._message_segment],
-    [$._declaration_specifiers, $._method_header],
     [$._linkage_guard, $.preproc_if_in_implementation_definition],
     [$.preproc_ifdef_in_argument_list, $.binary_expression],
     [$.preproc_ifdef_in_argument_list, $._linkage_guard],
@@ -852,6 +852,25 @@ module.exports = grammar(C, {
       token.immediate(/\r?\n/),
     ),
 
+    _method_directive: $ => choice(
+      alias($._method_pragma, $.preproc_call),
+      $.preproc_function_def,
+      alias($._method_object_define, $.preproc_def),
+    ),
+
+    _method_pragma: $ => seq(
+      field('directive', alias(token(prec(1, /#[ \t]*pragma/)), $.preproc_directive)),
+      field('argument', repeat(choice($.preproc_arg, $.comment))),
+      choice(token.immediate(/\r?\n/), $._directive_blank_end),
+    ),
+
+    _method_object_define: $ => seq(
+      preprocessor('define'),
+      field('name', $._preproc_macro_name),
+      optional(seq(token.immediate(/[ \t]+/), field('value', $.preproc_arg))),
+      choice(token.immediate(/\r?\n/), $._directive_blank_end),
+    ),
+
     // The generic `#ifdef` / `#elifdef` with the macro-name rule above, so
     // `#ifndef NS_ENUM` keeps parsing once `NS_ENUM` is a keyword. Their items
     // match `preprocIf('')`; an `#elifdef` may follow another `#elifdef`.
@@ -1214,7 +1233,7 @@ module.exports = grammar(C, {
 
     method_definition: $ => choice(
       seq($._method_header, prec.right(seq($.compound_statement, optional(';')))),
-      seq(guardedHeads($, $.method_signature), $.compound_statement),
+      seq(guardedHeads($, $.method_signature), repeat($._method_directive), $.compound_statement),
       seq(guardedHeads($, seq($.method_signature, '{')), alias($._method_body_tail, $.compound_statement)),
     ),
 
@@ -1240,13 +1259,15 @@ module.exports = grammar(C, {
         ),
       ),
       optional(seq(',', choice('...', commaSep1(alias($.c_method_parameter, $.method_parameter))))),
-      repeat($.declaration),
       // sloplint: annotation macros trailing the signature
       // (`- (void)m SPU_OBJC_DIRECT`, `API_AVAILABLE(...)`) are
       // identifier-shaped and land in macro_qualifier, not macro_attribute's
       // literal list.
       repeat(choice($._declaration_modifiers, $.macro_qualifier)),
-      optional(';'),
+      choice(
+        optional(';'),
+        repeat1(seq($._method_directive, repeat(choice($._declaration_modifiers, $.macro_qualifier)))),
+      ),
     ),
 
     method_type: $ => seq(
@@ -1314,7 +1335,7 @@ module.exports = grammar(C, {
         alias($.preproc_ifdef_in_method_signature, $.preproc_ifdef),
       )),
       optional(seq(',', choice('...', commaSep1(alias($.c_method_parameter, $.method_parameter))))),
-      repeat(choice($._declaration_modifiers, $.macro_qualifier)),
+      repeat(choice($._declaration_modifiers, $.macro_qualifier, $._method_directive)),
       repeat1(prec.right(';')),
     ),
 

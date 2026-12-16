@@ -642,6 +642,52 @@ fn ifdef_around_method_definition_preserves_the_method() {
 }
 
 #[test]
+fn directives_between_a_prototype_and_its_terminator_preserve_the_interface() {
+    let header = run_clean(
+        "@interface Logger\n- (void)send:(int)value\n#pragma mark -\n#define STREAM 1\n;\n@end\n",
+    );
+    assert!(type_names(&header).contains(&"Logger"));
+    assert!(header.facts.functions.is_empty());
+    let broken = run("@interface Logger\n- (void)send:(int)value\n#pragma mark -\n@end\n");
+    assert!(broken.parse_error.is_some() && !broken.timed_out);
+}
+
+#[test]
+fn directives_between_a_selector_and_body_keep_the_method_and_parameter() {
+    let analysis = run_clean(concat!(
+        "@implementation Logger\n",
+        "- (void)flush:(int)value\n",
+        "#pragma clang diagnostic push\n",
+        "#define OFFSET 1\n",
+        "{ writeLog(value + OFFSET); }\n",
+        "- (void)close { finish(); }\n",
+        "@end\n",
+    ));
+    assert_eq!(function_names(&analysis), ["flush", "close"]);
+    assert_eq!(analysis.facts.functions[0].params[0].name, "value");
+    assert_eq!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .map(|c| c.callee)
+            .collect::<Vec<_>>(),
+        ["writeLog", "finish"]
+    );
+    let guarded = run_clean(
+        "@implementation Logger\n#ifdef ENABLE\n- (void)flush\n#else\n- (void)flush\n#endif\n#pragma clang diagnostic push\n{ work(); }\n@end\n",
+    );
+    assert_eq!(function_names(&guarded), ["flush"]);
+    for suffix in ["", "int next;\n{}", "- (void)next;\n{}"] {
+        let source = format!(
+            "@implementation Logger\n- (void)flush\n#pragma clang diagnostic push\n{suffix}\n@end\n"
+        );
+        let bad = run(&source);
+        assert!(bad.parse_error.is_some() && !bad.timed_out, "{source}");
+    }
+}
+
+#[test]
 fn forward_class_and_guarded_import_still_parse() {
     // These parsed before the patch and must keep parsing.
     // A function declaration carries no body, so no function fact is

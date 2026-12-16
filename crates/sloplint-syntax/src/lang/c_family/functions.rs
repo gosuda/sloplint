@@ -1,7 +1,11 @@
 use sloplint_core::facts::{Param, Visibility};
+use std::collections::HashMap;
 use tree_sitter::Node;
 
-use super::{C_DECLARATORS, func_parts, has_static, inner, param, same_tokens, sole_call, span};
+use super::{
+    C_DECLARATORS, defaulted_param, func_parts, has_static, inner, param, param_target,
+    primitive_with_pointers, same_tokens, sole_call, span,
+};
 use crate::hooks::{
     Cx, FileSetKind, FunctionHead, any_named_child, child_by_field, find_named_child,
     named_children, only_named_child_matching, pos_of, preceding_comments, text,
@@ -22,7 +26,7 @@ pub(in crate::lang) fn head<'s>(cx: &Cx<'_, 's>, node: Node<'_>) -> Option<Funct
         internal(cx, first) || (file_scope && internal_names(cx).binary_search(&name).is_ok());
     let (return_type, varied_type) = result_type(cx, first, fd);
     let mut arguments = Parameters::default();
-    arguments.read(cx, fd);
+    arguments.read(cx, fd, first);
     let mut forced = varied_type
         || arguments.varies
         || varies(cx, fd, "declarator", id)
@@ -352,6 +356,23 @@ fn annotation(value: &str) -> bool {
             })
 }
 
+fn primitive_pointer(base: &str, prefix: &str) -> Option<&'static str> {
+    if prefix != "*" {
+        return None;
+    }
+    Some(match base {
+        "char" => "char *",
+        "int" => "int *",
+        "short" => "short *",
+        "long" => "long *",
+        "float" => "float *",
+        "double" => "double *",
+        "void" => "void *",
+        "_Bool" => "_Bool *",
+        _ => return None,
+    })
+}
+
 #[derive(Default)]
 struct Parameters<'s> {
     params: Vec<Param<'s>>,
@@ -360,13 +381,20 @@ struct Parameters<'s> {
 }
 
 impl<'s> Parameters<'s> {
-    fn read(&mut self, cx: &Cx<'_, 's>, fd: Node<'_>) {
+    fn read(&mut self, cx: &Cx<'_, 's>, fd: Node<'_>, header: Node<'_>) {
         let Some(list) = child_by_field(fd, "parameters") else {
             return;
         };
+        let mut positions = HashMap::new();
         let mut cursor = list.walk();
         for child in list.named_children(&mut cursor) {
             match child.kind() {
+                "identifier" => {
+                    let name = text(cx, child);
+                    positions.insert(name, self.params.len());
+                    self.params.push(defaulted_param(cx, child, name, None));
+                    self.shadows.push(name);
+                }
                 "parameter_declaration" => self.push(cx, child),
                 "guarded_parameter_tail" | "guarded_extra_parameters" => self.tail(cx, child),
                 "preproc_if" | "preproc_ifdef" => {
@@ -375,6 +403,54 @@ impl<'s> Parameters<'s> {
                 }
                 _ => {}
             }
+        }
+        if !positions.is_empty() {
+            let mut cursor = header.walk();
+            for decl in header
+                .named_children(&mut cursor)
+                .filter(|n| n.kind() == "declaration")
+            {
+                self.declared_types(cx, decl, &positions);
+            }
+        }
+    }
+
+    fn declared_types(
+        &mut self,
+        cx: &Cx<'_, 's>,
+        decl: Node<'_>,
+        positions: &HashMap<&str, usize>,
+    ) {
+        let Some(ty) = child_by_field(decl, "type") else {
+            return;
+        };
+        let mut cursor = decl.walk();
+        let mut first = None;
+        for declarator in decl.children_by_field_name("declarator", &mut cursor) {
+            let (Some(id), callable) = param_target(declarator, C_DECLARATORS.wrap) else {
+                continue;
+            };
+            let name = text(cx, id);
+            let Some(&index) = positions.get(name) else {
+                continue;
+            };
+            let prefix = &cx.src[declarator.start_byte()..id.start_byte()];
+            let (original, spelling) = *first.get_or_insert_with(|| (prefix, span(cx, ty, id)));
+            let arg = &mut self.params[index];
+            if callable {
+                arg.ty = Some(text(cx, declarator));
+                continue;
+            }
+            let base = text(cx, ty);
+            arg.ty = if prefix.is_empty() {
+                Some(base)
+            } else if prefix.trim() == original.trim() {
+                Some(spelling)
+            } else {
+                primitive_pointer(base, prefix.trim())
+            };
+            arg.primitive_kind =
+                primitive_with_pointers(base, prefix.bytes().filter(|&b| b == b'*').count());
         }
     }
 
@@ -410,6 +486,12 @@ impl<'s> Parameters<'s> {
     fn alternatives(&mut self, cx: &Cx<'_, 's>, list: Node<'_>) {
         self.shadows
             .extend(bindings(list).filter_map(|p| parameter_name(cx, p)));
+        let mut cursor = list.walk();
+        self.shadows.extend(
+            list.named_children(&mut cursor)
+                .filter(|n| n.kind() == "identifier")
+                .map(|id| text(cx, id)),
+        );
     }
 }
 

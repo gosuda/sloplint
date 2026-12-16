@@ -15,6 +15,7 @@
 +      && !(e.length == 2
 +        && e.map((x) => x.name).sort().join(',') == '_top_level_expression_statement,type_specifier'),
    ).concat([
++    [$._declaration_modifiers, $._old_style_pointer],
 +    [$.init_declarator, $.binary_expression],
 +    [$._linkage_guard, $.preproc_if_in_interface_declaration],
 +    [$.binary_expression, $._message_argument],
@@ -67,7 +68,6 @@
 +    [$.embed_parameter_list, $.binary_expression],
 +    [$.preproc_if_in_argument_list, $._linkage_guard],
 +    [$.binary_expression, $._message_segment],
-+    [$._declaration_specifiers, $._method_header],
 +    [$._linkage_guard, $.preproc_if_in_implementation_definition],
 +    [$.preproc_ifdef_in_argument_list, $.binary_expression],
 +    [$.preproc_ifdef_in_argument_list, $._linkage_guard],
@@ -583,7 +583,7 @@
        '_Complex',
        '_Nonnull',
        '_Nullable',
-@@ -353,17 +790,104 @@
+@@ -353,17 +790,123 @@
        ';',
      ),
  
@@ -653,6 +653,25 @@
 +      token.immediate(/\r?\n/),
 +    ),
 +
++    _method_directive: $ => choice(
++      alias($._method_pragma, $.preproc_call),
++      $.preproc_function_def,
++      alias($._method_object_define, $.preproc_def),
++    ),
++
++    _method_pragma: $ => seq(
++      field('directive', alias(token(prec(1, /#[ \t]*pragma/)), $.preproc_directive)),
++      field('argument', repeat(choice($.preproc_arg, $.comment))),
++      choice(token.immediate(/\r?\n/), $._directive_blank_end),
++    ),
++
++    _method_object_define: $ => seq(
++      preprocessor('define'),
++      field('name', $._preproc_macro_name),
++      optional(seq(token.immediate(/[ \t]+/), field('value', $.preproc_arg))),
++      choice(token.immediate(/\r?\n/), $._directive_blank_end),
++    ),
++
 +    // The generic `#ifdef` / `#elifdef` with the macro-name rule above, so
 +    // `#ifndef NS_ENUM` keeps parsing once `NS_ENUM` is a keyword. Their items
 +    // match `preprocIf('')`; an `#elifdef` may follow another `#elifdef`.
@@ -692,7 +711,7 @@
      preproc_linemarker: $ => seq(
        '#',
        $.number_literal,
-@@ -419,9 +943,11 @@
+@@ -419,9 +962,11 @@
            '__deprecated_enum_msg',
            'NS_SWIFT_NAME',
            'NS_SWIFT_UNAVAILABLE',
@@ -704,7 +723,7 @@
            '__OSX_AVAILABLE_STARTING',
          ),
          '(',
-@@ -429,6 +955,7 @@
+@@ -429,6 +974,7 @@
            $.string_literal,
            $.concatenated_string,
            $.version,
@@ -712,7 +731,7 @@
            $.method_identifier,
            $.identifier,
            seq($.identifier, '(', optional($.method_identifier), ')'),
-@@ -481,6 +1008,9 @@
+@@ -481,6 +1027,9 @@
  
      enumerator: $ => seq(
        field('name', $.identifier),
@@ -722,7 +741,7 @@
        optional(seq('=', field('value', $.expression))),
      ),
  
-@@ -499,7 +1029,10 @@
+@@ -499,7 +1048,10 @@
      )),
  
      protocol_forward_declaration: $ => seq(
@@ -734,7 +753,7 @@
        '@protocol',
        commaSep1($.identifier),
        ';',
-@@ -523,7 +1056,7 @@
+@@ -523,7 +1075,7 @@
      ),
  
      _class_interface_header: $ => seq(
@@ -743,7 +762,7 @@
        '@interface',
        $.identifier,
        optional(';'),
-@@ -549,7 +1082,7 @@
+@@ -549,7 +1101,7 @@
      ),
  
      _class_implementation_header: $ => seq(
@@ -752,7 +771,7 @@
        '@implementation',
        $.identifier,
        optional(';'),
-@@ -590,9 +1123,12 @@
+@@ -590,9 +1142,12 @@
      instance_variable: $ => choice(
        $.visibility_specification,
        $.struct_declaration,
@@ -768,7 +787,7 @@
      ),
  
      visibility_specification: _ => choice(
-@@ -603,7 +1139,7 @@
+@@ -603,7 +1158,7 @@
      ),
  
      protocol_declaration: $ => seq(
@@ -777,7 +796,7 @@
        '@protocol',
        $.identifier,
        optional($.protocol_reference_list),
-@@ -625,10 +1161,16 @@
+@@ -625,10 +1180,16 @@
        $.function_definition,
        $.type_definition,
        alias($.preproc_if_in_interface_declaration, $.preproc_if),
@@ -795,7 +814,7 @@
        seq($.struct_specifier, ';'),
      ),
  
-@@ -647,11 +1189,15 @@
+@@ -647,11 +1208,15 @@
        $.macro_type_specifier,
        $.type_definition,
        alias($.preproc_if_in_implementation_definition, $.preproc_if),
@@ -813,7 +832,7 @@
  
      property_implementation: $ => choice(
        seq(
-@@ -662,8 +1208,22 @@
+@@ -662,8 +1227,22 @@
        seq('@dynamic', optional('(class)'), commaSep1($.identifier), ';'),
      ),
  
@@ -825,7 +844,7 @@
 +
 +    method_definition: $ => choice(
 +      seq($._method_header, prec.right(seq($.compound_statement, optional(';')))),
-+      seq(guardedHeads($, $.method_signature), $.compound_statement),
++      seq(guardedHeads($, $.method_signature), repeat($._method_directive), $.compound_statement),
 +      seq(guardedHeads($, seq($.method_signature, '{')), alias($._method_body_tail, $.compound_statement)),
 +    ),
 +
@@ -838,7 +857,7 @@
        optional($.method_type),
        optional($.attribute_specifier),
        choice(
-@@ -671,20 +1231,22 @@
+@@ -671,20 +1250,24 @@
            $.method_selector_no_list,
            optional(seq(
              $.method_parameter,
@@ -853,20 +872,24 @@
          ),
        ),
        optional(seq(',', choice('...', commaSep1(alias($.c_method_parameter, $.method_parameter))))),
-       repeat($.declaration),
+-      repeat($.declaration),
 -      repeat($._declaration_modifiers),
+-      optional(';'),
+-      $.compound_statement,
+-      optional(';'),
 +      // sloplint: annotation macros trailing the signature
 +      // (`- (void)m SPU_OBJC_DIRECT`, `API_AVAILABLE(...)`) are
 +      // identifier-shaped and land in macro_qualifier, not macro_attribute's
 +      // literal list.
 +      repeat(choice($._declaration_modifiers, $.macro_qualifier)),
-       optional(';'),
--      $.compound_statement,
--      optional(';'),
++      choice(
++        optional(';'),
++        repeat1(seq($._method_directive, repeat(choice($._declaration_modifiers, $.macro_qualifier)))),
++      ),
      ),
  
      method_type: $ => seq(
-@@ -700,6 +1262,9 @@
+@@ -700,6 +1283,9 @@
  
      method_selector_no_list: $ => choice(
        $.identifier,
@@ -876,7 +899,7 @@
        $.keyword_selector,
        seq($.keyword_selector, ',', '...'),
      ),
-@@ -713,13 +1278,15 @@
+@@ -713,13 +1299,15 @@
        $.identifier,
      ),
  
@@ -897,7 +920,7 @@
  
      property_attributes_declaration: $ => seq(
        '(',
-@@ -743,9 +1310,11 @@
+@@ -743,9 +1331,11 @@
            optional($.method_parameter),
          ),
          $.method_parameter,
@@ -906,11 +929,11 @@
        )),
        optional(seq(',', choice('...', commaSep1(alias($.c_method_parameter, $.method_parameter))))),
 -      repeat($._declaration_modifiers),
-+      repeat(choice($._declaration_modifiers, $.macro_qualifier)),
++      repeat(choice($._declaration_modifiers, $.macro_qualifier, $._method_directive)),
        repeat1(prec.right(';')),
      ),
  
-@@ -768,19 +1337,49 @@
+@@ -768,19 +1358,49 @@
      struct_declaration: $ => seq(
        repeat1($.specifier_qualifier),
        commaSep1($.struct_declarator),
@@ -968,7 +991,7 @@
      preproc_block: $ => prec.right(seq(
        $.identifier,
        '\n',
-@@ -895,19 +1494,46 @@
+@@ -895,19 +1515,46 @@
        $.compound_statement,
      ),
  
@@ -1025,7 +1048,7 @@
      parenthesized_expression: $ => seq(
        '(',
        choice($.expression, $.comma_expression, $.compound_statement),
-@@ -1001,7 +1627,9 @@
+@@ -1001,7 +1648,9 @@
  
      init_declarator: $ => seq(
        field('declarator', $._declarator),
@@ -1036,7 +1059,7 @@
        '=',
        field('value', choice($.initializer_list, $.expression)),
      ),
-@@ -1047,9 +1675,11 @@
+@@ -1047,9 +1696,11 @@
  
      _field_declaration_list_item: $ => choice(
        $.field_declaration,
@@ -1048,7 +1071,7 @@
        alias($.preproc_if_in_field_declaration_list, $.preproc_if),
        alias($.preproc_ifdef_in_field_declaration_list, $.preproc_ifdef),
        $.atdef_field,
-@@ -1082,7 +1712,6 @@
+@@ -1082,7 +1733,6 @@
        const hexDigits = seq(repeat1(hex), repeat(seq(separator, repeat1(hex))));
        const decimalDigits = seq(repeat1(decimal), repeat(seq(separator, repeat1(decimal))));
        return token(seq(
@@ -1056,7 +1079,7 @@
          optional(choice('0x', '0b')),
          choice(
            seq(
-@@ -1118,13 +1747,17 @@
+@@ -1118,13 +1768,17 @@
      dictionary_literal: $ => seq(
        '@',
        '{',
@@ -1077,7 +1100,7 @@
      dictionary_pair: $ => seq($.expression, ':', $.expression),
  
      array_literal: $ => seq(
-@@ -1163,8 +1796,35 @@
+@@ -1163,8 +1817,35 @@
    },
  });
  
@@ -1113,7 +1136,7 @@
   * @param {string} suffix
   *
   * @param {any} content
-@@ -1197,7 +1857,7 @@
+@@ -1197,7 +1878,7 @@
  
      ['preproc_ifdef' + suffix]: $ => seq(
        choice(preprocessor('ifdef'), preprocessor('ifndef')),
@@ -1122,7 +1145,7 @@
        repeat(prec(2, content($))),
        field('alternative', optional(choice(elseBlock($), $.preproc_elifdef))),
        preprocessor('endif'),
-@@ -1218,7 +1878,7 @@
+@@ -1218,7 +1899,7 @@
  
      ['preproc_elifdef' + suffix]: $ => seq(
        choice(preprocessor('elifdef'), preprocessor('elifndef')),

@@ -5216,6 +5216,18 @@
           "named": true
         },
         {
+          "type": "preproc_call",
+          "named": true
+        },
+        {
+          "type": "preproc_def",
+          "named": true
+        },
+        {
+          "type": "preproc_function_def",
+          "named": true
+        },
+        {
           "type": "preproc_if",
           "named": true
         },
@@ -5312,10 +5324,6 @@
           "named": true
         },
         {
-          "type": "declaration",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -5345,6 +5353,18 @@
         },
         {
           "type": "ms_declspec_modifier",
+          "named": true
+        },
+        {
+          "type": "preproc_call",
+          "named": true
+        },
+        {
+          "type": "preproc_def",
+          "named": true
+        },
+        {
+          "type": "preproc_function_def",
           "named": true
         },
         {
@@ -5474,10 +5494,6 @@
           "named": true
         },
         {
-          "type": "declaration",
-          "named": true
-        },
-        {
           "type": "identifier",
           "named": true
         },
@@ -5503,6 +5519,18 @@
         },
         {
           "type": "ms_declspec_modifier",
+          "named": true
+        },
+        {
+          "type": "preproc_call",
+          "named": true
+        },
+        {
+          "type": "preproc_def",
+          "named": true
+        },
+        {
+          "type": "preproc_function_def",
           "named": true
         },
         {

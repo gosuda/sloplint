@@ -59,6 +59,7 @@ module.exports = grammar({
   name: 'c',
 
   conflicts: $ => [
+    [$.pointer_declarator, $._old_style_pointer],
     [$._modified_prototype, $._declaration_modifiers],
     [$._function_prefix, $._macro_qualifier_bare],
     [$.macro_qualifier, $._function_prefix],
@@ -706,7 +707,10 @@ module.exports = grammar({
     _old_style_function_definition: $ => seq(
       optional($.ms_call_modifier),
       $._declaration_specifiers,
-      field('declarator', alias($._old_style_function_declarator, $.function_declarator)),
+      field('declarator', choice(
+        alias($._old_style_function_declarator, $.function_declarator),
+        alias($._old_style_pointer, $.pointer_declarator),
+      )),
       repeat1($.declaration),
       field('body', $.compound_statement),
     ),
@@ -1327,6 +1331,11 @@ module.exports = grammar({
     abstract_function_declarator: $ => prec(1, seq(
       field('declarator', optional($._abstract_declarator)),
       field('parameters', $.parameter_list),
+    )),
+
+    _old_style_pointer: $ => prec.right(seq(
+      '*', repeat($.type_qualifier),
+      field('declarator', choice(alias($._old_style_function_declarator, $.function_declarator), alias($._old_style_pointer, $.pointer_declarator))),
     )),
 
     _old_style_function_declarator: $ => seq(

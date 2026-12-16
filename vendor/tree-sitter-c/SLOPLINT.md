@@ -181,6 +181,7 @@ Every repro below was first checked with `gcc -fsyntax-only -std=gnu2x`
     headers: `_Bool`, `__fp16`, `__bf16`, `__vector`, `__pixel`,
     `__int128_t`, `__int{8..128}`, `_Float{16,32,64,128}`,
     `_Float{32,64,128}x`, `_Decimal{32,64,128}`.
+- In a traditional function definition, pointer levels can precede the identifier list. The declarations before the body give the parameter types. The identifier list gives the argument order.
 - Calling-convention and pointer-model macros inside declarators
   (`void* __cdecl memset(...)`, `VOID(NTAPI* FN)(...)`, `fd_set FAR*`,
   `int WINAPI WinMain(...)`, `_In_`-style SAL annotations):

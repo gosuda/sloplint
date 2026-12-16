@@ -236,10 +236,14 @@ pub(crate) fn init_value(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
 
 pub(crate) fn primitive_kind_of(ty: Option<&str>) -> PrimitiveKind {
     let text = ty.unwrap_or("");
+    let stars = text.bytes().filter(|&b| b == b'*').count();
+    primitive_with_pointers(text, stars)
+}
+
+fn primitive_with_pointers(text: &str, stars: usize) -> PrimitiveKind {
     if text.bytes().any(|b| b == b'<') {
         return PrimitiveKind::Other;
     }
-    let stars = text.bytes().filter(|&b| b == b'*').count();
     let pointer = stars > 0;
     let mut base = "";
     let mut signed = false;

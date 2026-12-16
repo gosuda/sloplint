@@ -594,6 +594,44 @@ fn calling_convention_identifiers_stay_ordinary_names() {
 }
 
 #[test]
+fn traditional_pointer_definitions_bind_the_identifier_list_in_call_order() {
+    let analysis = run_clean(concat!(
+        "#define EXPORTED\n",
+        "typedef struct Packet Packet;\n",
+        "EXPORTED Packet *attach(source, name, count, flags)\n",
+        "int flags, count;\n",
+        "Packet *source;\n",
+        "char *name;\n",
+        "{ return source; }\n",
+    ));
+    assert_eq!(function_names(&analysis), ["attach"]);
+    let function = &analysis.facts.functions[0];
+    assert_eq!(function.return_type, Some("Packet *"));
+    assert_eq!(
+        function
+            .params
+            .iter()
+            .map(|p| (p.name, p.ty))
+            .collect::<Vec<_>>(),
+        [
+            ("source", Some("Packet *")),
+            ("name", Some("char *")),
+            ("count", Some("int")),
+            ("flags", Some("int"))
+        ],
+    );
+    assert!(analysis.facts.calls.is_empty());
+    let mixed = run_clean("int update(n, value) int n, *value; {return *value + n;}\n");
+    let params = &mixed.facts.functions[0].params;
+    assert_eq!((params[0].name, params[0].ty), ("n", Some("int")));
+    assert_eq!((params[1].name, params[1].ty), ("value", Some("int *")));
+    let bad = run(
+        "#define EXPORTED\ntypedef struct Packet Packet;\nEXPORTED Packet *attach(source, name, count)\nPacket *source;\nchar *name;\nint count;\n{ return source;\n",
+    );
+    assert!(bad.parse_error.is_some() && !bad.timed_out);
+}
+
+#[test]
 fn opaque_qualifiers_preserve_a_concrete_function_name_and_its_calls() {
     let analysis = run_clean(concat!(
         "#define ABI\n#define DECORATE(x)\n#define __maybe_unused\n",

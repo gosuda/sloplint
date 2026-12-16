@@ -192,6 +192,7 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   `NAME(args)` line between members parses as a declaration macro
   (`AAPropSetFuncImplementation(AAOptions, NSString *, name)` in AAChartKit,
   `QMUISynthesizeBOOLProperty(isOn, setOn)` in QMUI_iOS).
+- A method can have `#pragma` and `#define` lines between its selector and body. A declaration after a directive cannot replace the method body.
 - Trailing method attributes: `method_definition` and `method_declaration`
   take `repeat(choice($._declaration_modifiers, $.macro_qualifier))`, so
   identifier-shaped attribute macros after the selector parse
