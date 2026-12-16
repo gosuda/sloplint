@@ -270,7 +270,21 @@ export default function defineGrammar(dialect) {
         field('body', $.statement_block),
       ),
 
+      _deferred_import: $ => seq(
+        field('object', alias('import', $.import)),
+        '.',
+        field('property', alias('defer', $.property_identifier)),
+      ),
+
+      _deferred_arguments: $ => seq(
+        '(', $.expression, optional(seq(',', optional(seq($.expression, optional(','))))), ')',
+      ),
+
       call_expression: $ => choice(
+        prec('call', seq(
+          field('function', alias($._deferred_import, $.member_expression)),
+          field('arguments', alias($._deferred_arguments, $.arguments)),
+        )),
         prec('call', seq(
           field('function', choice($.expression, $.import)),
           field('type_arguments', optional($.type_arguments)),
@@ -474,7 +488,7 @@ export default function defineGrammar(dialect) {
         previous,
       ),
 
-      _import_identifier: $ => choice($.identifier, alias('type', $.identifier)),
+      _import_identifier: $ => choice($.identifier, alias(choice('type', 'defer'), $.identifier)),
 
       import_specifier: $ => seq(
         optional(choice('type', 'typeof')),
@@ -505,13 +519,17 @@ export default function defineGrammar(dialect) {
         ),
       ),
 
+      _deferred_clause: $ => $.namespace_import,
+
       import_statement: $ => seq(
         'import',
-        optional(choice('type', 'typeof')),
         choice(
-          seq($.import_clause, $._from_clause),
-          $.import_require_clause,
-          field('source', $.string),
+          seq('defer', alias($._deferred_clause, $.import_clause), $._from_clause),
+          seq(optional(choice('type', 'typeof')), choice(
+            seq($.import_clause, $._from_clause),
+            $.import_require_clause,
+            field('source', $.string),
+          )),
         ),
         optional(choice($.import_attribute, alias($._import_assertion, $.import_attribute))),
         $._module_semicolon,

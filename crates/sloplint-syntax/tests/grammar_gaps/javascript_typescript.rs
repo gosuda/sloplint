@@ -422,6 +422,89 @@ fn reserved_words_as_export_and_import_names_parse() {
 }
 
 #[test]
+fn source_phase_imports_preserve_the_binding_and_dynamic_operand() {
+    let lang = Lang::JavaScript;
+    let path = "source.mjs";
+    let source = concat!(
+        "import source payload from './chunk.wasm';\n",
+        "import source from './ordinary.js';\n",
+        "const compiled = await import.source(specifier);\n",
+        "const url = import.meta.url;\n",
+    );
+    let analysis = run_clean(lang, path, source);
+    let imports: Vec<_> = analysis
+        .facts
+        .imports
+        .iter()
+        .map(|i| (i.name, i.module.as_ref()))
+        .collect();
+    assert_eq!(
+        imports,
+        [("payload", "./chunk.wasm"), ("source", "./ordinary.js")]
+    );
+    let [call] = analysis.facts.calls.as_slice() else {
+        panic!("{:?}", analysis.facts.calls)
+    };
+    assert_eq!((call.callee, call.args.len()), ("import.source", 1));
+    for invalid in [
+        "import source {decode} from './m.wasm';",
+        "import source w from './m.wasm' with { type: 'webassembly' };",
+        "import.source();",
+        "import.source(name,);",
+        "import.source(name, opts);",
+        "import.source(...args);",
+        "import.other(name);",
+        "const broken = import.source;",
+    ] {
+        assert_parse_error(lang, path, invalid);
+    }
+}
+
+#[test]
+fn deferred_imports_keep_the_namespace_and_optional_options() {
+    let source = concat!(
+        "import defer * as lazy from './work.js';\n",
+        "import defer from './regular.js';\n",
+        "const task = import.defer(name, { with: { type: 'json' } });\n",
+        "const other = import.defer('./payload.js',);\n",
+    );
+    for (lang, path) in TS_LANGS {
+        let analysis = run_clean(lang, path, source);
+        let imports: Vec<_> = analysis
+            .facts
+            .imports
+            .iter()
+            .map(|i| (i.kind, i.name, i.module.as_ref()))
+            .collect();
+        assert_eq!(
+            imports,
+            [
+                (ImportKind::Namespace, "lazy", "./work.js"),
+                (ImportKind::Named, "defer", "./regular.js"),
+            ]
+        );
+        let calls: Vec<_> = analysis
+            .facts
+            .calls
+            .iter()
+            .map(|c| (c.callee, c.args.len()))
+            .collect();
+        assert_eq!(calls, [("import.defer", 2), ("import.defer", 1)]);
+        for invalid in [
+            "import defer item from './work.js';",
+            "import defer {value} from './work.js';",
+            "import type defer * as lazy from './work.js';",
+            "import.defer();",
+            "import.defer(moduleName, {}, {});",
+            "import.defer(...args);",
+            "const unsupported = import.source(name);",
+        ] {
+            assert_parse_error(lang, path, invalid);
+        }
+    }
+}
+
+#[test]
 fn import_facts_keep_keyword_names() {
     let source = "import { default as d, instanceof as i, plain } from './m';\n";
     for (lang, path) in SCRIPT_LANGS {

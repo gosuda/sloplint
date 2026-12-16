@@ -3528,6 +3528,10 @@
     "named": true
   },
   {
+    "type": "source",
+    "named": false
+  },
+  {
     "type": "statement_identifier",
     "named": true
   },

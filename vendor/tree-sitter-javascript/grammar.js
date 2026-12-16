@@ -245,10 +245,12 @@ export default grammar({
     import_statement: $ => seq(
       'import',
       choice(
-        seq($.import_clause, $._from_clause),
-        field('source', $.string),
+        seq('source', alias($._source_import_clause, $.import_clause), $._from_clause),
+        seq(
+          choice(seq($.import_clause, $._from_clause), field('source', $.string)),
+          optional($.import_attribute),
+        ),
       ),
-      optional($.import_attribute),
       $._module_semicolon,
     ),
 
@@ -256,16 +258,12 @@ export default grammar({
       $.namespace_import,
       $.named_imports,
       seq(
-        $.identifier,
-        optional(seq(
-          ',',
-          choice(
-            $.namespace_import,
-            $.named_imports,
-          ),
-        )),
+        choice($.identifier, alias('source', $.identifier)),
+        optional(seq(',', choice($.namespace_import, $.named_imports))),
       ),
     ),
+
+    _source_import_clause: $ => $.identifier,
 
     _from_clause: $ => seq(
       'from', field('source', $.string),
@@ -871,7 +869,14 @@ export default grammar({
 
     optional_chain: _ => '?.',
 
+    _import_source_member: $ => seq(field('object', alias('import', $.import)), '.', field('property', alias('source', $.property_identifier))),
+    _import_source_arguments: $ => seq('(', $.expression, ')'),
+
     call_expression: $ => choice(
+      prec('call', seq(
+        field('function', alias($._import_source_member, $.member_expression)),
+        field('arguments', alias($._import_source_arguments, $.arguments)),
+      )),
       prec('call', seq(
         field('function', choice($.expression, $.import)),
         field('arguments', $.arguments),
@@ -902,7 +907,7 @@ export default grammar({
     ))),
 
     member_expression: $ => prec('member', seq(
-      field('object', choice($.expression, $.primary_expression, $.import)),
+      field('object', choice($.expression, $.primary_expression)),
       choice('.', field('optional_chain', $.optional_chain)),
       field('property', choice(
         $.private_property_identifier,

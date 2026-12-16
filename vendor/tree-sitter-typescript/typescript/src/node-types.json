@@ -5908,6 +5908,10 @@
     "named": false
   },
   {
+    "type": "defer",
+    "named": false
+  },
+  {
     "type": "delete",
     "named": false
   },

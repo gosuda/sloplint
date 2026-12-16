@@ -36,6 +36,7 @@ The published crate extended tree-sitter-javascript 0.23.1.
 
 ## Grammar changes
 
+- A deferred import binds a namespace: `import defer * as lazy from "./work.js";`. A dynamic `import.defer(path, options)` accepts an optional second argument. A default binding named `defer` is an ordinary import.
 - A line break before `<` can start another call signature in an object
   type or interface. The scanner emits a member separator only after a
   completed signature or a typed property. A bare name still takes its

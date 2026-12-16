@@ -30,11 +30,12 @@ diff --git a/grammar.js b/grammar.js
      $._identifier,
      $._reserved_identifier,
      $._jsx_attribute,
-@@ -166,16 +172,7 @@
+@@ -166,17 +172,8 @@
      //
  
      export_statement: $ => choice(
--      seq(
++      seq('export', $._export_clause, $._module_semicolon),
+       seq(
 -        'export',
 -        choice(
 -          seq('*', $._from_clause),
@@ -44,10 +45,10 @@ diff --git a/grammar.js b/grammar.js
 -        ),
 -        $._semicolon,
 -      ),
-+      seq('export', $._export_clause, $._module_semicolon),
-       seq(
+-      seq(
          repeat(field('decorator', $.decorator)),
          'export',
+         choice(
 @@ -195,14 +192,22 @@
        ),
      ),
@@ -89,16 +90,46 @@ diff --git a/grammar.js b/grammar.js
  
      declaration: $ => choice(
        $.function_declaration,
-@@ -242,7 +249,7 @@
-         field('source', $.string),
+@@ -238,28 +245,26 @@
+     import_statement: $ => seq(
+       'import',
+       choice(
+-        seq($.import_clause, $._from_clause),
+-        field('source', $.string),
++        seq('source', alias($._source_import_clause, $.import_clause), $._from_clause),
++        seq(
++          choice(seq($.import_clause, $._from_clause), field('source', $.string)),
++          optional($.import_attribute),
++        ),
        ),
-       optional($.import_attribute),
+-      optional($.import_attribute),
 -      $._semicolon,
 +      $._module_semicolon,
      ),
  
      import_clause: $ => choice(
-@@ -270,8 +277,7 @@
+       $.namespace_import,
+       $.named_imports,
+       seq(
+-        $.identifier,
+-        optional(seq(
+-          ',',
+-          choice(
+-            $.namespace_import,
+-            $.named_imports,
+-          ),
+-        )),
++        choice($.identifier, alias('source', $.identifier)),
++        optional(seq(',', choice($.namespace_import, $.named_imports))),
+       ),
+     ),
+ 
++    _source_import_clause: $ => $.identifier,
++
+     _from_clause: $ => seq(
+       'from', field('source', $.string),
+     ),
+@@ -270,8 +275,7 @@
  
      named_imports: $ => seq(
        '{',
@@ -108,13 +139,13 @@ diff --git a/grammar.js b/grammar.js
        '}',
      ),
  
-@@ -284,7 +290,25 @@
+@@ -284,8 +288,26 @@
        ),
      ),
  
 -    import_attribute: $ => seq('with', $.object),
 +    import_attribute: $ => seq('with', alias($._import_attributes, $.object)),
-+
+ 
 +    _import_attributes: $ => seq(
 +      '{',
 +      optional(seq(
@@ -132,10 +163,11 @@ diff --git a/grammar.js b/grammar.js
 +      ':',
 +      field('value', $.string),
 +    ),
- 
++
      //
      // Statements
-@@ -376,7 +400,9 @@
+     //
+@@ -376,7 +398,9 @@
        'for',
        '(',
        choice(
@@ -146,7 +178,7 @@ diff --git a/grammar.js b/grammar.js
          seq(field('initializer', $._expressions), ';'),
          field('initializer', $.empty_statement),
        ),
-@@ -666,10 +692,7 @@
+@@ -666,10 +690,7 @@
        field('close_tag', $.jsx_closing_element),
      ),
  
@@ -158,7 +190,7 @@ diff --git a/grammar.js b/grammar.js
  
      jsx_expression: $ => seq(
        '{',
-@@ -699,15 +722,18 @@
+@@ -699,15 +720,18 @@
  
      jsx_identifier: _ => /[a-zA-Z_$][a-zA-Z\d_$]*-[a-zA-Z\d_$\-]*/,
  
@@ -180,7 +212,7 @@ diff --git a/grammar.js b/grammar.js
      )),
  
      jsx_namespace_name: $ => seq($._jsx_identifier, ':', $._jsx_identifier),
-@@ -747,7 +773,7 @@
+@@ -747,7 +771,7 @@
        seq(
          '"',
          repeat(choice(
@@ -189,7 +221,7 @@ diff --git a/grammar.js b/grammar.js
            $.html_character_reference,
          )),
          '"',
-@@ -755,22 +781,13 @@
+@@ -755,22 +779,13 @@
        seq(
          '\'',
          repeat(choice(
@@ -213,7 +245,23 @@ diff --git a/grammar.js b/grammar.js
      _jsx_attribute_value: $ => choice(
        alias($._jsx_string, $.string),
        $.jsx_expression,
-@@ -876,10 +893,13 @@
+@@ -854,8 +869,15 @@
+ 
+     optional_chain: _ => '?.',
+ 
++    _import_source_member: $ => seq(field('object', alias('import', $.import)), '.', field('property', alias('source', $.property_identifier))),
++    _import_source_arguments: $ => seq('(', $.expression, ')'),
++
+     call_expression: $ => choice(
+       prec('call', seq(
++        field('function', alias($._import_source_member, $.member_expression)),
++        field('arguments', alias($._import_source_arguments, $.arguments)),
++      )),
++      prec('call', seq(
+         field('function', choice($.expression, $.import)),
+         field('arguments', $.arguments),
+       )),
+@@ -876,13 +898,16 @@
        field('arguments', optional(prec.dynamic(1, $.arguments))),
      )),
  
@@ -228,8 +276,12 @@ diff --git a/grammar.js b/grammar.js
 +    ))),
  
      member_expression: $ => prec('member', seq(
-       field('object', choice($.expression, $.primary_expression, $.import)),
-@@ -1057,12 +1077,29 @@
+-      field('object', choice($.expression, $.primary_expression, $.import)),
++      field('object', choice($.expression, $.primary_expression)),
+       choice('.', field('optional_chain', $.optional_chain)),
+       field('property', choice(
+         $.private_property_identifier,
+@@ -1057,12 +1082,29 @@
        '`',
        repeat(choice(
          alias($._template_chars, $.string_fragment),
@@ -260,7 +312,7 @@ diff --git a/grammar.js b/grammar.js
      template_substitution: $ => seq(
        '${',
        $._expressions,
-@@ -1298,6 +1335,8 @@
+@@ -1298,6 +1340,8 @@
      ),
  
      _semicolon: $ => choice($._automatic_semicolon, ';'),
@@ -379,7 +431,7 @@ diff --git a/src/scanner.c b/src/scanner.c
                  return true;
              }
          }
-@@ -135,21 +172,24 @@
+@@ -135,23 +172,26 @@
              return true;
          }
  
@@ -402,13 +454,15 @@ diff --git a/src/scanner.c b/src/scanner.c
      if (scan_whitespace_and_comments(lexer, scanned_comment, true) == REJECT) {
 -        return false;
 +        return module;
-+    }
-+
-+    if (module) {
-+        return lexer->lookahead != ';' && !scan_module_continuation(lexer, valid_symbols);
      }
  
++    if (module) {
++        return lexer->lookahead != ';' && !scan_module_continuation(lexer, valid_symbols);
++    }
++
      switch (lexer->lookahead) {
+         case '`':
+         case ',':
 @@ -289,6 +329,77 @@
      return true;
  }

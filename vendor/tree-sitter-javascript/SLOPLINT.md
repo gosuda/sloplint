@@ -16,6 +16,7 @@ The crate name and version are unchanged. The workspace uses it as a path depend
 
 ## Grammar changes
 
+- A source import binds one name, as in `import source mod from "./mod.wasm";`. A dynamic `import.source(path)` takes one argument. In `import source from "./m.js";`, `source` is still the default binding.
 - Tagged templates: `template_string` uses the new token `_template_escape_sequence`.
   It is aliased to `escape_sequence`, so the tree shape is unchanged.
   The token accepts invalid escapes: `\x`, `\x4`, `\u`, `\u{`, `\u{12`, `\u12`.
