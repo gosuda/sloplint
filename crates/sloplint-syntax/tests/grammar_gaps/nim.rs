@@ -848,3 +848,902 @@ fn parenthesized_loop_and_if_keep_the_final_value_separate() {
         ["after"]
     );
 }
+
+#[test]
+fn qualified_type_name_keeps_only_the_tail_after_one_dot() {
+    let facts = run_clean("type\n  mypackage.Foo = object\n  Other = proc (inp: Foo)\n");
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["Foo", "Other"]
+    );
+    assert_eq!(facts.types[0].visibility, Visibility::Private);
+    assert_eq!(facts.types[0].pos.line, 2);
+    assert_eq!(facts.types[0].pos.byte, 17);
+    assert!(facts.functions.is_empty());
+    assert!(facts.calls.is_empty());
+
+    let facts = run_clean("type\n  Before = object\n  pkg.Generic[T] = object\n  After = object\n");
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["Before", "Generic", "After"]
+    );
+
+    let facts = run_clean("type\n  Before = object\n  pkg.`Quoted` = object\n  After = object\n");
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["Before", "Quoted", "After"]
+    );
+
+    let facts = run_clean("type\n  pkg.Forward\n");
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["Forward"]
+    );
+
+    let facts = run_clean("type\n  pkg.Sized[] = object\n");
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["Sized"]
+    );
+
+    let facts = run_clean("type pkg.do = object\n");
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["do"]
+    );
+
+    assert_rejected("type\n  pkg.sub.Foo = object\n");
+    assert_rejected("type\n  pkg..Foo = object\n");
+    assert_rejected("type\n  .Foo = object\n");
+    assert_rejected("type\n  pkg. = object\n");
+    assert_rejected("type\n  pkg.Foo* = object\n");
+    assert_rejected("type\n  pkg.Foo =\n");
+}
+
+#[test]
+fn generic_type_with_out_parameter_and_importcpp_pragma_is_a_type() {
+    let facts = run_clean("type MyPtr[out T] {.importcpp: \"Name\".} = object\n");
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["MyPtr"]
+    );
+    assert_eq!(facts.types[0].visibility, Visibility::Private);
+    assert!(facts.functions.is_empty());
+    assert!(facts.calls.is_empty());
+    assert_rejected("type MyPtr[out T {.importcpp: \"Name\".} = object\n");
+}
+
+#[test]
+fn template_with_empty_statement_untyped_default_keeps_params_and_return() {
+    let facts = run_clean(
+        r#"template test(body: untyped, alt: untyped = (;), maxTries = 3): untyped =
+  body
+  alt
+"#,
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["test"]
+    );
+    assert_eq!(
+        facts.functions[0]
+            .params
+            .iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>(),
+        ["body", "alt", "maxTries"]
+    );
+    assert_eq!(facts.functions[0].return_type, Some("untyped"));
+    assert_eq!(facts.functions[0].sole_call, None);
+    assert!(facts.calls.is_empty());
+    assert_rejected("template test(alt: untyped = (;\n");
+}
+
+#[test]
+fn proc_type_with_lent_return_and_nimcall_pragma_captures_types_and_anonymous_proc() {
+    let facts = run_clean(
+        r#"type K = int
+proc run() =
+  type H = proc(): lent K {.nimcall.}
+  let u = K(2)
+  let h: H = proc(): lent K {.nimcall.} = u
+"#,
+    );
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["K", "H"]
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["run", ""]
+    );
+    assert!(facts.functions[1].params.is_empty());
+    assert_eq!(facts.functions[1].sole_call, None);
+    assert_rejected("type H = proc(): lent K {.nimcall.\n");
+}
+
+#[test]
+fn while_without_an_indented_body_rejects_a_sibling_and_a_comment_only_block() {
+    fn assert_while_without_body_rejected(source: &str) {
+        let input = FileInput {
+            lang: Lang::Nim,
+            path: "gap.nim",
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+        assert!(!analysis.timed_out);
+        assert!(analysis.parse_error.is_some());
+    }
+    assert_while_without_body_rejected("proc f() =\n  while true:\n  discard\n");
+    assert_while_without_body_rejected("while true:\n  # blank\n");
+
+    let facts = run_clean("proc f() =\n  while true:\n    break\n  echo 1\n");
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["f"]
+    );
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["echo"]
+    );
+    let call_line = facts.calls[0].pos.line;
+    let call_byte = facts.calls[0].pos.byte;
+    assert_eq!(call_line, 4);
+    assert_eq!(facts.role_at(call_line), CodeRole::Library);
+    let f = &facts.functions[0];
+    assert!((f.body_start_byte..f.end_byte).contains(&call_byte));
+}
+
+#[test]
+fn unquoted_else_is_rejected_while_quoted_and_member_else_are_names() {
+    fn assert_bare_else_rejected(source: &str) {
+        let input = FileInput {
+            lang: Lang::Nim,
+            path: "gap.nim",
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+        assert!(!analysis.timed_out);
+        assert!(analysis.parse_error.is_some());
+    }
+    assert_bare_else_rejected("while true:\n  break\nelse: discard\n");
+    assert_bare_else_rejected("else:\n  discard\n");
+
+    let facts = run_clean("if true:\n  discard\nelse:\n  discard\n");
+    assert!(
+        facts
+            .functions
+            .iter()
+            .all(|f| f.name.trim_matches('`') != "else")
+    );
+    assert!(
+        facts
+            .calls
+            .iter()
+            .all(|c| c.callee.trim_matches('`') != "else")
+    );
+
+    let facts = run_clean("proc `else`() = discard\n");
+    assert!(
+        facts
+            .functions
+            .iter()
+            .any(|f| f.name.trim_matches('`') == "else")
+    );
+
+    let facts = run_clean("let `else` = 1\n");
+    assert!(
+        facts
+            .functions
+            .iter()
+            .all(|f| f.name.trim_matches('`') != "else")
+    );
+    assert!(
+        facts
+            .calls
+            .iter()
+            .all(|c| c.callee.trim_matches('`') != "else")
+    );
+
+    let facts = run_clean("discard client.else()\n");
+    assert!(facts.calls.iter().any(|c| c.callee == "client.else"));
+    assert!(facts.calls.iter().all(|c| c.callee != "else"));
+}
+
+#[test]
+fn anonymous_proc_argument_with_body_and_own_line_close_belongs_to_call() {
+    let facts = run_clean(
+        r#"proc send(fn: proc()) = fn()
+proc run() =
+  send(proc() =
+    echo "ok"
+    )
+  echo "end"
+"#,
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["send", "run", ""]
+    );
+    assert_eq!(
+        facts.functions[0]
+            .params
+            .iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>(),
+        ["fn"]
+    );
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["fn", "send", "echo", "echo"]
+    );
+    let closure = &facts.functions[2];
+    let run = &facts.functions[1];
+    let inner = &facts.calls[2];
+    let next = &facts.calls[3];
+    assert!((closure.body_start_byte..closure.end_byte).contains(&inner.pos.byte));
+    assert!(!(closure.body_start_byte..closure.end_byte).contains(&next.pos.byte));
+    assert!((run.body_start_byte..run.end_byte).contains(&inner.pos.byte));
+    assert!((run.body_start_byte..run.end_byte).contains(&next.pos.byte));
+    assert!(inner.pos.byte < next.pos.byte);
+    assert_eq!(facts.calls[2].callee, "echo");
+    assert_eq!(
+        facts.calls[2].args[0].shape,
+        ArgShape::Str { longest_static: 2 }
+    );
+    assert_rejected(
+        r#"proc send(fn: proc()) = fn()
+proc run() =
+  send(proc() =
+    echo "ok"
+  echo "end"
+"#,
+    );
+}
+
+#[test]
+fn parenthesized_anonymous_proc_own_line_close_preserves_following_export() {
+    let facts = run_clean(
+        "let x = (\n  var t = 2\n  proc() =\n    echo t\n    )\nproc after*() = discard\n",
+    );
+    assert!(facts.calls.iter().any(|c| c.callee == "echo"));
+    assert!(
+        facts
+            .functions
+            .iter()
+            .any(|f| f.name == "after" && f.exported())
+    );
+    assert_rejected("let x = (\n  var f = proc =\n    echo 1\n    )\n");
+}
+
+#[test]
+fn anonymous_case_pragma_variant_keeps_branch_without_discriminator() {
+    fn assert_anon_variant(source: &str) {
+        let facts = run_clean(source);
+        assert_eq!(
+            facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+            ["Node"]
+        );
+
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_nim::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let root = tree.root_node();
+        assert_eq!(root.kind(), "source_file");
+        assert!(!root.has_error(), "{}", root.to_sexp());
+
+        fn children<'a>(node: tree_sitter::Node<'a>, kind: &str) -> Vec<tree_sitter::Node<'a>> {
+            let mut cursor = node.walk();
+            node.named_children(&mut cursor)
+                .filter(|child| child.kind() == kind)
+                .collect()
+        }
+        fn child<'a>(node: tree_sitter::Node<'a>, kind: &str) -> tree_sitter::Node<'a> {
+            let owner = node.kind();
+            children(node, kind)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("{owner} must have a {kind}"))
+        }
+        fn descendants<'a>(
+            node: tree_sitter::Node<'a>,
+            kind: &str,
+            out: &mut Vec<tree_sitter::Node<'a>>,
+        ) {
+            let mut cursor = node.walk();
+            for descendant in node.named_children(&mut cursor) {
+                if descendant.kind() == kind {
+                    out.push(descendant);
+                }
+                descendants(descendant, kind, out);
+            }
+        }
+
+        let type_declaration = child(child(root, "type_section"), "type_declaration");
+        let mut symbols = Vec::new();
+        descendants(type_declaration, "type_symbol_declaration", &mut symbols);
+        assert_eq!(symbols.len(), 1, "{}", root.to_sexp());
+        let name = symbols[0]
+            .child_by_field_name("name")
+            .expect("type_symbol_declaration must have a name field");
+        assert_eq!(name.kind(), "identifier");
+        assert_eq!(name.utf8_text(source.as_bytes()).unwrap(), "Node");
+
+        let mut variants = Vec::new();
+        descendants(type_declaration, "variant_declaration", &mut variants);
+        assert_eq!(variants.len(), 1, "{}", root.to_sexp());
+        let variant = variants[0];
+        fn assert_no_missing_nodes(node: tree_sitter::Node<'_>) {
+            assert!(!node.is_missing(), "{}", node.to_sexp());
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                assert_no_missing_nodes(child);
+            }
+        }
+        assert_no_missing_nodes(variant);
+
+        let mut discriminator_declarations = Vec::new();
+        descendants(
+            variant,
+            "variant_discriminator_declaration",
+            &mut discriminator_declarations,
+        );
+        assert!(
+            discriminator_declarations.is_empty(),
+            "{}",
+            variant.to_sexp()
+        );
+
+        let pragma = variant
+            .child_by_field_name("pragma")
+            .expect("variant_declaration must have a pragma field");
+        assert_eq!(pragma.kind(), "pragma_list");
+        assert_eq!(pragma.utf8_text(source.as_bytes()).unwrap(), "{.size: 1.}");
+
+        let branches = children(variant, "of_branch");
+        assert_eq!(branches.len(), 1, "{}", variant.to_sexp());
+        assert_eq!(
+            variant.child_by_field_name("alternative"),
+            Some(branches[0]),
+            "{}",
+            variant.to_sexp()
+        );
+        let mut labels = Vec::new();
+        descendants(branches[0], "identifier", &mut labels);
+        assert_eq!(
+            labels
+                .iter()
+                .map(|label| label.utf8_text(source.as_bytes()).unwrap())
+                .collect::<Vec<_>>(),
+            ["Item"]
+        );
+    }
+
+    assert_anon_variant(
+        "type Node = object\n  case {.size: 1.}\n  of Item: discard\n  name: string\n",
+    );
+    assert_anon_variant(
+        "type Node = object\n  case {.size: 1.}:\n  of Item: discard\n  name: string\n",
+    );
+    assert_rejected("type Node = object\n  case {.size: 1.}\n  of : discard\n  name: string\n");
+}
+
+#[test]
+fn mixed_variance_generic_type_declares_parameters_not_keywords() {
+    let source = "type Pair[in A, out B] {.importcpp: \"Pair\".} = object\n";
+    let facts = run_clean(source);
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["Pair"]
+    );
+    assert_eq!(facts.types[0].visibility, Visibility::Private);
+    assert!(facts.functions.is_empty());
+    assert!(facts.calls.is_empty());
+
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_nim::LANGUAGE.into())
+        .unwrap();
+    let tree = parser.parse(source, None).unwrap();
+    let root = tree.root_node();
+    assert_eq!(root.kind(), "source_file");
+    fn children<'a>(node: tree_sitter::Node<'a>, kind: &str) -> Vec<tree_sitter::Node<'a>> {
+        let mut cursor = node.walk();
+        node.named_children(&mut cursor)
+            .filter(|child| child.kind() == kind)
+            .collect()
+    }
+    fn child<'a>(node: tree_sitter::Node<'a>, kind: &str) -> tree_sitter::Node<'a> {
+        let owner = node.kind();
+        children(node, kind)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("{owner} must have a {kind}"))
+    }
+    let generic_parameter_list = child(
+        child(
+            child(child(root, "type_section"), "type_declaration"),
+            "type_symbol_declaration",
+        ),
+        "generic_parameter_list",
+    );
+    let found: Vec<_> = children(generic_parameter_list, "parameter_declaration")
+        .into_iter()
+        .flat_map(|parameter| children(parameter, "symbol_declaration_list"))
+        .flat_map(|list| children(list, "symbol_declaration"))
+        .map(|symbol| {
+            let name = symbol
+                .child_by_field_name("name")
+                .expect("symbol_declaration must have a name field");
+            assert_eq!(name.kind(), "identifier");
+            name.utf8_text(source.as_bytes()).unwrap()
+        })
+        .collect();
+    assert_eq!(found, ["A", "B"]);
+    assert_rejected("type Pair[T, out] {.importcpp: \"Pair\".} = object\n");
+}
+
+#[test]
+fn template_empty_statement_defaults_keep_declared_parameter() {
+    for default_value in ["(;;)", "(;; discard)"] {
+        let source = format!("template invoke(x: untyped = {default_value}) = x\n");
+        let facts = run_clean(&source);
+        assert_eq!(
+            facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+            ["invoke"]
+        );
+        assert_eq!(
+            facts.functions[0]
+                .params
+                .iter()
+                .map(|p| p.name)
+                .collect::<Vec<_>>(),
+            ["x"]
+        );
+        assert_eq!(facts.functions[0].return_type, None);
+        assert_eq!(facts.functions[0].sole_call, None);
+        assert!(facts.calls.is_empty());
+    }
+    assert_rejected("template invoke(x: untyped = (;;;)) = x\n");
+}
+
+#[test]
+fn member_targets_do_not_declare_locals() {
+    let facts = run_clean(
+        "type Point {.partial.} = object\n  x: int\n  y: int\nproc fill(p: var Point) =\n  let p.x = 1\n  var p.y: int = 2\n  var local = 1\n  inc local\n  echo p.x\n",
+    );
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["Point"]
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["fill"]
+    );
+    assert_eq!(facts.functions[0].params[0].name, "p");
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["inc", "echo"]
+    );
+    assert_eq!(
+        facts
+            .bindings
+            .iter()
+            .map(|b| (b.name, b.pos.line, b.last_write_line))
+            .collect::<Vec<_>>(),
+        [("local", 7, 8)]
+    );
+    assert_rejected(
+        "type Point {.partial.} = object\n  x: int\nproc fill(p: var Point) =\n  let p. = 1\n",
+    );
+    assert_rejected(
+        "type Point {.partial.} = object\n  x: int\nproc fill(p: var Point) =\n  var p.x =\n",
+    );
+}
+
+#[test]
+fn nested_member_target_is_not_a_declaration() {
+    let prefix =
+        "type B {.partial.} = object\n  c:int\ntype T {.partial.} = object\n  b:B\nvar a: T\n";
+    let valid = format!("{prefix}a.b.c = 1\n");
+    let facts = run_clean(&valid);
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["B", "T"]
+    );
+    for invalid in [
+        "var a.b.c = 1\n",
+        "var a.b.c: int = 1\n",
+        "var a.b.c\n",
+        "let value = (; var a.b.c; 0)\n",
+    ] {
+        let rejected = format!("{prefix}{invalid}");
+        let input = FileInput {
+            lang: Lang::Nim,
+            path: "gap.nim",
+            source: &rejected,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+        assert!(!analysis.timed_out);
+        let pos = analysis
+            .parse_error
+            .expect("nested member declaration fails analysis");
+        let second_dot = prefix.len()
+            + invalid
+                .rfind('.')
+                .expect("invalid declaration holds second dot");
+        assert_eq!(
+            pos.byte,
+            u32::try_from(second_dot).expect("byte offset fits")
+        );
+        assert_eq!(
+            pos.line,
+            u32::try_from(rejected[..second_dot].lines().count()).expect("line fits")
+        );
+    }
+}
+
+#[test]
+fn unquoted_keywords_are_not_binding_names() {
+    fn assert_reserved_binding_rejected_at(source: &str) {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_nim::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let root = tree.root_node();
+        assert!(!root.has_error(), "{}", root.to_sexp());
+        let input = FileInput {
+            lang: Lang::Nim,
+            path: "gap.nim",
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+        assert!(!analysis.timed_out);
+        let pos = analysis.parse_error.unwrap();
+        assert_eq!(pos.byte, 4);
+        assert_eq!(pos.line, 1);
+    }
+    for source in [
+        "let else = 1\n",
+        "let e_l_se = 1\n",
+        "let type = 1\n",
+        "let try = 1\n",
+        "let except = 1\n",
+        "let while = 1\n",
+    ] {
+        assert_reserved_binding_rejected_at(source);
+    }
+    for source in [
+        "for type in [1]: discard\n",
+        "for addr in [1]: discard\n",
+        "for static in [1]: discard\n",
+        "for t_y_p_e in [1]: discard\n",
+    ] {
+        run_clean(source);
+    }
+    assert_reserved_binding_rejected_at("for else in [1]: discard\n");
+    for name in ["else", "e_l_se", "type", "try", "except", "while"] {
+        run_clean(&format!("let `{name}` = 1\n"));
+    }
+    run_clean("proc check() =\n  let Else = 1\n");
+    let facts = run_clean("proc check() =\n  var Else = 1\n");
+    assert_eq!(
+        facts.bindings.iter().map(|b| b.name).collect::<Vec<_>>(),
+        ["Else"]
+    );
+    let facts = run_clean("echo client.else\n");
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["echo"]
+    );
+    let facts = run_clean("discard client.type[:int](1)\n");
+    assert!(facts.calls.iter().any(|c| c.callee == "client.type"));
+    run_clean(
+        "proc check() =\n  let elsewhere = 1\n  let types = 2\n  let trying = 3\n  let exception = 4\n  let whilst = 5\n",
+    );
+    let facts = run_clean(
+        "proc check() =\n  var elsewhere = 1\n  var types = 2\n  var trying = 3\n  var exception = 4\n  var whilst = 5\n",
+    );
+    assert_eq!(
+        facts.bindings.iter().map(|b| b.name).collect::<Vec<_>>(),
+        ["elsewhere", "types", "trying", "exception", "whilst"]
+    );
+    let facts = run_clean("proc score(a,b:int): int = (a div b) mod 2\n");
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["score"]
+    );
+    assert!(facts.calls.is_empty());
+    let facts = run_clean("proc check() =\n  var picked = client.else + `type`\n");
+    assert_eq!(
+        facts.bindings.iter().map(|b| b.name).collect::<Vec<_>>(),
+        ["picked"]
+    );
+    assert!(facts.calls.is_empty());
+}
+
+#[test]
+fn unquoted_do_is_not_a_binding_or_callee() {
+    fn assert_reserved_do_rejected_at(source: &str, byte: u32, line: u32) {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_nim::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let root = tree.root_node();
+        assert!(!root.has_error(), "{}", root.to_sexp());
+        let input = FileInput {
+            lang: Lang::Nim,
+            path: "gap.nim",
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+        assert!(!analysis.timed_out);
+        let pos = analysis.parse_error.unwrap();
+        assert_eq!(pos.byte, byte);
+        assert_eq!(pos.line, line);
+    }
+    assert_reserved_do_rejected_at("let do = 1\n", 4, 1);
+    assert_reserved_do_rejected_at("do()\n", 0, 1);
+    assert_reserved_do_rejected_at("let d_O = 1\n", 4, 1);
+    let facts = run_clean("let `do` = 1\nsend do (v: int):\n  echo v\n");
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        [""]
+    );
+    assert_eq!(facts.functions[0].params[0].name, "v");
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["send", "echo"]
+    );
+    let facts = run_clean(
+        "type T = object\n  `do`: int\nproc touch(p: var T) =\n  p.do = 1\n  echo p.do\n",
+    );
+    assert_eq!(
+        facts.types.iter().map(|ty| ty.name).collect::<Vec<_>>(),
+        ["T"]
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["touch"]
+    );
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["echo"]
+    );
+    let facts = run_clean(
+        "proc show() =\n  var doStuff = 1\n  var Do = 2\n  echo doStuff\n  echo DO\n  echo D_O\n",
+    );
+    assert_eq!(
+        facts.bindings.iter().map(|b| b.name).collect::<Vec<_>>(),
+        ["doStuff", "Do"]
+    );
+    assert_eq!(
+        facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+        ["echo", "echo", "echo"]
+    );
+    let facts = run_clean(
+        "type Point = object\nproc `do`[T](p: Point; n:T): T = n\nlet p=Point()\ndiscard p.do[:int](1)\n",
+    );
+    assert!(facts.calls.iter().any(|c| c.callee == "p.do"));
+}
+
+#[test]
+fn bounded_escapes_allow_terminal_shortening_and_full_width_suffixes() {
+    let facts = run_clean(
+        r#"let short_u = "\u2"
+let short_u_upper = "\U20"
+let short_x = "\x4"
+let short_x_upper = "\X4"
+let full_u_suffix = "\u20ACa"
+let full_x_suffix = "\X41b"
+let braced_max = "\u{10ffff}"
+let braced_padded_suffix = "\U{000041}z"
+let decimal_padded_suffix = "\000255a"
+let decimal_full_suffix = "\255b"
+let mark = '\x4'
+let letter = '\x41'
+let long_upper_escape = "\U00110000"
+proc after*() = discard
+"#,
+    );
+    assert_eq!(
+        facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+        ["after"]
+    );
+    assert!(facts.functions[0].exported());
+}
+
+#[test]
+fn unbounded_or_misplaced_escapes_are_rejected_in_strings_and_chars() {
+    for source in [
+        r#"let bad = "\u20z""#,
+        r#"let bad = "\U20z""#,
+        r#"let bad = "\x4z""#,
+        r#"let bad = "\X4z""#,
+        r#"let bad = "\u""#,
+        r#"let bad = "\x""#,
+        r#"let bad = "\u{}""#,
+        r#"let bad = "\u{zz}""#,
+        r#"let bad = "\u{41x}""#,
+        r#"let bad = '\u20AC'"#,
+        r#"let bad = '\u{41}'"#,
+    ] {
+        assert_rejected(source);
+    }
+}
+
+#[test]
+fn out_of_range_escapes_parse_raw_but_fail_analysis_at_the_backslash() {
+    for source in [
+        r#"let bad = "\u{110000}""#,
+        r#"let bad = "\U{00110000}""#,
+        r#"let bad = "\u{DEADBEEF}""#,
+        r#"let bad = "\256""#,
+        r#"let bad = "\000256""#,
+        r#"let bad = "\2552""#,
+        r#"let bad = '\256'"#,
+    ] {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_nim::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let root = tree.root_node();
+        assert!(!root.has_error(), "{source}: {}", root.to_sexp());
+        let input = FileInput {
+            lang: Lang::Nim,
+            path: "gap.nim",
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+        assert!(!analysis.timed_out, "{source}");
+        let pos = analysis
+            .parse_error
+            .expect("out-of-range escape fails analysis");
+        let slash = source.find('\\').expect("source holds its escape");
+        assert_eq!(
+            pos.byte,
+            u32::try_from(slash).expect("byte offset fits"),
+            "{source}"
+        );
+        assert_eq!(
+            pos.line,
+            u32::try_from(source[..slash].matches('\n').count() + 1).expect("line fits"),
+            "{source}"
+        );
+    }
+    let facts = run_clean(r#"let raw = r"\u{110000} \256 \x""#);
+    assert!(facts.functions.is_empty());
+}
+#[test]
+fn while_try_if_and_case_conditions_keep_outer_body() {
+    fn direct<'a>(node: tree_sitter::Node<'a>, kind: &str) -> tree_sitter::Node<'a> {
+        let mut cursor = node.walk();
+        node.named_children(&mut cursor)
+            .find(|child| child.kind() == kind)
+            .unwrap_or_else(|| panic!("{} must have a direct {kind} child", node.kind()))
+    }
+    fn assert_analyze_rejected(source: &str) {
+        let input = FileInput {
+            lang: Lang::Nim,
+            path: "gap.nim",
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &NO_CUSTOM);
+        assert!(!analysis.timed_out, "{source}");
+        assert!(
+            analysis.parse_error.is_some(),
+            "missing try handler must fail real analysis: {source}"
+        );
+    }
+    fn check(source: &str, condition_kind: &str, echo_line: u32) {
+        let facts = run_clean(source);
+        assert_eq!(
+            facts.functions.iter().map(|f| f.name).collect::<Vec<_>>(),
+            ["loop"]
+        );
+        assert_eq!(
+            facts.calls.iter().map(|c| c.callee).collect::<Vec<_>>(),
+            ["echo"]
+        );
+        assert_eq!(facts.calls[0].pos.line, echo_line);
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_nim::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let root = tree.root_node();
+        assert!(!root.has_error());
+        let proc_body = direct(root, "proc_declaration")
+            .child_by_field_name("body")
+            .expect("proc_declaration must have a body field");
+        let while_node = direct(proc_body, "while");
+        let condition = while_node
+            .child_by_field_name("condition")
+            .expect("while must have a condition field");
+        let body = while_node
+            .child_by_field_name("body")
+            .expect("while must have a body field");
+        assert_eq!(condition.kind(), condition_kind);
+        assert!(body.named_child_count() > 0, "while body must be nonempty");
+        let mut cursor = while_node.walk();
+        assert!(
+            while_node.children(&mut cursor).any(|child| {
+                child.kind() == ":"
+                    && condition.end_byte() <= child.start_byte()
+                    && child.end_byte() <= body.start_byte()
+            }),
+            "while body must follow its separator colon"
+        );
+        let break_node = direct(body, "break_statement");
+        assert!(
+            body.start_byte() <= break_node.start_byte()
+                && break_node.end_byte() <= body.end_byte(),
+            "break_statement must lie inside the while body field"
+        );
+        assert!(
+            condition.end_byte() <= body.start_byte(),
+            "{condition_kind} condition {}..{} must end before the while body {}..{}",
+            condition.start_byte(),
+            condition.end_byte(),
+            body.start_byte(),
+            body.end_byte()
+        );
+        if condition_kind == "try" {
+            let try_body = condition
+                .child_by_field_name("body")
+                .expect("try condition must have a body field");
+            let except_body = direct(condition, "except_branch")
+                .child_by_field_name("consequence")
+                .expect("except_branch must have a consequence field");
+            assert!(
+                try_body.end_byte() <= except_body.start_byte(),
+                "try body must end before the except consequence begins"
+            );
+            for (label, node) in [("try body", try_body), ("except consequence", except_body)] {
+                assert!(
+                    node.start_byte() >= condition.start_byte()
+                        && node.end_byte() <= condition.end_byte()
+                        && node.end_byte() <= body.start_byte(),
+                    "{label} {}..{} must stay inside the try condition and before the while body",
+                    node.start_byte(),
+                    node.end_byte()
+                );
+            }
+        }
+    }
+    check(
+        "proc loop() =\n  while try:\n    false\n  except CatchableError:\n    false\n  :\n    break\n  echo \"finished\"\n",
+        "try",
+        8,
+    );
+    check(
+        "proc loop() =\n  while if true:\n    false\n  else:\n    true\n  : break\n  echo \"finished\"\n",
+        "if",
+        7,
+    );
+    check(
+        "proc loop() =\n  while case 1\n  of 0: true\n  else: false\n  : break\n  echo \"finished\"\n",
+        "case",
+        6,
+    );
+    check(
+        "proc loop() =\n  while block: false\n  : break\n  echo \"finished\"\n",
+        "block",
+        4,
+    );
+    assert_rejected("while try:\n  true\nexcept:\n  false\nbreak\n");
+    assert_analyze_rejected("while try:\n  false\n: discard\n");
+    assert_rejected("while true:");
+}

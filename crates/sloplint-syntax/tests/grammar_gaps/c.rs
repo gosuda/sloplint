@@ -1175,3 +1175,261 @@ fn balanced_semicolon_macro_separators_preserve_following_code() {
         );
     }
 }
+
+fn function_body<'tree>(tree: &'tree tree_sitter::Tree) -> tree_sitter::Node<'tree> {
+    let root = tree.root_node();
+    let mut body = None;
+    for index in 0..root.named_child_count() {
+        let child = root
+            .named_child(u32::try_from(index).expect("child index fits in u32"))
+            .expect("counted named child");
+        if child.kind() == "function_definition" {
+            assert!(body.is_none(), "exactly one function definition");
+            body = Some(
+                child
+                    .child_by_field_name("body")
+                    .expect("the function body"),
+            );
+        }
+    }
+    let body = body.expect("exactly one function definition");
+    assert_eq!(body.kind(), "compound_statement");
+    body
+}
+
+fn assert_children<'tree>(
+    source: &str,
+    parent: tree_sitter::Node<'tree>,
+    first: u32,
+    expected: &[(&str, &str)],
+) -> Vec<tree_sitter::Node<'tree>> {
+    assert_eq!(
+        parent.named_child_count(),
+        usize::try_from(first).expect("sibling index fits in usize") + expected.len(),
+        "table covers every remaining named child"
+    );
+    let mut children = Vec::with_capacity(expected.len());
+    let mut previous_end = None;
+    for (position, &(kind, text)) in expected.iter().enumerate() {
+        let index = first + u32::try_from(position).expect("sibling count fits in u32");
+        let node = parent.named_child(index).expect("counted named child");
+        assert_eq!((node.kind(), &source[node.byte_range()]), (kind, text));
+        if let Some(end) = previous_end {
+            assert!(end <= node.byte_range().start);
+        }
+        previous_end = Some(node.byte_range().end);
+        children.push(node);
+    }
+    children
+}
+
+#[test]
+fn consecutive_invocations_of_a_semicolon_macro_stay_separate() {
+    let source = concat!(
+        "#define APPLY(x) (void)(x);\n",
+        "int f(int);\n",
+        "void note(int);\n",
+        "void run(void) {\n",
+        "APPLY(f(1))\n",
+        "APPLY(f(2))\n",
+        "note(3);\n",
+        "}\n",
+    );
+    let tree = parse_clean(source);
+    let body = function_body(&tree);
+    let children = assert_children(
+        source,
+        body,
+        0,
+        &[
+            ("macro_declaration", "APPLY(f(1))"),
+            ("macro_declaration", "APPLY(f(2))"),
+            ("expression_statement", "note(3);"),
+        ],
+    );
+    assert!(children[0].byte_range().end <= children[1].byte_range().start);
+    let analysis = run(source);
+    assert!(analysis.parse_error.is_none() && !analysis.timed_out);
+    assert_eq!(function_names(&analysis), ["run"]);
+    let note_call = analysis
+        .facts
+        .calls
+        .iter()
+        .find(|call| call.callee == "note")
+        .expect("note stays a call");
+    assert_eq!(note_call.args.len(), 1);
+}
+
+#[test]
+fn guarded_consecutive_invocations_of_a_semicolon_macro_stay_separate() {
+    let source = concat!(
+        "#define CHECK(x) (void)(x);\n",
+        "int f(int);\n",
+        "void run(int x) {\n",
+        "#if 1\n",
+        "CHECK(f(x))\n",
+        "CHECK(f(x))\n",
+        "CHECK(f(x))\n",
+        "CHECK(f(x))\n",
+        "if(x) return;\n",
+        "#endif\n",
+        "}\n",
+    );
+    let tree = parse_clean(source);
+    let body = function_body(&tree);
+    let guard = body.named_child(0).expect("the preprocessor guard");
+    assert_eq!(guard.kind(), "preproc_if");
+    let condition = guard.named_child(0).expect("the guard condition");
+    assert_eq!(&source[condition.byte_range()], "1");
+    let children = assert_children(
+        source,
+        guard,
+        1,
+        &[
+            ("macro_declaration", "CHECK(f(x))"),
+            ("macro_declaration", "CHECK(f(x))"),
+            ("macro_declaration", "CHECK(f(x))"),
+            ("macro_declaration", "CHECK(f(x))"),
+            ("if_statement", "if(x) return;"),
+        ],
+    );
+    assert!(condition.byte_range().end <= children[0].byte_range().start);
+    let if_statement = children[4];
+    assert_eq!(
+        if_statement.parent().map(|parent| parent.kind()),
+        Some("preproc_if")
+    );
+    let consequence = if_statement
+        .child_by_field_name("consequence")
+        .expect("the if consequence");
+    assert_eq!(consequence.kind(), "return_statement");
+    let analysis = run(source);
+    assert!(analysis.parse_error.is_none() && !analysis.timed_out);
+    assert_eq!(function_names(&analysis), ["run"]);
+}
+
+#[test]
+fn semicolon_macro_steps_do_not_swallow_following_control_flow() {
+    let prefix = "#define STEP(q) (void)(q);\nint f(int);\nvoid run(int x) {\n";
+
+    let source = format!("{prefix}STEP(f(x))\nSTEP(f(x))\nif(x) return;\n}}\n");
+    let tree = parse_clean(&source);
+    let body = function_body(&tree);
+    let children = assert_children(
+        &source,
+        body,
+        0,
+        &[
+            ("macro_declaration", "STEP(f(x))"),
+            ("macro_declaration", "STEP(f(x))"),
+            ("if_statement", "if(x) return;"),
+        ],
+    );
+    assert!(children[0].byte_range().end <= children[1].byte_range().start);
+    let if_statement = children[2];
+    assert_eq!(
+        if_statement.parent().map(|parent| parent.kind()),
+        Some("compound_statement")
+    );
+    let consequence = if_statement
+        .child_by_field_name("consequence")
+        .expect("the if consequence");
+    assert_eq!(consequence.kind(), "return_statement");
+
+    let source = format!("{prefix}#if 1\nSTEP(f(x))\nreturn;\n#endif\n}}\n");
+    let tree = parse_clean(&source);
+    let body = function_body(&tree);
+    let guard = body.named_child(0).expect("the preprocessor guard");
+    assert_eq!(guard.kind(), "preproc_if");
+    let children = assert_children(
+        &source,
+        guard,
+        1,
+        &[
+            ("macro_declaration", "STEP(f(x))"),
+            ("return_statement", "return;"),
+        ],
+    );
+    assert_eq!(
+        children[1].parent().map(|parent| parent.kind()),
+        Some("preproc_if")
+    );
+    assert!(children[0].byte_range().end <= children[1].byte_range().start);
+
+    let source = format!("{prefix}#if 1\nSTEP(f(x))\n#endif\nif(x) return;\n}}\n");
+    let tree = parse_clean(&source);
+    let body = function_body(&tree);
+    let guard = body.named_child(0).expect("the preprocessor guard");
+    assert_eq!(guard.kind(), "preproc_if");
+    assert_children(&source, guard, 1, &[("macro_declaration", "STEP(f(x))")]);
+    let children = assert_children(&source, body, 1, &[("if_statement", "if(x) return;")]);
+    let if_statement = children[0];
+    assert_eq!(
+        if_statement.parent().map(|parent| parent.kind()),
+        Some("compound_statement")
+    );
+    let consequence = if_statement
+        .child_by_field_name("consequence")
+        .expect("the if consequence");
+    assert_eq!(consequence.kind(), "return_statement");
+    assert!(guard.byte_range().end <= if_statement.byte_range().start);
+
+    let source = format!("{prefix}#if 1\nSTEP(f(x))\n#endif\nreturn;\n}}\n");
+    let tree = parse_clean(&source);
+    let body = function_body(&tree);
+    let guard = body.named_child(0).expect("the preprocessor guard");
+    assert_eq!(guard.kind(), "preproc_if");
+    assert_children(&source, guard, 1, &[("macro_declaration", "STEP(f(x))")]);
+    let children = assert_children(&source, body, 1, &[("return_statement", "return;")]);
+    let return_statement = children[0];
+    assert_eq!(
+        return_statement.parent().map(|parent| parent.kind()),
+        Some("compound_statement")
+    );
+    assert!(guard.byte_range().end <= return_statement.byte_range().start);
+}
+
+#[test]
+fn semicolon_macros_in_braced_if_else_arms_stay_separate() {
+    let source = concat!(
+        "#define CHECK(value) (void)(value);\n",
+        "int eval(int); void run(int x){ if(x) { CHECK(eval(x)) CHECK(eval(x)) } else { CHECK(eval(0)) } }\n",
+    );
+    let tree = parse_clean(source);
+    let root = tree.root_node();
+    let prototype = root.named_child(1).expect("the eval prototype");
+    assert_eq!(
+        (prototype.kind(), &source[prototype.byte_range()]),
+        ("declaration", "int eval(int);")
+    );
+    let body = function_body(&tree);
+    let if_statement = body.named_child(0).expect("the if statement");
+    assert_eq!(if_statement.kind(), "if_statement");
+    let consequence = if_statement
+        .child_by_field_name("consequence")
+        .expect("the if consequence");
+    assert_eq!(consequence.kind(), "compound_statement");
+    let alternative_clause = if_statement
+        .child_by_field_name("alternative")
+        .expect("the else clause");
+    assert_eq!(alternative_clause.kind(), "else_clause");
+    let alternative = alternative_clause.named_child(0).expect("the else body");
+    assert_eq!(alternative.kind(), "compound_statement");
+    let checks = assert_children(
+        source,
+        consequence,
+        0,
+        &[
+            ("macro_declaration", "CHECK(eval(x))"),
+            ("macro_declaration", "CHECK(eval(x))"),
+        ],
+    );
+    assert!(checks[0].byte_range().end <= checks[1].byte_range().start);
+    assert_children(
+        source,
+        alternative,
+        0,
+        &[("macro_declaration", "CHECK(eval(0))")],
+    );
+    assert!(consequence.byte_range().end <= alternative_clause.byte_range().start);
+}

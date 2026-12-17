@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
 struct LangIdentity {
@@ -240,6 +241,18 @@ impl NimIdent<'_> {
 impl PartialEq for NimIdent<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.bytes().eq(other.bytes())
+    }
+}
+
+impl PartialOrd for NimIdent<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for NimIdent<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.bytes().cmp(other.bytes())
     }
 }
 

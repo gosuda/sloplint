@@ -1,6 +1,6 @@
 --- a/grammar.js
 +++ b/grammar.js
-@@ -32,12 +32,113 @@
+@@ -32,12 +32,130 @@
    SUBSCRIPT: 17,
  };
  
@@ -27,10 +27,27 @@
 +  return seq(conditionalArms($, test), optional(seq(preprocessor('else'), test)), preprocessor('endif'), '\n');
 +}
 +
++function keywordLedStatement($) {
++  return choice(
++    $.if_statement,
++    $.while_statement,
++    $.do_statement,
++    $.for_statement,
++    $.switch_statement,
++    $.return_statement,
++    $.break_statement,
++    $.continue_statement,
++    $.goto_statement,
++  );
++}
++
  module.exports = grammar({
    name: 'c',
  
    conflicts: $ => [
++    [$._macro_keyword_sequence, $._macro_terminal_sequence, $.statement],
++    [$._block_item, $._preproc_keyword_sequence],
++    [$._macro_keyword_sequence, $.statement],
 +    [$.if_statement, $._conditional_branch],
 +    [$.preproc_guard, $.guarded_else_clause],
 +    [$._separator_arguments, $.sized_type_specifier],
@@ -115,7 +132,7 @@
      [$.type_specifier, $.expression],
      [$.type_specifier, $.expression, $.macro_type_specifier],
      [$.type_specifier, $.macro_type_specifier],
-@@ -45,14 +146,193 @@
+@@ -45,14 +163,193 @@
      [$.sized_type_specifier],
      [$.attributed_statement],
      [$._declaration_modifiers, $.attributed_statement],
@@ -310,7 +327,7 @@
    ],
  
    extras: $ => [
-@@ -82,13 +362,16 @@
+@@ -82,13 +379,16 @@
    word: $ => $.identifier,
  
    rules: {
@@ -328,7 +345,7 @@
        $.declaration,
        $._top_level_statement,
        $.attributed_statement,
-@@ -100,23 +383,39 @@
+@@ -100,23 +400,41 @@
        $.preproc_def,
        $.preproc_function_def,
        $.preproc_call,
@@ -353,6 +370,8 @@
        $.declaration,
 +      alias($._storage_macro_declaration, $.macro_declaration),
        $.statement,
++      $._macro_keyword_sequence,
++      $._preproc_keyword_sequence,
        $.attributed_statement,
        $.type_definition,
        $._empty_declaration,
@@ -370,7 +389,7 @@
      ),
  
      // Preprocesser
-@@ -129,42 +428,159 @@
+@@ -129,42 +447,159 @@
          $.identifier,
          alias($.preproc_call_expression, $.call_expression),
        )),
@@ -511,8 +530,8 @@
 +      $.preproc_call,
 +      $.preproc_null,
 +    )),
- 
 +
+ 
      preproc_arg: _ => token(prec(-1, /\S([^/\n]|\/[^*]|\\\r?\n)*/)),
      preproc_directive: _ => /#[ \t]*[a-zA-Z0-9]\w*/,
  
@@ -541,7 +560,7 @@
      _preproc_expression: $ => choice(
        $.identifier,
        alias($.preproc_call_expression, $.call_expression),
-@@ -199,7 +615,20 @@
+@@ -199,7 +634,20 @@
  
      preproc_argument_list: $ => seq(
        '(',
@@ -563,7 +582,7 @@
        ')',
      ),
  
-@@ -240,57 +669,366 @@
+@@ -240,42 +688,167 @@
      function_definition: $ => seq(
        optional($.ms_call_modifier),
        $._declaration_specifiers,
@@ -708,7 +727,7 @@
      ),
 -    _type_definition_type: $ => seq(repeat($.type_qualifier), field('type', $.type_specifier), repeat($.type_qualifier)),
 -    _type_definition_declarators: $ => commaSep1(field('declarator', $._type_declarator)),
- 
++
 +    type_definition: $ => choice(
 +      seq(
 +        optional('__extension__'),
@@ -750,17 +769,16 @@
 +      repeat(choice($.ms_call_modifier, $.macro_attribute)),
 +      field('declarator', $._type_declarator),
 +    )),
-+
+ 
      _declaration_modifiers: $ => choice(
        $.storage_class_specifier,
-       $.type_qualifier,
+@@ -283,13 +856,212 @@
        $.attribute_specifier,
        $.attribute_declaration,
        $.ms_declspec_modifier,
 +      $.macro_attribute,
-     ),
- 
--    _declaration_specifiers: $ => prec.right(seq(
++    ),
++
 +    // Vendor headers pre-decorate declarations with attribute-like macros:
 +    // `__IO uint32_t ISER[1];`, `VKAPI_ATTR VkBool32 VKAPI_CALL f(void);`,
 +    // `int WINAPI wWinMain(...)`. The `word` token intercepts every
@@ -860,7 +878,7 @@
 +    _storage_macro_declaration: $ => prec.dynamic(PREC.PAREN_DECLARATOR - 1, seq(
 +      repeat($.type_qualifier),
 +      $.storage_class_specifier,
-       repeat($._declaration_modifiers),
++      repeat($._declaration_modifiers),
 +      $.identifier,
 +      $.macro_argument_list,
 +      choice(
@@ -896,7 +914,23 @@
 +    _macro_declaration_stmt: $ => seq(
 +      $.identifier,
 +      $.macro_argument_list,
+     ),
+ 
+-    _declaration_specifiers: $ => prec.right(seq(
++    _macro_keyword_sequence: $ => prec.dynamic(1, seq(
++      repeat1(alias($._macro_declaration_stmt, $.macro_declaration)),
++      keywordLedStatement($),
++    )),
++    _macro_terminal_sequence: $ => prec.dynamic(-1,
++      repeat1(alias($._macro_declaration_stmt, $.macro_declaration)),
 +    ),
++    _preproc_keyword_sequence: $ => prec.dynamic(2, seq(
++      choice(
++        alias($.preproc_if_in_statement, $.preproc_if),
++        alias($.preproc_ifdef_in_statement, $.preproc_ifdef),
++      ),
++      keywordLedStatement($),
++    )),
 +
 +    // Macro arguments that are not expressions (types, member names, DSL
 +    // keywords, operators) accepted as a permissive token list.
@@ -927,11 +961,10 @@
 +        alias($.preproc_if_in_declaration_specifiers, $.preproc_if),
 +        alias($.preproc_ifdef_in_declaration_specifiers, $.preproc_ifdef),
 +      )),
-       field('type', $.type_specifier),
++      field('type', $.type_specifier),
        repeat($._declaration_modifiers),
--    )),
 +    ),
- 
++
 +    // Parameter specifiers differ from _declaration_specifiers in one way:
 +    // the pre-type qualifier is a bare identifier — no argument list. In a
 +    // parameter list `T (&arr)[N]` is a parenthesized declarator
@@ -943,18 +976,18 @@
 +        $._declaration_modifiers,
 +        alias($._macro_qualifier_bare, $.macro_qualifier),
 +      )),
-+      field('type', $.type_specifier),
-+      repeat($._declaration_modifiers),
+       field('type', $.type_specifier),
+       repeat($._declaration_modifiers),
+-    )),
 +    ),
 +
 +    _function_prefix: $ => prec.dynamic(-4, seq($.identifier, $.macro_argument_list)),
 +
 +    _macro_qualifier_bare: $ => prec.dynamic(-1, seq($.identifier)),
-+
+ 
      linkage_specification: $ => seq(
        'extern',
-       field('value', $.string_literal),
-@@ -301,10 +1039,31 @@
+@@ -301,10 +1073,31 @@
        )),
      ),
  
@@ -987,7 +1020,7 @@
        ')',
      ),
  
-@@ -341,6 +1100,13 @@
+@@ -341,6 +1134,13 @@
        '__vectorcall',
      ),
  
@@ -1001,7 +1034,7 @@
      ms_restrict_modifier: _ => '__restrict',
  
      ms_unsigned_ptr_modifier: _ => '__uptr',
-@@ -368,6 +1134,8 @@
+@@ -368,6 +1168,8 @@
        $.function_declarator,
        $.array_declarator,
        $.parenthesized_declarator,
@@ -1010,7 +1043,7 @@
        $.identifier,
      ),
  
-@@ -377,10 +1145,13 @@
+@@ -377,10 +1179,13 @@
        alias($._function_declaration_declarator, $.function_declarator),
        $.array_declarator,
        $.parenthesized_declarator,
@@ -1024,7 +1057,7 @@
        alias($.attributed_field_declarator, $.attributed_declarator),
        alias($.pointer_field_declarator, $.pointer_declarator),
        alias($.function_field_declarator, $.function_declarator),
-@@ -390,13 +1161,14 @@
+@@ -390,13 +1195,14 @@
      ),
  
      _type_declarator: $ => choice(
@@ -1040,7 +1073,7 @@
        $.primitive_type,
      ),
  
-@@ -409,25 +1181,25 @@
+@@ -409,25 +1215,25 @@
  
      parenthesized_declarator: $ => prec.dynamic(PREC.PAREN_DECLARATOR, seq(
        '(',
@@ -1070,7 +1103,7 @@
        $._abstract_declarator,
        ')',
      )),
-@@ -448,28 +1220,56 @@
+@@ -448,28 +1254,56 @@
  
      pointer_declarator: $ => prec.dynamic(1, prec.right(seq(
        optional($.ms_based_modifier),
@@ -1136,7 +1169,7 @@
        field('declarator', optional($._abstract_declarator)),
      ))),
  
-@@ -507,6 +1307,11 @@
+@@ -507,6 +1341,11 @@
        field('parameters', $.parameter_list),
      )),
  
@@ -1148,7 +1181,7 @@
      _old_style_function_declarator: $ => seq(
        field('declarator', $._declarator),
        field('parameters', alias($._old_style_parameter_list, $.parameter_list)),
-@@ -543,6 +1348,8 @@
+@@ -543,6 +1382,8 @@
  
      init_declarator: $ => seq(
        field('declarator', $._declarator),
@@ -1157,7 +1190,15 @@
        '=',
        field('value', choice($.initializer_list, $.expression)),
      ),
-@@ -563,6 +1370,7 @@
+@@ -550,6 +1391,7 @@
+     compound_statement: $ => seq(
+       '{',
+       repeat($._block_item),
++      optional($._macro_terminal_sequence),
+       '}',
+     ),
+ 
+@@ -563,6 +1405,7 @@
        '__inline__',
        '__forceinline',
        'thread_local',
@@ -1165,7 +1206,7 @@
        '__thread',
      ),
  
-@@ -574,6 +1382,8 @@
+@@ -574,6 +1417,8 @@
        '__restrict__',
        '__extension__',
        '_Atomic',
@@ -1174,7 +1215,7 @@
        '_Noreturn',
        'noreturn',
        '_Nonnull',
-@@ -591,9 +1401,11 @@
+@@ -591,9 +1436,11 @@
        $.struct_specifier,
        $.union_specifier,
        $.enum_specifier,
@@ -1186,7 +1227,7 @@
        $._type_identifier,
      ),
  
-@@ -601,6 +1413,8 @@
+@@ -601,6 +1448,8 @@
        seq(
          repeat(choice(
            'signed',
@@ -1195,7 +1236,7 @@
            'unsigned',
            'long',
            'short',
-@@ -611,6 +1425,8 @@
+@@ -611,6 +1460,8 @@
          ))),
          repeat1(choice(
            'signed',
@@ -1204,7 +1245,7 @@
            'unsigned',
            'long',
            'short',
-@@ -619,6 +1435,8 @@
+@@ -619,6 +1470,8 @@
        seq(
          repeat1(choice(
            'signed',
@@ -1213,7 +1254,7 @@
            'unsigned',
            'long',
            'short',
-@@ -630,6 +1448,8 @@
+@@ -630,6 +1483,8 @@
          ))),
          repeat(choice(
            'signed',
@@ -1222,7 +1263,7 @@
            'unsigned',
            'long',
            'short',
-@@ -652,6 +1472,20 @@
+@@ -652,6 +1507,20 @@
        'charptr_t',
        'nullptr_t',
        'max_align_t',
@@ -1243,7 +1284,7 @@
        ...[8, 16, 32, 64].map(n => `int${n}_t`),
        ...[8, 16, 32, 64].map(n => `uint${n}_t`),
        ...[8, 16, 32, 64].map(n => `char${n}_t`),
-@@ -659,53 +1493,67 @@
+@@ -659,53 +1528,67 @@
  
      enum_specifier: $ => seq(
        'enum',
@@ -1275,13 +1316,7 @@
          alias($.preproc_if_in_enumerator_list, $.preproc_if),
          alias($.preproc_ifdef_in_enumerator_list, $.preproc_ifdef),
 -        seq($.preproc_call, ','),
-+        alias($.preproc_if_in_enumerator_list_no_comma, $.preproc_if),
-+        alias($.preproc_ifdef_in_enumerator_list_no_comma, $.preproc_ifdef),
-+        $.preproc_def,
-+        $.preproc_call,
-+        $.preproc_null,
-+        ',',
-       )),
+-      )),
 -      optional(seq(
 -        choice(
 -          $.enumerator,
@@ -1289,7 +1324,13 @@
 -          alias($.preproc_ifdef_in_enumerator_list_no_comma, $.preproc_ifdef),
 -          $.preproc_call,
 -        ),
--      )),
++        alias($.preproc_if_in_enumerator_list_no_comma, $.preproc_if),
++        alias($.preproc_ifdef_in_enumerator_list_no_comma, $.preproc_ifdef),
++        $.preproc_def,
++        $.preproc_call,
++        $.preproc_null,
++        ',',
+       )),
        '}',
      ),
  
@@ -1327,7 +1368,7 @@
        choice(
          seq(
            field('name', $._type_identifier),
-@@ -713,8 +1561,8 @@
+@@ -713,8 +1596,8 @@
          ),
          field('body', $.field_declaration_list),
        ),
@@ -1338,7 +1379,7 @@
  
      field_declaration_list: $ => seq(
        '{',
-@@ -727,19 +1575,43 @@
+@@ -727,19 +1610,43 @@
        $.preproc_def,
        $.preproc_function_def,
        $.preproc_call,
@@ -1385,7 +1426,7 @@
      )),
  
      bitfield_clause: $ => seq(':', $.expression),
-@@ -751,14 +1623,47 @@
+@@ -751,14 +1658,47 @@
  
      variadic_parameter: _ => '...',
  
@@ -1436,7 +1477,7 @@
      _old_style_parameter_list: $ => seq(
        '(',
        commaSep(choice($.identifier, $.variadic_parameter)),
-@@ -766,19 +1671,20 @@
+@@ -766,19 +1706,20 @@
      ),
  
      parameter_declaration: $ => seq(
@@ -1462,7 +1503,7 @@
      ),
  
      statement: $ => choice(
-@@ -787,6 +1693,7 @@
+@@ -787,6 +1728,7 @@
      ),
  
      _non_case_statement: $ => choice(
@@ -1470,7 +1511,7 @@
        $.attributed_statement,
        $.labeled_statement,
        $.compound_statement,
-@@ -802,6 +1709,14 @@
+@@ -802,6 +1744,14 @@
        $.goto_statement,
        $.seh_try_statement,
        $.seh_leave_statement,
@@ -1485,7 +1526,7 @@
      ),
  
      _top_level_statement: $ => choice(
-@@ -824,7 +1739,7 @@
+@@ -824,7 +1774,7 @@
      labeled_statement: $ => seq(
        field('label', $._statement_identifier),
        ':',
@@ -1494,7 +1535,7 @@
      ),
  
      // This is missing binary expressions, others were kept so that macro code can be parsed better and code examples
-@@ -841,15 +1756,98 @@
+@@ -841,14 +1791,97 @@
        ';',
      ),
  
@@ -1592,12 +1633,11 @@
 +    // `#ifdef X fin: #endif stmt`: a label may sit alone inside a
 +    // preproc block while its statement follows the `#endif`.
 +    dangling_label: $ => prec.dynamic(4, seq(field('label', $._statement_identifier), ':')),
- 
 +
+ 
      switch_statement: $ => seq(
        'switch',
-       field('condition', $.parenthesized_expression),
-@@ -858,7 +1856,9 @@
+@@ -858,7 +1891,9 @@
  
      case_statement: $ => prec.right(seq(
        choice(
@@ -1608,7 +1648,7 @@
          'default',
        ),
        ':',
-@@ -866,18 +1866,20 @@
+@@ -866,18 +1901,20 @@
          $._non_case_statement,
          $.declaration,
          $.type_definition,
@@ -1631,7 +1671,7 @@
        'while',
        field('condition', $.parenthesized_expression),
        ';',
-@@ -888,7 +1890,7 @@
+@@ -888,7 +1925,7 @@
        '(',
        $._for_statement_body,
        ')',
@@ -1640,7 +1680,7 @@
      ),
      _for_statement_body: $ => seq(
        choice(
-@@ -963,6 +1965,7 @@
+@@ -963,6 +2000,7 @@
        $.call_expression,
        $.field_expression,
        $.compound_literal_expression,
@@ -1648,7 +1688,7 @@
        $.identifier,
        $.number_literal,
        $._string,
-@@ -973,8 +1976,28 @@
+@@ -973,6 +2011,26 @@
        $.parenthesized_expression,
        $.gnu_asm_expression,
        $.extension_expression,
@@ -1657,8 +1697,8 @@
 +      // `unsigned char a[] = { #embed "f" limit(4) };` or
 +      // `const int x = 1 + #embed "b";`.
 +      $.preproc_embed,
-     ),
- 
++    ),
++
 +    preproc_embed: $ => seq(
 +      preprocessor('embed'),
 +      field('path', choice($.string_literal, $.system_lib_string)),
@@ -1672,12 +1712,10 @@
 +      '(',
 +      repeat(choice($.expression, ',')),
 +      ')',
-+    ),
-+
+     ),
+ 
      _string: $ => prec.left(choice(
-       $.string_literal,
-       $.concatenated_string,
-@@ -995,6 +2018,7 @@
+@@ -995,6 +2053,7 @@
      )),
  
      _assignment_left_expression: $ => choice(
@@ -1685,7 +1723,7 @@
        $.identifier,
        $.call_expression,
        $.field_expression,
-@@ -1003,22 +2027,44 @@
+@@ -1003,22 +2062,44 @@
        $.parenthesized_expression,
      ),
  
@@ -1746,7 +1784,7 @@
      )),
  
      pointer_expression: $ => prec.left(PREC.CAST, seq(
-@@ -1053,16 +2099,49 @@
+@@ -1053,16 +2134,49 @@
          ['>>', PREC.SHIFT],
        ];
  
@@ -1803,7 +1841,7 @@
      update_expression: $ => {
        const argument = field('argument', $.expression);
        const operator = field('operator', choice('--', '++'));
-@@ -1126,7 +2205,10 @@
+@@ -1126,7 +2240,10 @@
      )),
  
      gnu_asm_expression: $ => prec(PREC.CALL, seq(
@@ -1815,7 +1853,7 @@
        repeat($.gnu_asm_qualifier),
        '(',
        field('assembly_code', $._string),
-@@ -1143,6 +2225,36 @@
+@@ -1143,6 +2260,36 @@
        ')',
      )),
  
@@ -1852,7 +1890,7 @@
      gnu_asm_qualifier: _ => choice(
        'volatile',
        '__volatile__',
-@@ -1197,8 +2309,59 @@
+@@ -1197,7 +2344,58 @@
      extension_expression: $ => seq('__extension__', $.expression),
  
      // The compound_statement is added to parse macros taking statements as arguments, e.g. MYFORLOOP(1, 10, i, { foo(i); bar(i); })
@@ -1861,7 +1899,7 @@
 +    // separator comma often hides inside the block (`f(a #ifdef X , b
 +    // #endif c)`); between real arguments commas stay strict.
 +    _argument_list_real: $ => choice($.expression, $.compound_statement, $._argument_list_type, $._argument_list_operator),
- 
++
 +    // Assertion macros (munit, CMocka) take a bare comparison operator:
 +    // `assert_int(0, ==, rv)`. No expression can start with these tokens,
 +    // so accepting them in argument position is unambiguous.
@@ -1909,11 +1947,10 @@
 +      optional($._argument_list_real),
 +      ')',
 +    ),
-+
+ 
      field_expression: $ => seq(
        prec(PREC.FIELD, seq(
-         field('argument', $.expression),
-@@ -1216,18 +2379,48 @@
+@@ -1216,18 +2414,48 @@
  
      parenthesized_expression: $ => seq(
        '(',
@@ -1968,7 +2005,7 @@
        '}',
      ),
  
-@@ -1246,6 +2439,15 @@
+@@ -1246,6 +2474,15 @@
          ':',
          field('value', choice($.expression, $.initializer_list)),
        ),
@@ -1984,7 +2021,7 @@
      ),
  
      subscript_designator: $ => seq('[', $.expression, ']'),
-@@ -1260,8 +2462,10 @@
+@@ -1260,8 +2497,10 @@
        const decimal = /[0-9]/;
        const hexDigits = seq(repeat1(hex), repeat(seq(separator, repeat1(hex))));
        const decimalDigits = seq(repeat1(decimal), repeat(seq(separator, repeat1(decimal))));
@@ -1996,7 +2033,7 @@
          optional(choice(/0[xX]/, /0[bB]/)),
          choice(
            seq(
-@@ -1296,13 +2500,30 @@
+@@ -1296,13 +2535,30 @@
  
      // Must concatenate at least 2 nodes, one of which must be a string_literal.
      // Identifier is added to parse macros that are strings, like PRIu64.
@@ -2029,7 +2066,7 @@
      )),
  
      string_literal: $ => seq(
-@@ -1346,12 +2567,25 @@
+@@ -1346,12 +2602,25 @@
      _statement_identifier: $ => alias($.identifier, $.statement_identifier),
  
      _empty_declaration: $ => seq(
@@ -2057,13 +2094,14 @@
        '(',
        field('type', $.type_descriptor),
        ')',
-@@ -1472,3 +2706,59 @@
+@@ -1472,3 +2741,60 @@
  module.exports.preprocessor = preprocessor;
  module.exports.commaSep = commaSep;
  module.exports.commaSep1 = commaSep1;
 +
 +function macroArgument($) {
 +  return choice(
++    seq($.identifier, $.macro_argument_list),
 +    $.identifier,
 +    $.primitive_type,
 +    seq(choice('struct', 'union', 'enum'), $.identifier),

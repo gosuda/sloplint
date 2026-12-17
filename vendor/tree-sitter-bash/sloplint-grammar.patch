@@ -242,7 +242,7 @@ diff --git a/grammar.js b/grammar.js
        '=',
        field('value', $._c_expression),
      ),
-@@ -383,27 +471,39 @@
+@@ -383,25 +471,37 @@
            $.if_statement,
          ),
        ),
@@ -269,30 +269,28 @@ diff --git a/grammar.js b/grammar.js
 +              $.subshell,
 +              alias($._group_ending_pipeline, $.pipeline),
 +            )),
-           ),
++          ),
 +          choice(
 +            $.compound_statement,
 +            $.subshell,
 +            alias($._group_ending_pipeline, $.pipeline),
-+          ),
+           ),
          ),
 -        $._arithmetic_expression,
 -        '))'),
 +        token(prec(-1, '}')),
 +      ),
 +      seq('(', alias($._arithmetic_open, '('), $._arithmetic_body),
-     ),
- 
++    ),
++
 +    _group_ending_pipeline: $ => seq(
 +      $._statement_not_pipeline,
 +      repeat(seq(PIPE_OPERATOR, $._statement_not_pipeline)),
 +      PIPE_OPERATOR,
 +      choice($.compound_statement, $.subshell),
-+    ),
-+
+     ),
+ 
      subshell: $ => seq(
-       '(',
-       $._statements,
 @@ -413,14 +513,14 @@
      pipeline: $ => prec.right(seq(
        $._statement_not_pipeline,
@@ -310,7 +308,7 @@ diff --git a/grammar.js b/grammar.js
        $._statement,
      )),
  
-@@ -433,40 +533,46 @@
+@@ -433,29 +533,29 @@
          prec(1, $.variable_assignment),
          $.test_command,
          $.subshell,
@@ -341,6 +339,14 @@ diff --git a/grammar.js b/grammar.js
            ),
 -          ']]',
 -        ),
+-      ),
+-    ),
+-
+-    _test_command_binary_expression: $ => prec(PREC.ASSIGN,
+-      seq(
+-        field('left', $._expression),
+-        field('operator', '='),
+-        field('right', alias($._regex_no_space, $.regex)),
 +          $.redirected_statement,
 +        )),
 +        ']',
@@ -348,16 +354,8 @@ diff --git a/grammar.js b/grammar.js
 +      seq('[[', $._test_expression, ']]'),
      ),
  
--    _test_command_binary_expression: $ => prec(PREC.ASSIGN,
--      seq(
--        field('left', $._expression),
--        field('operator', '='),
--        field('right', alias($._regex_no_space, $.regex)),
--      ),
--    ),
--
      declaration_command: $ => prec.left(seq(
-       choice('declare', 'typeset', 'export', 'readonly', 'local'),
+@@ -463,10 +563,16 @@
        repeat(choice(
          $._literal,
          $._simple_variable_name,
@@ -406,7 +404,7 @@ diff --git a/grammar.js b/grammar.js
  
 -    heredoc_redirect: $ => seq(
 +    _single_destination_file_redirect: $ => seq(
-       field('descriptor', optional($.file_descriptor)),
++      field('descriptor', optional($.file_descriptor)),
 +      choice(
 +        seq(FILE_OPERATOR, $._file_destination, field('destination', $._literal)),
 +        CLOSE_DESCRIPTOR,
@@ -414,7 +412,7 @@ diff --git a/grammar.js b/grammar.js
 +    ),
 +
 +    _heredoc_opener: $ => seq(
-+      field('descriptor', optional($.file_descriptor)),
+       field('descriptor', optional($.file_descriptor)),
        choice('<<', '<<-'),
        $.heredoc_start,
 -      optional(choice(
@@ -997,7 +995,7 @@ diff --git a/grammar.js b/grammar.js
            alias($._expansion_word, $.word),
            $.array,
            $.process_substitution,
-@@ -1081,37 +1374,53 @@
+@@ -1081,8 +1374,23 @@
      command_substitution: $ => choice(
        seq('$(', $._statements, ')'),
        seq('$(', field('redirect', $.file_redirect), ')'),
@@ -1005,9 +1003,14 @@ diff --git a/grammar.js b/grammar.js
 -      seq('$`', $._statements, '`'),
 +      prec(1, seq('`', $._backtick_command)),
 +      seq('$`', $._backtick_command),
-     ),
- 
-+    _backtick_command: $ => seq($._enter_backticks, optional($._backtick_body), '`', $._leave_backticks),
++    ),
++
++    _backtick_command: $ => prec.dynamic(1, seq(
++      $._enter_backticks,
++      optional($._backtick_body),
++      '`',
++      $._leave_backticks,
++    )),
 +
 +    _backtick_body: $ => choice(
 +      $._statements,
@@ -1015,11 +1018,10 @@ diff --git a/grammar.js b/grammar.js
 +        alias(token(prec(-9, /#([^`\\\r\n]|\\.)*/)), $.comment),
 +        optional($._statements),
 +      ),
-+    ),
-+
+     ),
+ 
      process_substitution: $ => seq(
-       choice('<(', '>('),
-       $._statements,
+@@ -1091,27 +1399,33 @@
        ')',
      ),
  
@@ -1065,7 +1067,7 @@ diff --git a/grammar.js b/grammar.js
      ))),
  
      _simple_variable_name: $ => alias(/\w+/, $.variable_name),
-@@ -1124,18 +1433,15 @@
+@@ -1124,18 +1438,15 @@
  
      word: _ => token(seq(
        choice(
@@ -1123,9 +1125,9 @@ diff --git a/src/scanner.c b/src/scanner.c
  
 -typedef Array(char) String;
 +typedef Array(uint8_t) Delimiter;
- 
-+enum HeredocPhase { HEREDOC_OPENING, HEREDOC_PENDING, HEREDOC_EXPANDING, HEREDOC_AT_END, HEREDOC_REPLAY_LINE };
 +
++enum HeredocPhase { HEREDOC_OPENING, HEREDOC_PENDING, HEREDOC_EXPANDING, HEREDOC_AT_END, HEREDOC_REPLAY_LINE };
+ 
  typedef struct {
      bool is_raw;
 -    bool started;
@@ -1174,6 +1176,12 @@ diff --git a/src/scanner.c b/src/scanner.c
 -    heredoc->started = false;
 -    heredoc->allows_indent = false;
 -    reset_string(&heredoc->delimiter);
+-}
+-
+-static inline void reset(Scanner *scanner) {
+-    for (uint32_t i = 0; i < scanner->heredocs.size; i++) {
+-        reset_heredoc(array_get(&scanner->heredocs, i));
+-    }
 +static void reset(Scanner *scanner) {
 +    trim_heredocs(scanner, 0);
 +    scanner->last_glob_paren_depth = 0;
@@ -1182,12 +1190,6 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    scanner->backtick_depth = 0;
  }
  
--static inline void reset(Scanner *scanner) {
--    for (uint32_t i = 0; i < scanner->heredocs.size; i++) {
--        reset_heredoc(array_get(&scanner->heredocs, i));
--    }
--}
--
  static unsigned serialize(Scanner *scanner, char *buffer) {
      uint32_t size = 0;
  
@@ -1347,15 +1349,15 @@ diff --git a/src/scanner.c b/src/scanner.c
                  return false;
              }
 +            continue;
-         }
--        empty = false;
--        array_push(unquoted_word, lexer->lookahead);
++        }
 +        if (c == quote || (!quote && (c == '\'' || c == '"'))) {
 +            quote = quote ? 0 : c;
 +            heredoc->is_raw = true;
 +        } else if (!append_delimiter_char(&heredoc->delimiter, c)) {
 +            return false;
-+        }
+         }
+-        empty = false;
+-        array_push(unquoted_word, lexer->lookahead);
          advance(lexer);
      }
 -    array_push(unquoted_word, '\0');
@@ -1398,29 +1400,29 @@ diff --git a/src/scanner.c b/src/scanner.c
 +    uint32_t first_pending = scanner->heredocs.size - 1;
 +    while (first_pending > 0 && array_get(&scanner->heredocs, first_pending - 1)->phase == HEREDOC_PENDING) {
 +        first_pending--;
-     }
++    }
 +    if (first_pending != scanner->heredocs.size - 1) {
 +        Heredoc pending = array_pop(&scanner->heredocs);
 +        array_insert(&scanner->heredocs, first_pending, pending);
-+    }
+     }
+-
+-    return false;
 +    lexer->result_symbol = HEREDOC_START;
 +    return true;
-+}
- 
--    return false;
-+static bool heredoc_expansion_follows(int32_t c) {
-+    return iswalnum(c) || (c > 0 && c < 128 && strchr("{(*@?!#-$_", c));
  }
  
 -static bool scan_heredoc_start(Heredoc *heredoc, TSLexer *lexer) {
 -    while (iswspace(lexer->lookahead)) {
 -        skip(lexer);
 -    }
-+enum HeredocMatch { HEREDOC_TEXT, HEREDOC_PREFIX_EXPANSION, HEREDOC_EXACT_END };
++static bool heredoc_expansion_follows(int32_t c) {
++    return iswalnum(c) || (c > 0 && c < 128 && strchr("{(*@?!#-$_", c));
++}
  
 -    lexer->result_symbol = HEREDOC_START;
 -    heredoc->is_raw = lexer->lookahead == '\'' || lexer->lookahead == '"' || lexer->lookahead == '\\';
--
++enum HeredocMatch { HEREDOC_TEXT, HEREDOC_PREFIX_EXPANSION, HEREDOC_EXACT_END };
+ 
 -    bool found_delimiter = advance_word(lexer, &heredoc->delimiter);
 -    if (!found_delimiter) {
 -        reset_string(&heredoc->delimiter);
@@ -1441,12 +1443,12 @@ diff --git a/src/scanner.c b/src/scanner.c
 +        if (dollar && !heredoc->is_raw && heredoc_expansion_follows(lexer->lookahead)) {
 +            mismatch = HEREDOC_PREFIX_EXPANSION;
 +        }
-     }
--    return found_delimiter;
++    }
 +    if (lexer->lookahead == '\n' || lexer->lookahead == '\r' || (delimiter->size > 0 && lexer->eof(lexer)) ||
 +        (backtick_end && lexer->lookahead == '`')) {
 +        return HEREDOC_EXACT_END;
-+    }
+     }
+-    return found_delimiter;
 +    return mismatch;
  }
  
@@ -1902,16 +1904,16 @@ diff --git a/src/scanner.c b/src/scanner.c
              }
 +        } else {
 +            advance(lexer);
-         }
++        }
 +        has_glob |= !iswalpha(c) && c != '.';
 +        if (c == '$' && (lexer->lookahead == '(' || lexer->lookahead == '{' || lexer->lookahead == '\'')) {
 +            scanner->last_glob_paren_depth = depth.paren;
 +            return has_glob;
-+        }
+         }
      }
 +    return false;
- }
- 
++}
++
 +static bool is_test_unary_operator_spelling(int32_t first, uint32_t count) {
 +    if (count == 1) {
 +        switch (first) {
@@ -1958,8 +1960,8 @@ diff --git a/src/scanner.c b/src/scanner.c
 +               (first == 'o' && second == 't');
 +    }
 +    return false;
-+}
-+
+ }
+ 
  static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
 +    if (valid_symbols[FILE_DESTINATION] && !in_error_recovery(valid_symbols)) {
 +        lexer->result_symbol = FILE_DESTINATION;
@@ -2007,15 +2009,15 @@ diff --git a/src/scanner.c b/src/scanner.c
                  advance(lexer);
 -                while (lexer->lookahead != '`' && !lexer->eof(lexer)) {
 -                    advance(lexer);
-+                if (lexer->lookahead != ']') {
-+                    return true;
-                 }
+-                }
 -                if (lexer->eof(lexer)) {
 -                    return false;
 -                }
 -                if (lexer->lookahead == '`') {
 -                    advance(lexer);
--                }
++                if (lexer->lookahead != ']') {
++                    return true;
+                 }
 -                return iswspace(lexer->lookahead) || lexer->eof(lexer);
 +                advance(lexer);
 +                return !lexer->eof(lexer) && !heredoc_word_boundary(lexer->lookahead);
@@ -2098,6 +2100,10 @@ diff --git a/src/scanner.c b/src/scanner.c
 -    if (valid_symbols[HEREDOC_CONTENT] && scanner->heredocs.size > 0 && array_back(&scanner->heredocs)->started &&
 -        !in_error_recovery(valid_symbols)) {
 -        return scan_heredoc_content(scanner, lexer, HEREDOC_CONTENT, HEREDOC_END);
+-    }
+-
+-    if (valid_symbols[HEREDOC_START] && !in_error_recovery(valid_symbols) && scanner->heredocs.size > 0) {
+-        return scan_heredoc_start(array_back(&scanner->heredocs), lexer);
 +    const bool glob_suffix =
 +        valid_symbols[EXTGLOB_PATTERN] && !valid_symbols[BRACE_START] && !iswspace(lexer->lookahead);
 +    if (valid_symbols[BARE_DOLLAR] && !valid_symbols[EXPANSION_WORD] && !in_error_recovery(valid_symbols) && lexer->lookahead == '$') {
@@ -2106,10 +2112,6 @@ diff --git a/src/scanner.c b/src/scanner.c
 +        }
 +        return scan_bare_dollar(scanner, lexer);
      }
--
--    if (valid_symbols[HEREDOC_START] && !in_error_recovery(valid_symbols) && scanner->heredocs.size > 0) {
--        return scan_heredoc_start(array_back(&scanner->heredocs), lexer);
--    }
 -
 -    if (valid_symbols[TEST_OPERATOR] && !valid_symbols[EXPANSION_WORD]) {
 +    if ((valid_symbols[TEST_UNARY_OPERATOR] || valid_symbols[TEST_BINARY_OPERATOR]) && !valid_symbols[EXPANSION_WORD]) {
@@ -2166,9 +2168,8 @@ diff --git a/src/scanner.c b/src/scanner.c
                  }
 -                lexer->result_symbol = TEST_OPERATOR;
 +                lexer->result_symbol = operator_symbol;
-                 return true;
-             }
--            if (iswspace(lexer->lookahead) && valid_symbols[EXTGLOB_PATTERN]) {
++                return true;
++            }
 +            if (operator_spelling &&
 +                (lexer->lookahead == ')' || lexer->lookahead == ']')) {
 +                if (!operator_valid) {
@@ -2176,21 +2177,22 @@ diff --git a/src/scanner.c b/src/scanner.c
 +                }
 +                lexer->mark_end(lexer);
 +                lexer->result_symbol = operator_symbol;
-+                return true;
-+            }
+                 return true;
+             }
+-            if (iswspace(lexer->lookahead) && valid_symbols[EXTGLOB_PATTERN]) {
 +            if (iswspace(lexer->lookahead) && valid_symbols[EXTGLOB_PATTERN] && count == 0) {
                  lexer->result_symbol = EXTGLOB_PATTERN;
                  return true;
              }
+-        }
+-
+-        if (valid_symbols[BARE_DOLLAR] && !in_error_recovery(valid_symbols) && scan_bare_dollar(lexer)) {
+-            return true;
 +            if (iswspace(lexer->lookahead) && valid_symbols[TEST_UNARY_OPERATOR] &&
 +                valid_symbols[TEST_BINARY_OPERATOR]) {
 +                return false;
 +            }
          }
--
--        if (valid_symbols[BARE_DOLLAR] && !in_error_recovery(valid_symbols) && scan_bare_dollar(lexer)) {
--            return true;
--        }
      }
  
 -    if ((valid_symbols[VARIABLE_NAME] || valid_symbols[FILE_DESCRIPTOR] || valid_symbols[HEREDOC_ARROW]) &&

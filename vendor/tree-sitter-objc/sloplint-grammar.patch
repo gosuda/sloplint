@@ -262,7 +262,7 @@
      _top_level_item: ($, original) => choice(
        original,
        $.class_declaration,
-@@ -57,10 +293,81 @@
+@@ -57,8 +293,79 @@
        $.protocol_forward_declaration,
        $.module_import,
        $.compatibility_alias_declaration,
@@ -271,8 +271,8 @@
        $.preproc_linemarker,
 +      $.preproc_null,
 +      $.guarded_linkage,
-     ),
- 
++    ),
++
 +    // Macro arguments that are not expressions (types, member names, DSL
 +    // keywords, operators) accepted as a permissive token list.
 +    macro_argument_list: $ => seq(
@@ -339,12 +339,10 @@
 +        $.macro_argument_list,
 +      )),
 +      ')',
-+    ),
-+
+     ),
+ 
      _block_item: ($, original) => choice(
-       original,
-       $.class_declaration,
-@@ -70,39 +377,124 @@
+@@ -70,37 +377,122 @@
        $.protocol_forward_declaration,
        $.module_import,
        $.compatibility_alias_declaration,
@@ -353,8 +351,8 @@
        $.preproc_linemarker,
 +      $.preproc_null,
 +      $.guarded_linkage,
-     ),
- 
++    ),
++
 +    // A bare Apple annotation macro on its own line: `NS_ASSUME_NONNULL_BEGIN`
 +    // and `NS_ASSUME_NONNULL_END` bracket whole regions, while
 +    // `NS_SWIFT_NONISOLATED` and `NS_SWIFT_UI_ACTOR` prefix an `@interface`.
@@ -388,8 +386,8 @@
 +      'NS_SWIFT_NONISOLATED',
 +      'NS_SWIFT_UI_ACTOR',
 +      'API_DEPRECATED_WITH_REPLACEMENT',
-+    ),
-+
+     ),
+ 
      function_definition: $ => seq(
        optional($.ms_call_modifier),
 +      optional($.guarded_storage),
@@ -458,8 +456,8 @@
 +        alias($._ns_enum_specifier, $.enum_specifier),
 +        ';',
 +      ),
-     ),
- 
++    ),
++
 +    _ns_enum_specifier: $ => seq(
 +      field('macro', choice(
 +        'NS_ENUM',
@@ -475,11 +473,9 @@
 +      field('name', $._type_identifier),
 +      ')',
 +      field('body', $.enumerator_list),
-+    ),
-+
+     ),
+ 
      _type_definition_type: $ => seq(
-       repeat($.type_qualifier),
-       optional($.attribute_specifier),
 @@ -112,8 +504,20 @@
      ),
  
@@ -638,7 +634,7 @@
 +    ...preprocIf('_in_message', $ => $._message_argument),
 +    ...preprocIf('_in_instance_variables', $ => seq(optional(choice($.attribute_specifier, $.attribute_declaration)), $.instance_variable)),
 +    ...preprocIf('_in_dictionary_literal', $ => seq($.dictionary_pair, ',')),
- 
++
 +    // A `#` line that carries no directive name: the null directive (`#`
 +    // alone or `#` + trailing space) and the pre-ANSI `# comment` banner
 +    // idiom (`# /*`, `# *`, `# */`, `#---`). One token eats the whole line —
@@ -666,7 +662,7 @@
 +      field('argument', repeat(choice($.preproc_arg, $.comment))),
 +      choice(token.immediate(/\r?\n/), $._directive_blank_end),
 +    ),
-+
+ 
      preproc_undef: $ => seq(
        preprocessor('undef'),
 -      field('name', $.identifier),
@@ -978,7 +974,7 @@
        repeat1(prec.right(';')),
      ),
  
-@@ -768,19 +1372,49 @@
+@@ -768,17 +1372,47 @@
      struct_declaration: $ => seq(
        repeat1($.specifier_qualifier),
        commaSep1($.struct_declarator),
@@ -1008,8 +1004,8 @@
 +        field('type', $.type_descriptor),
 +        ')',
 +      ),
-     ),
- 
++    ),
++
 +    // `extern "C"` inside preproc guards: the braces live inside
 +    // separate conditional blocks (`#ifdef __cplusplus` / `}` /
 +    // `#endif`), the shared ObjC/C++ header idiom. Same shape as the C
@@ -1031,11 +1027,9 @@
 +      seq(preprocessor('ifdef'), field('name', $.identifier)),
 +      seq(preprocessor('ifndef'), field('name', $.identifier)),
 +      seq(preprocessor('if'), field('condition', $._preproc_expression), '\n'),
-+    ),
-+
+     ),
+ 
      preproc_block: $ => prec.right(seq(
-       $.identifier,
-       '\n',
 @@ -895,19 +1529,46 @@
        $.compound_statement,
      ),
@@ -1145,7 +1139,7 @@
      dictionary_pair: $ => seq($.expression, ':', $.expression),
  
      array_literal: $ => seq(
-@@ -1163,8 +1831,35 @@
+@@ -1163,6 +1831,33 @@
    },
  });
  
@@ -1165,9 +1159,9 @@
 +  );
 +}
 +
- /**
++/**
 + * Items of the generic preprocessor blocks.
-  *
++ *
 + * @param {GrammarSymbols<string>} $
 + *
 + * @returns {ChoiceRule}
@@ -1176,11 +1170,9 @@
 +  return choice($._block_item, $.attribute_specifier, $.property_implementation);
 +}
 +
-+/**
-+ *
-  * @param {string} suffix
+ /**
   *
-  * @param {any} content
+  * @param {string} suffix
 @@ -1197,7 +1892,7 @@
  
      ['preproc_ifdef' + suffix]: $ => seq(

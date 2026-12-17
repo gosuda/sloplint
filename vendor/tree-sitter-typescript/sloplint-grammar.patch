@@ -1,7 +1,7 @@
 diff --git a/common/define-grammar.js b/common/define-grammar.js
 --- a/common/define-grammar.js
 +++ b/common/define-grammar.js
-@@ -1,11 +1,82 @@
+@@ -1,11 +1,110 @@
 -const JavaScript = require('tree-sitter-javascript/grammar');
 +// sloplint: extend the vendored tree-sitter-javascript grammar (vendor/tree-sitter-javascript)
 +// instead of the npm package `tree-sitter-javascript/grammar`. The grammar
@@ -11,15 +11,30 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
  
 -module.exports = function defineGrammar(dialect) {
 +const typeModuleKeywords = [
-+  'abstract', 'any', 'boolean', 'function', 'never', 'number', 'object',
-+  'string', 'symbol', 'type', 'undefined', 'unknown',
++  'abstract', 'any', 'as', 'bigint', 'boolean', 'function', 'never', 'number', 'object',
++  'satisfies', 'string', 'symbol', 'type', 'undefined', 'unknown',
 +];
++const typedNameKeywords = ['as', 'satisfies', 'abstract', 'type'];
++const typeAliasNameKeywords = typedNameKeywords.filter(keyword => keyword !== 'as');
 +
 +function tupleLabel($) {
 +  return choice(reserved('type_name', $.identifier), alias(choice(
 +    ...typeModuleKeywords, 'false', 'import', 'infer', 'keyof', 'new', 'null',
 +    'readonly', 'this', 'true', 'typeof', 'unique', 'void',
 +  ), $.identifier));
++}
++
++function predicateName($, identifier) {
++  return choice(
++    identifier,
++    alias(choice(
++      ...typeModuleKeywords.filter(keyword => keyword !== 'function'),
++      'accessor', 'asserts', 'declare', 'infer', 'keyof', 'module',
++      'namespace', 'override', 'private', 'protected', 'public', 'readonly',
++      'unique',
++    ), $.identifier),
++    $.this,
++  );
 +}
 +
 +function classDeclaration($, body) {
@@ -32,6 +47,17 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
 +    field('body', body),
 +    optional($._automatic_semicolon),
 +  ));
++}
++
++function typeAliasDeclaration($, name) {
++  return seq(
++    'type',
++    field('name', name),
++    field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
++    '=',
++    field('value', $.type),
++    $._semicolon,
++  );
 +}
 +
 +function conditionalType($, left) {
@@ -77,6 +103,8 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
  
 +    reserved: {
 +      type_name: _ => [...JavaScript.grammar.reserved.global, 'enum'],
++      type_alias_name: _ => [...JavaScript.grammar.reserved.global, 'as'],
++      asserted_predicate_name: _ => [...JavaScript.grammar.reserved.global, 'enum', 'is'],
 +      type_query: _ => JavaScript.grammar.reserved.global.filter(word => word.value !== 'super'),
 +    },
 +
@@ -86,7 +114,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        $.__error_recovery,
      ]),
  
-@@ -28,9 +99,12 @@
+@@ -28,9 +127,12 @@
          'instantiation',
        ],
        [
@@ -99,7 +127,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          $.function_type,
          'binary',
          $.type_predicate,
-@@ -59,10 +133,9 @@
+@@ -59,10 +161,9 @@
        [$._type_query_call_expression, $.primary_expression],
        [$._type_query_instantiation_expression, $.primary_expression],
        [$.type_query, $.primary_expression],
@@ -111,10 +139,17 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        [$.call_expression, $._type_query_call_expression],
        [$.call_expression, $._type_query_call_expression_in_type_annotation],
        [$.new_expression, $.primary_expression],
-@@ -71,20 +144,45 @@
+@@ -71,20 +172,52 @@
      ]),
  
      conflicts: ($, previous) => previous.concat([
++    [$.primary_expression, $._type_alias_declaration_as],
++      [$.conditional_type, $._asserted_type_predicate],
++      [$._asserted_type_predicate, $.union_type],
++      [$._asserted_type_predicate, $.intersection_type],
++      [$.primary_expression, $.module],
++      [$.primary_expression, $.internal_module],
++      [$.primary_expression, $.type_alias_declaration],
 +      [$.undefined, $._type_module_name],
 +      [$.true, $.optional_tuple_parameter],
 +      [$.false, $.optional_tuple_parameter],
@@ -159,7 +194,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        [$.primary_expression, $._parameter_name],
        [$.primary_expression, $._parameter_name, $.primary_type],
        [$.primary_expression, $.literal_type],
-@@ -103,11 +201,14 @@
+@@ -103,11 +236,14 @@
        [$.object, $.object_type],
        [$.object, $.object_pattern, $.object_type],
        [$.object, $.object_pattern, $._property_name],
@@ -175,7 +210,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        [$.array_pattern, $.tuple_type],
  
        [$.template_literal_type, $.template_string],
-@@ -138,11 +239,10 @@
+@@ -138,11 +274,10 @@
            seq($.accessibility_modifier, optional('declare')),
          )),
          choice(
@@ -190,7 +225,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          field('name', $._property_name),
          optional(choice('?', '!')),
          field('type', optional($.type_annotation)),
-@@ -170,19 +270,38 @@
+@@ -170,19 +305,38 @@
          field('body', $.statement_block),
        ),
  
@@ -231,7 +266,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            field('type_arguments', optional($.type_arguments)),
            field('arguments', $.arguments),
          )),
-@@ -196,12 +315,107 @@
+@@ -196,12 +350,107 @@
        )),
  
        assignment_expression: $ => prec.right('assign', seq(
@@ -341,7 +376,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        _augmented_assignment_lhs: ($, previous) => choice(previous, $.non_null_expression),
  
        _lhs_expression: ($, previous) => choice(previous, $.non_null_expression),
-@@ -274,21 +488,21 @@
+@@ -274,21 +523,21 @@
          previous,
        ),
  
@@ -366,7 +401,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
  
        import_clause: $ => choice(
          $.namespace_import,
-@@ -305,27 +519,25 @@
+@@ -305,27 +554,25 @@
          ),
        ),
  
@@ -405,7 +440,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          seq('export', '=', $.expression, $._semicolon),
          seq('export', 'as', 'namespace', $.identifier, $._semicolon),
        ),
-@@ -334,9 +546,12 @@
+@@ -334,9 +581,12 @@
          $.expression, '!',
        )),
  
@@ -419,7 +454,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            field('type', optional($.type_annotation)),
            optional($._initializer),
          ),
-@@ -410,48 +625,57 @@
+@@ -410,48 +660,57 @@
          field('arguments', $.arguments),
        )),
  
@@ -510,15 +545,27 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        method_definition: $ => prec.left(seq(
          optional($.accessibility_modifier),
          optional('static'),
-@@ -533,6 +757,7 @@
+@@ -465,6 +724,10 @@
+         field('body', $.statement_block),
+       )),
+ 
++      statement: ($, previous) => choice(
++        previous,
++        alias($._type_alias_declaration_as, $.type_alias_declaration),
++      ),
+       declaration: ($, previous) => choice(
+         previous,
+         $.function_signature,
+@@ -533,6 +796,8 @@
          'declare',
          choice(
            $.declaration,
++          alias($._type_alias_declaration_as, $.type_alias_declaration),
 +          alias($._ambient_class, $.class_declaration),
            seq('global', $.statement_block),
            seq('module', '.', alias($.identifier, $.property_identifier), ':', $.type, $._semicolon),
          ),
-@@ -542,7 +767,7 @@
+@@ -542,7 +807,7 @@
          repeat(field('decorator', $.decorator)),
          'class',
          field('name', optional($._type_identifier)),
@@ -527,7 +574,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          optional($.class_heritage),
          field('body', $.class_body),
        )),
-@@ -552,20 +777,13 @@
+@@ -552,20 +817,13 @@
          'abstract',
          'class',
          field('name', $._type_identifier),
@@ -551,7 +598,38 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
  
        module: $ => seq(
          'module',
-@@ -592,8 +810,16 @@
+@@ -578,12 +836,29 @@
+       ),
+ 
+       _module: $ => prec.right(seq(
+-        field('name', choice($.string, $.identifier, $.nested_identifier)),
++        field('name', choice($.string, $._module_name, alias($._nested_module_name, $.nested_identifier))),
+         // On .d.ts files "declare module foo" desugars to "declare module foo {}",
+         // hence why it is optional here
+         field('body', optional($.statement_block)),
+       )),
+ 
++      _module_name: $ => choice(
++        $.identifier,
++        alias(choice('as', 'satisfies'), $.identifier),
++      ),
++
++      _nested_module_name: $ => prec.left('member', seq(
++        field('object', choice(
++          $._module_name,
++          alias($._nested_module_name, $.member_expression),
++        )),
++        '.',
++        field('property', choice(
++          reserved('properties', alias($.identifier, $.property_identifier)),
++          alias(choice('as', 'satisfies'), $.property_identifier),
++        )),
++      )),
++
+       import_alias: $ => seq(
+         'import',
+         $.identifier,
+@@ -592,8 +867,19 @@
          $._semicolon,
        ),
  
@@ -560,7 +638,10 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
 +      _nested_type_module: $ => prec('member', seq(
 +        field('object', choice($._type_module_name, alias($._nested_type_module, $.member_expression))),
 +        '.',
-+        field('property', reserved('properties', alias($.identifier, $.property_identifier))),
++        field('property', choice(
++          reserved('properties', alias($.identifier, $.property_identifier)),
++          alias(choice(...typedNameKeywords), $.property_identifier),
++        )),
 +      )),
 +
        nested_type_identifier: $ => prec('member', seq(
@@ -569,7 +650,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          '.',
          field('name', $._type_identifier),
        )),
-@@ -601,7 +827,7 @@
+@@ -601,7 +887,7 @@
        interface_declaration: $ => seq(
          'interface',
          field('name', $._type_identifier),
@@ -578,16 +659,27 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          optional($.extends_type_clause),
          field('body', alias($.object_type, $.interface_body)),
        ),
-@@ -642,7 +868,7 @@
-       type_alias_declaration: $ => seq(
-         'type',
-         field('name', $._type_identifier),
+@@ -639,14 +925,11 @@
+         $._initializer,
+       ),
+ 
+-      type_alias_declaration: $ => seq(
+-        'type',
+-        field('name', $._type_identifier),
 -        field('type_parameters', optional($.type_parameters)),
-+        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
-         '=',
-         field('value', $.type),
-         $._semicolon,
-@@ -693,19 +919,24 @@
+-        '=',
+-        field('value', $.type),
+-        $._semicolon,
+-      ),
++      type_alias_declaration: $ => typeAliasDeclaration($, choice(
++        reserved('type_alias_name', alias($.identifier, $.type_identifier)),
++        alias(choice(...typeAliasNameKeywords), $.type_identifier),
++      )),
++      _type_alias_declaration_as: $ => typeAliasDeclaration($, alias('as', $.type_identifier)),
+ 
+       accessibility_modifier: _ => choice(
+         'public',
+@@ -693,19 +976,24 @@
        // but was a nightmare to get working.
        _type_query_member_expression_in_type_annotation: $ => seq(
          field('object', choice(
@@ -615,7 +707,19 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression_in_type_annotation, $.member_expression),
          )),
          field('arguments', $.arguments),
-@@ -726,17 +957,17 @@
+@@ -713,7 +1001,10 @@
+ 
+       asserts: $ => seq(
+         'asserts',
+-        choice($.type_predicate, $.identifier, $.this),
++        choice(
++          alias($._asserted_type_predicate, $.type_predicate),
++          predicateName($, reserved('asserted_predicate_name', $.identifier)),
++        ),
+       ),
+ 
+       asserts_annotation: $ => seq(
+@@ -726,17 +1017,19 @@
          $.readonly_type,
          $.constructor_type,
          $.infer_type,
@@ -624,9 +728,11 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
 +        prec(-1, alias($._type_query_import_call_expression_in_type_annotation, $.call_expression)),
        ),
  
++      _tuple_rest_label: $ => seq('...', tupleLabel($)),
++
        tuple_parameter: $ => seq(
 -        field('name', choice($.identifier, $.rest_pattern)),
-+        field('name', choice(tupleLabel($), $.rest_pattern)),
++        field('name', choice(tupleLabel($), alias($._tuple_rest_label, $.rest_pattern))),
          field('type', $.type_annotation),
        ),
  
@@ -636,7 +742,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          '?',
          field('type', $.type_annotation),
        ),
-@@ -766,6 +997,7 @@
+@@ -766,6 +1059,7 @@
          $.predefined_type,
          $._type_identifier,
          $.nested_type_identifier,
@@ -644,7 +750,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          $.generic_type,
          $.object_type,
          $.array_type,
-@@ -790,6 +1022,7 @@
+@@ -790,6 +1084,7 @@
          '`',
          repeat(choice(
            alias($._template_chars, $.string_fragment),
@@ -652,7 +758,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            $.template_type,
          )),
          '`',
-@@ -804,20 +1037,13 @@
+@@ -804,39 +1099,29 @@
          )),
        )),
  
@@ -675,7 +781,33 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
          )),
          field('type_arguments', $.type_arguments),
        )),
-@@ -844,33 +1070,40 @@
+ 
+       type_predicate: $ => seq(
+-        field('name', choice(
+-          $.identifier,
+-          $.this,
+-          // Sometimes tree-sitter contextual lexing is not good enough to know
+-          // that 'object' in ':object is foo' is really an identifier and not
+-          // a predefined_type, so we must explicitely list all possibilities.
+-          // TODO: should we use '_reserved_identifier'? Should all the element in
+-          // 'predefined_type' be added to '_reserved_identifier'?
+-          alias($.predefined_type, $.identifier),
+-        )),
++        field('name', predicateName($, reserved('type_name', $.identifier))),
+         'is',
+         field('type', $.type),
+       ),
+ 
++      _asserted_type_predicate: $ => seq(
++        field('name', predicateName($, reserved('asserted_predicate_name', $.identifier))),
++        'is',
++        field('type', $.type),
++      ),
++
+       type_predicate_annotation: $ => seq(
+         seq(':', $.type_predicate),
+       ),
+@@ -844,33 +1129,40 @@
        // Type query expressions are more restrictive than regular expressions
        _type_query_member_expression: $ => seq(
          field('object', choice(
@@ -723,7 +855,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_subscript_expression, $.subscript_expression),
          )),
-@@ -879,7 +1112,7 @@
+@@ -879,7 +1171,7 @@
        _type_query_instantiation_expression: $ => seq(
          field('function', choice(
            $.import,
@@ -732,7 +864,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_subscript_expression, $.subscript_expression),
          )),
-@@ -890,9 +1123,10 @@
+@@ -890,9 +1182,10 @@
          choice(
            alias($._type_query_subscript_expression, $.subscript_expression),
            alias($._type_query_member_expression, $.member_expression),
@@ -744,7 +876,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
            $.this,
          ),
        )),
-@@ -935,8 +1169,58 @@
+@@ -935,18 +1228,68 @@
  
        flow_maybe_type: $ => prec.right(seq('?', $.primary_type)),
  
@@ -804,7 +936,18 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        predefined_type: _ => choice(
          'any',
          'number',
-@@ -958,36 +1242,42 @@
+         'boolean',
++        'bigint',
+         'string',
+         'symbol',
+         alias(seq('unique', 'symbol'), 'unique symbol'),
+         'void',
+         'unknown',
+-        'string',
+         'never',
+         'object',
+       ),
+@@ -958,36 +1301,41 @@
          '>',
        ),
  
@@ -838,7 +981,6 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
 +        const member = choice(
 +          signature,
 +          alias($._untyped_property_signature, $.property_signature),
-+          $.export_statement,
 +        );
 +        const separator = choice(',', $._semicolon);
 +        return seq(
@@ -873,7 +1015,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        ),
  
        _call_signature: $ => seq(
-@@ -998,6 +1288,18 @@
+@@ -998,6 +1346,18 @@
          )),
        ),
  
@@ -892,7 +1034,7 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        type_parameters: $ => seq(
          '<', commaSep1($.type_parameter), optional(','), '>',
        ),
-@@ -1055,7 +1357,10 @@
+@@ -1055,7 +1415,10 @@
          )),
        ),
  
@@ -904,15 +1046,22 @@ diff --git a/common/define-grammar.js b/common/define-grammar.js
        tuple_type: $ => seq(
          '[', commaSep($._tuple_type_member), optional(','), ']',
        ),
-@@ -1074,6 +1379,7 @@
-       _type_identifier: $ => alias($.identifier, $.type_identifier),
+@@ -1071,9 +1434,13 @@
+         field('return_type', choice($.type, $.asserts, $.type_predicate)),
+       )),
+ 
+-      _type_identifier: $ => alias($.identifier, $.type_identifier),
++      _type_identifier: $ => choice(
++        alias($.identifier, $.type_identifier),
++        alias(choice(...typedNameKeywords), $.type_identifier),
++      ),
  
        _reserved_identifier: (_, previous) => choice(
 +        'accessor',
          'declare',
          'namespace',
          'type',
-@@ -1090,13 +1396,15 @@
+@@ -1090,13 +1457,15 @@
          'symbol',
          'export',
          'object',
@@ -1206,3 +1355,70 @@ diff --git a/typescript/grammar.js b/typescript/grammar.js
  
 -module.exports = defineGrammar('typescript');
 +export default defineGrammar('typescript');
+diff --git a/test/corpus/declarations.txt b/test/corpus/declarations.txt
+--- a/test/corpus/declarations.txt
++++ b/test/corpus/declarations.txt
+@@ -616,7 +616,7 @@
+ =================================
+ 
+ export interface Foo {
+-  export function OrderedMap<K, V>(iter: Iterable.Keyed<K, V>): OrderedMap<K, V>;
++  OrderedMap<K, V>(iter: Iterable.Keyed<K, V>): OrderedMap<K, V>;
+ }
+ 
+ ---
+@@ -626,31 +626,30 @@
+     (interface_declaration
+       (type_identifier)
+       (interface_body
+-        (export_statement
+-          (function_signature
+-            (identifier)
+-            (type_parameters
+-              (type_parameter
+-                (type_identifier))
+-              (type_parameter
+-                (type_identifier)))
+-            (formal_parameters
+-              (required_parameter
+-                (identifier)
+-                (type_annotation
+-                  (generic_type
+-                    (nested_type_identifier
+-                      (identifier)
+-                      (type_identifier))
+-                    (type_arguments
+-                      (type_identifier)
+-                      (type_identifier))))))
+-            (type_annotation
+-              (generic_type
++        (method_signature
++          (property_identifier)
++          (type_parameters
++            (type_parameter
++              (type_identifier))
++            (type_parameter
++              (type_identifier)))
++          (formal_parameters
++            (required_parameter
++              (identifier)
++              (type_annotation
++                (generic_type
++                  (nested_type_identifier
++                    (identifier)
++                    (type_identifier))
++                  (type_arguments
++                    (type_identifier)
++                    (type_identifier))))))
++          (type_annotation
++            (generic_type
++              (type_identifier)
++              (type_arguments
+                 (type_identifier)
+-                (type_arguments
+-                  (type_identifier)
+-                  (type_identifier))))))))))
++                (type_identifier)))))))))
+ 
+ =================================
+ Ambient type alias declarations in namespaces

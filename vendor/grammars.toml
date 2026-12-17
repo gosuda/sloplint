@@ -71,7 +71,7 @@ abi = 14
 patch = "vendor/tree-sitter-c/sloplint-grammar.patch"
 patch_status = "upstream-pending"
 patch_upstream = "https://github.com/tree-sitter/tree-sitter-c/pull/331"
-notes = "Annotated tag; commit is the ^{} dereference and matches the crate vcs_info. Master head is the tag commit. Latest release equals vendored. Case-range, enum-underlying, _Thread_local and preproc-argument hunks follow open PR #331 head 0e64952 (PR #329 head 65b0d27 carries the same case-range shape with field end_value); remaining 40 hunks (macro machinery, MIDL, guarded linkage, preproc-split lists) have no upstream source. tree-sitter test 61/61; 61-input corpus sweep: 61 clean before and after."
+notes = "Annotated tag; commit is the ^{} dereference and matches the crate vcs_info. Master head is the tag commit. Latest release equals vendored. Case-range, enum-underlying, _Thread_local and preproc-argument hunks follow open PR #331 head 0e64952 (PR #329 head 65b0d27 carries the same case-range shape with field end_value); remaining hunks (macro machinery, MIDL, guarded linkage, preproc-split lists) have no upstream source. Historically, tree-sitter test was 61/61 and the 61-input corpus sweep was 61 clean before and after."
 
 [[grammar]]
 name = "tree-sitter-c-sharp"
@@ -247,7 +247,7 @@ abi = 14
 patch = "vendor/tree-sitter-nim/sloplint-grammar.patch"
 patch_status = "local"
 patch_upstream = ""
-notes = "Pin is upstream HEAD main (2026-07-03), nine commits past the latest tag 0.6.2 (2024-07-11); it carries the char_content node and the do-block tail rule. No crates.io crate: crates.io tree-sitter-nim 0.1.0 is a different project. sloplint-grammar.patch lets an object case section omit its discriminator (the Nim sum type form: case, then of None: discard), as the Nim 2.4.2 parser accepts, and adds test/corpus/sloplint_sum_type_case.txt; not yet offered upstream. src/parser.c, src/grammar.json, src/node-types.json and src/tree_sitter/array.h are regenerated with CLI 0.27.1 --abi 14 (upstream used 0.25.6). queries/, the seven upstream test/corpus/ files, src/scanner.c and the license files are byte-identical to the pin. Cargo.toml and bindings/rust/lib.rs are local packaging: the upstream binding exposes language() against tree-sitter ~0.25, so lib.rs is rewritten to the LANGUAGE: LanguageFn form of the sibling crates. bindings/rust/build.rs is upstream."
+notes = "Pin is upstream HEAD main (2026-07-03), nine commits past the latest tag 0.6.2 (2024-07-11); it carries the char_content node and the do-block tail rule. No crates.io crate: crates.io tree-sitter-nim 0.1.0 is a different project. sloplint-grammar.patch lets an object case section omit its discriminator (the Nim sum type form: case, then of None: discard), as the Nim 2.4.2 parser accepts, and adds test/corpus/sloplint_sum_type_case.txt; not yet offered upstream. src/parser.c, src/grammar.json, src/node-types.json and src/tree_sitter/array.h are regenerated with CLI 0.27.1 --abi 14 (upstream used 0.25.6). queries/, the seven upstream test/corpus/ files and the license files are byte-identical to the pin. src/scanner.c is locally patched for layout. Cargo.toml and bindings/rust/lib.rs are local packaging: the upstream binding exposes language() against tree-sitter ~0.25, so lib.rs is rewritten to the LANGUAGE: LanguageFn form of the sibling crates. bindings/rust/build.rs is upstream."
 
 [[grammar]]
 name = "tree-sitter-objc"

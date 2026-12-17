@@ -31,8 +31,9 @@ The published crate extended tree-sitter-javascript 0.23.1.
 - `test/corpus/` holds the upstream corpus and the `sloplint_*.txt` guard files.
   `tsx/test/corpus/` also runs the shared super type-query and generic
   call signature guards in the TSX parser.
-- `sloplint-grammar.patch` is the unified diff of the three grammar files and
-  `common/scanner.h` against the tag.
+- `sloplint-grammar.patch` is the unified diff of the three grammar files,
+  `common/scanner.h`, and the revised `test/corpus/declarations.txt`
+  interface-method fixture against the tag.
 
 ## Grammar changes
 
@@ -161,7 +162,16 @@ The published crate extended tree-sitter-javascript 0.23.1.
   bodies still accept comma-separated member signatures.
 
 - Both dialects accept keyword tuple labels and variance on class, interface and alias parameters. A parameter named `out` still denotes a type name. Functions do not admit variance modifiers.
-- A tuple can contain both a label such as `type: string` and a qualified type such as `type.Inner.Key`. An import type needs a call: `import("pkg").Key`, not `import.Key`.
+- A tuple can contain both a label such as `type: string` and a qualified type such as `type.Inner.Key`. An import type needs a call: `import("pkg").Key`, not `import.Key`. In the predicate `type is string`, `type` is the parameter name; in `type<number>`, it is the generic type name; in `...type.Rest[]`, it is the root namespace qualifier of the qualified spread type.
+- Qualified names parse with a keyword middle segment: `foo.as.T`, `foo.type.T`, `foo.abstract.T`, and `foo.satisfies.T`, including a repeated keyword segment in `foo.as.type.T`. A spread form parses the same way: `...foo.as.T[]`.
+- A direct alias value `type A = intrinsic;` is complete, as is
+  `type A = intrinsic.T;`. Continuing bare `intrinsic` directly, with
+  `<number>`, `[]`, `| t`, `& t`, a conditional `extends`, or
+  `['x']`, is invalid. Qualified or nested uses are valid, including
+  `intrinsic.T<number>`, `(intrinsic[])`, `A<intrinsic<number>>`,
+  `string | intrinsic[]`, `let x: intrinsic<number>;`, and the alias
+  name in `type intrinsic<T> = T;`.
+- An alias named `as` is valid locally in `type as = number;` and in `export declare type as = string;`. The direct form `export type as = string;` is invalid. A property or method can be named `export` (`export: string;`, `export(x: number): string;`), but object types and interfaces cannot contain export statements.
 
 ## Verified fixed
 

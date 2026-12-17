@@ -58,9 +58,11 @@ reproduced on real code. Every repro below was first accepted by
 
 ## Changes to grammar.js
 
-Conversion functions retain their target type and receiver qualifiers. The adapter matches the declaration in its owning class even when comments or spacing differ. Conditional namespace names share one body. Explicit template instantiations can carry ABI markers. A macro can name a class, struct or union in a forward declaration or definition. A parenthesized function pointer still declares an object.
+Conversion functions retain their target type and receiver qualifiers. The adapter matches the declaration in its owning class even when comments or spacing differ. Conditional namespace names share one body. Explicit template instantiations can carry ABI markers. A macro can name a class, struct or union in a forward declaration or definition. A parenthesized function pointer still declares an object. A calling-convention prefix such as `WINAPI` before a `noexcept` function is not the function name: the following declarator identifier is the name, and the parameters and exception specification stay with that function, inside a class and outside it. That prefix role differs from a guarded-field annotation on a field declarator.
 
-A field declarator can carry `TSA_GUARDED_BY(lock)` before its initializer. The annotation takes one lock expression. It belongs to that field, not to the next field in the declaration.
+A field declarator can carry `GUARDED_BY(lock)` or `TSA_GUARDED_BY(lock)` before its initializer. Either literal name takes one lock expression and belongs to that field, not to the next field in the declaration. Only those two literal names are recognized in this field position; arbitrary macro names are not recognized there.
+
+A declarator identifier cannot be `namespace`. The narrower declarator reserved-word set precedes the broader conversion and instantiation sets so shared parser states retain every broader keyword rejection. The method-prefix probe treats backslash-newline line-comment continuations and block comments as trivia, allows line splices between prefix tokens and horizontal whitespace before a continued comment newline, accepts operator overload names such as `LIB_CALL operator+(int)`, and restricts the attribute denylist to exact ASCII spellings so non-ASCII, qualified, and universal-character-name method names remain valid.
 
 - A macro can supply both the type and the name at file, namespace or block
   scope, as in `static TABLE(entry, first) = { .key = 1 };`. The storage
@@ -520,9 +522,7 @@ those 5 files gain the now-visible calls and bindings and lose nothing.
 
 ## Size
 
-`src/parser.c`: 205,385,757 bytes (published: 17,299,078). States: 30275
-(published: 8637). Language version: 15 (published: 14). The literal
-enumeration of `macro_attribute` costs most of the size growth.
+`src/parser.c` (uncompressed): 283,899,570 bytes (published: 17,299,078). States: 37,942, of which 26,210 large (published: 8637). Symbols: 1,052. ABI 15 (published language version 14). Earlier measurement in this record (historical): 205,385,757 bytes and 30275 states. Vendor record in `vendor/tree-sitter-cpp/SLOPLINT.md` (historical): 204,223,165 bytes and 30277 states, language version 14. The two prior sets differ and both are preserved here.
 
 - **MSVC `__asm {}` / `_asm {}` blocks** inherit from the patched C base:
   statement-level `ms_asm_statement` → `ms_asm_block` token soup (no
@@ -686,10 +686,10 @@ enumeration of `macro_attribute` costs most of the size growth.
 
 ## Packed generated parser
 
-The generated `src/parser.c` (~204MB) exceeds GitHub's 100MB blob limit,
-and a `gzip -9` copy (~14MB) exceeds the crates.io 10MB crate limit, so
+The generated `src/parser.c` (283,899,570 bytes, about 271 MiB) exceeds GitHub's 100MB blob limit,
+and a `gzip -9` copy (19,493,476 bytes, about 18.6 MiB) exceeds the crates.io 10MB crate limit, so
 the committed artifact is `src/parser.c.zst` (`zstd -19 --long=27`,
-~1.6MB) and `src/parser.c` is gitignored. `bindings/rust/build.rs`
+2,069,463 bytes) and `src/parser.c` is gitignored. `bindings/rust/build.rs`
 compiles `src/parser.c` when present (a fresh `tree-sitter generate`
 output) and otherwise decompresses `src/parser.c.zst` into `OUT_DIR` with
 the `ruzstd` build-dependency, whose default window limit is the
@@ -852,6 +852,17 @@ first with `rm -f src/parser.c`.
   `CALLBACK` can also be declarator names. Nested SAL read and write
   bounds are annotation tokens, not runtime calls. Their argument
   lists stay separate from consecutive declaration macros.
+- An uppercase marker whose last underscore-separated component is
+  `CALL`, `CC`, or `CONV` can precede the next function name as
+  an added qualifier. It is not a substitute for the return type or
+  the declarator: declaration specifiers stay before it, and the
+  declarator after it separately owns the function name. Spaces,
+  block comments, or line comments may sit between the marker,
+  the name, and `(`. The literal `VKAPI_CALL` is not one of these
+  markers, but it stays a recognized attribute. `GUARDED_BY` and
+  `TSA_GUARDED_BY` remain field guards after a field declarator,
+  never a method name introduced by a marker before a function
+  name.
 - A run of statement macros such as `STEP(Type)` stays separate from
   the next statement. A trailing semicolon still identifies a real call.
 - A type alias can name a data member pointer, as in

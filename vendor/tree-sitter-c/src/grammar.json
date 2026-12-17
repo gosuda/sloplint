@@ -215,6 +215,14 @@
         },
         {
           "type": "SYMBOL",
+          "name": "_macro_keyword_sequence"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "_preproc_keyword_sequence"
+        },
+        {
+          "type": "SYMBOL",
           "name": "attributed_statement"
         },
         {
@@ -11609,6 +11617,157 @@
         }
       ]
     },
+    "_macro_keyword_sequence": {
+      "type": "PREC_DYNAMIC",
+      "value": 1,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "REPEAT1",
+            "content": {
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_macro_declaration_stmt"
+              },
+              "named": true,
+              "value": "macro_declaration"
+            }
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "if_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "while_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "do_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "for_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "switch_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "return_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "break_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "continue_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "goto_statement"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "_macro_terminal_sequence": {
+      "type": "PREC_DYNAMIC",
+      "value": -1,
+      "content": {
+        "type": "REPEAT1",
+        "content": {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_macro_declaration_stmt"
+          },
+          "named": true,
+          "value": "macro_declaration"
+        }
+      }
+    },
+    "_preproc_keyword_sequence": {
+      "type": "PREC_DYNAMIC",
+      "value": 2,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_if_in_statement"
+                },
+                "named": true,
+                "value": "preproc_if"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "preproc_ifdef_in_statement"
+                },
+                "named": true,
+                "value": "preproc_ifdef"
+              }
+            ]
+          },
+          {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "if_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "while_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "do_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "for_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "switch_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "return_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "break_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "continue_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "goto_statement"
+              }
+            ]
+          }
+        ]
+      }
+    },
     "macro_argument_list": {
       "type": "SEQ",
       "members": [
@@ -11621,6 +11780,19 @@
           "content": {
             "type": "CHOICE",
             "members": [
+              {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "identifier"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "macro_argument_list"
+                  }
+                ]
+              },
               {
                 "type": "SYMBOL",
                 "name": "identifier"
@@ -11900,6 +12072,19 @@
             "type": "CHOICE",
             "members": [
               {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "SYMBOL",
+                    "name": "identifier"
+                  },
+                  {
+                    "type": "SYMBOL",
+                    "name": "macro_argument_list"
+                  }
+                ]
+              },
+              {
                 "type": "SYMBOL",
                 "name": "identifier"
               },
@@ -12153,6 +12338,19 @@
               {
                 "type": "CHOICE",
                 "members": [
+                  {
+                    "type": "SEQ",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "identifier"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "macro_argument_list"
+                      }
+                    ]
+                  },
                   {
                     "type": "SYMBOL",
                     "name": "identifier"
@@ -14619,6 +14817,18 @@
             "type": "SYMBOL",
             "name": "_block_item"
           }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_macro_terminal_sequence"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         },
         {
           "type": "STRING",
@@ -24060,6 +24270,19 @@
     }
   ],
   "conflicts": [
+    [
+      "_macro_keyword_sequence",
+      "_macro_terminal_sequence",
+      "statement"
+    ],
+    [
+      "_block_item",
+      "_preproc_keyword_sequence"
+    ],
+    [
+      "_macro_keyword_sequence",
+      "statement"
+    ],
     [
       "if_statement",
       "_conditional_branch"

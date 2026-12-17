@@ -273,6 +273,11 @@ fn context_error(lang: Lang, source: &str, tree: &Tree) -> Option<Pos> {
         Lang::C => lang::c_family::flow::orphan_alternative(tree.root_node(), source),
         Lang::ObjC => lang::c_family::flow::orphan_alternative(tree.root_node(), source)
             .or_else(|| lang::objc::selectors::error(tree.root_node(), source)),
+        Lang::Nim => lang::nim::invalid_token(tree.root_node(), source),
+        Lang::TypeScript => {
+            lang::typescript::invalid_alias(tree.root_node(), source, Lang::TypeScript)
+        }
+        Lang::Tsx => lang::typescript::invalid_alias(tree.root_node(), source, Lang::Tsx),
         _ => None,
     }
 }

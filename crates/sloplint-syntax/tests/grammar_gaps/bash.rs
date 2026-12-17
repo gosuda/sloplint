@@ -396,6 +396,172 @@ fn a_word_concatenated_backtick_substitution_across_a_newline_stays_one_argument
 }
 
 #[test]
+fn three_successive_backtick_pipeline_assignments_stay_separate() {
+    fn assert_separate_substitutions(source: &str, expected: &[(&str, Option<&str>)]) {
+        let language: tree_sitter::Language = tree_sitter_bash::LANGUAGE.into();
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&language).expect("bash language loads");
+        let tree = parser.parse(source, None).expect("parser returns a tree");
+        let root = tree.root_node();
+        let bytes = source.as_bytes();
+        let mut expected = expected.iter();
+        let mut cursor = root.walk();
+        for node in root.named_children(&mut cursor) {
+            if node.kind() != "variable_assignment" {
+                continue;
+            }
+            let &(expected_name, expected_destination) =
+                expected.next().expect("unexpected extra assignment");
+            let name = node
+                .child_by_field_name("name")
+                .expect("assignment has a name");
+            let name_text = name.utf8_text(bytes).expect("name is utf8");
+            assert_eq!(name_text, expected_name, "assignment order in:\n{source}");
+            let value = node
+                .child_by_field_name("value")
+                .expect("assignment has a value");
+            assert_eq!(
+                value.kind(),
+                "command_substitution",
+                "`{name_text}` value kind in:\n{source}"
+            );
+            assert_eq!(
+                value.start_position().row,
+                value.end_position().row,
+                "`{name_text}` value row in:\n{source}"
+            );
+            assert_eq!(
+                bytes.get(value.end_byte() - 1),
+                Some(&b'`'),
+                "`{name_text}` closing backtick in:\n{source}"
+            );
+            assert_eq!(
+                bytes.get(value.end_byte()),
+                Some(&b'\n'),
+                "`{name_text}` trailing newline in:\n{source}"
+            );
+            if let Some(destination) = expected_destination {
+                let statement = value
+                    .named_child(0)
+                    .expect("command_substitution has a statement");
+                assert_eq!(
+                    statement.kind(),
+                    "redirected_statement",
+                    "`{name_text}` statement kind in:\n{source}"
+                );
+                let redirect = statement
+                    .child_by_field_name("redirect")
+                    .expect("redirected_statement has a redirect");
+                assert_eq!(
+                    redirect.kind(),
+                    "file_redirect",
+                    "`{name_text}` redirect kind in:\n{source}"
+                );
+                assert_eq!(
+                    bytes.get(redirect.start_byte()),
+                    Some(&b'>'),
+                    "`{name_text}` redirect marker in:\n{source}"
+                );
+                assert_eq!(
+                    &bytes[redirect.start_byte() + 1..redirect.end_byte()],
+                    destination.as_bytes(),
+                    "`{name_text}` redirect span in:\n{source}"
+                );
+                assert_eq!(
+                    redirect.end_byte(),
+                    value.end_byte() - 1,
+                    "`{name_text}` redirect end in:\n{source}"
+                );
+                assert!(
+                    bytes[..redirect.start_byte()].ends_with(b"cat "),
+                    "`{name_text}` redirect after cat in:\n{source}"
+                );
+                let destination_node = redirect
+                    .child_by_field_name("destination")
+                    .expect("file_redirect has a destination");
+                assert_eq!(
+                    destination_node.kind(),
+                    "word",
+                    "`{name_text}` destination kind in:\n{source}"
+                );
+                assert_eq!(
+                    destination_node
+                        .utf8_text(bytes)
+                        .expect("destination is utf8"),
+                    destination,
+                    "`{name_text}` destination in:\n{source}"
+                );
+            }
+        }
+        assert_eq!(expected.next(), None, "missing assignment in:\n{source}");
+    }
+    let positive_source = concat!(
+        "out0=`cmd0 a | grep -v x | wc -l | cat`\n",
+        "out1=`cmd1 a | grep -v x | wc -l | cat`\n",
+        "out2=`cmd2 a | grep -v x | wc -l | cat`\n",
+        "printf '%s' \"$out2\"\n",
+    );
+    let analysis = run_clean(positive_source);
+    assert_separate_substitutions(
+        positive_source,
+        &[("out0", None), ("out1", None), ("out2", None)],
+    );
+    assert_eq!(
+        callees(&analysis),
+        [
+            "cmd0", "grep", "wc", "cat", "cmd1", "grep", "wc", "cat", "cmd2", "grep", "wc", "cat",
+            "printf"
+        ]
+    );
+    let arg_counts: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| call.args.len())
+        .collect();
+    assert_eq!(arg_counts, [1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1, 0, 2]);
+    let neighbor_source = concat!(
+        "out0=$`cmd0 a | cat >f0`\n",
+        "out1=$`cmd1 a | cat >f1`\n",
+        "printf '%s' \"$out1\"\n",
+    );
+    let neighbor = run_clean(neighbor_source);
+    assert_separate_substitutions(
+        neighbor_source,
+        &[("out0", Some("f0")), ("out1", Some("f1"))],
+    );
+    assert_eq!(callees(&neighbor), ["cmd0", "cat", "cmd1", "cat", "printf"]);
+    assert_eq!(
+        neighbor.facts.calls[0].args.len(),
+        1,
+        "`a` is cmd0's only argument"
+    );
+    assert!(
+        neighbor.facts.calls[1].args.is_empty(),
+        "f0 is cat's redirection target, not an argument"
+    );
+    assert_eq!(
+        neighbor.facts.calls[2].args.len(),
+        1,
+        "`a` is cmd1's only argument"
+    );
+    assert!(
+        neighbor.facts.calls[3].args.is_empty(),
+        "f1 is cat's redirection target, not an argument"
+    );
+    for source in [
+        "out0=`cmd0 a | grep -v x | wc -l | cat\n",
+        "out0=$`cmd0 a | grep -v x | wc -l | cat\n",
+    ] {
+        let truncated = run(source);
+        assert!(
+            truncated.parse_error.is_some() && !truncated.timed_out,
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn a_base_prefix_with_an_unbraced_variable_preserves_bindings() {
     let source = "f() {\n  h=ff\n  x=$((16#$h))\n  echo 16#$h $((16#ff)) 16#${h}\n}\n";
     let analysis = run_clean(source);

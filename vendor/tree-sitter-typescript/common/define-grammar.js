@@ -5,15 +5,30 @@
 import JavaScript from '../../tree-sitter-javascript/grammar.js';
 
 const typeModuleKeywords = [
-  'abstract', 'any', 'boolean', 'function', 'never', 'number', 'object',
-  'string', 'symbol', 'type', 'undefined', 'unknown',
+  'abstract', 'any', 'as', 'bigint', 'boolean', 'function', 'never', 'number', 'object',
+  'satisfies', 'string', 'symbol', 'type', 'undefined', 'unknown',
 ];
+const typedNameKeywords = ['as', 'satisfies', 'abstract', 'type'];
+const typeAliasNameKeywords = typedNameKeywords.filter(keyword => keyword !== 'as');
 
 function tupleLabel($) {
   return choice(reserved('type_name', $.identifier), alias(choice(
     ...typeModuleKeywords, 'false', 'import', 'infer', 'keyof', 'new', 'null',
     'readonly', 'this', 'true', 'typeof', 'unique', 'void',
   ), $.identifier));
+}
+
+function predicateName($, identifier) {
+  return choice(
+    identifier,
+    alias(choice(
+      ...typeModuleKeywords.filter(keyword => keyword !== 'function'),
+      'accessor', 'asserts', 'declare', 'infer', 'keyof', 'module',
+      'namespace', 'override', 'private', 'protected', 'public', 'readonly',
+      'unique',
+    ), $.identifier),
+    $.this,
+  );
 }
 
 function classDeclaration($, body) {
@@ -26,6 +41,17 @@ function classDeclaration($, body) {
     field('body', body),
     optional($._automatic_semicolon),
   ));
+}
+
+function typeAliasDeclaration($, name) {
+  return seq(
+    'type',
+    field('name', name),
+    field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
+    '=',
+    field('value', $.type),
+    $._semicolon,
+  );
 }
 
 function conditionalType($, left) {
@@ -71,6 +97,8 @@ export default function defineGrammar(dialect) {
 
     reserved: {
       type_name: _ => [...JavaScript.grammar.reserved.global, 'enum'],
+      type_alias_name: _ => [...JavaScript.grammar.reserved.global, 'as'],
+      asserted_predicate_name: _ => [...JavaScript.grammar.reserved.global, 'enum', 'is'],
       type_query: _ => JavaScript.grammar.reserved.global.filter(word => word.value !== 'super'),
     },
 
@@ -144,6 +172,13 @@ export default function defineGrammar(dialect) {
     ]),
 
     conflicts: ($, previous) => previous.concat([
+    [$.primary_expression, $._type_alias_declaration_as],
+      [$.conditional_type, $._asserted_type_predicate],
+      [$._asserted_type_predicate, $.union_type],
+      [$._asserted_type_predicate, $.intersection_type],
+      [$.primary_expression, $.module],
+      [$.primary_expression, $.internal_module],
+      [$.primary_expression, $.type_alias_declaration],
       [$.undefined, $._type_module_name],
       [$.true, $.optional_tuple_parameter],
       [$.false, $.optional_tuple_parameter],
@@ -689,6 +724,10 @@ export default function defineGrammar(dialect) {
         field('body', $.statement_block),
       )),
 
+      statement: ($, previous) => choice(
+        previous,
+        alias($._type_alias_declaration_as, $.type_alias_declaration),
+      ),
       declaration: ($, previous) => choice(
         previous,
         $.function_signature,
@@ -757,6 +796,7 @@ export default function defineGrammar(dialect) {
         'declare',
         choice(
           $.declaration,
+          alias($._type_alias_declaration_as, $.type_alias_declaration),
           alias($._ambient_class, $.class_declaration),
           seq('global', $.statement_block),
           seq('module', '.', alias($.identifier, $.property_identifier), ':', $.type, $._semicolon),
@@ -796,10 +836,27 @@ export default function defineGrammar(dialect) {
       ),
 
       _module: $ => prec.right(seq(
-        field('name', choice($.string, $.identifier, $.nested_identifier)),
+        field('name', choice($.string, $._module_name, alias($._nested_module_name, $.nested_identifier))),
         // On .d.ts files "declare module foo" desugars to "declare module foo {}",
         // hence why it is optional here
         field('body', optional($.statement_block)),
+      )),
+
+      _module_name: $ => choice(
+        $.identifier,
+        alias(choice('as', 'satisfies'), $.identifier),
+      ),
+
+      _nested_module_name: $ => prec.left('member', seq(
+        field('object', choice(
+          $._module_name,
+          alias($._nested_module_name, $.member_expression),
+        )),
+        '.',
+        field('property', choice(
+          reserved('properties', alias($.identifier, $.property_identifier)),
+          alias(choice('as', 'satisfies'), $.property_identifier),
+        )),
       )),
 
       import_alias: $ => seq(
@@ -815,7 +872,10 @@ export default function defineGrammar(dialect) {
       _nested_type_module: $ => prec('member', seq(
         field('object', choice($._type_module_name, alias($._nested_type_module, $.member_expression))),
         '.',
-        field('property', reserved('properties', alias($.identifier, $.property_identifier))),
+        field('property', choice(
+          reserved('properties', alias($.identifier, $.property_identifier)),
+          alias(choice(...typedNameKeywords), $.property_identifier),
+        )),
       )),
 
       nested_type_identifier: $ => prec('member', seq(
@@ -865,14 +925,11 @@ export default function defineGrammar(dialect) {
         $._initializer,
       ),
 
-      type_alias_declaration: $ => seq(
-        'type',
-        field('name', $._type_identifier),
-        field('type_parameters', optional(alias($._declaration_type_parameters, $.type_parameters))),
-        '=',
-        field('value', $.type),
-        $._semicolon,
-      ),
+      type_alias_declaration: $ => typeAliasDeclaration($, choice(
+        reserved('type_alias_name', alias($.identifier, $.type_identifier)),
+        alias(choice(...typeAliasNameKeywords), $.type_identifier),
+      )),
+      _type_alias_declaration_as: $ => typeAliasDeclaration($, alias('as', $.type_identifier)),
 
       accessibility_modifier: _ => choice(
         'public',
@@ -944,7 +1001,10 @@ export default function defineGrammar(dialect) {
 
       asserts: $ => seq(
         'asserts',
-        choice($.type_predicate, $.identifier, $.this),
+        choice(
+          alias($._asserted_type_predicate, $.type_predicate),
+          predicateName($, reserved('asserted_predicate_name', $.identifier)),
+        ),
       ),
 
       asserts_annotation: $ => seq(
@@ -961,8 +1021,10 @@ export default function defineGrammar(dialect) {
         prec(-1, alias($._type_query_import_call_expression_in_type_annotation, $.call_expression)),
       ),
 
+      _tuple_rest_label: $ => seq('...', tupleLabel($)),
+
       tuple_parameter: $ => seq(
-        field('name', choice(tupleLabel($), $.rest_pattern)),
+        field('name', choice(tupleLabel($), alias($._tuple_rest_label, $.rest_pattern))),
         field('type', $.type_annotation),
       ),
 
@@ -1049,16 +1111,13 @@ export default function defineGrammar(dialect) {
       )),
 
       type_predicate: $ => seq(
-        field('name', choice(
-          $.identifier,
-          $.this,
-          // Sometimes tree-sitter contextual lexing is not good enough to know
-          // that 'object' in ':object is foo' is really an identifier and not
-          // a predefined_type, so we must explicitely list all possibilities.
-          // TODO: should we use '_reserved_identifier'? Should all the element in
-          // 'predefined_type' be added to '_reserved_identifier'?
-          alias($.predefined_type, $.identifier),
-        )),
+        field('name', predicateName($, reserved('type_name', $.identifier))),
+        'is',
+        field('type', $.type),
+      ),
+
+      _asserted_type_predicate: $ => seq(
+        field('name', predicateName($, reserved('asserted_predicate_name', $.identifier))),
         'is',
         field('type', $.type),
       ),
@@ -1225,12 +1284,12 @@ export default function defineGrammar(dialect) {
         'any',
         'number',
         'boolean',
+        'bigint',
         'string',
         'symbol',
         alias(seq('unique', 'symbol'), 'unique symbol'),
         'void',
         'unknown',
-        'string',
         'never',
         'object',
       ),
@@ -1253,7 +1312,6 @@ export default function defineGrammar(dialect) {
         const member = choice(
           signature,
           alias($._untyped_property_signature, $.property_signature),
-          $.export_statement,
         );
         const separator = choice(',', $._semicolon);
         return seq(
@@ -1376,7 +1434,10 @@ export default function defineGrammar(dialect) {
         field('return_type', choice($.type, $.asserts, $.type_predicate)),
       )),
 
-      _type_identifier: $ => alias($.identifier, $.type_identifier),
+      _type_identifier: $ => choice(
+        alias($.identifier, $.type_identifier),
+        alias(choice(...typedNameKeywords), $.type_identifier),
+      ),
 
       _reserved_identifier: (_, previous) => choice(
         'accessor',

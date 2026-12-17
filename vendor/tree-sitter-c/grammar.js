@@ -55,10 +55,27 @@ function guardedTest($, keyword) {
   return seq(conditionalArms($, test), optional(seq(preprocessor('else'), test)), preprocessor('endif'), '\n');
 }
 
+function keywordLedStatement($) {
+  return choice(
+    $.if_statement,
+    $.while_statement,
+    $.do_statement,
+    $.for_statement,
+    $.switch_statement,
+    $.return_statement,
+    $.break_statement,
+    $.continue_statement,
+    $.goto_statement,
+  );
+}
+
 module.exports = grammar({
   name: 'c',
 
   conflicts: $ => [
+    [$._macro_keyword_sequence, $._macro_terminal_sequence, $.statement],
+    [$._block_item, $._preproc_keyword_sequence],
+    [$._macro_keyword_sequence, $.statement],
     [$.if_statement, $._conditional_branch],
     [$.preproc_guard, $.guarded_else_clause],
     [$._separator_arguments, $.sized_type_specifier],
@@ -404,6 +421,8 @@ module.exports = grammar({
       $.declaration,
       alias($._storage_macro_declaration, $.macro_declaration),
       $.statement,
+      $._macro_keyword_sequence,
+      $._preproc_keyword_sequence,
       $.attributed_statement,
       $.type_definition,
       $._empty_declaration,
@@ -977,6 +996,21 @@ module.exports = grammar({
       $.macro_argument_list,
     ),
 
+    _macro_keyword_sequence: $ => prec.dynamic(1, seq(
+      repeat1(alias($._macro_declaration_stmt, $.macro_declaration)),
+      keywordLedStatement($),
+    )),
+    _macro_terminal_sequence: $ => prec.dynamic(-1,
+      repeat1(alias($._macro_declaration_stmt, $.macro_declaration)),
+    ),
+    _preproc_keyword_sequence: $ => prec.dynamic(2, seq(
+      choice(
+        alias($.preproc_if_in_statement, $.preproc_if),
+        alias($.preproc_ifdef_in_statement, $.preproc_ifdef),
+      ),
+      keywordLedStatement($),
+    )),
+
     // Macro arguments that are not expressions (types, member names, DSL
     // keywords, operators) accepted as a permissive token list.
     macro_argument_list: $ => seq('(', repeat(macroArgument($)), ')'),
@@ -1357,6 +1391,7 @@ module.exports = grammar({
     compound_statement: $ => seq(
       '{',
       repeat($._block_item),
+      optional($._macro_terminal_sequence),
       '}',
     ),
 
@@ -2709,6 +2744,7 @@ module.exports.commaSep1 = commaSep1;
 
 function macroArgument($) {
   return choice(
+    seq($.identifier, $.macro_argument_list),
     $.identifier,
     $.primitive_type,
     seq(choice('struct', 'union', 'enum'), $.identifier),

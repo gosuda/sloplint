@@ -49,10 +49,14 @@ pinned grammar required a discriminator, so every such object failed to
 parse. The patch gives `variant_declaration` a second form: an optional
 `:` and one or more `of` branches, then the existing optional `else`
 branch. A section without a discriminator and without an `of` branch
-stays an error, as in the Nim parser. The discriminated form, the
-external scanner and every node name are unchanged; the only
-node-types change is that `variant_discriminator_declaration` is no
-longer required. The Nim parser also accepts several such sections in
+stays an error, as in the Nim parser. The original sum-type patch
+left the discriminated form, the external scanner and every node
+name unchanged; its only node-types change is that
+`variant_discriminator_declaration` is no longer required. The
+later layout scanner patch, the `package` field in
+`type_symbol_declaration`, the named `lent_type` node, and the
+`variant_declaration.pragma` field add the current scanner and
+node-types changes. The Nim parser also accepts several such sections in
 one object and an `else` branch; the compiler rejects both later in
 semantic checking, so the grammar accepts them.
 
@@ -67,6 +71,56 @@ required between entries in one `_colon_equal_expression_list`, a
 `name: value` entry still requires the value, and commas remain required
 in ordinary named tuples and in tuple values used inside a pragma entry.
 No node name changes.
+
+In a type declaration, a one-dot qualified type name `pkg.Foo`
+(`pkg.Generic[T]`, `pkg.Sized[]` likewise) binds only the tail
+(`Foo`, `Generic`, `Sized`), with `pkg` as the qualifier; the
+package is not resolved or checked, and a second dot in such a
+type name is rejected. An object `case` pragma without a discriminator
+invents no field name. In a compound `while` condition (`try`, `if`, `case`, or `block`),
+branches such as `except` and `else` stay inside the condition; the colon
+after the condition starts the loop body, which owns a following `break`.
+
+Nim also accepts mixed `in`/`out` variance on imported generic types, each marker
+applying to its own parameter (`[out T, in U]`, `[T, out U]`), `lent` return types
+before a pragma list, and template parameters with semicolon-only defaults. For
+a `{.partial.}` object, `let`/`var` field targets such as `p.x`, a single field
+selection only, name fields of an existing `p` and declare no local `p` or `x`. As a `let`/`var` target, nested `a.b.c` is rejected; plain assignment
+`a.b.c = 1` is not a declaration.
+A callback's closing parenthesis on its own line at the body's indentation
+closes the enclosing parentheses, and the final expression of a parenthesized
+statement list can precede a closing parenthesis indented more deeply.
+
+Bare reserved names cannot introduce bindings. All 66 keywords in the
+shipped `RESERVED` list in `crates/sloplint-syntax/src/lang/nim.rs` are
+invalid unquoted as `symbol_declaration` names, for
+example `let do = 1` and `let e_l_se = 1`. Matching follows `NimIdent`: the
+first letter is case-sensitive (`Else` and `Do` do not match `else`/`do`), later
+letters are ASCII case-insensitive and underscores are ignored (`d_O`
+matches `do`). Quoted names (`` `do` ``, `` `else` ``) may be bindings. A
+direct `for` loop binder may use the built-in magic names
+`type`, `addr`, or `static` with the same normalized spelling matching
+(only a `symbol_declaration` in the `symbol_declaration_list` that is
+the `left` field of its parent `for` node; `let type = 1` and
+non-builtin reserved loop binders remain rejected). In
+`type pkg.do = object` the `package` field is present and only its
+`name` identifier `do` is exempt from the bare-`do` rejection so the
+declared type tail is `do`. Qualified and
+dot-generic forms (`p.do[:int](1)`, `client.else()`,
+`client.type[:int](1)`) are member/callee names, not bindings.
+Proper operator and type uses, attached branches, and an attached
+`do` block remain valid. Statement-leading `else`, `elif`,
+`except`, and `finally` are invalid as unqualified call names, and an
+unqualified trailing `else` is not a command; an
+`else:` attached to `if` is a branch, not a call.
+
+In strings, short escapes are terminal: `\x`/`\X` with one hex digit and
+`\u`/`\U` with one to three work only immediately before the closing quote;
+full-width `\xHH`/`\uHHHH` (either case) may continue with more text. In
+character literals, `\x` with one or two hex digits is allowed, but `\u`
+escapes are not. The raw parser checks token shape only; outside raw
+strings, the analyzer rejects decimal escapes above 255 and braced
+`\u{...}`/`\U{...}` escapes above `0x10FFFF`.
 
 ## Regenerating src/
 
@@ -123,10 +177,10 @@ A leading method dot at the same indentation continues the preceding expression.
 
 Kept verbatim from the pin: `LICENSE.txt`, `LICENSES/`, `REUSE.toml`,
 `readme.md`, `tree-sitter.json`, `tree-sitter.json.license`,
-`queries/highlights.scm`, `src/scanner.c`, `src/tree_sitter/parser.h`,
+`queries/highlights.scm`, `src/tree_sitter/parser.h`,
 `src/tree_sitter/alloc.h`, every `*.license` sidecar, the seven upstream
 `test/corpus/` files, `bindings/rust/build.rs`. Patched:
-`grammar.js`, plus the new `test/corpus/sloplint_sum_type_case.txt`.
+`grammar.js`, `src/scanner.c`, plus the new `test/corpus/sloplint_sum_type_case.txt`.
 Regenerated: `src/parser.c`, `src/grammar.json`, `src/node-types.json`,
 `src/tree_sitter/array.h`.
 

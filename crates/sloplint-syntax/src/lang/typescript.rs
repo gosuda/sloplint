@@ -4,6 +4,7 @@ use sloplint_core::facts::{
     AmbientKind, Assertion, Barrel, CallKind, FieldCopy, Handler, ImplRef, Import, Pos,
     ScrutineeKind, TypeDef, Visibility, WildcardArm,
 };
+use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
@@ -50,6 +51,101 @@ fn unwrapped_type(mut ty: Node<'_>) -> Option<Node<'_>> {
         ty = crate::hooks::only_named_child_matching(ty, |child| !child.is_extra())?;
     }
     Some(ty)
+}
+
+fn intrinsic_lookup_bracket<'t>(
+    mut lookup: Node<'t>,
+    start: usize,
+    end: usize,
+) -> Option<Node<'t>> {
+    if !matches!(lookup.kind(), "lookup_type" | "array_type") {
+        return None;
+    }
+    loop {
+        let mut cursor = lookup.walk();
+        let base = lookup
+            .named_children(&mut cursor)
+            .find(|child| child.kind() != "comment")?;
+        if base.kind() == "type_identifier" && base.start_byte() == start && base.end_byte() == end
+        {
+            let mut cursor = lookup.walk();
+            return lookup.children(&mut cursor).find(|child| {
+                !child.is_named() && child.kind() == "[" && child.start_byte() >= end
+            });
+        }
+        if !matches!(base.kind(), "lookup_type" | "array_type") {
+            return None;
+        }
+        lookup = base;
+    }
+}
+
+fn valid_standalone_statement(text: &str, lang: Lang) -> bool {
+    let mut source = String::with_capacity(text.len() + 1);
+    source.push_str(text);
+    source.push(';');
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&crate::spec::spec(lang).language)
+        .is_err()
+    {
+        return false;
+    }
+    let Some(tree) = parser.parse(&source, None) else {
+        return false;
+    };
+    let root = tree.root_node();
+    !root.has_error() && !root.to_sexp().contains("MISSING")
+}
+
+fn bad_intrinsic(value: Node<'_>, source: &str, lang: Lang) -> Option<Pos> {
+    let start = value.start_byte();
+    let end = start + "intrinsic".len();
+    if value.end_byte() <= end || source.get(start..end) != Some("intrinsic") {
+        return None;
+    }
+    let first = value.named_descendant_for_byte_range(start, end)?;
+    if !(first.kind() == "type_identifier"
+        && first.start_byte() == start
+        && first.end_byte() == end)
+    {
+        return None;
+    }
+    if let Some(bracket) = intrinsic_lookup_bracket(value, start, end)
+        && let Some(between) = source.get(end..bracket.start_byte())
+        && between
+            .chars()
+            .any(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+        && let Some(tail) = source.get(bracket.start_byte()..value.end_byte())
+        && valid_standalone_statement(tail, lang)
+    {
+        return None;
+    }
+    Some(pos_of(first))
+}
+
+pub(crate) fn invalid_alias(root: Node<'_>, source: &str, lang: Lang) -> Option<Pos> {
+    if !source.contains("intrinsic") {
+        return None;
+    }
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if node.kind() == "type_alias_declaration"
+            && let Some(pos) =
+                child_by_field(node, "value").and_then(|value| bad_intrinsic(value, source, lang))
+        {
+            return Some(pos);
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return None;
+            }
+        }
+    }
 }
 
 fn type_shadowed(cx: &Cx<'_, '_>, name: &str) -> bool {

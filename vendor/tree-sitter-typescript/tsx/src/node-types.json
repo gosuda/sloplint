@@ -438,6 +438,10 @@
         "named": true
       },
       {
+        "type": "type_alias_declaration",
+        "named": true
+      },
+      {
         "type": "while_statement",
         "named": true
       },
@@ -2803,11 +2807,6 @@
     }
   },
   {
-    "type": "identifier",
-    "named": true,
-    "fields": {}
-  },
-  {
     "type": "if_statement",
     "named": true,
     "fields": {
@@ -3182,10 +3181,6 @@
         },
         {
           "type": "construct_signature",
-          "named": true
-        },
-        {
-          "type": "export_statement",
           "named": true
         },
         {
@@ -4241,10 +4236,6 @@
         },
         {
           "type": "construct_signature",
-          "named": true
-        },
-        {
-          "type": "export_statement",
           "named": true
         },
         {
@@ -6109,6 +6100,10 @@
     "named": false
   },
   {
+    "type": "bigint",
+    "named": false
+  },
+  {
     "type": "boolean",
     "named": false
   },
@@ -6225,6 +6220,10 @@
     "type": "html_comment",
     "named": true,
     "extra": true
+  },
+  {
+    "type": "identifier",
+    "named": true
   },
   {
     "type": "if",

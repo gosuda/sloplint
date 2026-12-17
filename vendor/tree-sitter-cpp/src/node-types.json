@@ -2474,11 +2474,19 @@
           "named": true
         },
         {
+          "type": "gnu_asm_expression",
+          "named": true
+        },
+        {
           "type": "macro_attribute",
           "named": true
         },
         {
           "type": "macro_qualifier",
+          "named": true
+        },
+        {
+          "type": "ms_call_modifier",
           "named": true
         },
         {
@@ -3088,6 +3096,10 @@
         },
         {
           "type": "midl_attribute_list",
+          "named": true
+        },
+        {
+          "type": "ms_call_modifier",
           "named": true
         },
         {
@@ -10958,6 +10970,10 @@
   },
   {
     "type": "GTEST_NAMESPACE_END",
+    "named": false
+  },
+  {
+    "type": "GUARDED_BY",
     "named": false
   },
   {

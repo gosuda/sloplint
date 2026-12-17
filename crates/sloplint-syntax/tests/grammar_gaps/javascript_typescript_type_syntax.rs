@@ -593,3 +593,522 @@ fn declaration_variance_and_contextual_tuple_labels_preserve_names() {
         );
     }
 }
+
+#[test]
+fn declared_type_name_keeps_reference_captures() {
+    let source = concat!(
+        "type type<T = string> = T;\n",
+        "interface Card { prop: type<string> }\n",
+        "type Box<T> = {tag:T};\n",
+        "type Holder = Box<type<string>>;\n",
+        "let direct: type<number>;\n",
+        "let plain: type;\n",
+    );
+    let qualified_source = concat!(
+        "namespace type { export type Key = string; export type Rest = number; }\n",
+        "type Row = [type.Key, ...type.Rest[]];\n",
+    );
+    let alias = "(type_alias_declaration name: (type_identifier) @name) @match";
+    let generic = "(generic_type name: (type_identifier) @name) @match";
+    let bare = "(type_annotation (type_identifier) @name) @match";
+    let qualified = "(nested_type_identifier module: (_) @name) @match";
+    for (lang, path) in TS_LANGS {
+        run_clean(lang, path, source);
+        run_clean(lang, path, qualified_source);
+        assert_eq!(
+            captures(lang, path, source, alias),
+            ["type", "Box", "Holder"]
+        );
+        assert_eq!(
+            captures(lang, path, source, generic),
+            ["type", "Box", "type", "type"]
+        );
+        assert_eq!(captures(lang, path, source, bare), ["T", "type"]);
+        assert_eq!(
+            captures(lang, path, qualified_source, qualified),
+            ["type", "type"]
+        );
+    }
+}
+
+#[test]
+fn predicate_named_type_keeps_identifier_capture() {
+    let source = concat!(
+        "function isString(type: unknown): type is string { return typeof type === \"string\"; }\n",
+        "const isText = (type: unknown): type is string => typeof type === \"string\";\n",
+        "function isValue(value: unknown): value is string { return typeof value === \"string\"; }\n",
+    );
+    let predicate = "(type_predicate name: (identifier) @name) @match";
+    let parameter = "(required_parameter pattern: (identifier) @name) @match";
+    for (lang, path) in TS_LANGS {
+        run_clean(lang, path, source);
+        assert_eq!(
+            captures(lang, path, source, predicate),
+            ["type", "type", "value"]
+        );
+        assert_eq!(
+            captures(lang, path, source, parameter),
+            ["type", "type", "value"]
+        );
+    }
+}
+
+#[test]
+fn contextual_predicate_names_other_than_type_proof() {
+    let names = [
+        "readonly",
+        "abstract",
+        "keyof",
+        "infer",
+        "unique",
+        "undefined",
+        "asserts",
+    ];
+    let predicate_name = "(type_predicate name: (identifier) @name) @match";
+    let predicate_text = "(type_predicate) @name @match";
+    let asserts_text = "(asserts) @name @match";
+    for (lang, path) in TS_LANGS {
+        for name in names {
+            let guard = format!(
+                "function guard({name}: unknown): {name} is string {{ return typeof {name} === 'string'; }}\n"
+            );
+            let arrow = format!(
+                "const guard = ({name}: unknown): {name} is string => typeof {name} === 'string';\n"
+            );
+            for source in [&guard, &arrow] {
+                run_clean(lang, path, source);
+                assert_eq!(
+                    captures(lang, path, source, predicate_text),
+                    [format!("{name} is string")],
+                    "{lang:?}: predicate name changed or recovered in {source}"
+                );
+                assert_eq!(
+                    captures(lang, path, source, predicate_name),
+                    [name],
+                    "{lang:?}: predicate name is not the parameter identifier in {source}"
+                );
+            }
+        }
+        let ensure = "function ensure(unique: unknown): asserts unique is string { if (typeof unique !== 'string') throw Error(); }\n";
+        run_clean(lang, path, ensure);
+        assert_eq!(
+            captures(lang, path, ensure, predicate_name),
+            ["unique"],
+            "{lang:?}: predicate parameter changed in {ensure}"
+        );
+        assert_eq!(
+            captures(lang, path, ensure, asserts_text),
+            ["asserts unique is string"],
+            "{lang:?}: assertion prefix stolen or predicate recovered"
+        );
+    }
+}
+
+#[test]
+fn qualified_tuple_spread_stays_a_nested_type() {
+    for (lang, path) in TS_LANGS {
+        for name in ["accessor", "module", "async", "override"] {
+            let source = format!(
+                "namespace {name} {{ export type Head = string; export type Rest = number; }}\n\
+                 type Key = [{name}.Head,...{name}.Rest[]];\n\
+                 type Named = [...items: string[]];\n"
+            );
+            run_clean(lang, path, &source);
+            assert_eq!(
+                captures(
+                    lang,
+                    path,
+                    &source,
+                    "(nested_type_identifier module: (_) @name) @match"
+                ),
+                [name, name],
+                "{lang:?}: qualified tuple spread keeps {name} as the module"
+            );
+            assert_eq!(
+                captures(
+                    lang,
+                    path,
+                    &source,
+                    "(required_parameter name: (rest_pattern) @name) @match"
+                ),
+                ["...items"],
+                "{lang:?}: named rest tuple member keeps its label"
+            );
+        }
+    }
+}
+
+#[test]
+fn export_type_as_name_requires_declare_to_stay_an_alias() {
+    use sloplint_core::role::CodeRole;
+    use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze};
+
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    for (lang, path) in TS_LANGS {
+        for source in [
+            "type as = string;",
+            "export declare type as = string;",
+            "export type { as };",
+            "export interface as {}",
+        ] {
+            run_clean(lang, path, source);
+        }
+        for source in [
+            "export type as = string;",
+            "export type as<T> = T;",
+            "export type /* comment */ as = string;",
+            "export type as /* comment */ = string;",
+            "export type\nas = string;",
+        ] {
+            let input = FileInput {
+                lang,
+                path,
+                source,
+                role: CodeRole::Library,
+            };
+            let analysis = analyze(&mut Parsers::new(), &input, &custom);
+            assert!(
+                analysis.parse_error.is_some() && !analysis.timed_out,
+                "{lang:?}: must reject {source:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn contextual_type_alias_names_keep_type_roles() {
+    let source = concat!(
+        "type as<T> = T;\n",
+        "type satisfies<T> = T;\n",
+        "type abstract<T> = T;\n",
+        "type Bag = as<satisfies<abstract<string>>>;\n",
+    );
+    for (lang, path) in TS_LANGS {
+        run_clean(lang, path, source);
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                source,
+                "(type_alias_declaration name: (type_identifier) @name) @match"
+            ),
+            ["as", "satisfies", "abstract", "Bag"],
+            "{lang:?}"
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                source,
+                "(generic_type name: (type_identifier) @name) @match"
+            ),
+            ["as", "satisfies", "abstract"],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn intrinsic_direct_alias_tails_reject_but_qualified_and_nested_uses_parse() {
+    use sloplint_core::role::CodeRole;
+    use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze};
+
+    let rejected = [
+        "type X = intrinsic[];\n",
+        "type X = intrinsic<number>;\n",
+        "type X = intrinsic | string;\n",
+        "type X = intrinsic['x'];\n",
+        "type X = intrinsic extends string ? 1 : 2;\n",
+        "type X = intrinsic /*gap*/ [1];\n",
+        "type X = intrinsic /*\n*/ [keyof T];\n",
+    ];
+    let valid = [
+        "type X = intrinsic;\n",
+        "type X = intrinsic.T;\n",
+        "let x: intrinsic<number>;\n",
+        "type X = (intrinsic[]);\n",
+        "type X = A<intrinsic<number>>;\n",
+        "type X = string | intrinsic[];\n",
+        "type X = | intrinsic | string;\n",
+        "type X = intrinsic /*gap*/ .T[];\n",
+        "type X = intrinsicSuffix<number>;\n",
+        "type X = intrinsic /*\n*/ [1];\n",
+        "type X = intrinsic /*\r\n*/ [1];\n",
+        "type X = intrinsic /*\n*/ [1][0];\n",
+        "type X = intrinsic /*\n*/ [];\n",
+        "type X = intrinsic /*\n*/ [][0];\n",
+    ];
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    for (lang, path) in TS_LANGS {
+        for source in rejected {
+            let input = FileInput {
+                lang,
+                path,
+                source,
+                role: CodeRole::Library,
+            };
+            let analysis = analyze(&mut Parsers::new(), &input, &custom);
+            assert!(
+                !analysis.timed_out,
+                "{lang:?}: timed out on rejected {source:?}"
+            );
+            let error = analysis
+                .parse_error
+                .expect("rejected source must produce a parse error");
+            let intrinsic_start = source
+                .find("intrinsic")
+                .expect("rejected source contains intrinsic");
+            let tail_end = source[intrinsic_start..]
+                .find('\n')
+                .map_or(source.len(), |index| intrinsic_start + index);
+            let error_byte = usize::try_from(error.byte).expect("error byte fits usize");
+            assert!(
+                (intrinsic_start..=tail_end).contains(&error_byte),
+                "{lang:?}: error at {error:?} is not in the intrinsic value or its tail in {source:?}"
+            );
+        }
+        for source in valid {
+            run_clean(lang, path, source);
+        }
+    }
+}
+
+#[test]
+fn bigint_primitive_rejects_type_arguments_but_keeps_contextual_names() {
+    for (dialect, language) in [
+        ("TypeScript", tree_sitter_typescript::LANGUAGE_TYPESCRIPT),
+        ("TSX", tree_sitter_typescript::LANGUAGE_TSX),
+    ] {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&language.into())
+            .expect("TypeScript grammar loads");
+        for source in [
+            "type T = bigint<number>;\n",
+            "type T = ReadonlyArray<bigint<string>>;\n",
+        ] {
+            let tree = parser.parse(source, None).expect("parser returns a tree");
+            assert!(
+                tree.root_node().has_error(),
+                "{dialect} accepted {source:?}"
+            );
+        }
+    }
+    let guard = "function guard(bigint: unknown): bigint is bigint { return typeof bigint === 'bigint'; }\n";
+    let labeled = "type Shape = [bigint: bigint];\n";
+    let qualified = concat!(
+        "namespace bigint { export type Key = number; }\n",
+        "type Keys = [bigint.Key,...bigint.Key[]];\n",
+    );
+    for (lang, path) in TS_LANGS {
+        run_clean(lang, path, guard);
+        run_clean(lang, path, labeled);
+        run_clean(lang, path, qualified);
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                guard,
+                "(required_parameter pattern: (identifier) @name) @match"
+            ),
+            ["bigint"],
+            "{lang:?}"
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                guard,
+                "(type_predicate name: (identifier) @name) @match"
+            ),
+            ["bigint"],
+            "{lang:?}"
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                guard,
+                "(type_predicate (predefined_type) @name) @match"
+            ),
+            ["bigint"],
+            "{lang:?}"
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                labeled,
+                "(required_parameter name: (identifier) @name) @match"
+            ),
+            ["bigint"],
+            "{lang:?}"
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                labeled,
+                "(required_parameter type: (type_annotation (predefined_type) @name)) @match"
+            ),
+            ["bigint"],
+            "{lang:?}"
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                qualified,
+                "(nested_type_identifier module: (_) @name) @match"
+            ),
+            ["bigint", "bigint"],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn as_namespace_name_keeps_module_and_type_captures() {
+    let source = "namespace as {export type T=string;} type X=as.T;\n";
+    let dotted = concat!(
+        "declare namespace foo.as { export const x: number; }\n",
+        "declare namespace as.foo { export const y: number; }\n",
+    );
+    let guard = "function ensure(x: unknown): asserts x is string | number {return;}\n";
+    for (lang, path) in TS_LANGS {
+        run_clean(lang, path, source);
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                source,
+                "(internal_module name: (_) @name) @match"
+            ),
+            ["as"],
+            "{lang:?}"
+        );
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                source,
+                "(nested_type_identifier module: (_) @name) @match"
+            ),
+            ["as"],
+            "{lang:?}"
+        );
+        run_clean(lang, path, dotted);
+        assert_eq!(
+            captures(lang, path, dotted, "(nested_identifier) @name @match"),
+            ["foo.as", "as.foo"],
+            "{lang:?}"
+        );
+        run_clean(lang, path, guard);
+        let predicates = captures(lang, path, guard, "(type_predicate) @name @match");
+        assert_eq!(predicates.len(), 1, "{lang:?}: {guard}");
+        assert!(
+            predicates[0].ends_with("x is string | number"),
+            "{lang:?}: {}",
+            predicates[0]
+        );
+    }
+}
+
+#[test]
+fn intermediate_contextual_names_keep_qualified_type_modules() {
+    for (lang, path) in TS_LANGS {
+        for name in ["as", "satisfies", "abstract", "type"] {
+            let source = format!(
+                "declare namespace foo.{name} {{ export type T = string; }} \
+                 type X = foo.{name}.T; type Y = [...foo.{name}.T[]];"
+            );
+            run_clean(lang, path, &source);
+            assert_eq!(
+                captures(
+                    lang,
+                    path,
+                    &source,
+                    "(internal_module name: (nested_identifier) @name) @match"
+                ),
+                [format!("foo.{name}")],
+                "{lang:?}"
+            );
+            assert_eq!(
+                captures(
+                    lang,
+                    path,
+                    &source,
+                    "(nested_type_identifier module: (_) @name) @match"
+                ),
+                [format!("foo.{name}"), format!("foo.{name}")],
+                "{lang:?}"
+            );
+        }
+        let repeated = "type Z = A.as.B.type.C<string>;";
+        run_clean(lang, path, repeated);
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                repeated,
+                "(generic_type name: (nested_type_identifier module: (_) @name)) @match"
+            ),
+            ["A.as.B.type"],
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn export_inside_object_type_rejects_but_member_and_namespace_exports_parse() {
+    use sloplint_core::role::CodeRole;
+    use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze};
+
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    for (lang, path) in TS_LANGS {
+        for source in [
+            "type T={ export type X=number; };",
+            "type T={export const x:number;};",
+            "interface T { export type X = string; }",
+            "type T={ export { X }; };",
+        ] {
+            let input = FileInput {
+                lang,
+                path,
+                source,
+                role: CodeRole::Library,
+            };
+            let analysis = analyze(&mut Parsers::new(), &input, &custom);
+            assert!(
+                analysis.parse_error.is_some() && !analysis.timed_out,
+                "{lang:?}: must reject {source:?}"
+            );
+        }
+        let members = concat!(
+            "type Props = { export: string; };\n",
+            "interface Methods { export(x: number): string; }\n",
+            "type Optional = { export?: number; };\n",
+        );
+        run_clean(lang, path, members);
+        assert_eq!(
+            captures(lang, path, members, "(property_identifier) @name @match")
+                .into_iter()
+                .filter(|name| *name == "export")
+                .count(),
+            3,
+            "{lang:?}: export member names are property identifiers"
+        );
+        let namespace = "declare namespace Ns { export type X = string; }";
+        run_clean(lang, path, namespace);
+        assert_eq!(
+            captures(
+                lang,
+                path,
+                namespace,
+                "(type_alias_declaration name: (type_identifier) @name) @match"
+            ),
+            ["X"],
+            "{lang:?}"
+        );
+    }
+}

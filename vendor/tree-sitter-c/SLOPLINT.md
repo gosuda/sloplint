@@ -43,7 +43,7 @@ Every repro below was first checked with `gcc -fsyntax-only -std=gnu2x`
 
 A conditional directive can enclose one or more `else if` branches with or without a shared `else`. The directive belongs to the alternative. The `condition` field of each `if_statement` holds the runtime test, not the build flag.
 
-A macro argument can use the balanced separator `(;)`. A bare semicolon is not a separator. In a `do` loop, the following semicolon belongs to the macro statement. In a compound block, the expansion can supply the terminator.
+A macro argument can use the balanced separator `(;)`. A bare semicolon is not a separator. In a `do` loop, the following semicolon belongs to the macro statement. In a compound block, the expansion can supply the terminator. Adjacent macro invocations whose expansions supply the semicolons remain separate statements, even when an argument is a nested call. A normal call with its own semicolon remains a call.
 
 - `typeof` and `typeof_unqual` accept type and expression operands,
   including the GNU spellings. A `noreturn` attribute between the return
@@ -413,12 +413,12 @@ The `macro_attribute` change was measured separately on 412 corpus files
 that carried error nodes (the most error-dense .c/.h files of the big
 repos run): error nodes 19,312 before, 17,937 after; files with any error
 403 before, 397 after; six files fully clean; no clean file went to error.
-`src/parser.c`: 34,392,993 bytes (PR base: 33,956,993; published: 3,872,012;
+In that older `macro_attribute` sweep, `src/parser.c` measured 34,392,993 bytes (PR base: 33,956,993; published: 3,872,012;
 regenerated unpatched with 0.27.1: 3,872,027). States: 7353 total, 4758 large
 (PR base: 7267 total, 4712 large; published: 2015). Symbols: 610
 (published: 360). The literal enumeration of `macro_attribute` costs most of
 the size growth; the upstream enum-underlying/case-range forms add about
-436 KB over the PR base.
+436 KB over the PR base. The current C output measures 52,005,809 uncompressed bytes, 9,810 states (6,073 large), 702 symbols, ABI14.
 
 - **MSVC `__asm {}` / `_asm {}` blocks** parse as a statement-level
   `ms_asm_statement` wrapping a `ms_asm_block` token soup (identifiers,

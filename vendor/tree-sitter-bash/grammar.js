@@ -1378,7 +1378,12 @@ module.exports = grammar({
       seq('$`', $._backtick_command),
     ),
 
-    _backtick_command: $ => seq($._enter_backticks, optional($._backtick_body), '`', $._leave_backticks),
+    _backtick_command: $ => prec.dynamic(1, seq(
+      $._enter_backticks,
+      optional($._backtick_body),
+      '`',
+      $._leave_backticks,
+    )),
 
     _backtick_body: $ => choice(
       $._statements,

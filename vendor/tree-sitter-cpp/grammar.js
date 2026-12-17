@@ -92,13 +92,15 @@ module.exports = grammar(C, {
   name: 'cpp',
 
   reserved: {
+    // Keep each set a subset of the next; a state uses the last active set.
     global: _ => [],
+    declarator: _ => ['namespace'],
+    conversion_type: conversionKeywords,
     instantiation_marker: $ => [
       $.primitive_type, 'signed', 'unsigned', 'long', 'short', 'const', 'volatile', 'struct',
       'class', 'union', 'enum', 'typename', 'auto', 'decltype', 'new', 'delete',
       ...conversionKeywords($),
     ],
-    conversion_type: conversionKeywords,
   },
 
   externals: $ => [
@@ -107,9 +109,37 @@ module.exports = grammar(C, {
     // A `{` that only lexes when a `;` appears inside the brace region,
     // so `Type{arg}` braced temporaries can never open a macro block.
     $._macro_braced_open,
+    $._method_prefix,
   ],
 
   conflicts: $ => [
+    [$.pointer_field_declarator, $.field_declaration],
+    [$.function_definition, $.declaration, $.pointer_field_declarator, $.field_declaration],
+    [$.pointer_field_declarator, $.field_declaration, $.inline_method_definition],
+    [$.ms_call_modifier, $._declarator, $._field_declarator],
+    [$.ms_call_modifier, $._field_declarator],
+    [$.ms_call_modifier, $._type_declarator],
+    [$.ms_call_modifier, $._declarator, $.type_specifier],
+    [$.ms_call_modifier, $.type_specifier],
+    [$.pointer_declarator, $.pointer_field_declarator, $._init_pointer_declarator],
+    [$.pointer_declarator, $.pointer_field_declarator],
+    [$.optional_parameter_declaration, $._prefixed_optional_parameter_declaration],
+    [$._abstract_declarator, $._prefixed_optional_parameter_declaration],
+    [$._abstract_declarator, $.optional_parameter_declaration, $._prefixed_optional_parameter_declaration],
+    [$.parameter_declaration, $._prefixed_parameter_declaration],
+    [$._declaration_modifiers, $._prefixed_parameter_declaration],
+    [$._function_declarator_seq, $._prefixed_function_declarator_seq],
+    [$.type_specifier, $._prefixed_optional_parameter_declaration],
+    [$.type_specifier, $._prefixed_parameter_declaration, $._prefixed_optional_parameter_declaration],
+    [$.type_specifier, $._prefixed_parameter_declaration],
+    [$.parameter_list, $._prefixed_parameter_list],
+    [$._parameter_list_real, $._prefixed_parameter_list],
+    [$._prefixed_function_declarator_seq],
+    [$.declaration],
+    [$.function_definition, $.declaration, $.field_declaration],
+    [$.field_declaration, $.inline_method_definition],
+    [$.function_definition, $.declaration, $.pointer_declarator],
+    [$.function_definition, $.declaration],
     [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_initializer_list, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
     [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_initializer_list, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class],
     [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class],
@@ -139,24 +169,17 @@ module.exports = grammar(C, {
     [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers, $._linkage_guard, $.preproc_ifdef_in_guarded_signature],
     [$.preproc_if, $.preproc_if_in_declaration_specifiers, $._linkage_guard, $.preproc_if_in_guarded_signature],
     [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers],
-    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class, $.preproc_else_in_guarded_namespace],
     [$.preproc_ifdef_in_declaration_specifiers, $._declaration_specifiers, $._constructor_specifiers],
     [$.preproc_ifdef_in_declaration_specifiers, $._declaration_specifiers],
     [$.preproc_if, $.preproc_if_in_declaration_specifiers],
     [$.preproc_else, $.preproc_else_in_declaration_specifiers],
     [$.preproc_else_in_declaration_specifiers, $._declaration_specifiers, $._constructor_specifiers],
     [$.preproc_else_in_declaration_specifiers, $._declaration_specifiers],
-    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class, $.preproc_elifdef_in_guarded_namespace],
     [$._class_declaration_item, $._guarded_class_head],
-    [$.namespace_definition, $._guarded_namespace_head],
     [$.type_qualifier],
     [$.abstract_pointer_declarator, $._scoped_abstract_declarator],
     [$.ms_call_modifier, $._declarator],
-    [$.pointer_field_declarator, $.inline_method_definition],
     [$.type_definition],
-    [$.preproc_else, $.preproc_else_in_declaration_specifiers, $.preproc_else_in_initializer_list, $.preproc_else_in_guarded_signature, $.preproc_else_in_guarded_class, $.preproc_else_in_guarded_namespace],
-            [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_initializer_list, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class, $.preproc_elif_in_guarded_namespace],
-    [$.preproc_elifdef, $.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_initializer_list, $.preproc_elifdef_in_guarded_signature, $.preproc_elifdef_in_guarded_class, $.preproc_elifdef_in_guarded_namespace],
     [$.preproc_if, $.preproc_if_in_declaration_specifiers, $.preproc_if_in_initializer_list],
     [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers, $.preproc_ifdef_in_initializer_list],
             [$.preproc_ifdef_in_declaration_specifiers, $.preproc_ifdef_in_field_declaration_list],
@@ -164,7 +187,6 @@ module.exports = grammar(C, {
     [$.preproc_else_in_declaration_specifiers, $.preproc_else_in_field_declaration_list],
     [$.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_field_declaration_list],
     [$.preproc_elifdef_in_declaration_specifiers, $.preproc_elifdef_in_field_declaration_list],
-    [$.preproc_elif, $.preproc_elif_in_declaration_specifiers, $.preproc_elif_in_guarded_signature, $.preproc_elif_in_guarded_class, $.preproc_elif_in_guarded_namespace],
         [$.preproc_if, $.preproc_if_in_declaration_specifiers],
     [$.preproc_ifdef, $.preproc_ifdef_in_declaration_specifiers],
         [$.preproc_elif, $.preproc_elif_in_declaration_specifiers],
@@ -293,10 +315,6 @@ module.exports = grammar(C, {
     [$.type_specifier, $._class_name],
     [$._class_name, $.expression],
     [$.macro_declaration, $._declarator],
-    [$.preproc_ifdef, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class, $.preproc_ifdef_in_guarded_namespace],
-        [$.preproc_if, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class, $.preproc_if_in_guarded_namespace],
-        [$.preproc_ifdef, $.preproc_ifdef_in_initializer_list, $.preproc_ifdef_in_guarded_signature, $.preproc_ifdef_in_guarded_class, $.preproc_ifdef_in_guarded_namespace],
-        [$.preproc_if, $.preproc_if_in_initializer_list, $.preproc_if_in_guarded_signature, $.preproc_if_in_guarded_class, $.preproc_if_in_guarded_namespace],
             [$._template_argument, $._template_relational_argument],
     [$.expression, $._template_relational_operand],
     [$.expression, $.template_type, $.template_method, $.template_function, $._template_relational_operand],
@@ -313,7 +331,6 @@ module.exports = grammar(C, {
     [$.abstract_parenthesized_declarator, $.abstract_pointer_declarator],
     [$.abstract_pointer_declarator],
     [$.pointer_type_declarator],
-    [$.parenthesized_type_declarator, $.pointer_type_declarator],
     [$.parenthesized_field_declarator, $.pointer_field_declarator],
     [$.pointer_field_declarator],
     [$.pointer_declarator, $.abstract_pointer_declarator],
@@ -334,7 +351,6 @@ module.exports = grammar(C, {
     [$.macro_qualifier, $._declarator],
     [$.macro_qualifier, $._declarator, $._init_pointer_declarator],
     [$.macro_qualifier, $._type_declarator],
-    [$.macro_qualifier, $._field_declarator],
     [$._abstract_declarator, $.optional_parameter_declaration],
     [$.ms_pointer_modifier, $.qt_signature_type],
     [$.parameter_declaration, $.variadic_parameter_declaration],
@@ -459,6 +475,10 @@ module.exports = grammar(C, {
     [$._macro_qualifier_bare, $.sized_type_specifier, $.expression],
     [$._macro_qualifier_bare, $.expression],
     [$._macro_qualifier_bare, $._declarator, $.type_specifier],
+    [$._macro_qualifier_bare, $._declarator],
+    [$._macro_qualifier_bare, $._field_declarator],
+    [$._macro_qualifier_bare, $._declarator, $._field_declarator],
+    [$._init_declarator_preproc, $._macro_qualifier_bare, $._declarator],
     [$._macro_qualifier_bare, $.type_specifier, $.sized_type_specifier],
     [$._declaration_modifiers, $.abstract_parenthesized_declarator, $.type_specifier],
     [$.abstract_parenthesized_declarator, $.qualified_type_identifier],
@@ -489,6 +509,11 @@ module.exports = grammar(C, {
   ],
 
   rules: {
+    comment: _ => token(choice(
+      seq('//', /(\\+[ \t\v\f]*\r?\n|\\+(.|\r?\n)|[^\\\n])*/),
+      seq('/*', /[^*]*\*+([^/*][^*]*\*+)*/, '/'),
+    )),
+
     _top_level_item: ($, original) => choice(
       ...original.members.filter((member) => member.content?.name != '_old_style_function_definition'),
       $.namespace_definition,
@@ -576,7 +601,13 @@ module.exports = grammar(C, {
       ')',
     ),
 
-    type_specifier: $ => typeSpecifier($, $._type_identifier),
+    type_specifier: $ => typeSpecifier(
+      $,
+      choice(
+        $._type_identifier,
+        prec.dynamic(1, alias('STDMETHODCALLTYPE', $.type_identifier)),
+      ),
+    ),
 
     // Replaces the base list (which it cannot subtract from): C++ has no
     // `noreturn` keyword (`[[noreturn]]` is an attribute), so the C23
@@ -652,36 +683,49 @@ module.exports = grammar(C, {
       alias($.qualified_type_identifier, $.qualified_identifier),
     ),
 
+    _method_prefix_qualifier: $ => prec.dynamic(1, seq($._method_prefix, alias($._macro_qualifier_bare, $.macro_qualifier))),
     // `T f(int) = delete;` outside a class is a function definition, as inside one.
-    function_definition: ($, original) => ({
-      ...original,
-      members: original.members.map(
-        (e) => e.name !== 'body' ?
-          e :
-          choice(
-            field('body', choice(e.content, $.try_statement)),
-            $.delete_method_clause,
-          )),
-    }),
+    function_definition: $ => seq(
+      optional($.ms_call_modifier),
+      $._declaration_specifiers,
+      repeat(choice($.ms_call_modifier, $.macro_attribute, alias($._macro_qualifier_bare, $.macro_qualifier), $._method_prefix_qualifier)),
+      field('declarator', $._declarator),
+      repeat(choice($.ms_call_modifier, $.macro_attribute, $.macro_qualifier)),
+      choice(field('body', choice($.compound_statement, $.try_statement)), $.delete_method_clause),
+    ),
 
     declaration: $ => choice(
       seq(
         $._declaration_specifiers,
-        commaSep1(field('declarator', choice(
+        commaSep1(choice(
           seq(
-            // C uses _declaration_declarator here for some nice macro parsing in function declarators,
-            // but this causes a world of pain for C++ so we'll just stick to the normal _declarator here.
-            // The literal-only leading repeat covers `T __stdcall F(args);`
-            // (calling-convention modifier between specifiers and name);
-            // generic macro_qualifier must NOT join it — an identifier here is
-            // the declarator, and that fork is the pain the comment above means.
-            repeat(choice($.ms_call_modifier, $.macro_attribute)),
-            $._declarator,
+            alias($._macro_qualifier_bare, $.macro_qualifier),
+            field('declarator', alias($._prefixed_function_declarator, $.function_declarator)),
             optional($.gnu_asm_expression),
             repeat(choice($.ms_call_modifier, $.macro_attribute, $.macro_qualifier)),
           ),
-          $.init_declarator,
-        ))),
+          seq(
+            $._method_prefix_qualifier,
+            field('declarator', $.function_declarator),
+            optional($.gnu_asm_expression),
+            repeat(choice($.ms_call_modifier, $.macro_attribute, $.macro_qualifier)),
+          ),
+          field('declarator', choice(
+            seq(
+              // C uses _declaration_declarator here for some nice macro parsing in function declarators,
+              // but this causes a world of pain for C++ so we'll just stick to the normal _declarator here.
+              // The literal-only leading repeat covers `T __stdcall F(args);`
+              // (calling-convention modifier between specifiers and name);
+              // generic macro_qualifier must NOT join it — an identifier here is
+              // the declarator, and that fork is the pain the comment above means.
+              repeat(choice($.ms_call_modifier, $.macro_attribute)),
+              $._declarator,
+              optional($.gnu_asm_expression),
+              repeat(choice($.ms_call_modifier, $.macro_attribute, $.macro_qualifier)),
+            ),
+            $.init_declarator,
+          )),
+        )),
         ';',
       ),
       // `T x =\n#if A v1;\n#else v2;\n#endif`: the initializer and the
@@ -1089,6 +1133,28 @@ module.exports = grammar(C, {
       $._declaration_specifiers,
       commaSep(choice(
         seq(
+          alias($._macro_qualifier_bare, $.macro_qualifier),
+          field('declarator', alias($._prefixed_function_field_declarator, $.function_declarator)),
+          repeat(alias($._field_guard, $.macro_attribute)),
+          optional(choice(
+            field('default_value', $.initializer_list),
+            seq('=', field('default_value', choice($.expression, $.initializer_list))),
+          )),
+        ),
+        seq(
+          $._method_prefix_qualifier,
+          field('declarator', alias($.function_field_declarator, $.function_declarator)),
+          repeat(alias($._field_guard, $.macro_attribute)),
+          optional(choice(
+            field('default_value', $.initializer_list),
+            seq('=', field('default_value', choice($.expression, $.initializer_list))),
+          )),
+        ),
+        seq(
+          $.ms_call_modifier,
+          field('declarator', alias($.function_field_declarator, $.function_declarator)),
+        ),
+        seq(
           field('declarator', $._field_declarator),
           repeat(alias($._field_guard, $.macro_attribute)),
           optional($.bitfield_clause),
@@ -1106,7 +1172,7 @@ module.exports = grammar(C, {
 
     inline_method_definition: $ => seq(
       $._declaration_specifiers,
-      optional($.ms_call_modifier),
+      repeat(choice($.ms_call_modifier, alias($._macro_qualifier_bare, $.macro_qualifier), $._method_prefix_qualifier)),
       field('declarator', $._field_declarator),
       // Trailing attribute/override macros: `f() FLATBUFFERS_OVERRIDE {`.
       repeat(choice($.ms_call_modifier, $.macro_attribute, $.macro_qualifier)),
@@ -1694,7 +1760,7 @@ module.exports = grammar(C, {
     ),
     _gnu_asm_goto_list_body: $ => commaSep1(field('label', $.identifier)),
 
-    _field_guard: $ => seq('TSA_GUARDED_BY', '(', $.expression, ')'),
+    _field_guard: $ => seq(choice('TSA_GUARDED_BY', 'GUARDED_BY'), '(', $.expression, ')'),
 
     macro_attribute: ($, original) => choice(
       original,
@@ -1760,7 +1826,11 @@ module.exports = grammar(C, {
     ms_call_modifier: ($, original) => choice(original, '_stdcall', 'STDMETHODCALLTYPE'),
 
     _declarator: ($, original) => choice(
-      original,
+      ...original.members.map((member) =>
+        member.name === 'identifier'
+          ? reserved('declarator', $.identifier)
+          : member,
+      ),
       alias('STDMETHODCALLTYPE', $.identifier),
       prec.dynamic(1, alias(choice('WINAPI', 'CALLBACK'), $.identifier)),
       $.reference_declarator,
@@ -1772,15 +1842,19 @@ module.exports = grammar(C, {
     ),
 
     _field_declarator: ($, original) => choice(
-      prec.dynamic(1, alias(choice('WINAPI', 'CALLBACK'), $.field_identifier)),
-      original,
+      prec.dynamic(1, alias(choice('WINAPI', 'CALLBACK', 'STDMETHODCALLTYPE'), $.field_identifier)),
+      ...original.members.map((member) =>
+        member.name === '_field_identifier'
+          ? alias(reserved('declarator', $.identifier), $.field_identifier)
+          : member,
+      ),
       alias($.reference_field_declarator, $.reference_declarator),
       $.template_method,
       $.operator_name,
     ),
 
     _type_declarator: ($, original) => choice(
-      prec.dynamic(1, alias(choice('WINAPI', 'CALLBACK'), $.type_identifier)),
+      prec.dynamic(1, alias(choice('WINAPI', 'CALLBACK', 'STDMETHODCALLTYPE'), $.type_identifier)),
       original,
       alias($.reference_type_declarator, $.reference_declarator),
       // `typedef void (dummy::*sb)()` — scoped member pointers inside
@@ -1908,6 +1982,104 @@ module.exports = grammar(C, {
       field('declarator', $._field_declarator),
       $._function_declarator_seq,
     )),
+
+    pointer_field_declarator: $ => prec.dynamic(1, prec.right(seq(
+      optional($.ms_based_modifier),
+      repeat(choice($.ms_call_modifier, $.far_ptr_modifier, $.macro_attribute)),
+      '*',
+      repeat(choice(
+        $.ms_pointer_modifier,
+        $.type_qualifier,
+        $.ms_call_modifier,
+        $.far_ptr_modifier,
+        $.macro_attribute,
+        $._method_prefix_qualifier,
+      )),
+      field('declarator', $._field_declarator),
+    ))),
+
+    _prefixed_function_declarator: $ => prec.dynamic(1, seq(
+      field('declarator', $._declarator),
+      $._prefixed_function_declarator_seq,
+    )),
+
+    _prefixed_function_field_declarator: $ => prec.dynamic(1, seq(
+      field('declarator', $._field_declarator),
+      $._prefixed_function_declarator_seq,
+    )),
+
+    _prefixed_function_declarator_seq: $ => choice(
+      seq(
+        field('parameters', alias($._prefixed_parameter_list, $.parameter_list)),
+        optional($._function_attributes_start),
+        optional($.ref_qualifier),
+        optional($._function_exception_specification),
+        optional($._function_attributes_end),
+        optional($.trailing_return_type),
+        optional($._function_postfix),
+      ),
+      seq(
+        field('parameters', $.parameter_list),
+        choice(
+          seq(
+            $._function_attributes_start,
+            optional($.ref_qualifier),
+            optional($._function_exception_specification),
+          ),
+          seq(
+            $.ref_qualifier,
+            optional($._function_exception_specification),
+          ),
+          $._function_exception_specification,
+        ),
+        optional($._function_attributes_end),
+        optional($.trailing_return_type),
+        optional($._function_postfix),
+      ),
+    ),
+
+    _prefixed_parameter_list: $ => seq(
+      '(',
+      optional(commaSep1(choice(
+        alias($._prefixed_parameter_declaration, $.parameter_declaration),
+        alias($._prefixed_optional_parameter_declaration, $.optional_parameter_declaration),
+        $.variadic_parameter_declaration,
+        '...',
+      ))),
+      ')',
+    ),
+
+    _prefixed_parameter_declaration: $ => choice(
+      seq(
+        repeat($.midl_attribute_list),
+        $._parameter_specifiers,
+        field('declarator', choice($._declarator, $._abstract_declarator)),
+        repeat($.attribute_specifier),
+      ),
+      seq(
+        repeat($.midl_attribute_list),
+        repeat(choice($._declaration_modifiers, alias($._macro_qualifier_bare, $.macro_qualifier))),
+        field('type', choice($.primitive_type, $.sized_type_specifier)),
+        repeat($._declaration_modifiers),
+        repeat($.attribute_specifier),
+      ),
+    ),
+
+    _prefixed_optional_parameter_declaration: $ => choice(
+      seq(
+        $._parameter_specifiers,
+        field('declarator', choice($._declarator, $._abstract_declarator, $.abstract_reference_declarator)),
+        '=',
+        field('default_value', choice($.expression, $.initializer_list)),
+      ),
+      seq(
+        repeat(choice($._declaration_modifiers, alias($._macro_qualifier_bare, $.macro_qualifier))),
+        field('type', choice($.primitive_type, $.sized_type_specifier)),
+        repeat($._declaration_modifiers),
+        '=',
+        field('default_value', choice($.expression, $.initializer_list)),
+      ),
+    ),
 
     abstract_function_declarator: $ => seq(
       field('declarator', optional($._abstract_declarator)),
@@ -3256,7 +3428,6 @@ module.exports = grammar(C, {
     )),
 
     this: _ => 'this',
-    
         // Split the C grammar's boolean tokens so TRUE and FALSE remain valid type names.
         true: _ => choice('true', 'TRUE'),
         false: _ => choice('false', 'FALSE'),

@@ -240,6 +240,7 @@ enum token_type {
   PAREN_LAYOUT_START,
   PAREN_LAYOUT_END,
   VALUE_START,
+  INLINE_START,
   TOKEN_TYPE_LEN
 };
 
@@ -265,6 +266,7 @@ const char* const TOKEN_TYPE_STR[TOKEN_TYPE_LEN] = {
     "PAREN_LAYOUT_START",
     "PAREN_LAYOUT_END",
     "VALUE_START",
+    "INLINE_START",
 };
 #endif
 
@@ -868,6 +870,16 @@ LEX_FN(lex_indent)
     }
   }
 
+  if (valid_tokens_test(ctx->valid_tokens, LAYOUT_END) &&
+      !valid_tokens_test(ctx->valid_tokens, PAREN_LAYOUT_END) &&
+      !valid_tokens_test(ctx->valid_tokens, LONG_STRING_QUOTE) &&
+      current_indent == current_layout && ctx->state->layout_stack.len > 1 &&
+      (context_lookahead(ctx) == ')' || context_lookahead(ctx) == ']' ||
+       context_lookahead(ctx) == '}' || context_lookahead(ctx) == ',')) {
+    indent_vec_pop(&ctx->state->layout_stack);
+    return context_finish(ctx, LAYOUT_END);
+  }
+
   // Implicit layout changes
   if (!valid_tokens_any_valid(ctx->valid_tokens, NO_LAYOUT_END_CTX) ||
       valid_tokens_is_error(ctx->valid_tokens) ||
@@ -1164,6 +1176,17 @@ LEX_FN(lex_value_start)
   return context_finish(ctx, VALUE_START);
 }
 
+LEX_FN(lex_inline_start)
+{
+  if (!valid_tokens_test(ctx->valid_tokens, INLINE_START) ||
+      valid_tokens_is_error(ctx->valid_tokens) ||
+      context_lookahead(ctx) == '#' || context_eof(ctx) ||
+      context_indent(ctx) != INVALID_INDENT_VALUE) {
+    return false;
+  }
+  return context_finish(ctx, INLINE_START);
+}
+
 LEX_FN(lex_main)
 {
   TRY_LEX(ctx, lex_init);
@@ -1174,6 +1197,7 @@ LEX_FN(lex_main)
   size_t spaces = scan_spaces(ctx, false);
 
   TRY_LEX(ctx, lex_value_start);
+  TRY_LEX(ctx, lex_inline_start);
   if (valid_tokens_test(ctx->valid_tokens, PAREN_LAYOUT_END) &&
       !valid_tokens_is_error(ctx->valid_tokens) &&
       context_lookahead(ctx) == ')' && ctx->state->layout_stack.len > 1) {

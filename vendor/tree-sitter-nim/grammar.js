@@ -245,6 +245,7 @@ module.exports = grammar({
     $._paren_layout_start,
     $._paren_layout_end,
     $._value_start,
+    $._inline_start,
   ],
 
   extras: $ => [
@@ -277,6 +278,7 @@ module.exports = grammar({
     // Solving it using the grammar would require an another factor
     // of basic_expression into smaller parts, which is undesirable.
     [$.symbol_declaration, $._basic_expression],
+    [$._member_target, $._basic_expression],
   ],
   precedences: $ => [
     [
@@ -514,9 +516,26 @@ module.exports = grammar({
     while: $ =>
       seq(
         keyword("while"),
-        field("condition", $._simple_expression),
+        field(
+          "condition",
+          choice(
+            $._simple_expression,
+            $.if,
+            $.when,
+            $.case,
+            $.block,
+            alias($.while_try_expression, $.try)
+          )
+        ),
+        optional($._layout_terminator),
         ":",
-        field("body", $.statement_list)
+        field(
+          "body",
+          choice(
+            seq($._inline_start, alias($._line_statement_list, $.statement_list)),
+            alias($._block_statement_list, $.statement_list)
+          )
+        )
       ),
     static_statement: $ =>
       seq(keyword("static"), ":", field("body", $.statement_list)),
@@ -571,18 +590,41 @@ module.exports = grammar({
         optional(seq("=", field("body", $.statement_list)))
       ),
     generic_parameter_list: $ =>
-      seq("[", optional($._parameter_declaration_list), $._bracket_close),
+      seq("[", optional($._generic_parameter_declaration_list), $._bracket_close),
+    _generic_parameter_declaration_list: $ =>
+      seq(
+        sep1(
+          alias($._generic_identifier_declaration, $.parameter_declaration),
+          choice(",", ";")
+        ),
+        optional(choice(",", ";"))
+      ),
     term_rewriting_pattern: $ =>
       seq("{", alias($._semi_statement_list, $.statement_list), $._curly_close),
 
     using_section: $ => seq(keyword("using"), $._variable_declaration_section),
     const_section: $ => seq(keyword("const"), $._variable_declaration_section),
-    let_section: $ => seq(keyword("let"), $._variable_declaration_section),
+    let_section: $ =>
+      seq(keyword("let"), $._let_var_variable_declaration_section),
     var_section: $ =>
       // Prefer the interpretation of var section over var_type
-      prec.dynamic(1, seq(keyword("var"), $._variable_declaration_section)),
+      prec.dynamic(
+        1,
+        seq(keyword("var"), $._let_var_variable_declaration_section)
+      ),
     _variable_declaration_section: $ =>
       section($, $.variable_declaration, optional(seq($.variable_declaration, ";"))),
+    _let_var_variable_declaration_section: $ =>
+      section(
+        $,
+        alias($._let_var_variable_declaration, $.variable_declaration),
+        optional(
+          seq(
+            alias($._let_var_variable_declaration, $.variable_declaration),
+            ";"
+          )
+        )
+      ),
     variable_declaration: $ =>
       choice(
         seq(
@@ -607,13 +649,51 @@ module.exports = grammar({
           )
         )
       ),
+    _let_var_variable_declaration: $ =>
+      seq(
+        alias($._let_var_symbol_declaration_list, $.symbol_declaration_list),
+        optional(seq(":", field("type", $.type_expression))),
+        optional(
+          seq(
+            "=",
+            $._value_start,
+            field("value", $._expression_with_post_block)
+          )
+        )
+      ),
+    _let_var_symbol_declaration_list: $ =>
+      prec.right(
+        seq(
+          sep1(
+            choice(
+              $.symbol_declaration,
+              alias($._member_target, $.dot_expression),
+              $.tuple_deconstruct_declaration
+            ),
+            ","
+          ),
+          optional(",")
+        )
+      ),
+    _member_target: $ =>
+      prec(
+        "suffix",
+        seq(field("left", $._symbol), ".", field("right", $._symbol))
+      ),
 
     type_section: $ => seq(keyword("type"), section($, $.type_declaration)),
     type_declaration: $ =>
       seq($.type_symbol_declaration, optional(seq("=", $._type_definition))),
     type_symbol_declaration: $ =>
       seq(
-        field("name", choice($._symbol, $.exported_symbol)),
+        choice(
+          seq(
+            field("package", choice($.accent_quoted, $.identifier)),
+            ".",
+            field("name", $._symbol)
+          ),
+          field("name", choice($._symbol, $.exported_symbol))
+        ),
         optional($.generic_parameter_list),
         optional(field("pragma", $.pragma_list))
       ),
@@ -737,7 +817,7 @@ module.exports = grammar({
         seq(
           choice(
             seq(
-              $.variant_discriminator_declaration,
+              choice($.variant_discriminator_declaration, field("pragma", $.pragma_list)),
               optional(":"),
               repeat(
                 field(
@@ -937,6 +1017,17 @@ module.exports = grammar({
         )
       ),
 
+    while_try_expression: $ =>
+      prec.right(
+        seq(
+          keyword("try"),
+          ":",
+          field("body", $.statement_list),
+          repeat($._inhibit_keyword_termination),
+          $._try_branch,
+          repeat(choice($._inhibit_keyword_termination, $._try_branch))
+        )
+      ),
     try: $ =>
       prec.right(
         seq(
@@ -1129,7 +1220,7 @@ module.exports = grammar({
       ),
 
     /* Type expressions */
-    type_expression: $ => choice($._simple_expression),
+    type_expression: $ => choice($.lent_type, $._simple_expression),
     object_type: () => keyword("object"),
     enum_type: () => keyword("enum"),
     tuple_type: $ =>
@@ -1145,6 +1236,11 @@ module.exports = grammar({
       prec.right(
         "type_modifiers",
         seq(keyword("var"), optional($.type_expression))
+      ),
+    lent_type: $ =>
+      prec.right(
+        "type_modifiers",
+        seq(keyword("lent"), $.type_expression)
       ),
     out_type: $ =>
       prec.right(
@@ -1293,8 +1389,11 @@ module.exports = grammar({
           optional(";"),
           $._paren_close
         ),
-        seq("(", $._paren_layout_start, $._semi_statement_list, $._paren_layout_end, ")"),
-        seq("(", ";", sep1($._statement, ";"), optional(";"), $._paren_close)
+        seq("(", $._paren_layout_start, $._semi_statement_list, optional($._expression_with_call_do), $._paren_layout_end, ")"),
+        seq("(", token.immediate(seq(/[ ]*/, ";")), sep1($._statement, ";"), optional(";"), $._paren_close),
+        seq("(", token.immediate(seq(/[ ]*/, ";")), $._paren_close),
+        seq("(", token.immediate(seq(/[ ]*/, ";")), token.immediate(seq(/[ ]*/, ";")), sep1($._statement, ";"), optional(";"), $._paren_close),
+        seq("(", token.immediate(seq(/[ ]*/, ";")), token.immediate(seq(/[ ]*/, ";")), $._paren_close)
       ),
     dot_expression: $ =>
       prec(
@@ -1431,6 +1530,23 @@ module.exports = grammar({
           optional(seq("=", field("value", $._expression_with_post_block)))
         )
       ),
+    _generic_symbol_declaration_list: $ =>
+      prec.right(
+        seq(sep1($._generic_symbol_declaration, ","), optional(","))
+      ),
+    _generic_symbol_declaration: $ =>
+      seq(
+        optional(choice(keyword("in"), keyword("out"))),
+        $.symbol_declaration
+      ),
+    _generic_identifier_declaration: $ =>
+      prec.right(
+        seq(
+          alias($._generic_symbol_declaration_list, $.symbol_declaration_list),
+          optional(seq(":", field("type", $.type_expression))),
+          optional(seq("=", field("value", $._expression_with_post_block)))
+        )
+      ),
     symbol_declaration_list: $ =>
       prec.right(
         seq(
@@ -1493,11 +1609,13 @@ module.exports = grammar({
         "'",
         choice(
           alias($._char_escape_sequence, $.escape_sequence),
+          alias($._char_short_escape_sequence, $.escape_sequence),
           alias(token.immediate(prec(2, /[^\\\n\r']/)), $.char_content)
         ),
         token.immediate("'")
       ),
     _char_escape_sequence: () => token.immediate(seq("\\", CharEscapeSequence)),
+    _char_short_escape_sequence: () => token.immediate(seq("\\", /[xX][0-9a-fA-F]/)),
 
     _string_literal: $ =>
       choice(
@@ -1513,9 +1631,18 @@ module.exports = grammar({
         token.immediate('"')
       ),
     _interpreted_string_body: $ =>
-      repeat1(
-        choice(token.immediate(prec(2, /[^\n\r"\\]+/)), $.escape_sequence)
+      choice(
+        repeat1(
+          choice(token.immediate(prec(2, /[^\n\r"\\]+/)), $.escape_sequence)
+        ),
+        seq(
+          repeat(
+            choice(token.immediate(prec(2, /[^\n\r"\\]+/)), $.escape_sequence)
+          ),
+          alias($._final_short_escape_sequence, $.escape_sequence)
+        )
       ),
+    _final_short_escape_sequence: () => token.immediate(seq("\\", /[xX][0-9a-fA-F]|[uU][0-9a-fA-F]{1,3}/)),
 
     escape_sequence: () =>
       token.immediate(
