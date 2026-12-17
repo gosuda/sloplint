@@ -1321,6 +1321,8 @@ fn lean_anonymous_and_obtain_review_controls() {
         "def f : Nat :=\n  let : Nat :=\n    1\n",
         "example (h : True) : True := by\n  obtain /- c -/ | h := h\n  exact h\n",
         "def f : Nat := let a | b := 1; this\n",
+        "def f : Nat :=\n  let : Nat := (1 +\n    2)\n",
+        "def f : Nat :=\n  let := (1 +\n    2)\n",
     ] {
         run_error("src/anon_review_negative.lean", source);
     }

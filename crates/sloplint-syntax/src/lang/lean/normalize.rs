@@ -417,7 +417,7 @@ pub(crate) fn is_obtain(cx: &Cx<'_, '_>, node: Node<'_>) -> bool {
 pub(crate) fn invalid_anonymous_term_let(root: Node<'_>, source: &str) -> bool {
     let mut stack = vec![root];
     while let Some(node) = stack.pop() {
-        if is_rewritten_name(source, node) && orphaned_let(node) {
+        if is_rewritten_name(source, node) && orphaned_let(source, node) {
             return true;
         }
         let mut cursor = node.walk();
@@ -437,7 +437,7 @@ fn is_rewritten_name(source: &str, node: Node<'_>) -> bool {
         })
 }
 
-fn orphaned_let(name: Node<'_>) -> bool {
+fn orphaned_let(source: &str, name: Node<'_>) -> bool {
     let Some(declaration) = name.parent() else {
         return false;
     };
@@ -450,7 +450,29 @@ fn orphaned_let(name: Node<'_>) -> bool {
     {
         return false;
     }
-    !declaration
-        .child_by_field_name("value")
-        .is_some_and(|value| value.start_position().row != value.end_position().row)
+    !has_body_line(source, declaration)
+}
+
+fn has_body_line(source: &str, declaration: Node<'_>) -> bool {
+    let start = declaration.start_position();
+    let end_row = declaration.end_position().row;
+    for (row, line) in source.lines().enumerate() {
+        if row <= start.row {
+            continue;
+        }
+        if row > end_row {
+            break;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indentation = line
+            .bytes()
+            .take_while(|byte| *byte == b' ' || *byte == b'\t')
+            .count();
+        if indentation <= start.column {
+            return true;
+        }
+    }
+    false
 }
