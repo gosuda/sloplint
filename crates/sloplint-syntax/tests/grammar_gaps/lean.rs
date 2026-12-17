@@ -1270,7 +1270,7 @@ fn lean_anonymous_and_obtain_review_controls() {
 
     let typed = run(
         "src/obtain_typed.lean",
-        "example : True := by\n  obtain a | b : True ∨ True\n  · trivial\n  · trivial\n",
+        "example (h : True ∨ True) : True := by\n  obtain a | b : True ∨ True := h\n  · exact a\n  · exact b\n",
     );
     assert!(typed.parse_error.is_none());
     for name in ["a", "b"] {
@@ -1282,6 +1282,12 @@ fn lean_anonymous_and_obtain_review_controls() {
                 .any(|binding| binding.name == name)
         );
     }
+
+    let type_only = run(
+        "src/obtain_type_only.lean",
+        "example : True := by\n  obtain a | b : True ∨ True\n  · trivial\n  · trivial\n",
+    );
+    assert!(type_only.parse_error.is_some());
 
     let explicit = run(
         "src/obtain_explicit.lean",
@@ -1314,6 +1320,7 @@ fn lean_anonymous_and_obtain_review_controls() {
         "def f : IO Nat := do\n  let : Nat ← pure 2\n  pure this\n",
         "def f : Nat :=\n  let : Nat :=\n    1\n",
         "example (h : True) : True := by\n  obtain /- c -/ | h := h\n  exact h\n",
+        "def f : Nat := let a | b := 1; this\n",
     ] {
         run_error("src/anon_review_negative.lean", source);
     }

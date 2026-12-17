@@ -177,7 +177,6 @@ fn rewrite_pipe_at(bytes: &[u8], out: &mut [u8], index: &mut usize, state: &mut 
         return false;
     }
     if state.depth() == 0 && rest[0] == b':' {
-        rewrite_obtain_colon(bytes, out, at, state);
         *index = at + 1;
         return false;
     }
@@ -207,17 +206,6 @@ fn rewrite_pipe_at(bytes: &[u8], out: &mut [u8], index: &mut usize, state: &mut 
     }
     *index = at + 1;
     true
-}
-
-fn rewrite_obtain_colon(bytes: &[u8], out: &mut [u8], colon: usize, state: &mut PipeState) {
-    let next = colon + 1;
-    if state.has_pattern()
-        && is_hspace(bytes.get(next).copied())
-        && !type_has_assign(bytes, next + 1)
-    {
-        out[next] = b'=';
-        state.changed = true;
-    }
 }
 
 fn rewrite_one_pipe(bytes: &[u8], out: &mut [u8], pipe: usize, state: &mut PipeState) {
