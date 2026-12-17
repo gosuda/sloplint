@@ -107,37 +107,45 @@ impl<'o> Parsers<'o> {
                 entry.insert(parser)
             }
         };
-        let bytes = source.as_bytes();
-        let mut read = |offset: usize, _: Point| -> &[u8] {
-            if offset < bytes.len() {
-                &bytes[offset..]
-            } else {
-                &[]
-            }
-        };
-        // Checked by the runtime every hundred parse operations; answering
-        // `Continue` leaves parsing untouched, so convergent parses return
-        // the same tree as without a callback.
-        let mut cancel = |_: &ParseState| {
-            if Instant::now() >= deadline {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        };
-        let options = ParseOptions::new().progress_callback(&mut cancel);
-        let result = parser.parse_with_options(&mut read, None, Some(options));
-        if result.is_none() {
-            // A cancelled parse leaves the parser mid-flight: the runtime
-            // would resume the abandoned stack on the next parse call, and
-            // this parser is reused for every file on the worker thread.
-            // Reset so the budget actually frees the stack and the next
-            // file starts from a clean state instead of inheriting a
-            // multi-GB resume plus another file's bytes.
-            parser.reset();
+        let result = parse_bytes(parser, source.as_bytes(), deadline);
+        if lang == Lang::Lean
+            && let Some(tree) = &result
+            && tree.root_node().has_error()
+            && let Some(rewritten) = lang::lean::normalize::rewrite(source)
+            && let Some(retried) = parse_bytes(parser, rewritten.as_bytes(), deadline)
+            && !retried.root_node().has_error()
+            && !lang::lean::normalize::invalid_anonymous_term_let(retried.root_node(), source)
+        {
+            return Some(retried);
         }
         result
     }
+}
+
+fn parse_bytes(parser: &mut Parser, bytes: &[u8], deadline: Instant) -> Option<Tree> {
+    if Instant::now() >= deadline {
+        return None;
+    }
+    let mut read = |offset: usize, _: Point| -> &[u8] {
+        if offset < bytes.len() {
+            &bytes[offset..]
+        } else {
+            &[]
+        }
+    };
+    let mut cancel = |_: &ParseState| {
+        if Instant::now() >= deadline {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let options = ParseOptions::new().progress_callback(&mut cancel);
+    let result = parser.parse_with_options(&mut read, None, Some(options));
+    if result.is_none() {
+        parser.reset();
+    }
+    result
 }
 
 pub struct FileInput<'s> {

@@ -8,34 +8,53 @@ use sloplint_core::facts::{
 };
 use tree_sitter::Node;
 
+use super::funcs::BINDER_KINDS;
+use super::normalize;
 use super::{FUNCTION_KINDS, LEAN_STDLIB, classes, field_term, lean_visibility, scope};
 use crate::hooks::{
     Cx, TypeHead, child_by_field, has_child_kind, named_children, narrow, pos_of, text, trimmed,
 };
 
+fn collect_pattern_names<'s>(cx: &Cx<'_, 's>, node: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
+    if node.kind() == "identifier" {
+        if !normalize::synthetic_name(cx, node) {
+            out.push((text(cx, node), pos_of(node)));
+        }
+        return;
+    }
+    if BINDER_KINDS.contains(&node.kind()) {
+        let mut cursor = node.walk();
+        for name in node.children_by_field_name("name", &mut cursor) {
+            collect_pattern_names(cx, name, out);
+        }
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        collect_pattern_names(cx, child, out);
+    }
+}
+
 pub(crate) fn decl_names_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
     if !matches!(n.kind(), "let" | "have") {
         return;
     }
-    let Some(name) = child_by_field(n, "name") else {
-        return;
-    };
-    if name.kind() == "identifier" {
-        out.push((text(cx, name), pos_of(name)));
-        return;
-    }
-    let mut cursor = name.walk();
-    loop {
-        let node = cursor.node();
-        match node.kind() {
-            "identifier" => out.push((text(cx, node), pos_of(node))),
-            "tuple_binder" | "anon_ctor_binder" if cursor.goto_first_child() => continue,
-            _ => {}
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return;
+    if let Some(name) = child_by_field(n, "name") {
+        if normalize::synthetic_name(cx, name) {
+            if let Some(binding) = normalize::anonymous_binding(cx, n) {
+                out.push((binding, pos_of(name)));
             }
+        } else {
+            collect_pattern_names(cx, name, out);
+        }
+    }
+    if normalize::is_obtain(cx, n) {
+        let mut cursor = n.walk();
+        for binders in n
+            .named_children(&mut cursor)
+            .filter(|child| child.kind() == "binders")
+        {
+            collect_pattern_names(cx, binders, out);
         }
     }
 }

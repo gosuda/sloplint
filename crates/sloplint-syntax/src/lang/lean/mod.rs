@@ -29,6 +29,7 @@ mod classes;
 mod flow;
 mod funcs;
 mod items;
+pub(crate) mod normalize;
 mod references;
 mod scope;
 pub(crate) mod variables;

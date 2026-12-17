@@ -1103,3 +1103,218 @@ fn attribute_erasure_and_option_dotnames_parse() {
         run_clean("src/attrs.lean", source);
     }
 }
+
+#[test]
+fn anonymous_let_and_instance_bindings_parse() {
+    for source in [
+        "def pick : Nat := let := 4; this\n",
+        "def step : Nat := let : Nat := 2; this\n",
+        "def nested : Nat := let : Nat := (1 + 2) * 2; this\n",
+        "def tail : Nat := (let : Nat := 4; this) + 1\n",
+        "def later : Nat := let : Nat := 3; this\n",
+        "def doIt : IO Nat := do\n  let := 7\n  pure this\n",
+        "example : True := by\n  let := True.intro\n  exact this\n",
+        "example : True := by\n  let : True := True.intro; exact this\n",
+        "def seed : Nat :=\n  let : Nat := 3 -- seed\n  this + 5\n",
+        "def run : Nat :=\n  let : Nat :=\n    (2 + 3)\n  this + 1\n",
+        "example : True := by\n  letI := (⟨1⟩ : Inhabited Nat)\n  exact True.intro\n",
+        "example : True := by\n  letI := (⟨3⟩ : Inhabited Nat)\n  trivial\n",
+        "def f : Nat := letI : Inhabited Nat := ⟨3⟩; default\n",
+        "def f : Nat := (letI := (⟨1⟩ : Inhabited Nat); default)\n",
+        "def f : IO Nat := do\n  let mut : Nat := 3\n  pure this\n",
+        "def f : Nat :=\n  letI : Inhabited Nat := ⟨3⟩\n  have : True := True.intro\n  default\n",
+        "def step : Nat :=\n  let : Nat := 2\n  let : Nat := this + 1\n  this\n",
+        "def newlineBody : Nat :=\n  let := 3\n  this + 5\n",
+    ] {
+        let analysis = run("src/anon_let.lean", source);
+        assert!(
+            analysis.parse_error.is_none(),
+            "anonymous binding must parse cleanly:\n{source}"
+        );
+    }
+}
+
+#[test]
+fn anonymous_let_and_let_instance_bind_this_without_obtain() {
+    for source in [
+        "def pick : Nat := let := 4; this\n",
+        "def step : Nat := let : Nat := 2; this\n",
+        "def f : IO Nat := do\n  let := 7\n  pure this\n",
+        "example : True := by\n  let := True.intro\n  exact this\n",
+        "def f : Nat := letI : Inhabited Nat := ⟨3⟩; default\n",
+    ] {
+        let analysis = run("src/this_bind.lean", source);
+        assert!(analysis.parse_error.is_none(), "{source}");
+        assert!(
+            analysis
+                .facts
+                .bindings
+                .iter()
+                .any(|binding| binding.name == "this"),
+            "anonymous let/letI must bind this:\n{source}"
+        );
+    }
+    let obtain = run(
+        "src/obtain_anon.lean",
+        "example : True := by\n  obtain : True := True.intro\n  trivial\n",
+    );
+    assert!(obtain.parse_error.is_none());
+    assert!(
+        obtain
+            .facts
+            .bindings
+            .iter()
+            .all(|binding| binding.name != "this"),
+        "anonymous obtain does not bind this"
+    );
+}
+
+#[test]
+fn anonymous_let_and_instance_syntax_negatives_stay_errors() {
+    for source in [
+        "example (h : True) : True := by\n  obtain h | := h\n  exact h\n",
+        "example (h : True) : True := by\n  obtain | h := h\n  exact h\n",
+        "def f : IO Nat := do\n  let : Nat := 3 | return 0\n  pure this\n",
+        "def f : IO Nat := do\n  let ← pure 2\n  pure this\n",
+        "def f : Nat := let rec : Nat := 1; this\n",
+        "def f : Nat := let : := 1; this\n",
+        "def f : Nat := let := ; this\n",
+        "def f : Nat := let : Nat := 1\n",
+        "def value : Nat := letI := (⟨1⟩ : Inhabited Nat)\n",
+        "def n : Nat := let := 1 this\n",
+    ] {
+        run_error("src/anon_negative.lean", source);
+    }
+}
+
+#[test]
+fn semantic_invalid_anonymous_forms_remain_syntax_clean() {
+    for source in [
+        "example : True := by\n  letI : Inhabited Nat :=\n  trivial\n",
+        "example : True := by\n  obtain : True := True.intro\n  exact this\n",
+    ] {
+        let analysis = run("src/anon_semantic.lean", source);
+        assert!(
+            analysis.parse_error.is_none(),
+            "compiler-semantic failure is still syntax-valid:\n{source}"
+        );
+    }
+}
+
+#[test]
+fn obtain_alternatives_preserve_patterns_without_tactic_calls() {
+    let source =
+        "example (h : True ∨ True) : True := by\n  obtain a | b := h\n  · exact a\n  · exact b\n";
+    let analysis = run("src/obtain_alt.lean", source);
+    assert!(analysis.parse_error.is_none());
+    let names: Vec<_> = analysis
+        .facts
+        .bindings
+        .iter()
+        .map(|binding| binding.name)
+        .collect();
+    assert!(names.contains(&"a"), "{names:?}");
+    assert!(names.contains(&"b"), "{names:?}");
+    assert!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .all(|call| call.callee != "obtain" && call.callee != "·"),
+        "tactic head/bullet must not become a call: {:?}",
+        analysis
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .collect::<Vec<_>>()
+    );
+
+    let nested = run(
+        "src/obtain_pattern.lean",
+        "example (h : (True ∧ True) ∨ True) : True := by\n  obtain ⟨x, _⟩ | x := h\n  · exact x\n  · exact x\n",
+    );
+    assert!(nested.parse_error.is_none());
+    assert!(
+        nested
+            .facts
+            .bindings
+            .iter()
+            .any(|binding| binding.name == "x")
+    );
+
+    let tactic = run(
+        "src/obtain_tactic.lean",
+        "example (h : True) : True := by\n  obtain h' := h\n  exact h'\n",
+    );
+    assert!(tactic.parse_error.is_none());
+    assert!(tactic.facts.calls.iter().any(|call| call.callee == "exact"));
+}
+
+#[test]
+fn lean_anonymous_and_obtain_review_controls() {
+    let nested = run(
+        "src/obtain_nested.lean",
+        "example (h : (True ∨ True) ∧ True) : True := by\n  obtain ⟨a | b, _⟩ := h\n  · exact a\n  · exact b\n",
+    );
+    assert!(nested.parse_error.is_none());
+    for name in ["a", "b"] {
+        assert!(
+            nested
+                .facts
+                .bindings
+                .iter()
+                .any(|binding| binding.name == name)
+        );
+    }
+
+    let typed = run(
+        "src/obtain_typed.lean",
+        "example : True := by\n  obtain a | b : True ∨ True\n  · trivial\n  · trivial\n",
+    );
+    assert!(typed.parse_error.is_none());
+    for name in ["a", "b"] {
+        assert!(
+            typed
+                .facts
+                .bindings
+                .iter()
+                .any(|binding| binding.name == name)
+        );
+    }
+
+    let explicit = run(
+        "src/obtain_explicit.lean",
+        "example (h : (True ∧ True) ∨ True) : True := by\n  obtain a | (b : True) := h\n  · exact a\n  · exact b\n",
+    );
+    assert!(explicit.parse_error.is_none());
+    assert!(
+        explicit
+            .facts
+            .bindings
+            .iter()
+            .any(|binding| binding.name == "b")
+    );
+    assert!(
+        explicit
+            .facts
+            .bindings
+            .iter()
+            .all(|binding| binding.name != "True")
+    );
+
+    let cdot = run(
+        "src/cdot.lean",
+        "def applyOne : (Nat → Nat) → Nat := (· 1)\n",
+    );
+    assert!(cdot.parse_error.is_none());
+    assert!(cdot.facts.calls.iter().any(|call| call.callee == "·"));
+
+    for source in [
+        "def f : IO Nat := do\n  let : Nat ← pure 2\n  pure this\n",
+        "def f : Nat :=\n  let : Nat :=\n    1\n",
+        "example (h : True) : True := by\n  obtain /- c -/ | h := h\n  exact h\n",
+    ] {
+        run_error("src/anon_review_negative.lean", source);
+    }
+}

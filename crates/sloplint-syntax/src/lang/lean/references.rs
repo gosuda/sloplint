@@ -7,6 +7,7 @@ use tree_sitter::Node;
 use super::FUNCTION_KINDS;
 use super::funcs::{BINDER_KINDS, binder_names};
 use super::items::components;
+use super::normalize;
 use super::scope::component;
 use super::variables::Variables;
 use crate::hooks::{Cx, child_by_field, named_children, narrow, text};
@@ -257,7 +258,9 @@ fn binding_site(node: Node<'_>, parent: Option<Node<'_>>) -> bool {
 
 fn bind_pattern<'s>(cx: &Cx<'_, 's>, pattern: Node<'_>, out: &mut Vec<&'s str>) {
     if pattern.kind() == "identifier" {
-        out.push(text(cx, pattern));
+        if !normalize::synthetic_name(cx, pattern) {
+            out.push(text(cx, pattern));
+        }
         return;
     }
     let mut cursor = pattern.walk();
@@ -299,6 +302,17 @@ fn bind_region<'s>(
         "for_loop" if !matches!(field, Some("range" | "name" | "acc")) => &["name", "acc"],
         _ => return,
     };
+    if normalize::is_obtain(cx, parent) {
+        for child in named_children(parent) {
+            if child.kind() == "binders" {
+                bind_after(cx, child, out);
+            }
+        }
+    } else if matches!(parent.kind(), "let" | "have")
+        && let Some(name) = normalize::anonymous_binding(cx, parent)
+    {
+        out.push(name);
+    }
     for name in fields {
         let mut cursor = parent.walk();
         for pattern in parent.children_by_field_name(name, &mut cursor) {

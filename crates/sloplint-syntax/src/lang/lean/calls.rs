@@ -105,6 +105,9 @@ pub(crate) fn call_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHead<'s>
         return None;
     }
     let (head, args) = flatten_app(n);
+    if head.kind() == "cdot" && cx.parent().is_some_and(|parent| parent.kind() == "by") {
+        return None;
+    }
     let callee = if head.kind() == "identifier" {
         text(cx, head)
     } else {

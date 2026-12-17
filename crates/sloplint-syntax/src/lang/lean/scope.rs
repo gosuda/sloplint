@@ -7,6 +7,7 @@ use sloplint_core::facts::Pos;
 use tree_sitter::Node;
 
 use super::funcs::BINDER_KINDS;
+use super::normalize;
 use crate::hooks::{Cx, DeclPieces, child_by_field, find_named_child, pos_of, slice, text};
 
 type Binding = (usize, usize, Pos);
@@ -40,6 +41,13 @@ fn field_binds(cx: &Cx<'_, '_>, node: Node<'_>, field: &str, name: &str) -> bool
 
 fn binding(id: Node<'_>) -> Binding {
     (id.start_byte(), id.byte_range().len(), pos_of(id))
+}
+
+fn record_binding(cx: &Cx<'_, '_>, id: Node<'_>, names: &mut Vec<Binding>) -> bool {
+    if !normalize::synthetic_name(cx, id) {
+        names.push(binding(id));
+    }
+    false
 }
 
 fn named<'s>(cx: &Cx<'_, 's>, &(start, len, _): &Binding) -> &'s str {
@@ -119,10 +127,7 @@ fn guard_pattern(scope: Node<'_>) -> Option<Node<'_>> {
 fn guard_bindings(cx: &Cx<'_, '_>, scope: Node<'_>) -> DeclPieces {
     let mut names = Vec::new();
     if let Some(pattern) = guard_pattern(scope) {
-        let mut bind = |id: Node<'_>| {
-            names.push(binding(id));
-            false
-        };
+        let mut bind = |id: Node<'_>| record_binding(cx, id, &mut names);
         if let Some(args) = find_named_child(pattern, |node| node.kind() == "binders") {
             bind_group(args, BinderContext::Guard, &mut bind);
         } else {
@@ -142,6 +147,7 @@ fn hyp_binds(cx: &Cx<'_, '_>, scope: Node<'_>, name: &str) -> bool {
 /// sequence. Follow consecutive declarations only, never a value, fallback
 /// or nested expression.
 fn declaration_chain(
+    cx: &Cx<'_, '_>,
     scope: Node<'_>,
     mut declaration: Node<'_>,
     bind: &mut impl FnMut(Node<'_>) -> bool,
@@ -153,6 +159,11 @@ fn declaration_chain(
     }
     loop {
         field_any(declaration, "name", bind);
+        if normalize::is_obtain(cx, declaration)
+            && let Some(binders) = find_named_child(declaration, |node| node.kind() == "binders")
+        {
+            bind_group(binders, BinderContext::Parameter, bind);
+        }
         let Some(body) = child_by_field(declaration, "body")
             .filter(|body| matches!(body.kind(), "let" | "have"))
         else {
@@ -199,10 +210,7 @@ fn region(cx: &Cx<'_, '_>, scope: Node<'_>, child: Node<'_>) -> Region {
 
 fn statement_bindings(cx: &Cx<'_, '_>, scope: Node<'_>, target: Region) -> DeclPieces {
     let mut names = Vec::new();
-    let mut bind = |id: Node<'_>| {
-        names.push(binding(id));
-        false
-    };
+    let mut bind = |id: Node<'_>| record_binding(cx, id, &mut names);
     let mut cursor = scope.walk();
     let mut more = cursor.goto_first_child();
     while more {
@@ -215,7 +223,7 @@ fn statement_bindings(cx: &Cx<'_, '_>, scope: Node<'_>, target: Region) -> DeclP
                 if matches!(cursor.field_name(), Some("stmt" | "inline"))
                     && region(cx, scope, sibling) == target =>
             {
-                declaration_chain(scope, sibling, &mut bind);
+                declaration_chain(cx, scope, sibling, &mut bind);
             }
             kind if BINDER_KINDS.contains(&kind) => {
                 field_any(sibling, "name", &mut bind);
@@ -263,15 +271,34 @@ fn catch_binds(cx: &Cx<'_, '_>, scope: Node<'_>, earlier: &[Node<'_>], name: &st
         || {
             let mut names = Vec::new();
             if let Some(pattern) = child_by_field(scope, "name").or_else(|| previous.next()) {
-                any_binder(pattern, &mut |id| {
-                    names.push(binding(id));
-                    false
+                any_binder(pattern, &mut |id: Node<'_>| {
+                    record_binding(cx, id, &mut names)
                 });
             }
             by_name(cx, names)
         },
         |bindings| first_binding(cx, bindings, name).is_some(),
     )
+}
+
+fn anonymous_binding_before(
+    cx: &Cx<'_, '_>,
+    scope: Node<'_>,
+    child: Node<'_>,
+    target: Region,
+) -> bool {
+    let mut cursor = scope.walk();
+    for sibling in scope.named_children(&mut cursor) {
+        if sibling.start_byte() >= child.start_byte() {
+            break;
+        }
+        if region(cx, scope, sibling) == target
+            && normalize::anonymous_binding(cx, sibling).is_some()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The `do_try` node keys its body and the `try` keyword keys its `finally`
@@ -284,6 +311,9 @@ fn earlier_binds(cx: &Cx<'_, '_>, scope: Node<'_>, level: &[Node<'_>], name: &st
         return false;
     };
     let target = region(cx, scope, child);
+    if name == "this" && anonymous_binding_before(cx, scope, child, target) {
+        return true;
+    }
     let key = match target {
         Region::Body => scope,
         Region::Finally => first,
@@ -314,7 +344,10 @@ pub(super) fn is_local(cx: &Cx<'_, '_>, name: &str) -> bool {
         };
         match scope.kind() {
             "module" => false,
-            "let" | "have" if child_in("body") => field_binds(cx, scope, "name", name),
+            "let" | "have" if child_in("body") => {
+                field_binds(cx, scope, "name", name)
+                    || (name == "this" && normalize::anonymous_binding(cx, scope).is_some())
+            }
             "if_then_else" => {
                 let in_then = child_in("then");
                 (in_then
