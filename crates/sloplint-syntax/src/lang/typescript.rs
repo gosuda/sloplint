@@ -10,8 +10,7 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     CallHead, Container, Cx, FileSetKind, FunctionHead, LangHooks, ShadowKind, TypeHead,
-    child_by_field, code_children, find_named_child, first_named_child_matching, named_children,
-    pos_of, strip_quotes, text,
+    child_by_field, code_children, find_named_child, first_named_child_matching, pos_of, text,
 };
 use crate::lang::javascript::test_call_marker;
 use crate::lang::javascript::{calls as js_calls, is_test_path, items as js_items, js_table};
@@ -32,7 +31,7 @@ use funcs::{
     exported as ts_exported, function_head, has_decorator, has_override, head_for,
     is_deprecated_named, member_public, missing_of, visibility_of,
 };
-use imports::{export_stmt, heritage_impls, import_stmt, parent_dir, ts_targets};
+use imports::{export_stmt, heritage_impls, import_stmt, ts_barrel};
 pub(crate) static TABLE: crate::lang::Table = js_table!(
     ("abstract_class_declaration", Role::TypeDef),
     ("interface_declaration", Role::TypeDef),
@@ -571,30 +570,4 @@ fn ts_typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
         impls,
         container,
     })
-}
-
-fn ts_barrel(root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
-    if root.kind() != "program" {
-        return None;
-    }
-    let mut sources = Vec::new();
-    for child in named_children(root) {
-        if child.kind() == "comment" {
-            continue;
-        }
-        if child.kind() == "export_statement" && child_by_field(child, "source").is_some() {
-            sources.push(child_by_field(child, "source").map_or("", |s| strip_quotes(text(cx, s))));
-            continue;
-        }
-        return None;
-    }
-    if sources.is_empty() {
-        return None;
-    }
-    let dir = parent_dir(cx.path);
-    let mut targets = Vec::new();
-    for src in sources {
-        targets.push(ts_targets(dir, src));
-    }
-    Some(Barrel { targets })
 }
