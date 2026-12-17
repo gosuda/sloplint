@@ -311,7 +311,9 @@ cmd_bump() {
   local new_commit="${2:-}"
   local write=0
   [ "${3:-}" = "--write" ] && write=1
-  [ -n "$name" ] && [ -n "$new_commit" ] || die "usage: grammars.sh bump <name> <commit> [--write]"
+  if [ -z "$name" ] || [ -z "$new_commit" ]; then
+    die "usage: grammars.sh bump <name> <commit> [--write]"
+  fi
   need_file "$MANIFEST"
   local upstream old_commit tag generator
   upstream="$(entry_field "$name" "upstream")"
