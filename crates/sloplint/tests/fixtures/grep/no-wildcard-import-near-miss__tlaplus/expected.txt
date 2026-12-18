@@ -1,0 +1,1 @@
+# Named instances require qualification. Proof steps and same-file modules do not open a foreign module at file scope.

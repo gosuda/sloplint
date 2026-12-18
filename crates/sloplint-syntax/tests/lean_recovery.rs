@@ -131,11 +131,21 @@ const GAPLESS: &str = "import Lean\n\
                       \n\
                       def good (x : Nat) : Nat := x\n\
                       \n\
-                      def anyM [Monad m] (s : HashSet α) (f : α → m Bool) : m Bool := do\n\
+                      def anyM [Monad m] (s : Std.HashSet α) (f : α → m Bool) : m Bool := do\n\
                       \x20 for a in s do\n\
-                      \x20   if ← f a then\n\
-                      \x20     return true\n\
+                      \x20   let value := if ← f a then\n\
+                      \x20     true\n\
                       \x20 return false\n";
+
+#[test]
+fn short_do_conditional_keeps_the_complete_loop() {
+    let source = GAPLESS
+        .replace("let value := if", "if")
+        .replace("true\n", "return true\n");
+    let analysis = run(&source);
+    assert!(!analysis.partial && analysis.parse_error.is_none() && !analysis.timed_out);
+    assert_eq!(functions(&analysis), [("good", 7), ("anyM", 9)]);
+}
 
 #[test]
 fn gapless_error_root_keeps_healthy_prefix() {
@@ -220,7 +230,7 @@ fn comments_from_both_recovery_stages_remain_available() {
 fn error_root_keeps_a_healthy_suffix() {
     let source = format!("{GAPLESS}\ndef after (y : Nat) : Nat := y\n");
     let analysis = run(&source);
-    assert_partial(&analysis, 9);
+    assert_partial(&analysis, 11);
     assert_eq!(functions(&analysis), [("good", 7), ("after", 15)]);
     assert_eq!(import_lines(&analysis), [1, 3, 3, 3]);
     assert!(!analysis.tainted.contains(15));
@@ -262,16 +272,10 @@ fn text_inside_unicode_term_brackets_is_not_a_declaration() {
 
 #[test]
 fn recovered_suffix_keeps_its_attributes_and_modifiers() {
-    // The failed parse places a MISSING identifier in `@[simp]`; the other
-    // prefixes expose no concrete error node before fragment recovery.
-    for (prefix, error_line) in [
-        ("@[simp]\nprivate ", 15),
-        ("public meta ", 9),
-        ("noncomputable ", 9),
-    ] {
+    for prefix in ["@[simp]\nprivate ", "public meta ", "noncomputable "] {
         let source = format!("{GAPLESS}\n{prefix}def after (y : Nat) : Nat := y\n");
         let analysis = run(&source);
-        assert_partial(&analysis, error_line);
+        assert_partial(&analysis, 11);
         let after = analysis
             .facts
             .functions
@@ -428,4 +432,93 @@ fn a_stray_token_keeps_the_declaration_on_its_row() {
         .map(|hit| hit.pos.line)
         .collect();
     assert_eq!(hits, [2], "the body stays available to rules");
+}
+
+#[test]
+fn tactic_proofs_close_without_swallowing_neighbors() {
+    for (label, snippet, after_line) in [
+        (
+            "split",
+            "example (h : True ∨ True) : True := by\n  rcases h with h | h\n  · exact h\n  · exact h\n",
+            6,
+        ),
+        (
+            "nested",
+            "example (h : True ∧ True ∧ True) : True := by\n  rcases h with ⟨_, ⟨x, _⟩⟩\n  exact x\n",
+            5,
+        ),
+        (
+            "simpOnly",
+            "example (n : Nat) (h : n + 0 = 2) : n = 2 := by\n  simpa only [Nat.add_zero] using h\n",
+            4,
+        ),
+        (
+            "decl",
+            "example (n : Nat) : n = n := by\n  have clear (m : Nat) : m = m := rfl\n  exact clear n\n",
+            5,
+        ),
+        (
+            "orCase",
+            "example (h : (True ∨ True) ∧ True) : True := by\n  rcases h with ⟨a | a, _⟩\n  · exact a\n  · exact a\n",
+            6,
+        ),
+        (
+            "rcEq",
+            "example (x : Nat) : True := by\n  rcases e : x with _ | n\n  · exact True.intro\n  · exact True.intro\n",
+            6,
+        ),
+        (
+            "more",
+            "example (a b : True ∧ True) : True := by\n  rcases a, b with ⟨⟨x, _⟩, ⟨_, _⟩⟩\n  exact x\n",
+            5,
+        ),
+        (
+            "haveFn",
+            "example (h : True) : True := by\n  have useIt (x : True) : True := x\n  exact useIt h\n",
+            5,
+        ),
+    ] {
+        let source =
+            format!("def before (x : Nat) : Nat := x\n{snippet}def after (y : Nat) : Nat := y\n");
+        let analysis = run(&source);
+        assert!(
+            !analysis.partial && analysis.parse_error.is_none() && !analysis.timed_out,
+            "{label}"
+        );
+        assert_eq!(
+            functions(&analysis),
+            [("before", 1), ("", 2), ("after", after_line)],
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn multiple_rcases_targets_share_one_pattern() {
+    let valid = "example (a b : True ∧ True) : True := by\n  rcases a, b with ⟨⟨_, a⟩, ⟨b, _⟩⟩\n  exact a\n";
+    let clean = run(valid);
+    assert!(!clean.timed_out && clean.parse_error.is_none());
+    assert!(!clean.facts.calls.iter().any(|call| call.callee == "rcases"));
+    let separate = run(
+        "example (a b : True ∧ True) : True := by\n  rcases a, b with ⟨_, a⟩, ⟨b, _⟩\n  exact a\n",
+    );
+    assert!(separate.parse_error.is_some() && !separate.timed_out);
+}
+
+#[test]
+fn incomplete_tactic_at_eof_keeps_parse_error() {
+    for (label, source) in [
+        (
+            "rcases h with",
+            "example (h : True) : True := by\n  rcases h with\n",
+        ),
+        (
+            "simpa using",
+            "example (h : True) : True := by\n  simpa using\n",
+        ),
+    ] {
+        let analysis = run(source);
+        assert!(analysis.parse_error.is_some(), "{label}");
+        assert!(!analysis.timed_out, "{label}");
+    }
 }

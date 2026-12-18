@@ -20,7 +20,8 @@ use std::ops::ControlFlow;
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use sloplint_core::facts::FileFacts;
+use sloplint_core::facts::implementation::Implementation;
+use sloplint_core::facts::{FileFacts, WorldFacts};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_core::{CommentText, CustomHit, Pos};
@@ -106,37 +107,45 @@ impl<'o> Parsers<'o> {
                 entry.insert(parser)
             }
         };
-        let bytes = source.as_bytes();
-        let mut read = |offset: usize, _: Point| -> &[u8] {
-            if offset < bytes.len() {
-                &bytes[offset..]
-            } else {
-                &[]
-            }
-        };
-        // Checked by the runtime every hundred parse operations; answering
-        // `Continue` leaves parsing untouched, so convergent parses return
-        // the same tree as without a callback.
-        let mut cancel = |_: &ParseState| {
-            if Instant::now() >= deadline {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            }
-        };
-        let options = ParseOptions::new().progress_callback(&mut cancel);
-        let result = parser.parse_with_options(&mut read, None, Some(options));
-        if result.is_none() {
-            // A cancelled parse leaves the parser mid-flight: the runtime
-            // would resume the abandoned stack on the next parse call, and
-            // this parser is reused for every file on the worker thread.
-            // Reset so the budget actually frees the stack and the next
-            // file starts from a clean state instead of inheriting a
-            // multi-GB resume plus another file's bytes.
-            parser.reset();
+        let result = parse_bytes(parser, source.as_bytes(), deadline);
+        if lang == Lang::Lean
+            && let Some(tree) = &result
+            && tree.root_node().has_error()
+            && let Some(rewritten) = lang::lean::normalize::rewrite(source)
+            && let Some(retried) = parse_bytes(parser, rewritten.as_bytes(), deadline)
+            && !retried.root_node().has_error()
+            && !lang::lean::normalize::invalid_anonymous_term_let(retried.root_node(), source)
+        {
+            return Some(retried);
         }
         result
     }
+}
+
+fn parse_bytes(parser: &mut Parser, bytes: &[u8], deadline: Instant) -> Option<Tree> {
+    if Instant::now() >= deadline {
+        return None;
+    }
+    let mut read = |offset: usize, _: Point| -> &[u8] {
+        if offset < bytes.len() {
+            &bytes[offset..]
+        } else {
+            &[]
+        }
+    };
+    let mut cancel = |_: &ParseState| {
+        if Instant::now() >= deadline {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let options = ParseOptions::new().progress_callback(&mut cancel);
+    let result = parser.parse_with_options(&mut read, None, Some(options));
+    if result.is_none() {
+        parser.reset();
+    }
+    result
 }
 
 pub struct FileInput<'s> {
@@ -190,17 +199,95 @@ pub fn analyze<'s>(
     input: &FileInput<'s>,
     custom: &'s CustomRules,
 ) -> Analysis<'s> {
+    analyze_file(parsers, input, custom).0
+}
+
+pub type SwiftScopes = Box<[(usize, Box<str>)]>;
+
+pub struct ProjectAnalysis<'s> {
+    pub analysis: Analysis<'s>,
+    pub world: WorldFacts,
+    pub swift_scopes: SwiftScopes,
+    pub implementation: Option<Implementation>,
+}
+
+pub fn analyze_project_file<'s>(
+    parsers: &mut Parsers<'_>,
+    input: &FileInput<'s>,
+    custom: &'s CustomRules,
+) -> ProjectAnalysis<'s> {
+    let (analysis, tree) = analyze_file(parsers, input, custom);
+    let mut world = WorldFacts::from_facts(&analysis.facts);
+    let facts = &analysis.facts;
+    let mut swift_scopes = SwiftScopes::default();
+    let implementation = tree.and_then(|tree| {
+        let root = tree.root_node();
+        match facts.lang {
+            Lang::Swift => {
+                swift_scopes = lang::swift::qualify_protocols(root, facts, &mut world);
+                None
+            }
+            Lang::Dafny => {
+                lang::dafny::traits::resolve(root, facts, &mut world);
+                None
+            }
+            Lang::Logos => lang::logos::properties::collect(root, facts).map(Implementation::Logos),
+            Lang::Go => lang::go::contracts::collect(root, facts).map(Implementation::Go),
+            Lang::ObjC => lang::objc::classes::collect(root, facts).map(Implementation::Objc),
+            _ => None,
+        }
+    });
+    ProjectAnalysis {
+        analysis,
+        world,
+        swift_scopes,
+        implementation,
+    }
+}
+
+fn analyze_file<'s>(
+    parsers: &mut Parsers<'_>,
+    input: &FileInput<'s>,
+    custom: &'s CustomRules,
+) -> (Analysis<'s>, Option<Tree>) {
     // One deadline for the whole file: the first parse, every fallback
     // retry, and every rescue re-parse share it, so a divergent file costs
     // at most one budget no matter how many rounds it would need.
     let deadline = Instant::now() + PARSE_BUDGET;
     let Some(tree) = parsers.parse(input.lang, input.source, deadline) else {
-        return timeout_analysis(input);
+        return (timeout_analysis(input), None);
     };
-    if !tree.root_node().has_error() {
-        return clean_analysis(parsers, input, input.lang, &tree, custom);
+    if tree.root_node().has_error() {
+        return retry_analysis(parsers, input, &tree, custom, deadline);
     }
-    retry_analysis(parsers, input, &tree, custom, deadline)
+    if let Some(pos) = context_error(input.lang, input.source, &tree) {
+        return (
+            syntax_failure(parsers, input, (input.lang, &tree), pos),
+            None,
+        );
+    }
+    (
+        clean_analysis(parsers, input, input.lang, &tree, custom),
+        matches!(
+            input.lang,
+            Lang::Swift | Lang::Dafny | Lang::Logos | Lang::Go | Lang::ObjC
+        )
+        .then_some(tree),
+    )
+}
+
+fn context_error(lang: Lang, source: &str, tree: &Tree) -> Option<Pos> {
+    match lang {
+        Lang::C => lang::c_family::flow::orphan_alternative(tree.root_node(), source),
+        Lang::ObjC => lang::c_family::flow::orphan_alternative(tree.root_node(), source)
+            .or_else(|| lang::objc::selectors::error(tree.root_node(), source)),
+        Lang::Nim => lang::nim::invalid_token(tree.root_node(), source),
+        Lang::TypeScript => {
+            lang::typescript::invalid_alias(tree.root_node(), source, Lang::TypeScript)
+        }
+        Lang::Tsx => lang::typescript::invalid_alias(tree.root_node(), source, Lang::Tsx),
+        _ => None,
+    }
 }
 
 /// The first parse failed: try each fallback grammar, then the rescue, and
@@ -214,13 +301,22 @@ fn retry_analysis<'s>(
     tree: &Tree,
     custom: &'s CustomRules,
     deadline: Instant,
-) -> Analysis<'s> {
+) -> (Analysis<'s>, Option<Tree>) {
     for &fallback in input.lang.parse_fallbacks(input.path) {
         let Some(retried) = parsers.parse(fallback, input.source, deadline) else {
-            return timeout_analysis(input);
+            return (timeout_analysis(input), None);
         };
         if !retried.root_node().has_error() {
-            return clean_analysis(parsers, input, fallback, &retried, custom);
+            if let Some(pos) = context_error(fallback, input.source, &retried) {
+                return (
+                    syntax_failure(parsers, input, (fallback, &retried), pos),
+                    None,
+                );
+            }
+            return (
+                clean_analysis(parsers, input, fallback, &retried, custom),
+                (fallback == Lang::ObjC).then_some(retried),
+            );
         }
     }
     // Lean's error nodes can split strings into apparent commands. Excising
@@ -231,15 +327,31 @@ fn retry_analysis<'s>(
         rescue_analysis(parsers, input, input.lang, tree, custom, deadline)
     };
     if let Some(rescued) = rescued {
-        return rescued;
+        return (rescued, None);
     }
     let root = tree.root_node();
-    let hooks = lang::hooks_for(input.lang, input.path, parsers.ocaml_interfaces);
-    let comments = spec(input.lang).walk_comments(hooks, input, root).comments;
+    let pos = first_error_pos(root).unwrap_or_else(|| root_end_pos(root));
+    (
+        syntax_failure(parsers, input, (input.lang, tree), pos),
+        None,
+    )
+}
+
+fn syntax_failure<'s>(
+    parsers: &Parsers<'_>,
+    input: &FileInput<'s>,
+    parsed: (Lang, &Tree),
+    pos: Pos,
+) -> Analysis<'s> {
+    let (lang, tree) = parsed;
+    let hooks = lang::hooks_for(lang, input.path, parsers.ocaml_interfaces);
+    let comments = spec(lang)
+        .walk_comments(hooks, input, tree.root_node())
+        .comments;
     Analysis {
-        facts: walk::empty_facts(input, input.lang),
+        facts: walk::empty_facts(input, lang),
         comments,
-        parse_error: Some(first_error_pos(root).unwrap_or_else(|| root_end_pos(root))),
+        parse_error: Some(pos),
         partial: false,
         tainted: TaintedLines::default(),
         timed_out: false,
@@ -295,7 +407,7 @@ fn rescue_analysis<'s>(
             return Some(timeout_analysis(input));
         };
         tree = reparsed;
-        if !tree.root_node().has_error() {
+        if !tree.root_node().has_error() && context_error(lang, source, &tree).is_none() {
             // A program excised to nothing keeps the old contract: the file
             // is judged by its syntax error alone.
             if tree.root_node().named_child_count() == 0 {
@@ -463,13 +575,18 @@ mod tests {
             source,
             role: CodeRole::Library,
         };
-        retry_analysis(
+        let (analysis, retained) = retry_analysis(
             &mut Parsers::new(),
             &input,
             &tree,
             &NO_CUSTOM,
             Instant::now(),
-        )
+        );
+        assert!(
+            retained.is_none(),
+            "{path}: timed-out trees cannot contribute package evidence"
+        );
+        analysis
     }
 
     fn assert_timed_out(analysis: &Analysis<'_>, path: &str) {

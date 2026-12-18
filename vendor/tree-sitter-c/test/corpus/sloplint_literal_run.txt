@@ -1,0 +1,171 @@
+========================================
+Runs of more than eight adjacent string literals
+========================================
+
+const char *s = "a" "b" "c" "d" "e" "f" "g" "h" "i";
+
+const char *f(void) {
+  return "a" "b" "c" "d" "e" "f" "g" "h" "i" "j";
+}
+
+---
+
+(translation_unit
+  (declaration
+    (type_qualifier)
+    (primitive_type)
+    (init_declarator
+      (pointer_declarator
+        (identifier))
+      (concatenated_string
+        (string_literal
+          (string_content))
+        (string_literal
+          (string_content))
+        (string_literal
+          (string_content))
+        (string_literal
+          (string_content))
+        (string_literal
+          (string_content))
+        (string_literal
+          (string_content))
+        (string_literal
+          (string_content))
+        (string_literal
+          (string_content))
+        (string_literal
+          (string_content)))))
+  (function_definition
+    (type_qualifier)
+    (primitive_type)
+    (pointer_declarator
+      (function_declarator
+        (identifier)
+        (parameter_list
+          (parameter_declaration
+            (primitive_type)))))
+    (compound_statement
+      (return_statement
+        (concatenated_string
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content)))))))
+
+========================================
+Macro pieces after literals keep the run in order
+========================================
+
+const char *s = "a" NAME "b" XSTR(c) "d" NAME "e" XSTR(f) "g" NAME;
+const char *t = "p" CAT(STR_, 1)(x) "q";
+
+---
+
+(translation_unit
+  (declaration
+    (type_qualifier)
+    (primitive_type)
+    (init_declarator
+      (pointer_declarator
+        (identifier))
+      (concatenated_string
+        (string_literal
+          (string_content))
+        (identifier)
+        (string_literal
+          (string_content))
+        (call_expression
+          (identifier)
+          (argument_list
+            (identifier)))
+        (string_literal
+          (string_content))
+        (identifier)
+        (string_literal
+          (string_content))
+        (call_expression
+          (identifier)
+          (argument_list
+            (identifier)))
+        (string_literal
+          (string_content))
+        (identifier))))
+  (declaration
+    (type_qualifier)
+    (primitive_type)
+    (init_declarator
+      (pointer_declarator
+        (identifier))
+      (concatenated_string
+        (string_literal
+          (string_content))
+        (call_expression
+          (call_expression
+            (identifier)
+            (argument_list
+              (identifier)
+              (number_literal)))
+          (argument_list
+            (identifier)))
+        (string_literal
+          (string_content))))))
+
+========================================
+Long literal runs as call arguments in function bodies
+========================================
+
+void f(void) {
+  print("a" "b" "c" "d" "e" "f" "g" "h" "i");
+}
+
+---
+
+(translation_unit
+  (function_definition
+    (primitive_type)
+    (function_declarator
+      (identifier)
+      (parameter_list
+        (parameter_declaration
+          (primitive_type))))
+    (compound_statement
+      (expression_statement
+        (call_expression
+          (identifier)
+          (argument_list
+            (concatenated_string
+              (string_literal
+                (string_content))
+              (string_literal
+                (string_content))
+              (string_literal
+                (string_content))
+              (string_literal
+                (string_content))
+              (string_literal
+                (string_content))
+              (string_literal
+                (string_content))
+              (string_literal
+                (string_content))
+              (string_literal
+                (string_content))
+              (string_literal
+                (string_content)))))))))

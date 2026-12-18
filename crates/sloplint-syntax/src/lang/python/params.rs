@@ -85,7 +85,7 @@ pub(crate) fn function_flags(
     let test_marked = is_test_path(cx.path);
     FunctionFlags {
         visibility,
-        signature_forced: dunder,
+        signature_forced: dunder || (place.class_member && has_decorator(cx, n, "override")),
         entry_point: name == "main" && !place.local && !place.class_member,
         in_test: test_marked,
         is_overload: has_decorator(cx, n, "overload"),

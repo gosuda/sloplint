@@ -1,1 +1,4 @@
 src/Worker.java:2 minor grep/generic-name
+src/Handle.java:8 minor grep/generic-name
+src/Lease.java:2 minor grep/generic-name
+src/Relay.java:8 minor grep/generic-name

@@ -230,6 +230,38 @@ fn module_type_vals_are_trait_items() {
 }
 
 #[test]
+fn interface_structures_keep_direct_and_lambda_binding_scopes() {
+    for binding in ["let score input =", "let score = fun input ->"] {
+        let source = format!(
+            "module type Scores = module type of struct\n  {binding}\n    let result = ref 0 in\n    result := input;\n    incr result;\n    !result\nend\nval report : int -> unit\n"
+        );
+        facts_in(Lang::OcamlInterface, "scores.mli", &source, |facts| {
+            let [score, report] = facts.functions.as_slice() else {
+                panic!("expected the embedded definition and exported signature: {binding}");
+            };
+            assert_eq!(score.name, "score");
+            assert!(!score.exported());
+            assert_eq!(score.params[0].name, "input");
+            assert_eq!(report.name, "report");
+            assert!(report.exported());
+            let result = facts
+                .bindings
+                .iter()
+                .find(|b| b.name == "result")
+                .expect("local ref");
+            assert_eq!(
+                (
+                    result.first_write_line,
+                    result.last_write_line,
+                    result.write_lines
+                ),
+                (4, 5, 2)
+            );
+        });
+    }
+}
+
+#[test]
 fn spec_signature_normalizes_labeled_domains() {
     let params = facts_in(
         Lang::OcamlInterface,

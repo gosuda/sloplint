@@ -19,6 +19,8 @@ pub(crate) mod flow;
 pub(crate) mod funcs;
 pub(crate) mod imports;
 pub(crate) mod items;
+pub(crate) mod jsdoc_params;
+pub(super) mod sleeps;
 
 use ambient::{
     ambient_sites, decl_names_for, function_body_depth, shadow_kind_for, shadow_names_for,
@@ -110,6 +112,10 @@ pub(crate) fn top_level(cx: &Cx<'_, '_>) -> bool {
 impl LangHooks for JavaScriptHooks {
     fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
         flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
     }
 
     fn shadow_filter(&self) -> ShadowKind {

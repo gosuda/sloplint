@@ -252,7 +252,7 @@ function pairExpression($, expression) {
 }
 
 // Share parameter lists and return annotations across definition qualifiers.
-function operatorDefinitionHead($) {
+function nonemptyParameterTail($) {
   const parameters = parameter => seq(
     "(",
     field("parameter", parameter),
@@ -260,29 +260,38 @@ function operatorDefinitionHead($) {
     optional(","),
     ")",
   );
-  const nonemptyTail = choice(
+  return choice(
     seq(parameters($.annotated_parameter), ":", field("return_type", $._type)),
     seq(parameters($.parameter), optional($._return_type_annotation)),
   );
+}
+
+function operatorSignature($) {
+  return seq(
+    field("name", $._normal_call_name),
+    optional(choice(
+      nonemptyParameterTail($),
+      seq("(", ")", optional($._return_type_annotation)),
+      $._return_type_annotation,
+    )),
+  );
+}
+
+function operatorDefinitionHead($) {
   return prec.right(PREC.DEFINITION_HEAD, choice(
     // A nonempty parameter list makes a val an operator; val() remains a value.
     seq(
       optional(field("qualifier", "pure")),
       "val",
       field("name", $._normal_call_name),
-      nonemptyTail,
+      nonemptyParameterTail($),
     ),
     seq(
       choice(
         seq(optional(field("qualifier", "pure")), "def"),
         field("qualifier", choice("action", "nondet", "temporal", "run")),
       ),
-      field("name", $._normal_call_name),
-      optional(choice(
-        nonemptyTail,
-        seq("(", ")", optional($._return_type_annotation)),
-        $._return_type_annotation,
-      )),
+      operatorSignature($),
     ),
   ));
 }
@@ -314,6 +323,8 @@ export default grammar({
     $.chain_break,
     $.operator_break,
     $._error_sentinel,
+    $._invariant,
+    $._observation,
   ],
 
   extras: $ => [
@@ -359,6 +370,7 @@ export default grammar({
       $.value_definition,
       $.operator_definition,
       alias($._operator_header_declaration, $.operator_definition),
+      alias($._property_declaration, $.operator_definition),
       $.assumption_declaration,
       $.instance_declaration,
       $.anonymous_instance_declaration,
@@ -420,6 +432,16 @@ export default grammar({
 
     _operator_header_declaration: $ => seq(
       $._operator_definition_head,
+      optional(";"),
+    ),
+
+    _property_declaration: $ => seq(
+      field("qualifier", choice(
+        alias($._invariant, "invariant"),
+        alias($._observation, "observation"),
+      )),
+      operatorSignature($),
+      optional(seq("=", field("body", $._expression))),
       optional(";"),
     ),
 

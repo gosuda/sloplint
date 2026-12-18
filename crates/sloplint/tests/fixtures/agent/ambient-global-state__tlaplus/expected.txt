@@ -1,0 +1,3 @@
+Lock.tla:4 info agent/ambient-global-state
+Lock.tla:5 info agent/ambient-global-state
+Registry.tla:3 info agent/ambient-global-state

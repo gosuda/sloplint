@@ -1,0 +1,137 @@
+================================================================================
+Class and instance methods in ifndef, elif and else arms
+================================================================================
+
+@interface Counter
+@end
+
+@implementation Counter
+#ifndef OMIT
++ (int)add:(int)a to:(int)b { return a + b; };
+- (void)reset {}
+#elif FALLBACK
+- (int)value { return -1; }
+#else
++ (int)zero { return 0; }
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (preproc_ifdef
+        name: (identifier)
+        (method_definition
+          (method_type (type_name (primitive_type)))
+          (identifier)
+          (method_parameter
+            (method_type (type_name (primitive_type)))
+            (identifier))
+          (identifier)
+          (method_parameter
+            (method_type (type_name (primitive_type)))
+            (identifier))
+          (compound_statement
+            (return_statement
+              (binary_expression left: (identifier) right: (identifier)))))
+        (method_definition
+          (method_type (type_name (primitive_type)))
+          (identifier)
+          (compound_statement))
+        alternative: (preproc_elif
+          condition: (identifier)
+          (method_definition
+            (method_type (type_name (primitive_type)))
+            (identifier)
+            (compound_statement
+              (return_statement
+                (unary_expression argument: (number_literal)))))
+          alternative: (preproc_else
+            (method_definition
+              (method_type (type_name (primitive_type)))
+              (identifier)
+              (compound_statement
+                (return_statement (number_literal))))))))))
+
+================================================================================
+A sign inside a guarded method body is still a unary operator
+================================================================================
+
+@interface Pb
+@end
+
+@implementation Pb
+- (void)m:(int)x {
+#ifdef PB_GUARD
+  -x;
+#endif
+}
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier))
+  (class_implementation
+    (identifier)
+    (implementation_definition
+      (method_definition
+        (method_type (type_name (primitive_type)))
+        (identifier)
+        (method_parameter
+          (method_type (type_name (primitive_type)))
+          (identifier))
+        (compound_statement
+          (preproc_ifdef
+            name: (identifier)
+            (expression_statement
+              (unary_expression argument: (identifier)))))))))
+
+================================================================================
+A guarded method parameter requires a name
+:error
+================================================================================
+
+@interface Pm
+@end
+
+@implementation Pm
+#ifdef PM_GUARD
+- (void)tick:(int) {
+}
+#endif
+@end
+
+---
+
+================================================================================
+A guarded method in an implementation requires a body
+:error
+================================================================================
+
+@interface NoBody
+@end
+@implementation NoBody
+#ifdef ENABLE
+- (void)tick;
+#endif
+@end
+
+---
+
+================================================================================
+A file scope guard does not admit a method definition
+:error
+================================================================================
+
+#ifdef ENABLE
+- (void)tick {}
+#endif
+
+---

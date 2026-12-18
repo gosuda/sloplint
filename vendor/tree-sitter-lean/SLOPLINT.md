@@ -20,10 +20,9 @@ Date: 2026-11-26.
 - Rust crate name and version are unchanged: `tree-sitter-lean 0.2.0`
   (`Cargo.toml`). The crate is unpublished on crates.io and npm; the
   `Cargo.toml` `repository` already names the upstream repository.
-- `sloplint-grammar.patch` carries the grammar delta vs the pinned
-  upstream: 59 hunks, none of them from an upstream PR. Moving the pin to
-  `fefc2ef` changed the `grammar.js` patch indexes and hunk offsets.
-  The extra hunk records a prior vendored change: `queries/highlights.scm`
+- `sloplint-grammar.patch` records the local changes against the pinned
+  upstream grammar. The extra hunk records a prior vendored change:
+  `queries/highlights.scm`
   drops `(public_section) @keyword.import`, because the patch folds
   `public_section` into `section`, and a query naming a missing node does
   not compile. Round 2 (2026-11-21) covers, on top of the original
@@ -58,13 +57,20 @@ Date: 2026-11-26.
     checkouts, and a watched missing path reruns the build script on
     every build — each rerun recompiled the ~97 MB parser. The directory
     watch still notices a `tree-sitter generate` creating `parser.c`.
-  - Known gap (no error, no facts): `custom_command_head` wins the
-    lexical tie at TERM-TAIL positions (`#check 𝟙 X`, `def M :=
-    StateT Nat IO`) and produces a harmless phantom `custom_command`
-    node — the adapter emits no facts for it. Both lexical-precedence
-    fixes are non-viable (`token(prec(-1))` explodes past the 65,535
-    state ceiling; `token(prec(1))` on the `word` token steals
-    keywords).
+  - Capitalized term tails: where the parser can take an identifier, the
+    scanner emits a capitalized ASCII name that does not start its line as
+    `_scanned_ident`, so `#check 𝟙 X`, `def M := StateT Nat IO` and a
+    continuation-line `String` stay application arguments.
+    `Type`, `Sort`, `Prop`, `True` and `False` return to the keyword lexer,
+    and a column-0 capitalized word still opens a `custom_command`. This
+    follows Lean's column check for application arguments when the command
+    starts at column 0. A capitalized custom command indented under an
+    application-continuable term becomes an argument instead.
+    Grammar-side lexical precedence was not used: `token(prec(-1))`
+    exceeds the 65,535 state ceiling, `token(prec(1))` on the `word`
+    token steals keywords, and an external head token did not finish
+    generation within 510 seconds here. `grammar.js` and `src/parser.c.zst`
+    are unchanged.
   - Identifier scanning: `is_id_rest` accepts `≥ ≤ > < ∞` so `ℝ≥0∞`
     and `x≥0` lex as single identifiers, and superscript/subscript
     alphanumeric chars join the token (`Aᵒᵖ`, `x⁻¹`, `a⁺` are now
@@ -75,15 +81,12 @@ Date: 2026-11-26.
     one serialized indentation level; the final newline consumes input.
     This also preserves sibling statement separators without replay flags.
   - Known upstream-parity gaps: some tactic and modifier forms lack
-    dedicated nodes or produce errors. Examples include `simpa using h`,
-    `rcases h with ⟨…⟩`, `first | …` alternation, `∀ᶠ`, a comma after a tactic in `by` blocks
+    dedicated nodes or produce errors. Examples include `first | …`
+    alternation, `∀ᶠ`, a comma after a tactic in `by` blocks
     (`by t, u` parses as `app(t, ERROR, u)` identically upstream), and
     `open … hiding`/`export` modifier words landing in
     `namespace`/`custom_command` nodes. (`open only Nat` now parses
     `only` as a real first namespace — identical to upstream.)
-  - Generated-artifact note: `src/parser.c` (~97MB) is not committed;
-    `src/parser.c.zst` is, and `bindings/rust/build.rs` decompresses it
-    into `OUT_DIR` when the plain file is absent.
 - `Cargo.toml` has two additions: a `ruzstd` build dependency
   (`bindings/rust/build.rs` decompresses `src/parser.c.zst` with it) and an
   empty `[workspace]` table after the `[dev-dependencies]` section.
@@ -120,27 +123,23 @@ Date: 2026-11-26.
   characters, string-only gaps with exactly one physical line break,
   and token-end marks on completed block comments and raw
   strings so a same-line token after `by` keeps its full span
-  (see the grammar patch). The indentation stack is the
-  complete serialized scanner state.
+  (see the grammar patch). The scanner saves the indentation stack.
+  If a block comment hides a layout boundary before same-line code,
+  an odd-length trailer also saves the comment end and code columns.
+  The next layout scan checks both columns before resuming a dedent.
 - `tree-sitter test` builds the plain `src/parser.c` (see "Corpus
   results"). After a fresh clone, first decompress the committed copy:
   `zstd -dc --long=27 src/parser.c.zst > src/parser.c`. Purge
   `$XDG_CACHE_HOME/tree-sitter` before rerunning after any future edit,
   per `vendor/README.md`.
-
-## Size
-
-`src/parser.c`: 97,115,282 bytes, 2,571,893 lines. States: 18895
-(`STATE_COUNT`), 12150 large. Symbols: 648. Token count: 435. External
-tokens: 12 (`EXTERNAL_TOKEN_COUNT`). Fields: 57. ABI 15
-(`LANGUAGE_VERSION`). To keep the large generated diff out of Git,
-`src/parser.c` is ignored and `src/parser.c.zst` (`zstd -19 --long=27`,
-~0.9 MB) is committed; `bindings/rust/build.rs` decompresses it into
-`OUT_DIR` when the plain file is absent.
+- After regeneration, run `zstd -19 --long=27 -f src/parser.c -o src/parser.c.zst`.
+  Git tracks the compressed file and ignores `src/parser.c`. If the plain
+  file is absent, `bindings/rust/build.rs` decompresses the committed copy
+  into `OUT_DIR`.
 
 ## Corpus results
 
-`tree-sitter test --debug-build` (CLI 0.27.1): all 323 cases pass. The
+`tree-sitter test` (CLI 0.27.1, debug build): all 325 cases pass (328 after the capitalized term-tail scanner fix, run locally against the unchanged parser). The
 string-gap regressions cover ordinary and interpolated strings, CRLF,
 invalid character-literal gaps, forbidden blank lines after a gap, and
 ordinary multiline string text.
@@ -209,10 +208,44 @@ maps the grammar's own node names onto the linter roles. Definitions
 parameters taken from the `binders` children; `fun` is the closure;
 `if_then_else` is the branch; `match` and `induction` are matches with
 `match_alt` arms; `app` (including nested `app` chains and tactic-head
-applications, which the grammar leaves as generic terms per its README)
-is the call; `import` and `open` are imports; `inductive` and `structure`
-are type definitions; `let` and `have` are declarations; `block_assign`
-(`:=`) is the write; the four comment nodes are comments.
+applications other than the modelled `rcases`/`simpa` forms, which the
+grammar leaves as generic terms per its README) is the call; `import` and
+`open` are imports; `inductive` and `structure` are type definitions;
+`let` and `have` are declarations; `block_assign` (`:=`) is the write; the
+four comment nodes are comments.
+
+Full `if … then … else …` (including named-hypothesis
+`if h : … then … else …`) and full `bif … then … else …` are accepted as
+the right operand of a binary operator, including when the operand starts
+on the line after the operator (examples `2 + if b then 3 else 1`,
+`n = if 0 = n then 0 else n`, and `[2] ++` followed by
+`if b then [] else [3]`). Short `if … then …` without `else` remains
+limited to `do` statement contexts (`do`, `for … do`, `try` and
+`finally` bodies), including nested branches, and is not accepted as an
+ordinary term or binary right operand. `bif … then …` always requires
+`else`, in `do` bodies as elsewhere. The same statement contexts accept a
+constructor with one binder (`let some x := v | fallback`) or a singleton
+list pattern (`let [x] ← xs | fallback`). Both forms keep the `let` node
+with `name`, `value` and `fallback` fields. The constructor form also has
+a `constructor` field. Either pattern accepts `:=`, `←` or `<-`.
+
+At statement positions in a proof (`by`) block, the grammar models
+`rcases` with one or more targets (`rcases h with …`,
+`rcases a, b with …`, `rcases e : x with …`), nested angle-bracket
+patterns (`⟨_, ⟨x, _⟩⟩`, `⟨⟨x, _⟩, ⟨_, _⟩⟩`), and `|` alternatives within
+a pattern (`h | h`, `⟨a | a, _⟩`, `_ | n`); models `simpa` with optional
+`only`, optional bracketed lemma list, and optional `using` evidence
+(`simpa using h`, `simpa only [Nat.add_zero] using h`,
+`simpa only [Nat.add_zero]`); and accepts parenthesized parameters
+on a tactic `have` (`have clear (m : Nat) : m = m := rfl`). These syntax
+models cover only the stated forms, do not cover every tactic or macro
+form, and do not check proofs.
+
+Mathlib's `Analysis/Normed/Group/Defs.lean` declares `‖x‖`, `‖x‖₊` and
+`‖x‖ₑ` for `norm`, `nnNorm` and `eNorm`. The scanner includes a single
+adjacent `₊` or `ₑ` in the closing delimiter. The `norm_lit` node spans
+the suffix and retains the term inside the bars.
+
 String gaps use a dedicated external token, aliased to `escape_sequence`
 inside ordinary and interpolated strings. Character literals retain only
 ordinary escapes. The scanner requires exactly one LF or CRLF and rejects
@@ -246,8 +279,9 @@ Unmapped, with reasons:
 `README.md` ("What this is not"): the grammar cannot model Lean's dynamic
 extensible parser. Concretely unsupported: user-defined notation, syntax
 and macro extensions (commands parse; uses only when already in the static
-operator table); custom precedence numbers via `:N` suffixes; the full set
-of Mathlib tactics (uniformly parsed as generic term-shaped invocations);
+operator table); custom precedence numbers via `:N` suffixes; Mathlib
+tactics beyond the forms modelled under Node compatibility (other
+tactics may parse as generic terms or produce syntax errors);
 multi-name structure fields (`x y : T`); per-field doc-comments and
 attributes (one name per field); `end` is treated as a top-level command
 rather than a nested closer. `src/parser.c` header comment in

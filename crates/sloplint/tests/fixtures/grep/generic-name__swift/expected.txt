@@ -1,2 +1,4 @@
+src/bare.swift:4 minor grep/generic-name
 src/lib.swift:1 minor grep/generic-name
 src/lib.swift:3 minor grep/generic-name
+src/extension.swift:4 minor grep/generic-name

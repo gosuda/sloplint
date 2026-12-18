@@ -1,0 +1,3 @@
+Hits.lean:1 info agent/ambient-global-state
+Hits.lean:7 info agent/ambient-global-state
+Hits.lean:10 info agent/ambient-global-state

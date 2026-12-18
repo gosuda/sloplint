@@ -1,0 +1,3 @@
+a.qnt:6 info grep/contiguous-log-literal
+a.qnt:10 info grep/contiguous-log-literal
+b.qnt:6 info grep/contiguous-log-literal

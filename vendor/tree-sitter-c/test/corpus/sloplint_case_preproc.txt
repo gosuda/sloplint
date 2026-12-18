@@ -1,0 +1,152 @@
+========================================
+conditional statements inside a case body
+========================================
+
+int f(int x) {
+  switch (x) {
+    case 1:
+#if A
+      return 1;
+#else
+      return 2;
+#endif
+    default: return 0;
+  }
+}
+
+---
+
+(translation_unit
+  (function_definition
+    type: (primitive_type)
+    declarator: (function_declarator
+      declarator: (identifier)
+      parameters: (parameter_list
+        (parameter_declaration
+          type: (primitive_type)
+          declarator: (identifier))))
+    body: (compound_statement
+      (switch_statement
+        condition: (parenthesized_expression
+          (identifier))
+        body: (compound_statement
+          (case_statement
+            value: (number_literal)
+            (preproc_if
+              condition: (identifier)
+              (return_statement
+                (number_literal))
+              alternative: (preproc_else
+                (return_statement
+                  (number_literal)))))
+          (case_statement
+            (return_statement
+              (number_literal))))))))
+
+========================================
+conditional label in else arm inside a case body
+========================================
+
+int f(int x) {
+  switch (x) {
+    case 1: if (x) return 1;
+#if A
+    break;
+#else
+    case 2: return 2;
+#endif
+    default: return 0;
+  }
+}
+
+---
+
+(translation_unit
+  (function_definition
+    type: (primitive_type)
+    declarator: (function_declarator
+      declarator: (identifier)
+      parameters: (parameter_list
+        (parameter_declaration
+          type: (primitive_type)
+          declarator: (identifier))))
+    body: (compound_statement
+      (switch_statement
+        condition: (parenthesized_expression
+          (identifier))
+        body: (compound_statement
+          (case_statement
+            value: (number_literal)
+            (if_statement
+              condition: (parenthesized_expression
+                (identifier))
+              consequence: (return_statement
+                (number_literal)))
+            (preproc_if
+              condition: (identifier)
+              (break_statement)
+              alternative: (preproc_else
+                (case_statement
+                  value: (number_literal)
+                  (return_statement
+                    (number_literal))))))
+          (case_statement
+            (return_statement
+              (number_literal))))))))
+
+========================================
+nested switch inside conditional inside a case body
+========================================
+
+int f(int x, int y) {
+  switch (x) {
+    case 1:
+#ifdef A
+      switch (y) { case 2: return 2; default: return 3; }
+#else
+      return 4;
+#endif
+    default: return 0;
+  }
+}
+
+---
+
+(translation_unit
+  (function_definition
+    type: (primitive_type)
+    declarator: (function_declarator
+      declarator: (identifier)
+      parameters: (parameter_list
+        (parameter_declaration
+          type: (primitive_type)
+          declarator: (identifier))
+        (parameter_declaration
+          type: (primitive_type)
+          declarator: (identifier))))
+    body: (compound_statement
+      (switch_statement
+        condition: (parenthesized_expression
+          (identifier))
+        body: (compound_statement
+          (case_statement
+            value: (number_literal)
+            (preproc_ifdef
+              name: (identifier)
+              (switch_statement
+                condition: (parenthesized_expression
+                  (identifier))
+                body: (compound_statement
+                  (case_statement
+                    value: (number_literal)
+                    (return_statement
+                      (number_literal)))
+                  (case_statement
+                    (return_statement
+                      (number_literal)))))
+              alternative: (preproc_else
+                (return_statement
+                  (number_literal)))))
+          (case_statement
+            (return_statement
+              (number_literal))))))))

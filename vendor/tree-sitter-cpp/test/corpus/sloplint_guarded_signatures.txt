@@ -1,0 +1,126 @@
+================================================================================
+Qualified constructors and destructors share the body after #endif
+================================================================================
+
+struct W { W(bool); ~W(); };
+#ifdef X
+W::W(bool on)
+#else
+W::W(bool on)
+#endif
+{}
+#ifdef X
+W::~W()
+#else
+W::~W()
+#endif
+{}
+
+--------------------------------------------------------------------------------
+
+(translation_unit
+  (struct_specifier
+    name: (type_identifier)
+    body: (field_declaration_list
+      (declaration
+        declarator: (function_declarator
+          declarator: (identifier)
+          parameters: (parameter_list
+            (parameter_declaration
+              type: (primitive_type)))))
+      (declaration
+        declarator: (function_declarator
+          declarator: (destructor_name
+            (identifier))
+          parameters: (parameter_list)))))
+  (guarded_function
+    (preproc_ifdef_in_guarded_signature
+      name: (identifier)
+      (function_declarator
+        declarator: (qualified_identifier
+          scope: (namespace_identifier)
+          name: (identifier))
+        parameters: (parameter_list
+          (parameter_declaration
+            type: (primitive_type)
+            declarator: (identifier))))
+      alternative: (preproc_else
+        (function_declarator
+          declarator: (qualified_identifier
+            scope: (namespace_identifier)
+            name: (identifier))
+          parameters: (parameter_list
+            (parameter_declaration
+              type: (primitive_type)
+              declarator: (identifier))))))
+    (compound_statement))
+  (guarded_function
+    (preproc_ifdef_in_guarded_signature
+      name: (identifier)
+      (function_declarator
+        declarator: (qualified_identifier
+          scope: (namespace_identifier)
+          name: (destructor_name
+            (identifier)))
+        parameters: (parameter_list))
+      alternative: (preproc_else
+        (function_declarator
+          declarator: (qualified_identifier
+            scope: (namespace_identifier)
+            name: (destructor_name
+              (identifier)))
+          parameters: (parameter_list))))
+    (compound_statement)))
+
+================================================================================
+Bare guarded macro invocations do not introduce a function
+================================================================================
+
+#define ENTER() if (true)
+#define ALSO_ENTER() if (true)
+void work();
+void f() {
+#ifdef X
+ENTER()
+#else
+ALSO_ENTER()
+#endif
+{ work(); }
+}
+
+--------------------------------------------------------------------------------
+
+(translation_unit
+  (preproc_function_def
+    name: (identifier)
+    parameters: (preproc_params)
+    value: (preproc_arg))
+  (preproc_function_def
+    name: (identifier)
+    parameters: (preproc_params)
+    value: (preproc_arg))
+  (declaration
+    type: (primitive_type)
+    declarator: (function_declarator
+      declarator: (identifier)
+      parameters: (parameter_list)))
+  (function_definition
+    type: (primitive_type)
+    declarator: (function_declarator
+      declarator: (identifier)
+      parameters: (parameter_list))
+    body: (compound_statement
+      (preproc_ifdef
+        name: (identifier)
+        (macro_declaration
+          (identifier)
+          (macro_argument_list))
+        alternative: (preproc_else
+          (macro_declaration
+            (identifier)
+            (macro_argument_list))))
+      (compound_statement
+        (expression_statement
+          (call_expression
+            function: (identifier)
+            arguments: (argument_list)))))))

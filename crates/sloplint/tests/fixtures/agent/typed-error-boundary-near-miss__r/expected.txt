@@ -1,0 +1,2 @@
+# near-miss: the rule only covers Rust, Zig, and Swift; R errors are
+# untyped by design (`stop`, `warning`, `signalCondition`).

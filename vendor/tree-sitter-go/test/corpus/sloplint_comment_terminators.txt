@@ -1,0 +1,168 @@
+================================================================================
+General comments with a newline separate const specs, including star runs
+================================================================================
+
+package p
+const ( A = 1 /*a*/ /**x**
+**y**/ /*b*/ B = 2 )
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (const_declaration
+    (const_spec name: (identifier) value: (expression_list (int_literal)))
+    (comment)
+    (comment)
+    (comment)
+    (const_spec name: (identifier) value: (expression_list (int_literal)))))
+
+================================================================================
+General comments with a newline separate assignments, calls and labels
+================================================================================
+
+package p
+func f() {
+    x = 1/*
+*/y = 2/*
+*/g()/*
+*/go g()/*
+*/L:
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (assignment_statement
+          left: (expression_list (identifier))
+          right: (expression_list (int_literal)))
+        (comment)
+        (assignment_statement
+          left: (expression_list (identifier))
+          right: (expression_list (int_literal)))
+        (comment)
+        (expression_statement
+          (call_expression function: (identifier) arguments: (argument_list)))
+        (comment)
+        (go_statement
+          (call_expression function: (identifier) arguments: (argument_list)))
+        (comment)
+        (labeled_statement label: (label_name))))))
+
+================================================================================
+A newline after return ends the return; a same-line comment keeps its operand
+================================================================================
+
+package p
+func f() { return/*
+*/g() }
+func h() int { return/*same*/g() }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (return_statement)
+        (comment)
+        (expression_statement
+          (call_expression function: (identifier) arguments: (argument_list))))))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    result: (type_identifier)
+    body: (block
+      (statement_list
+        (return_statement
+          (comment)
+          (expression_list
+            (call_expression function: (identifier) arguments: (argument_list))))))))
+
+================================================================================
+Newlines after operators, a dot, opening parentheses and commas stay inside expressions
+================================================================================
+
+package p
+func f(x/*a*/int,/*
+*/y int) {
+    x = /*
+*/ y/*b*/ + /*
+*/ s/*c*/./*
+*/g/*d*/(/*
+*/x,/*
+*/y)
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration name: (identifier) (comment) type: (type_identifier))
+      (comment)
+      (parameter_declaration name: (identifier) type: (type_identifier)))
+    body: (block
+      (statement_list
+        (assignment_statement
+          left: (expression_list (identifier))
+          (comment)
+          right: (expression_list
+            (binary_expression
+              left: (identifier)
+              (comment)
+              (comment)
+              right: (call_expression
+                function: (selector_expression
+                  operand: (identifier)
+                  (comment)
+                  (comment)
+                  field: (field_identifier))
+                (comment)
+                arguments: (argument_list
+                  (comment)
+                  (identifier)
+                  (comment)
+                  (identifier))))))))))
+
+================================================================================
+Same-line comments cannot separate const specs
+:error
+================================================================================
+
+package p
+const ( A = 1 /**a**/ /*b*/ B = 2 )
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Same-line comments cannot separate a call from a label
+:error
+================================================================================
+
+package p
+func f() { go g()/*a*/L: }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A selector cannot cross a newline before the dot
+:error
+================================================================================
+
+package p
+func f() { s/*
+*/.g() }
+
+--------------------------------------------------------------------------------

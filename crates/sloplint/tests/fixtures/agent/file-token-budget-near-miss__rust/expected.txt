@@ -1,1 +1,2 @@
 # Near-miss: generated header exempts this 700-line table.
+# skip generated src/unicode.rs

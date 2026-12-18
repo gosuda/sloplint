@@ -1,0 +1,4 @@
+# Single-hop re-export stays silent: pkg/facade.rkt forwards
+# pkg/leaf.rkt directly, and a forwarder is only a finding when its
+# target is itself a live barrel. pkg/mixed.rkt forwards and defines,
+# so it is not a barrel at all.

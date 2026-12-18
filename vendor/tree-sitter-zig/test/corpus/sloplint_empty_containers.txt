@@ -1,0 +1,25 @@
+================================================================================
+Empty containers have no synthetic fields
+================================================================================
+
+const App = struct {};
+const Feature = enum {};
+const Handle = *opaque {};
+const EmptyUnion = union {};
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (struct_declaration))
+  (variable_declaration
+    (identifier)
+    (enum_declaration))
+  (variable_declaration
+    (identifier)
+    (pointer_type
+      (opaque_declaration)))
+  (variable_declaration
+    (identifier)
+    (union_declaration)))

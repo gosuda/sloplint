@@ -1,6 +1,6 @@
 # tree-sitter-starlark, vendored for sloplint
 
-Date: 2026-10-20.
+Date: 2026-10-20. Type aliases added 2026-12-13.
 
 ## Origin
 
@@ -10,7 +10,7 @@ Name and version are unchanged.
 
 This directory is the published crate plus the patch below.
 README.md, LICENSE, `queries/`, `bindings/rust/`, and Cargo.toml are the
-published files. `grammar.js` is patched.
+published files. `grammar.js` and `src/scanner.c` are patched.
 
 ## Why the published grammar reports a parse error on valid Starlark
 
@@ -22,13 +22,21 @@ and fails. Valid code such as `assert.true(True)`, `assert.fail("x")`,
 `assert.lt(a, b)` and `assert = module(...)` fails, while `x.true(True)`
 parses. sloplint skips a whole file on any error node.
 
+Bazel's typed Starlark adds type alias statements, `type Name = T` and
+`type Name[A, B] = T`, and Bazel's own builtins use them, for example
+`src/main/starlark/builtins_bzl/common/builtin_exec_platforms.bzl` and
+`common/objc/apple_platform.bzl`. The python-derived grammar has no
+Starlark alias rule, so every such file reported a parse error at the
+first `type` line.
+
 ## Regenerating src/
 
-Tool: tree-sitter-cli 0.27.1. JavaScript runtime: node v26.12.0.
+Tool: tree-sitter-cli 0.27.1. JavaScript runtime: node v26.15.0;
+`--js-runtime native` gives byte-identical `src/`.
 Command, run in this directory: `tree-sitter generate`.
 It rewrites `src/parser.c`, `src/grammar.json`, `src/node-types.json`
 and `src/tree_sitter/*.h`. `src/scanner.c` is edited by hand and is not
-generated; it is unchanged from the published crate.
+generated; the patch adds the type alias tokens to it.
 
 `grammar.js` requires the tree-sitter-python grammar. Upstream pins
 tree-sitter-python 0.23.5 in its lockfile, so generation resolves
@@ -55,6 +63,37 @@ output is a faithful baseline. The new parser targets ABI 15 instead of
   `assert - x`, `assert.eq(a, b)`), the ordinary reading wins. The
   Python-style statement `assert cond, message` stays accepted where it
   cannot be confused with an ordinary use.
+
+- `type_alias_statement`: replaced the inherited Python rule, which took any
+  expression on both sides, with Bazel's typed parser subset. `left` is a
+  name, optionally with a bracketed list of parameter names. `right` is a
+  name, `None`, `True`, `False`, an application `Name[args]`, or a union
+  with `|`. Arguments also take plain or raw strings, `...`, `()`, lists of
+  arguments, and dicts with string keys. Applications do not chain, and a
+  dotted, called, numeric or computed value is an error. Node shapes follow
+  the Python `type_alias_statement` (`left` and `right` fields) and the
+  annotation nodes `type`, `generic_type`, `type_parameter` and
+  `union_type`.
+- The conflict `[type_alias_statement, primary_expression]` inherited from
+  the Python grammar is filtered out; the new rule does not need it.
+
+## Changes to src/scanner.c
+
+Five external tokens serve only the type alias rule:
+
+- an alias name: an ASCII identifier that is not a Bazel keyword
+  (`and`, `if`, `load`, `while` and the rest) and not `None`, `True` or
+  `False`, which this grammar parses as literals;
+- an alias string start: a plain or `r`-prefixed quote, so `b`, `f`, `u`
+  and backquote strings stay errors, as in Bazel; string escapes are
+  Bazel's set, without `\x`, `\u`, `\U` or `\N`;
+- the alias `=` and a top-level `|`, which fail when the line ends after
+  them, so the operand cannot move to the next line;
+- the alias end, at a newline, `;` or comment, so a trailing token such as
+  `list[int][str]` or `f()` is an error node instead of a recovered
+  hidden newline.
+
+Inside brackets a line break is free, as in Bazel.
 
 ## Changes to queries/highlights.scm
 
@@ -84,6 +123,15 @@ Each was a parse error with the published crate and is valid Starlark:
 - 30 swept files went from error to clean, including
   `starlarktest/assert.star` and the `starlark/testdata` files that use
   the `assert` module.
+- Type aliases, each checked against the Bazel 9.3.3 parser with type
+  syntax enabled: `type _Setting = dict[str, Any]`,
+  `type F = Callable[[_Setting], _Setting]`, a multi-line
+  `type _Fragment = struct[{"inputs": list[str], ...}]`,
+  `type Pair[K, V,] = dict[K, list[V]]`, `type Opt[T] = T | None`,
+  `type Mode = Literal["fast", r"raw\d", '\101', ...]`,
+  `type Fn = Callable[[], tuple[()]]` and `type type[type] = type[type]`.
+  `type` stays an ordinary name in `type = x`, `type(x)`, `type[0] = 1`
+  and `type.name = 2`.
 
 ## Constructs known still failing
 
@@ -95,7 +143,26 @@ Each was a parse error with the published crate and is valid Starlark:
 - Two genuinely invalid real files: a truncated call in
   `INVALID.bazel` and a missing comma in a vendored `BUCK` file.
 
+## Type alias differences from Bazel, by design
+
+- Accepted here, rejected by Bazel: duplicate parameter names
+  (`type T[A, A] = A`), which a context-free grammar cannot reject, and
+  octal escapes above `\377`, which a token cannot reject because `\40`
+  followed by `0` also matches.
+- Rejected here, accepted by Bazel's parser: `None`, `True` or `False` as
+  the alias or parameter name. This grammar parses them as literals, and
+  `None = 1` was already an error.
+
 ## Corpus results
+
+`tree-sitter test` in this directory runs the two sloplint corpus files:
+16 of 16 pass. `test/corpus/sloplint_type_alias.txt` holds 4 trees (the
+Bazel builtin aliases verbatim, generic and literal forms, bracketed line
+breaks, `type` as a name) and 7 `:error` cases (call value, numeric
+value, value on the next line, union operand on the next line, chained
+application, keyword name, `\x` escape). The grammar before the type
+alias change fails 3 of the 4 tree cases; the fourth, `type` as a name,
+pins unchanged behavior.
 
 Upstream `tree-sitter test` at tag v1.3.0, before the patch: 90 of 90
 pass, plus 3 syntax-highlighting files. After the patch: 95 of 95 pass,
@@ -118,7 +185,22 @@ equal to the same file with `assert` renamed to a plain identifier
 files (410 chunks) shows 14 chunks fixed, none broken, and 28 chunks
 still erroring, all annotated as expected errors in the testdata.
 
+Type alias sweep, run with a C driver on the tree-sitter 0.27.2 runtime
+that counts error, missing and other erroring leaf nodes: 731 public
+Starlark files (Bazel and rules_xcodeproj) and 327 inputs labeled by the
+Bazel 9.3.3 parser (the 4 public sample files, the corpus inputs and
+probes). Every file that parsed cleanly before keeps an
+identical tree (node kind, field, byte range and child count). The two
+Bazel builtin files above are fixed; none broke. The 8 public files
+still erroring are 6 `---` multi-chunk eval testdata files and 2
+rules_xcodeproj templates with `%placeholder%` text, which Bazel also
+rejects. The labeled inputs agree with Bazel on 314 of 327, up from 182; the
+other 13 are the differences above, ordinary-string escapes the grammar
+already accepted, and assignments to calls or `(T)`, which it already
+rejected.
+
 ## Size
 
-`src/parser.c`: 2,490,275 bytes (published), 2,582,208 bytes (patched).
-States: 2252 (patched) versus 2260 (published).
+`src/parser.c`: 2,490,275 bytes (published), 2,582,208 bytes (assert
+patch), 2,651,182 bytes (with type aliases). States: 2380 with type
+aliases, 2256 before them, 2260 published.

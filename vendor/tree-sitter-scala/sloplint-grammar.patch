@@ -1,8 +1,20 @@
 diff --git a/grammar.js b/grammar.js
-index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2902bb436 100644
 --- a/grammar.js
 +++ b/grammar.js
-@@ -144,6 +144,10 @@
+@@ -71,11 +71,8 @@
+ const OP_RUN1_SLASH = `(?:${OP_STEP}+/?|/)`;
+ const OP_TAIL_LEFT = opStep(OP_END_LEFT);
+ const OP_TAIL_NO_COLON = opStep(OP_NO_COLON);
+-// The restricted single-character set of the old token: technically any \p{Sm}
+-// should be allowed, but that includes `=`, and `⇒` must stay lexable as the
+-// Scala 2 `=>` (see fatArrow below).
+ const OP_SINGLE_UNICODE =
+-  "\\u00ac\\u00b1\\u00d7\\u00f7\\u2190-\\u2194\\u2200-\\u22ff\\p{So}";
++  SM_NONASCII.replace("\\u21d2", "") + "\\p{So}";
+ // Multi-character first set of the iother class: opchars not claimed by a
+ // dedicated precedence level.
+ const OP_OTHER_FIRST = "#?@\\\\~" + SM_NONASCII + "\\p{So}";
+@@ -144,6 +141,10 @@
        opRegex(`[*%]${OP_RUN}${OP_TAIL_LEFT}`),
        opRegex(`/[${OP_NSS_END_LEFT}]`),
        opRegex(`/[${OP_NSS}]${OP_RUN}${OP_TAIL_LEFT}`),
@@ -13,7 +25,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      ),
    ),
    mulRight: token(
-@@ -179,6 +183,13 @@
+@@ -179,6 +180,13 @@
  ];
  const opLeft = ($, key) => $[`_op_left_${key}`];
  
@@ -27,7 +39,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
  // The pre-split operator identifier as one token, for pure name contexts
  // (definitions, imports, types, patterns). A state that also allows an infix
  // continuation needs the per-class tokens instead, because one lexer state
-@@ -187,7 +198,7 @@
+@@ -187,7 +195,7 @@
    choice(
      opRegex(`[${OP_SINGLE_UNICODE}\\-!#%&*+/\\\\<>?\\u005e\\u007c~]`),
      opRegex(`[${noSlash(OP)}]${OP_STEP}+`),
@@ -36,7 +48,16 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
    ),
  );
  
-@@ -255,6 +266,12 @@
+@@ -242,6 +250,8 @@
+ // keyword extraction still lexes such words here as names.
+ const wordName = $ =>
+   alias(choice($._alpha_identifier, $._backquoted_id), $.identifier);
++const operatorWord = $ =>
++  choice(wordName($), alias(choice("enum", "given", "export"), $.identifier));
+ 
+ // The identifier rule spelled as its alternatives, each aliased back to
+ // identifier. A single-token alternative carries its alias on the parent
+@@ -255,6 +265,12 @@
      alias($._alpha_identifier, $.identifier),
      alias($._backquoted_id, $.identifier),
      alias($._soft_identifier, $.identifier),
@@ -49,7 +70,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      alias("this", $.identifier),
      alias("super", $.identifier),
      // `export` is a hard keyword in Scala 3 but an ordinary identifier in
-@@ -291,6 +308,7 @@
+@@ -291,6 +307,7 @@
  // (lambda parameters, bindings, self types). These must share the identifier
  // rule's per-class tokens: one lexer state cannot hold both flavors of the
  // same string, so swapping a site to $._identifier changes lexing there.
@@ -57,7 +78,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
  const operandName = $ => choice(nameChoice($), $.operator_identifier);
  
  // A Scala 3 end marker as the last child of the construct it closes. The
-@@ -385,6 +403,11 @@
+@@ -385,6 +402,11 @@
      // one so the lexer falls back to the grammar definition.
      ...OP_LEFT.map(key => opLeft($, key)),
      $._op_name,
@@ -69,7 +90,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      // The `>` of `//>`. A regex would have to swallow the `using` after it to
      // see it, and highlighting needs that keyword as a token of its own, so
      // the scanner looks ahead instead and declines the `>` of a plain comment.
-@@ -402,6 +425,13 @@
+@@ -402,6 +424,13 @@
      // The `?` of a bounded wildcard. Only the bound tells it from the plain
      // one, and the parser cannot see that far.
      $._wildcard_bound_start,
@@ -83,7 +104,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      // An alphanumeric operator that ends its line, when the next line starts
      // its right operand. Only the infix production takes it, so the line
      // break cannot end the statement after `left op`.
-@@ -413,6 +443,11 @@
+@@ -413,6 +442,11 @@
      // An INDENT that opens the body of a case clause. Only the body takes
      // it, so the scanner knows the region is a case body.
      $._case_body_indent,
@@ -95,7 +116,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
    ],
  
    inline: $ => [
-@@ -482,6 +517,12 @@
+@@ -482,6 +516,12 @@
    ],
  
    conflicts: $ => [
@@ -108,7 +129,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      // '['  'enum'  ':'  '{'  'enum'  •  … — under a context bound's brace,
      // `enum` opens a definition or reads as a type name until the next token.
      [$.enum_definition, $._type_identifier],
-@@ -504,12 +545,43 @@
+@@ -504,12 +544,43 @@
      // 'extension' • '{' is either an extension definition with a braced body
      // or the soft identifier `extension` (a Scala 2 id) called with a block.
      [$.extension_definition, $._soft_identifier],
@@ -152,7 +173,17 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      [$.parameter_types, $._colon_bindings],
      [$.parameter_types, $.bindings],
      [$.while_expression, $._simple_expression],
-@@ -525,6 +597,8 @@
+@@ -518,13 +589,16 @@
+     [$._type_identifier, $.ascription_expression],
+     [$._given_constructor, $._type_identifier],
+     [$.instance_expression],
+-    // A semicolon after a body is either a statement separator or the one
+-    // in front of an end marker. Fork until the tag decides.
++    // The gate before a catch or finally may instead belong to an outer
++    // control expression. Fork until the keyword or end marker decides.
+     [$.try_expression],
++    [$.try_expression, $.expression],
+     [$._if_body],
      // Same separator-or-marker fork as above.
      [$.function_definition],
      [$.val_definition],
@@ -216,6 +247,20 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      // '['  identifier  ':'  '{'  '('  wildcard  •  ':'  …
      [$.binding, $._annotated_type, $._simple_expression],
      // '['  identifier  ':'  '{'  wildcard  •  '{'  …
+@@ -633,11 +716,11 @@
+       // and reserving them breaks the parsing completely.
+       "abstract",
+       "case",
+-      // 'catch',
++      "catch",
+       "class",
+       "def",
+       "do",
+-      // 'else',
++      "else",
+       "enum", // Scala 3
+       "export", // Scala 3
+       "extends",
 @@ -694,14 +777,29 @@
      compilation_unit: $ =>
        seq(
@@ -509,7 +554,30 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      /*
       *   MatchClause       ::=  'match' <<< CaseClauses >>>
       *
-@@ -2663,6 +2877,17 @@
+@@ -2436,19 +2650,16 @@
+         optional($._end_marker_kw_tail),
+       ),
+ 
+-    // The marker tail sits outside the precedence wrapper. Inside it, the
+-    // right associativity would force `end f` onto the try instead of the
+-    // enclosing definition.
+     try_expression: $ =>
+       seq(
+-        prec.right(
+-          PREC.control,
++        "try",
++        choice(
+           seq(
+-            "try",
+             field("body", $._indentable_expression),
+             optional($.catch_clause),
+             optional($.finally_clause),
+           ),
++          prec.dynamic(1, field("body", $.try_expression)),
+         ),
+         optional($._end_marker_kw_tail),
+       ),
+@@ -2663,6 +2874,17 @@
              optional($._end_marker_kw_tail),
            ),
          ),
@@ -527,7 +595,36 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
          prec(
            "new",
            seq("new", $.template_body, optional($._end_marker_kw_tail)),
-@@ -2864,10 +3089,33 @@
+@@ -2743,17 +2965,11 @@
+           ),
+         );
+       const op = tok => alias(tok, $.operator_identifier);
+-      // The alphanumeric operator takes the bare word tokens, not the
+-      // identifier rule: `this`, `super`, and the soft-keyword tokens never
+-      // continue an infix chain, so their columns drop out of every
+-      // post-expression state. A soft keyword used as an infix method
+-      // (`x open y`) still lexes here through keyword extraction, because
+-      // no soft-keyword token is valid before the statement boundary.
+       return choice(
+         production(
+           PREC.iname,
+           "left",
+-          choice(wordName($), alias($._word_operator_eol, $.identifier)),
++          choice(operatorWord($), alias($._word_operator_eol, $.identifier)),
+         ),
+         production(PREC.iassign, "left", op(OP_TOKEN.assign)),
+         production(PREC.ior, "left", op($._op_left_or)),
+@@ -2794,8 +3010,7 @@
+      */
+     postfix_expression: $ =>
+       choice(
+-        // Bare word tokens for the same reason as the iname production.
+-        prec.right(PREC.iname, seq($._infix_operand, wordName($))),
++        prec.right(PREC.iname, seq($._infix_operand, operatorWord($))),
+         $._symbolic_postfix_expression,
+       ),
+ 
+@@ -2864,10 +3079,33 @@
      // binder is admitted in every argument list.
      _argument_list: $ =>
        seq(
@@ -562,7 +659,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
      // The spliced argument is a PostfixExpr in both dialects, so an infix or
      // prefix expression can precede the star: `f(a ++ b*)`, `f(a ++ b: _*)`.
      vararg: $ =>
-@@ -2891,7 +3139,10 @@
+@@ -2891,7 +3129,10 @@
        ),
  
      // ExprsInParens     ::=  ExprInParens {‘,’ ExprInParens}
@@ -574,7 +671,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
  
      // The opening is a single two-character token so that a bare `$` used as
      // an ordinary identifier (e.g. `$(selector)`) still lexes as an
-@@ -2911,11 +3162,17 @@
+@@ -2911,11 +3152,17 @@
      quote_expression: $ =>
        prec.left(
          PREC.macro,
@@ -597,7 +694,7 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
              // TypeBlock ::= {TypeBlockStat semi} Type. The bindings let a
              // quote name the type variables it matches on.
              seq(
-@@ -2925,8 +3182,29 @@
+@@ -2925,8 +3172,29 @@
                "]",
              ),
              $.identifier,
@@ -622,14 +719,32 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
 +              ),
 +              // `'val` — a keyword can still name a Scala 2 symbol literal
 +              // (scalding's `'row, 'col, 'val` column literals).
-+              alias("val", $.identifier),
++              alias(choice("val", "catch", "else"), $.identifier),
 +              $.null_literal,
 +              $.boolean_literal,
 +            ),
            ),
          ),
        ),
-@@ -3032,6 +3310,13 @@
+@@ -2966,7 +3234,7 @@
+       token(
+         seq(
+           new RustRegex(
+-            `(?:[A-Za-z$_][A-Za-z0-9$_]*|${ID_NON_ASCII}[A-Za-z0-9$_]*)(?:${ID_NON_ASCII}[A-Za-z0-9$_]*)*`,
++            `(?:[A-Za-z$_][A-Za-z\\p{Nd}$_]*|${ID_NON_ASCII}[A-Za-z\\p{Nd}$_]*)(?:${ID_NON_ASCII}[A-Za-z\\p{Nd}$_]*)*`,
+           ),
+           optional(opRegex(`_(?:${OP_STEP}+|/)`)),
+         ),
+@@ -2990,7 +3258,7 @@
+      * /[A-Za-z_][A-Z_a-z0-9]/;
+      */
+     _interpolation_identifier: $ =>
+-      /[\p{Lu}\p{Lt}\p{Nl}\p{Lo}\p{Lm}\p{Ll}_\u00AA\u00BB\u02B0-\u02B8\u02C0-\u02C1\u02E0-\u02E4\u037A\u1D78\u1D9B-\u1DBF\u2071\u207F\u2090-\u209C\u2C7C-\u2C7D\uA69C-\uA69D\uA770\uA7F8-\uA7F9\uAB5C-\uAB5F][\p{Lu}\p{Lt}\p{Nl}\p{Lo}\p{Lm}\p{Ll}_\u00AA\u00BB\u02B0-\u02B8\u02C0-\u02C1\u02E0-\u02E4\u037A\u1D78\u1D9B-\u1DBF\u2071\u207F\u2090-\u209C\u2C7C-\u2C7D\uA69C-\uA69D\uA770\uA7F8-\uA7F9\uAB5C-\uAB5F0-9_\p{Ll}]*/,
++      /[\p{Lu}\p{Lt}\p{Nl}\p{Lo}\p{Lm}\p{Ll}_\u00AA\u00BB\u02B0-\u02B8\u02C0-\u02C1\u02E0-\u02E4\u037A\u1D78\u1D9B-\u1DBF\u2071\u207F\u2090-\u209C\u2C7C-\u2C7D\uA69C-\uA69D\uA770\uA7F8-\uA7F9\uAB5C-\uAB5F][\p{Lu}\p{Lt}\p{Nl}\p{Lo}\p{Lm}\p{Ll}_\u00AA\u00BB\u02B0-\u02B8\u02C0-\u02C1\u02E0-\u02E4\u037A\u1D78\u1D9B-\u1DBF\u2071\u207F\u2090-\u209C\u2C7C-\u2C7D\uA69C-\uA69D\uA770\uA7F8-\uA7F9\uAB5C-\uAB5F\p{Nd}_]*/,
+ 
+     _backquoted_id: $ => /`[^\n`]+`/,
+ 
+@@ -3032,6 +3300,13 @@
        OP_LEFT.map(key => [`_op_left_${key}`, () => OP_TOKEN[`${key}Left`]]),
      ),
      _op_name: $ => OP_ID_UNION,
@@ -643,8 +758,18 @@ index a5d890729b48ed162e3c4ade77b9e5f07f570c93..6215f69b3825e4c5bea859453bc4eca2
  
      // XML literals (SLS §10). The external token $._xml_tag_start decides
      // where markup starts. Comment, CDATA and processing instruction
+@@ -3523,7 +3798,7 @@
+           // A generator or `=` binding can bind a braceless indented block, as
+           // the guard and the `for` body already do.
+           choice($.expression, $.indented_block),
+-          optional($.guard),
++          repeat($.guard),
+         ),
+         repeat1($.guard),
+       ),
 diff --git a/src/scanner.c b/src/scanner.c
-index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d2bfc6ce5 100644
+--- a/src/scanner.c
++++ b/src/scanner.c
 @@ -69,13 +69,39 @@
    OP_LEFT_MUL,
    OP_LEFT_OTHER,
@@ -1003,7 +1128,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
  }
  
  // No modifier precedes such a word, so `update match` stays a plain name. A
-@@ -581,7 +782,6 @@
+@@ -581,20 +782,207 @@
  static bool modifier_word_allowed(TSLexer *lexer) {
    return !word_is_expression_tail(lexer);
  }
@@ -1011,7 +1136,236 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
  // The right operand of an operator has to start an expression, so `??? match`
  // on its own line is a statement rather than the tail of the line above.
  static bool operand_word_allowed(TSLexer *lexer) {
-@@ -771,6 +971,193 @@
+   return !word_is_expression_tail(lexer);
+ }
+ 
++static int32_t peek_past_blanks_comments(TSLexer *lexer);
++static bool soft_keyword_starts_declaration(TSLexer *lexer);
++static bool is_case_definition_word(TSLexer *lexer);
++static void skip_group_char(TSLexer *lexer, int32_t *prev);
++
++static bool skip_modifier_trivia(TSLexer *lexer) {
++  int32_t c = peek_past_blanks_comments(lexer);
++  while (c == '\n' || c == '\r') {
++    advance(lexer);
++    c = peek_past_blanks_comments(lexer);
++  }
++  return c != '/';
++}
++
+ static bool modifier_name_follows(TSLexer *lexer) {
+-  return name_follows_word(lexer) && modifier_word_allowed(lexer);
++  return skip_modifier_trivia(lexer) && name_follows_word(lexer) &&
++         modifier_word_allowed(lexer);
+ }
+ 
++static const char *const definition_starts[] = {
++    "def",  "val",    "var",    "type",  "given", "class",
++    "object", "trait", "enum",   "final", "lazy", "override",
++    "private", "protected", "sealed", "abstract", "implicit"};
++
++static bool starts_definition(const char *word) {
++  return word_in(word, definition_starts,
++                 sizeof(definition_starts) / sizeof(definition_starts[0]));
++}
++
++static const struct {
++  char first;
++  const char *word;
++  TSSymbol symbol;
++} soft_modifiers[] = {
++  {'e', "erased", ERASED_MODIFIER},
++  {'o', "open", OPEN_MODIFIER},
++  {'o', "opaque", OPAQUE_MODIFIER},
++  {'i', "infix", INFIX_MODIFIER},
++  {'t', "tracked", TRACKED_MODIFIER},
++  {'t', "transparent", TRANSPARENT_MODIFIER},
++  {'i', "inline", INLINE_MODIFIER},
++  {'i', "into", INTO_MODIFIER},
++  {'u', "update", UPDATE_MODIFIER},
++  {'c', "consume", CONSUME_MODIFIER},
++};
++
++static const unsigned soft_modifier_count =
++    sizeof(soft_modifiers) / sizeof(soft_modifiers[0]);
++
++static bool skip_modifier_arguments(TSLexer *lexer) {
++  while (lexer->lookahead == '(' || lexer->lookahead == '[') {
++    int32_t open = lexer->lookahead;
++    int32_t close = open == '(' ? ')' : ']';
++    int32_t prev = open;
++    unsigned depth = 1;
++    advance(lexer);
++    while (!lexer->eof(lexer) && depth > 0) {
++      if (lexer->lookahead == open) {
++        depth++;
++      } else if (lexer->lookahead == close) {
++        depth--;
++      }
++      skip_group_char(lexer, &prev);
++    }
++    if (depth != 0 || !skip_modifier_trivia(lexer)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++static bool enum_body_follows(TSLexer *lexer) {
++  advance(lexer);
++  if (!skip_modifier_trivia(lexer)) {
++    return true;
++  }
++  char word[sizeof "transparent"];
++  int len = read_word(lexer, word, (int)sizeof word, NULL);
++  if (len <= 0) {
++    return true;
++  }
++  if (!skip_modifier_trivia(lexer) || lexer->lookahead != '=') {
++    return true;
++  }
++  advance(lexer);
++  if (lexer->lookahead != '>') {
++    return true;
++  }
++  advance(lexer);
++  if (!skip_modifier_trivia(lexer)) {
++    return false;
++  }
++  len = read_word(lexer, word, (int)sizeof word, NULL);
++  return len > 0 && (strcmp(word, "case") == 0 || starts_definition(word));
++}
++
++static bool enum_header_follows(TSLexer *lexer) {
++  if (!skip_modifier_trivia(lexer)) {
++    return false;
++  }
++  if (lexer->lookahead == '`') {
++    advance(lexer);
++    while (lexer->lookahead != '`') {
++      if (lexer->eof(lexer) || lexer->lookahead == '\n' || lexer->lookahead == '\r') {
++        return false;
++      }
++      advance(lexer);
++    }
++    advance(lexer);
++  } else if (is_op_char(lexer->lookahead)) {
++    while (is_op_char(lexer->lookahead)) {
++      advance(lexer);
++    }
++  } else {
++    char name[sizeof "finally"];
++    int len = read_word(lexer, name, (int)sizeof name, NULL);
++    if (len == 0 || word_is_expression_tail_word(name, len)) {
++      return false;
++    }
++  }
++  if (!skip_modifier_trivia(lexer) || !skip_modifier_arguments(lexer)) {
++    return false;
++  }
++  switch (lexer->lookahead) {
++  case '{':
++    return enum_body_follows(lexer);
++  case ':':
++  case '@':
++    return true;
++  default:
++    break;
++  }
++  static const char *const suffixes[] = {
++      "extends", "derives", "uses", "private", "protected"};
++  char word[sizeof "protected"];
++  int len = read_word(lexer, word, (int)sizeof word, NULL);
++  return len > 0 && word_in(word, suffixes, sizeof(suffixes) / sizeof(suffixes[0]));
++}
++
++static bool declaration_modifier_follows(TSLexer *lexer, TSSymbol modifier) {
++  char word[sizeof "transparent"];
++  for (;;) {
++    if (!skip_modifier_trivia(lexer)) {
++      return false;
++    }
++    int len = read_word(lexer, word, (int)sizeof word, NULL);
++    if (len == 0) {
++      return false;
++    }
++    if (len > 0 && strcmp(word, "case") == 0) {
++      return is_case_definition_word(lexer);
++    }
++    if (len > 0 && strcmp(word, "enum") == 0) {
++      return enum_header_follows(lexer);
++    }
++    if (len > 0 && strcmp(word, "given") == 0) {
++      int32_t c = peek_past_blanks_comments(lexer);
++      if (c == '(' || c == '[') {
++        if (!skip_modifier_arguments(lexer)) {
++          return false;
++        }
++        c = lexer->lookahead;
++        return c == '=' || c == ':' ||
++               soft_keyword_starts_declaration(lexer);
++      }
++      return (c >= '0' && c <= '9') ||
++             (c != '/' && c != '=' && soft_keyword_starts_declaration(lexer));
++    }
++    if (len > 0 && starts_definition(word)) {
++      return true;
++    }
++    if (modifier == ERASED_MODIFIER || modifier == CONSUME_MODIFIER ||
++        modifier == TRACKED_MODIFIER) {
++      skip_blanks_and_block_comments(lexer);
++      if (lexer->lookahead == ':') {
++        return true;
++      }
++    }
++    unsigned i = 0;
++    while (i < soft_modifier_count &&
++           (len < 0 || strcmp(soft_modifiers[i].word, word) != 0)) {
++      i++;
++    }
++    if (i == soft_modifier_count) {
++      return false;
++    }
++  }
++}
++
+ // `inline` also prefixes the scrutinee of `inline 1 match`, and it can end a
+ // modifier line whose definition is on the next one.
+ static bool inline_modifier_follows(TSLexer *lexer) {
++  if (peek_past_blanks_comments(lexer) == '/') {
++    return false;
++  }
+   if (name_follows_word(lexer)) {
+     return modifier_word_allowed(lexer);
+   }
+@@ -615,22 +1003,18 @@
+   // Across a line break only a reserved word counts. A soft modifier there
+   // would be a name too, and `val b = inline` followed by such a line is a
+   // value rather than a modifier list.
+-  static const char *const definition_starts[] = {
+-      "def",     "val",       "var",    "type",     "given",    "class",
+-      "object",  "trait",     "enum",   "final",    "lazy",     "override",
+-      "private", "protected", "sealed", "abstract", "implicit"};
+   char word[sizeof "transparent"];
+   int len = read_word(lexer, word, (int)sizeof word, NULL);
+-  return len > 0 &&
+-         word_in(word, definition_starts,
+-                 sizeof(definition_starts) / sizeof(definition_starts[0]));
++  return len > 0 && starts_definition(word);
+ }
+ 
+ // True when `class` or `object` follows `case`, marking a definition not a
+ // clause. Reads the whole word so an identifier like `cobject` is not misread
+ // as `c` plus `object` by chained scan_word calls. Advances the lexer.
+ static bool is_case_definition_word(TSLexer *lexer) {
+-  advance_past_blanks(lexer);
++  if (peek_past_blanks_comments(lexer) == '/') {
++    return false;
++  }
+   char word[sizeof "object"];
+   int len = read_word(lexer, word, (int)sizeof word, NULL);
+   return len > 0 &&
+@@ -771,6 +1155,191 @@
    return quoted;
  }
  
@@ -1047,8 +1401,6 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
 +static bool is_interpolated_string_start(int32_t prev) {
 +  return is_id_continue(prev) && !(prev >= '0' && prev <= '9');
 +}
-+
-+static void skip_group_char(TSLexer *lexer, int32_t *prev);
 +
 +// Skips an interpolated string body after its opening quote(s). `$ident`
 +// and `$` before a non-`{` character cannot hold delimiters; `${` opens a
@@ -1205,7 +1557,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
  // Whether the rest of the line holds only blanks and comments. A comment
  // running past the line end still counts as blank because comments are
  // transparent to scalac, but code after a closed block comment does not.
-@@ -795,9 +1182,7 @@
+@@ -795,9 +1364,7 @@
        return false;  // a lone '/' is code
      }
      advance(lexer);
@@ -1216,7 +1568,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
    }
  }
  
-@@ -864,26 +1249,104 @@
+@@ -864,26 +1431,104 @@
    }
  }
  
@@ -1328,7 +1680,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
        continue;
      }
      if (lexer->lookahead != '*') {
-@@ -891,9 +1354,105 @@
+@@ -891,9 +1536,105 @@
      }
      advance(lexer);
      consume_block_comment_body(lexer);
@@ -1434,7 +1786,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
  // Reads the run of opchars at the lookahead into `op`. Only the first 3 are
  // kept, since a longer run is never a symbolic keyword. Returns the full
  // length and advances the lexer past the run.
-@@ -938,11 +1497,591 @@
+@@ -938,11 +1679,591 @@
           (op[0] == '-' || op[0] == '+' || op[0] == '~' || op[0] == '!');
  }
  
@@ -2028,7 +2380,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -956,7 +2095,7 @@
+@@ -956,7 +2277,7 @@
  // `op_column`. As in scalac's isLeadingInfixOperator, the next line must not
  // be blank, must be at least as deep as the operator, and must start an
  // operand.
@@ -2037,7 +2389,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
    if (lexer->lookahead == '\r') {
      advance(lexer);
    }
-@@ -969,9 +2108,13 @@
+@@ -969,9 +2290,13 @@
      width++;
    }
    if (lexer->eof(lexer) || lexer->lookahead == '\n' ||
@@ -2052,7 +2404,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
    if (is_op_char(lexer->lookahead)) {
      char op[4] = {0};
      int len = read_op_chars(lexer, op);
-@@ -988,7 +2131,7 @@
+@@ -988,7 +2313,7 @@
  // characters is one too, but it is left out here because the OUTDENT caller
  // reads a word of its own right after this call. `alone`, when asked for,
  // reports an operator alone on its line, whose operand is on the next one.
@@ -2061,7 +2413,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
    if (alone != NULL) {
      *alone = false;
    }
-@@ -1004,9 +2147,9 @@
+@@ -1004,9 +2329,9 @@
        if (alone != NULL) {
          *alone = true;
        }
@@ -2073,7 +2425,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
    }
    if (lexer->lookahead == '`') {
      advance(lexer);
-@@ -1017,7 +2160,7 @@
+@@ -1017,7 +2342,7 @@
        return false;
      }
      advance(lexer);
@@ -2082,7 +2434,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
    }
    return false;
  }
-@@ -1212,7 +2355,10 @@
+@@ -1212,7 +2537,10 @@
    // Track whether the last returned token was a fewer-braces colon. Comments
    // in between keep the flag. A false return does not persist state anyway.
    if (res) {
@@ -2094,7 +2446,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
        scanner->after_colon_eol = 1;
      } else if (lexer->result_symbol != BLOCK_COMMENT) {
        scanner->after_colon_eol = 0;
-@@ -1534,7 +2680,7 @@
+@@ -1534,7 +2862,7 @@
          // Nor with a leading `|`/`&` infix operator, which continues the
          // previous expression. Only these two run here, and not after a colon,
          // where the line can only be the body.
@@ -2103,7 +2455,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
            return false;
          }
          break;
-@@ -1622,7 +2768,7 @@
+@@ -1622,7 +2950,7 @@
      // ending in depth-0 `then`/`do` closes the regions up to its conditional.
      bool alone = false;
      bool infix = lexer->lookahead != 0 &&
@@ -2112,7 +2464,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
                   !scan_rest_of_line(lexer).ends_conditional;
      uint32_t top = scanner->indents.size - 1;
      if (infix && region_keeps_operator(scanner, top, indentation_size, alone)) {
-@@ -1846,14 +2992,14 @@
+@@ -1846,14 +3174,14 @@
        }
        if (newline_count == 1 &&
            (lexer->lookahead == '\n' || lexer->lookahead == '\r'
@@ -2130,7 +2482,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
          return false;
        }
        return true;
-@@ -1873,7 +3019,7 @@
+@@ -1873,7 +3201,7 @@
          while (is_op_char(lexer->lookahead)) {
            advance(lexer);
          }
@@ -2139,7 +2491,59 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
            return false;
          }
          return true;
-@@ -2071,6 +3217,53 @@
+@@ -1949,27 +3277,7 @@
+         (lexer->lookahead == 'c' && !valid_symbols[CATCH]) ||
+         (lexer->lookahead == 'f' && !valid_symbols[FINALLY])
+       );
+-  // These are names too, and an alternative for each in every name position
+-  // cost the parse tables about 150KB per word. Lexing them here means the
+-  // parser only sees one where a modifier can stand.
+-  static const struct {
+-    char first;
+-    const char *word;
+-    TSSymbol symbol;
+-  } soft_modifiers[] = {
+-    {'e', "erased", ERASED_MODIFIER},
+-    {'o', "open", OPEN_MODIFIER},
+-    {'o', "opaque", OPAQUE_MODIFIER},
+-    {'i', "infix", INFIX_MODIFIER},
+-    {'t', "tracked", TRACKED_MODIFIER},
+-    {'t', "transparent", TRANSPARENT_MODIFIER},
+-    {'i', "inline", INLINE_MODIFIER},
+-    {'i', "into", INTO_MODIFIER},
+-    {'u', "update", UPDATE_MODIFIER},
+-    {'c', "consume", CONSUME_MODIFIER},
+-  };
+-  const unsigned soft_modifier_count =
+-      sizeof(soft_modifiers) / sizeof(soft_modifiers[0]);
++
+   // Character first: it rules out most positions without the array load.
+   bool modifier_arm = false;
+   for (unsigned i = 0; i < soft_modifier_count; i++) {
+@@ -2016,11 +3324,17 @@
+       if (modifier != 0) {
+         // The modifier spans the word, unlike the zero-width OUTDENT.
+         lexer->mark_end(lexer);
+-        // A name follows a modifier, so `def open(p)` and `a.infix` keep
+-        // reading as plain identifiers.
+-        bool follows = modifier == INLINE_MODIFIER
+-                           ? inline_modifier_follows(lexer)
+-                           : modifier_name_follows(lexer);
++        bool follows;
++        if (modifier == INLINE_MODIFIER) {
++          follows = inline_modifier_follows(lexer);
++        } else if (!valid_symbols[UPDATE_MODIFIER] &&
++                   (modifier == ERASED_MODIFIER ||
++                    modifier == CONSUME_MODIFIER ||
++                    modifier == TRACKED_MODIFIER)) {
++          follows = modifier_name_follows(lexer);
++        } else {
++          follows = declaration_modifier_follows(lexer, modifier);
++        }
+         if (follows) {
+           lexer->result_symbol = modifier;
+           return true;
+@@ -2071,6 +3385,53 @@
      return scan_float_with_separator(lexer);
    }
  
@@ -2193,7 +2597,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
    // Right after `enum`, a symbolic word may be the definition's name. The
    // Scala 2 reading of `enum` as an identifier also admits an infix operator
    // there, which the internal lexer would pick. The name wins only when an
-@@ -2126,35 +3319,118 @@
+@@ -2126,35 +3487,118 @@
    // tokens: since the postfix reading only exists through this branch, the
    // internal tokens admit no statement split after `left op`.
    // COLON_EOL only ever lexes a lone `:`, so that leg needs a colon first.
@@ -2324,7 +2728,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
          lexer->result_symbol = COLON_EOL;
          return true;
        }
-@@ -2165,14 +3441,29 @@
+@@ -2165,14 +3609,29 @@
      // and the first character alone fixes the SLS 6.12.3 precedence class.
      // `#!` opens a script header, whose path is not part of an operator.
      bool shebang = op_len >= 2 && op[0] == '#' && op[1] == '!';
@@ -2359,7 +2763,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
        while (!at_comment) {
          int32_t c = lexer->lookahead;
          if (c == '/') {
-@@ -2183,22 +3474,217 @@
+@@ -2183,22 +3642,217 @@
          } else {
            break;
          }
@@ -2584,7 +2988,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
        return false;
      }
      // These sequences are not infix operators, so the line does not
-@@ -2207,8 +3693,6 @@
+@@ -2207,8 +3861,6 @@
      // first-character gate skips the scan for the common operators.
      if (op[0] == '=' || op[0] == '<' || op[0] == '>' || op[0] == '#' ||
          op[0] == '@' || op[0] == '?') {
@@ -2593,7 +2997,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
        if (op_len <= 3 &&
            word_in(op, reserved, sizeof(reserved) / sizeof(reserved[0]))) {
          return false;
-@@ -2237,16 +3721,36 @@
+@@ -2237,16 +3889,36 @@
            return true;
          }
        }
@@ -2632,7 +3036,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
      if (lexer->lookahead == '.' || lexer->lookahead == '=') {
        return false;
      }
-@@ -2265,8 +3769,8 @@
+@@ -2265,8 +3937,8 @@
        // (`inline`, `open`, `opaque`, `transparent`, `infix`) stay out: they
        // are ordinary identifiers, so such a line can be the right operand.
        static const char *const definition_words[] = {
@@ -2643,7 +3047,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
            "package",  "private", "protected", "sealed", "trait", "type",
            "val",      "var",
        };
-@@ -2280,9 +3784,253 @@
+@@ -2280,9 +3952,253 @@
          lexer->result_symbol = postfix_sym;
          return true;
        }
@@ -2897,7 +3301,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
      return false;
    }
  
-@@ -2511,7 +4259,16 @@
+@@ -2511,7 +4427,16 @@
          lexer->lookahead == '\r' || width < prev_width) {
        return false;
      }
@@ -2915,7 +3319,7 @@ index fb13d797e7cbed0adb6c47a046213ee16176a242..031c0129f38ddaa6416c7694b567819d
          lexer->lookahead == '=' || lexer->lookahead == '@') {
        return false;
      }
-@@ -2533,6 +4290,7 @@
+@@ -2533,6 +4458,7 @@
          return false;
        }
      }

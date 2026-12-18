@@ -237,6 +237,10 @@ enum token_type {
   UNARY_OP,
   WANT_EXPORT_MARKER,
   OF,
+  PAREN_LAYOUT_START,
+  PAREN_LAYOUT_END,
+  VALUE_START,
+  INLINE_START,
   TOKEN_TYPE_LEN
 };
 
@@ -259,6 +263,10 @@ const char* const TOKEN_TYPE_STR[TOKEN_TYPE_LEN] = {
     "UNARY_OP",
     "WANT_EXPORT_MARKER",
     "OF",
+    "PAREN_LAYOUT_START",
+    "PAREN_LAYOUT_END",
+    "VALUE_START",
+    "INLINE_START",
 };
 #endif
 
@@ -731,8 +739,64 @@ LEX_FN(lex_case_of)
   }
 }
 
-const struct valid_tokens NO_LAYOUT_END_CTX =
-    VALID_TOKENS(TO_VT_BIT(INHIBIT_LAYOUT_END) | TO_VT_BIT(LONG_STRING_QUOTE));
+LEX_FN(starts_statement)
+{
+  const char* word;
+  switch (context_lookahead(ctx)) {
+  case 'v':
+    word = "ar";
+    break;
+  case 'l':
+    word = "et";
+    break;
+  case 'c':
+    word = "onst";
+    break;
+  case 'i':
+    word = "f";
+    break;
+  case 'w':
+    word = "hile";
+    break;
+  case 'd':
+    word = "iscard";
+    break;
+  default:
+    return false;
+  }
+
+  context_mark_end(ctx);
+  for (; *word; word++) {
+    context_advance(ctx, false);
+    skip_underscore(ctx);
+    if (!chrcaseeq(context_lookahead(ctx), (uint32_t)*word)) {
+      return false;
+    }
+  }
+  const uint32_t next = context_advance(ctx, false);
+  return !is_identifier(next) && next < 128;
+}
+
+const struct valid_tokens NO_LAYOUT_END_CTX = VALID_TOKENS(
+    TO_VT_BIT(INHIBIT_LAYOUT_END) | TO_VT_BIT(LONG_STRING_QUOTE) |
+    TO_VT_BIT(PAREN_LAYOUT_END));
+
+_const_ static bool is_operator(uint32_t character);
+
+_const_ static bool is_symbol_start(uint32_t chr)
+{
+  return chr == '`' || is_keyword(chr) || (chr >= 128 && !is_operator(chr));
+}
+
+LEX_FN(scan_leading_method_dot)
+{
+  if (context_lookahead(ctx) != '.') {
+    return false;
+  }
+
+  const uint32_t next = context_advance(ctx, false);
+  return is_symbol_start(next);
+}
 
 // This function is big by design.
 //
@@ -749,6 +813,16 @@ LEX_FN(lex_indent)
   }
 
   indent_value current_layout = indent_vec_back(&ctx->state->layout_stack);
+
+  if (current_indent > current_layout &&
+      valid_tokens_test(ctx->valid_tokens, PAREN_LAYOUT_START) &&
+      !valid_tokens_is_error(ctx->valid_tokens)) {
+    if (!starts_statement(ctx) ||
+        indent_vec_push(&ctx->state->layout_stack, current_indent) < 0) {
+      return false;
+    }
+    return context_finish(ctx, PAREN_LAYOUT_START);
+  }
 
   if (valid_tokens_test(ctx->valid_tokens, LAYOUT_START)) {
     if (current_indent > current_layout) {
@@ -781,6 +855,11 @@ LEX_FN(lex_indent)
           DBG("found continuing keyword");
           return false;
         }
+        if (!valid_tokens_is_error(ctx->valid_tokens) &&
+            last_count == ctx->advance_counter &&
+            scan_leading_method_dot(ctx)) {
+          return false;
+        }
         if (last_count == ctx->advance_counter) {
           if (lex_case_of(ctx)) {
             return true;
@@ -789,6 +868,16 @@ LEX_FN(lex_indent)
       }
       return context_finish(ctx, LAYOUT_TERMINATOR);
     }
+  }
+
+  if (valid_tokens_test(ctx->valid_tokens, LAYOUT_END) &&
+      !valid_tokens_test(ctx->valid_tokens, PAREN_LAYOUT_END) &&
+      !valid_tokens_test(ctx->valid_tokens, LONG_STRING_QUOTE) &&
+      current_indent == current_layout && ctx->state->layout_stack.len > 1 &&
+      (context_lookahead(ctx) == ')' || context_lookahead(ctx) == ']' ||
+       context_lookahead(ctx) == '}' || context_lookahead(ctx) == ',')) {
+    indent_vec_pop(&ctx->state->layout_stack);
+    return context_finish(ctx, LAYOUT_END);
   }
 
   // Implicit layout changes
@@ -819,6 +908,20 @@ LEX_FN(lex_indent)
   return false;
 }
 
+// Check for a hanging dot whose following symbol starts at the sibling
+// indent (dot already advanced, no mark_end). Scan any following
+// spaces/newlines, then succeed only for a sibling-indent follower:
+// dedented followers keep baseline (upstream hanging-dot error tree
+// preserved), deeper followers keep baseline continuation.
+LEX_FN(scan_sibling_hanging_dot)
+{
+  scan_spaces(ctx, false);
+  return ctx->state->layout_stack.len > 0 &&
+         context_indent(ctx) ==
+             indent_vec_back(&ctx->state->layout_stack) &&
+         is_symbol_start(context_lookahead(ctx));
+}
+
 LEX_FN(lex_inline_layout)
 {
   if (ctx->state->layout_stack.len == 0 || (ctx->flags & FLAG_AFTER_NEWLINE)) {
@@ -837,6 +940,10 @@ LEX_FN(lex_inline_layout)
     break;
   case '.':
     if (context_advance(ctx, false) == '}') {
+      break;
+    }
+    if (valid_tokens_test(ctx->valid_tokens, LAYOUT_TERMINATOR) &&
+        scan_sibling_hanging_dot(ctx)) {
       break;
     }
     return false;
@@ -1052,6 +1159,34 @@ LEX_FN(lex_operators, bool immediate)
   return context_finish(ctx, result);
 }
 
+LEX_FN(lex_value_start)
+{
+  if (!valid_tokens_test(ctx->valid_tokens, VALUE_START) ||
+      valid_tokens_is_error(ctx->valid_tokens) ||
+      context_lookahead(ctx) == '#' || context_eof(ctx) ||
+      ctx->state->layout_stack.len == 0) {
+    return false;
+  }
+  const indent_value indent = context_indent(ctx);
+  if (indent != INVALID_INDENT_VALUE &&
+      indent <= indent_vec_back(&ctx->state->layout_stack)) {
+    return false;
+  }
+  context_mark_end(ctx);
+  return context_finish(ctx, VALUE_START);
+}
+
+LEX_FN(lex_inline_start)
+{
+  if (!valid_tokens_test(ctx->valid_tokens, INLINE_START) ||
+      valid_tokens_is_error(ctx->valid_tokens) ||
+      context_lookahead(ctx) == '#' || context_eof(ctx) ||
+      context_indent(ctx) != INVALID_INDENT_VALUE) {
+    return false;
+  }
+  return context_finish(ctx, INLINE_START);
+}
+
 LEX_FN(lex_main)
 {
   TRY_LEX(ctx, lex_init);
@@ -1060,6 +1195,15 @@ LEX_FN(lex_main)
   TRY_LEX(ctx, lex_long_string_quote);
 
   size_t spaces = scan_spaces(ctx, false);
+
+  TRY_LEX(ctx, lex_value_start);
+  TRY_LEX(ctx, lex_inline_start);
+  if (valid_tokens_test(ctx->valid_tokens, PAREN_LAYOUT_END) &&
+      !valid_tokens_is_error(ctx->valid_tokens) &&
+      context_lookahead(ctx) == ')' && ctx->state->layout_stack.len > 1) {
+    indent_vec_pop(&ctx->state->layout_stack);
+    return context_finish(ctx, PAREN_LAYOUT_END);
+  }
 
   TRY_LEX(ctx, lex_indent);
   TRY_LEX(ctx, lex_operators, spaces == 0);

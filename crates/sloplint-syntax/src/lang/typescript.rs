@@ -4,19 +4,21 @@ use sloplint_core::facts::{
     AmbientKind, Assertion, Barrel, CallKind, FieldCopy, Handler, ImplRef, Import, Pos,
     ScrutineeKind, TypeDef, Visibility, WildcardArm,
 };
+use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
 use crate::hooks::{
     CallHead, Container, Cx, FileSetKind, FunctionHead, LangHooks, ShadowKind, TypeHead,
-    child_by_field, code_children, find_named_child, first_named_child_matching, named_children,
-    pos_of, strip_quotes, text,
+    child_by_field, code_children, find_named_child, first_named_child_matching, pos_of, text,
 };
 use crate::lang::javascript::test_call_marker;
 use crate::lang::javascript::{calls as js_calls, is_test_path, items as js_items, js_table};
 use crate::spec::Role;
 pub(crate) mod ambient;
+pub(crate) mod booleans;
 pub(crate) mod calls;
+mod errors;
 pub(crate) mod funcs;
 pub(crate) mod imports;
 use ambient::{
@@ -29,7 +31,7 @@ use funcs::{
     exported as ts_exported, function_head, has_decorator, has_override, head_for,
     is_deprecated_named, member_public, missing_of, visibility_of,
 };
-use imports::{export_stmt, heritage_impls, import_stmt, parent_dir, ts_targets};
+use imports::{export_stmt, heritage_impls, import_stmt, ts_barrel};
 pub(crate) static TABLE: crate::lang::Table = js_table!(
     ("abstract_class_declaration", Role::TypeDef),
     ("interface_declaration", Role::TypeDef),
@@ -42,6 +44,123 @@ pub(crate) static TABLE: crate::lang::Table = js_table!(
 pub(crate) struct TypeScriptHooks;
 
 pub(crate) static HOOKS: TypeScriptHooks = TypeScriptHooks;
+
+fn unwrapped_type(mut ty: Node<'_>) -> Option<Node<'_>> {
+    while matches!(ty.kind(), "type_annotation" | "parenthesized_type") {
+        ty = crate::hooks::only_named_child_matching(ty, |child| !child.is_extra())?;
+    }
+    Some(ty)
+}
+
+fn intrinsic_lookup_bracket<'t>(
+    mut lookup: Node<'t>,
+    start: usize,
+    end: usize,
+) -> Option<Node<'t>> {
+    if !matches!(lookup.kind(), "lookup_type" | "array_type") {
+        return None;
+    }
+    loop {
+        let mut cursor = lookup.walk();
+        let base = lookup
+            .named_children(&mut cursor)
+            .find(|child| child.kind() != "comment")?;
+        if base.kind() == "type_identifier" && base.start_byte() == start && base.end_byte() == end
+        {
+            let mut cursor = lookup.walk();
+            return lookup.children(&mut cursor).find(|child| {
+                !child.is_named() && child.kind() == "[" && child.start_byte() >= end
+            });
+        }
+        if !matches!(base.kind(), "lookup_type" | "array_type") {
+            return None;
+        }
+        lookup = base;
+    }
+}
+
+fn valid_standalone_statement(text: &str, lang: Lang) -> bool {
+    let mut source = String::with_capacity(text.len() + 1);
+    source.push_str(text);
+    source.push(';');
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&crate::spec::spec(lang).language)
+        .is_err()
+    {
+        return false;
+    }
+    let Some(tree) = parser.parse(&source, None) else {
+        return false;
+    };
+    let root = tree.root_node();
+    !root.has_error() && !root.to_sexp().contains("MISSING")
+}
+
+fn bad_intrinsic(value: Node<'_>, source: &str, lang: Lang) -> Option<Pos> {
+    let start = value.start_byte();
+    let end = start + "intrinsic".len();
+    if value.end_byte() <= end || source.get(start..end) != Some("intrinsic") {
+        return None;
+    }
+    let first = value.named_descendant_for_byte_range(start, end)?;
+    if !(first.kind() == "type_identifier"
+        && first.start_byte() == start
+        && first.end_byte() == end)
+    {
+        return None;
+    }
+    if let Some(bracket) = intrinsic_lookup_bracket(value, start, end)
+        && let Some(between) = source.get(end..bracket.start_byte())
+        && between
+            .chars()
+            .any(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+        && let Some(tail) = source.get(bracket.start_byte()..value.end_byte())
+        && valid_standalone_statement(tail, lang)
+    {
+        return None;
+    }
+    Some(pos_of(first))
+}
+
+pub(crate) fn invalid_alias(root: Node<'_>, source: &str, lang: Lang) -> Option<Pos> {
+    if !source.contains("intrinsic") {
+        return None;
+    }
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if node.kind() == "type_alias_declaration"
+            && let Some(pos) =
+                child_by_field(node, "value").and_then(|value| bad_intrinsic(value, source, lang))
+        {
+            return Some(pos);
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return None;
+            }
+        }
+    }
+}
+
+fn type_shadowed(cx: &Cx<'_, '_>, name: &str) -> bool {
+    cx.levels
+        .iter()
+        .rev()
+        .filter_map(|level| level.last())
+        .any(|&scope| {
+            matches!(scope.kind(), "internal_module" | "statement_block")
+                || child_by_field(scope, "type_parameters").is_some_and(|params| {
+                    crate::hooks::any_named_child(params, |param| {
+                        child_by_field(param, "name").is_some_and(|id| text(cx, id) == name)
+                    })
+                })
+        })
+}
 
 fn file_enums<'c, 's>(cx: &'c Cx<'_, 's>) -> &'c [&'s str] {
     cx.file_names(FileSetKind::Type, || {
@@ -106,12 +225,19 @@ impl LangHooks for TypeScriptHooks {
         crate::lang::javascript::flow::redundant_else(n, cx)
     }
 
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        crate::lang::javascript::sleeps::blocking_sleep(n, cx)
+    }
+
     fn shadow_filter(&self) -> ShadowKind {
         ShadowKind::DeclsAndBinds
     }
 
     fn call_marker(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<CodeRole> {
         test_call_marker(cx, n)
+    }
+    fn untyped_throws(&self, node: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        errors::untyped(cx, node)
     }
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
         function_head(n, cx)
@@ -120,10 +246,31 @@ impl LangHooks for TypeScriptHooks {
     fn closure_as_function<'s>(
         &self,
         n: Node<'_>,
-        parent: Option<Node<'_>>,
+        _parent: Option<Node<'_>>,
         cx: &Cx<'_, 's>,
     ) -> Option<FunctionHead<'s>> {
-        closure_from_parent(n, parent, cx)
+        let mut value_id = n.id();
+        for parent in cx.ancestors() {
+            match parent.kind() {
+                "parenthesized_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression" => value_id = parent.id(),
+                "export_statement" => return exported_closure(n, cx),
+                "variable_declarator" | "public_field_definition" => {
+                    if child_by_field(parent, "value").is_none_or(|v| v.id() != value_id) {
+                        break;
+                    }
+                    return if parent.kind() == "variable_declarator" {
+                        declarator_closure(n, parent, cx)
+                    } else {
+                        field_closure(n, parent, cx)
+                    };
+                }
+                _ => break,
+            }
+        }
+        anonymous_closure(n, cx)
     }
 
     fn is_ternary_alternate(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
@@ -332,32 +479,11 @@ fn closure_head<'s>(
     })
 }
 
-fn closure_from_parent<'s>(
-    n: Node<'_>,
-    parent: Option<Node<'_>>,
-    cx: &Cx<'_, 's>,
-) -> Option<FunctionHead<'s>> {
-    let parent = parent?;
-    if parent.kind() == "variable_declarator" {
-        return declarator_closure(n, parent, cx);
-    }
-    if parent.kind() == "public_field_definition" {
-        return field_closure(n, parent, cx);
-    }
-    if parent.kind() == "export_statement" {
-        return exported_closure(n, cx);
-    }
-    anonymous_closure(n, cx)
-}
-
 fn declarator_closure<'s>(
     n: Node<'_>,
     parent: Node<'_>,
     cx: &Cx<'_, 's>,
 ) -> Option<FunctionHead<'s>> {
-    if child_by_field(parent, "value").is_some_and(|v| v.id() != n.id()) {
-        return anonymous_closure(n, cx);
-    }
     let Some(decl) = cx.parent_of(parent) else {
         return anonymous_closure(n, cx);
     };
@@ -394,9 +520,6 @@ fn closure_header<'t>(cx: &Cx<'t, '_>, decl: Node<'t>) -> Node<'t> {
 }
 
 fn field_closure<'s>(n: Node<'_>, parent: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
-    if child_by_field(parent, "value").is_some_and(|v| v.id() != n.id()) {
-        return None;
-    }
     let name_node = child_by_field(parent, "name")?;
     let mut params = Vec::new();
     closure_params(cx, n, &mut params);
@@ -447,30 +570,4 @@ fn ts_typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
         impls,
         container,
     })
-}
-
-fn ts_barrel(root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
-    if root.kind() != "program" {
-        return None;
-    }
-    let mut sources = Vec::new();
-    for child in named_children(root) {
-        if child.kind() == "comment" {
-            continue;
-        }
-        if child.kind() == "export_statement" && child_by_field(child, "source").is_some() {
-            sources.push(child_by_field(child, "source").map_or("", |s| strip_quotes(text(cx, s))));
-            continue;
-        }
-        return None;
-    }
-    if sources.is_empty() {
-        return None;
-    }
-    let dir = parent_dir(cx.path);
-    let mut targets = Vec::new();
-    for src in sources {
-        targets.push(ts_targets(dir, src));
-    }
-    Some(Barrel { targets })
 }

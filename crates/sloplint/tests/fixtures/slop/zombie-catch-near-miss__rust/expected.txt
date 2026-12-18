@@ -1,0 +1,1 @@
+# Near-miss: handled, logged-without-rethrow, bare-rethrow, wrapped, guarded, specific-variant, cleanup, and test-role Rust error handlers stay silent.

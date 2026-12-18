@@ -1,0 +1,4 @@
+# Positive: POSIX wall-clock sleeps in a test file including <unistd.h> and <time.h>.
+tests/poll_test.c:6 info agent/no-sleep-in-tests
+tests/poll_test.c:7 info agent/no-sleep-in-tests
+tests/poll_test.c:8 info agent/no-sleep-in-tests

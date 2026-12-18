@@ -6,8 +6,8 @@ use tree_sitter::Node;
 
 use super::first_code;
 use crate::hooks::{
-    CallHead, Cx, child_by_field, code_children, narrow, only_named_child_matching, sole_call_id,
-    spine_has_call, string_arg_shape, text,
+    CallHead, Cx, binary_operands, child_by_field, code_children, narrow,
+    only_named_child_matching, sole_call_id, spine_has_call, string_arg_shape, text,
 };
 
 fn span_arg<'s>(n: Node<'_>, shape: ArgShape<'s>) -> Arg<'s> {
@@ -167,13 +167,11 @@ fn callee_text<'s>(cx: &Cx<'_, 's>, func: Node<'_>) -> &'s str {
 }
 
 fn plus_operands<'n>(cx: &Cx<'_, '_>, n: Node<'n>) -> Option<(Node<'n>, Node<'n>)> {
-    if n.kind() != "binary_expression" || n.child_count() != 3 {
+    if n.kind() != "binary_expression" {
         return None;
     }
-    let (Some(left), Some(op), Some(right)) = (n.child(0), n.child(1), n.child(2)) else {
-        return None;
-    };
-    (text(cx, op) == "+").then_some((left, right))
+    let [left, right] = binary_operands(cx, n, "+")?;
+    Some((left, right))
 }
 
 fn concat_static(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<u32> {

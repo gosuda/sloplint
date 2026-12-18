@@ -1,0 +1,6 @@
+# Positive: PlusCal procedure-local `variables total` is reassigned with `:=`
+# at lines 10 and 25 inside `procedure Accumulate` (span 15, strict minor cut 15).
+Spread.tla:8 info complexity/mutable-span
+# Positive: PlusCal process-local `variables count` is reassigned at lines 10
+# and 25 inside `process Worker` (span 15).
+Workers.tla:8 info complexity/mutable-span

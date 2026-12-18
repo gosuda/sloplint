@@ -1,0 +1,4 @@
+# Zero sleeps yield, receivers are not the clock, a local `sleep`
+# definition shadows the bare call, a bare `sleep` bound as a local,
+# block parameter, pattern variable or named capture is a variable,
+# `defined?` does not call, and library files are out of scope.

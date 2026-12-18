@@ -1,6 +1,7 @@
 use sloplint_core::facts::{AmbientKind, Pos};
 use tree_sitter::Node;
 
+use super::identifier;
 use crate::hooks::{
     Cx, FileSetKind, child_by_field, first_named_child, first_of_kind, has_child_kind,
     last_segment, named_children, pos_of, text,
@@ -32,7 +33,7 @@ fn static_ambient<'s>(
         return;
     }
     if has_child_kind(n, "mutable_specifier") || is_cell_type(cx, n) {
-        let name = child_by_field(n, "name").map_or("", |x| text(cx, x));
+        let name = child_by_field(n, "name").map_or("", |x| identifier(text(cx, x)));
         out.push((AmbientKind::GlobalMutable, name, pos_of(n)));
     }
 }
@@ -107,7 +108,7 @@ pub(super) fn write_root<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, P
     let mut cur = n;
     loop {
         match cur.kind() {
-            "identifier" => return Some((text(cx, cur), pos_of(cur))),
+            "identifier" => return Some((identifier(text(cx, cur)), pos_of(cur))),
             "field_expression" => cur = child_by_field(cur, "value")?,
             "index_expression" => cur = first_named_child(cur)?,
             _ => return None,
@@ -173,7 +174,7 @@ fn collect_static_mut_names<'s>(cx: &Cx<'_, 's>, root: Node<'_>, out: &mut Vec<&
     while let Some(node) = stack.pop() {
         if node.kind() == "static_item" && has_child_kind(node, "mutable_specifier") {
             if let Some(name) = child_by_field(node, "name") {
-                out.push(text(cx, name));
+                out.push(identifier(text(cx, name)));
             }
             continue;
         }

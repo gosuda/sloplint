@@ -4,6 +4,7 @@
 //! verdict rather than failing with exit 3 and emitting an error to stderr.
 
 use std::fs;
+use std::io::pipe;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -33,15 +34,15 @@ fn clean_project() -> tempfile::TempDir {
 }
 
 fn spawn_closed_stdout(cwd: &Path, args: &[&str]) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sloplint"))
+    let (reader, writer) = pipe().expect("create stdout pipe");
+    drop(reader);
+    Command::new(env!("CARGO_BIN_EXE_sloplint"))
         .current_dir(cwd)
         .args(args)
-        .stdout(Stdio::piped())
+        .stdout(writer)
         .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn sloplint");
-    drop(child.stdout.take());
-    child.wait_with_output().expect("wait sloplint")
+        .output()
+        .expect("run sloplint")
 }
 
 #[test]

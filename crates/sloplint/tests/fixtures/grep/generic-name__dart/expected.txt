@@ -1,2 +1,4 @@
 # Positive: `handle` stays on the denylist; `run` no longer flags.
 a.dart:1 minor grep/generic-name
+# A named public extension exports its members.
+named_extension.dart:2 minor grep/generic-name

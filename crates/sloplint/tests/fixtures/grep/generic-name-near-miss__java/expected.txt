@@ -1,1 +1,2 @@
 # near-miss: `processSettlementBatch` names its domain object.
+# near-miss: record headers force accessor and canonical constructor names; anonymous class members are not API.

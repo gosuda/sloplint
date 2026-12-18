@@ -1,0 +1,3 @@
+# Positive: else after an unconditional exit, braced and unbraced.
+src/a.m:4 info slop/redundant-else
+src/a.m:11 info slop/redundant-else

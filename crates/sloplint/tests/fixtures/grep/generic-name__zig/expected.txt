@@ -1,3 +1,4 @@
-# Positive: both names are in the fixed generic list.
+# Positive: the top-level functions and the function inside two public containers have generic names.
 src/names.zig:1 minor grep/generic-name
 src/names.zig:3 minor grep/generic-name
+src/nested.zig:3 minor grep/generic-name

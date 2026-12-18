@@ -1,6 +1,6 @@
 //! Odin cross-adapter contract facts: qualified callees, defaults, entry,
 //! visibility, imports, assertions, initializers, arg shapes, switch arms.
-use sloplint_core::facts::{ArgShape, AssertShape, PrimitiveKind, Visibility};
+use sloplint_core::facts::{ArgShape, AssertShape, PrimitiveKind, Stmt, Visibility};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze};
@@ -430,6 +430,400 @@ fn short_declaration_initializer_sets_binding_plain_assign_does_not() {
         },
     );
     assert!(!blank, "`_` binds nothing, so no initializer is reported");
+}
+
+#[test]
+fn bit_set_element_call_is_visible_but_does_not_supply_the_checked_value() {
+    with_facts(
+        "modes.odin",
+        "package p\n\
+         Mode :: enum { A, B }\n\
+         make_mode :: proc() -> Mode { return .A }\n\
+         f :: proc() {\n\
+         \terr := bit_set[Mode]{make_mode(),}\n\
+         \tif err != nil {}\n\
+         }\n",
+        |facts| {
+            assert!(facts.calls.iter().any(|call| call.callee == "make_mode"));
+            assert!(
+                facts.handlers.is_empty(),
+                "the nil check tests the set, not its element: {:?}",
+                facts.handlers
+            );
+        },
+    );
+}
+
+#[test]
+fn only_the_target_receiving_the_external_call_result_is_an_error_handler_source() {
+    for (declaration, expected_handlers) in [
+        ("err := os.remove(path)", 1),
+        ("other, err := os.remove(path), modes", 0),
+        ("other, err := modes, os.remove(path)", 1),
+    ] {
+        let source = format!(
+            "package p\n\
+             import \"core:os\"\n\
+             Mode :: enum {{ A, B }}\n\
+             f :: proc(path: string, modes: bit_set[Mode]) {{\n\
+             \t{declaration}\n\
+             \tif err != nil {{}}\n\
+             }}\n"
+        );
+        with_facts("remove.odin", &source, |facts| {
+            assert!(facts.calls.iter().any(|call| call.callee == "os.remove"));
+            assert_eq!(facts.handlers.len(), expected_handlers, "{declaration}");
+        });
+    }
+}
+
+#[test]
+fn nil_checks_follow_the_visible_procedure_result_across_assignments_and_scopes() {
+    for (path, source, expected_handlers) in [
+        (
+            "plain.odin",
+            "package q\n\
+             pick :: proc(r: ^f64) -> ^f64 { return r }\n\
+             f :: proc(r: ^f64) {\n\
+             \terr := r\n\
+             \terr = pick(r)\n\
+             \tif err != nil {}\n\
+             }\n",
+            0,
+        ),
+        (
+            "read.odin",
+            "package q\n\
+             pick :: proc(r: ^f64) -> ^f64 { return r }\n\
+             f :: proc(r: ^f64) {\n\
+             \t_ = pick\n\
+             \terr := pick(r)\n\
+             \tif err != nil {}\n\
+             }\n",
+            0,
+        ),
+        (
+            "shadow.odin",
+            "package q\n\
+             import \"core:os\"\n\
+             pick :: proc(r: ^f64) -> ^f64 { return r }\n\
+             f :: proc(r: ^f64) {\n\
+             \tpick := proc(x: ^f64) -> os.Error { return nil }\n\
+             \t_ = pick\n\
+             \terr := pick(r)\n\
+             \tif err != nil {}\n\
+             }\n",
+            1,
+        ),
+        (
+            "outer.odin",
+            "package q\n\
+             pick :: proc(r: ^f64) -> ^f64 { return r }\n\
+             outer :: proc(r: ^f64) {\n\
+             \tpick := proc(x: ^f64) -> int { return 0 }\n\
+             \t_ = pick\n\
+             \tinner := proc(r: ^f64) {\n\
+             \t\terr := pick(r)\n\
+             \t\tif err != nil {}\n\
+             \t}\n\
+             \tinner(r)\n\
+             }\n",
+            0,
+        ),
+        (
+            "when.odin",
+            "package q\n\
+             when ODIN_OS == .Linux {\n\
+             \tpick :: proc(r: ^f64) -> ^f64 { return r }\n\
+             }\n\
+             f :: proc(r: ^f64) {\n\
+             \terr := pick(r)\n\
+             \tif err != nil {}\n\
+             }\n",
+            0,
+        ),
+        (
+            "error.odin",
+            "package q\n\
+             import \"core:os\"\n\
+             pick :: proc(path: string) -> os.Error { return os.remove(path) }\n\
+             f :: proc(path: string) {\n\
+             \terr: os.Error\n\
+             \terr = pick(path)\n\
+             \tif err != nil {}\n\
+             }\n",
+            1,
+        ),
+    ] {
+        with_facts(path, source, |facts| {
+            assert!(
+                facts.calls.iter().any(|call| call.callee == "pick"),
+                "{path}"
+            );
+            assert_eq!(facts.handlers.len(), expected_handlers, "{path}");
+        });
+    }
+}
+
+#[test]
+fn a_nested_procedure_shadows_the_package_callee_only_for_its_own_call() {
+    with_facts(
+        "nested.odin",
+        "package q\n\
+         import \"core:os\"\n\
+         pick :: proc(r: ^f64) -> ^f64 { return r }\n\
+         outer :: proc(r: ^f64, path: string) {\n\
+         \tinner := proc(path: string) {\n\
+         \t\tpick := proc(name: string) -> os.Error { return os.remove(name) }\n\
+         \t\terr := pick(path)\n\
+         \t\tif err != nil {}\n\
+         \t}\n\
+         \tinner(path)\n\
+         \terr := pick(r)\n\
+         \tif err != nil {}\n\
+         }\n",
+        |facts| {
+            assert_eq!(
+                facts
+                    .calls
+                    .iter()
+                    .filter(|call| call.callee == "pick")
+                    .count(),
+                2
+            );
+            let [handler] = facts.handlers.as_slice() else {
+                panic!(
+                    "only the nested call returns an error: {:?}",
+                    facts.handlers
+                );
+            };
+            assert_eq!(
+                handler.pos.line, 8,
+                "only the nested check handles an error"
+            );
+        },
+    );
+}
+
+#[test]
+fn deferred_blocks_run_immediately_invoked_procedures_but_only_store_other_literals() {
+    for (path, source, expected_cleanup) in [
+        (
+            "cleanup.odin",
+            "package q\n\
+             import \"core:os\"\n\
+             main :: proc() {\n\
+             \tdefer {\n\
+             \t\tproc(err: os.Error) {\n\
+             \t\t\tif err != nil {}\n\
+             \t\t}(os.remove(\"no_such_file\"))\n\
+             \t}\n\
+             }\n",
+            true,
+        ),
+        (
+            "stored.odin",
+            "package q\n\
+             import \"core:os\"\n\
+             later: proc(err: os.Error)\n\
+             install :: proc() {\n\
+             \tdefer {\n\
+             \t\tlater = proc(err: os.Error) {\n\
+             \t\t\tif err != nil {}\n\
+             \t\t}\n\
+             \t}\n\
+             }\n\
+             main :: proc() {\n\
+             \tinstall()\n\
+             \tlater(os.remove(\"no_such_file\"))\n\
+             }\n",
+            false,
+        ),
+    ] {
+        with_facts(path, source, |facts| {
+            let [handler] = facts.handlers.as_slice() else {
+                panic!(
+                    "{path}: expected one os.Error check, got {:?}",
+                    facts.handlers
+                );
+            };
+            assert_eq!(handler.in_cleanup, expected_cleanup, "{path}");
+        });
+    }
+}
+
+#[test]
+fn grouped_and_separate_named_error_results_each_yield_handlers() {
+    for (path, source) in [
+        (
+            "pair.odin",
+            "package p\n\
+             import \"core:os\"\n\
+             check :: proc() -> (err, other: os.Error) {\n\
+             \tif err != nil {}\n\
+             \tif other != nil {}\n\
+             \treturn\n\
+             }\n",
+        ),
+        (
+            "separate.odin",
+            "package p\n\
+             import \"core:os\"\n\
+             check :: proc() -> (err: os.Error, other: os.Error) {\n\
+             \tif err != nil {}\n\
+             \tif other != nil {}\n\
+             \treturn\n\
+             }\n",
+        ),
+        (
+            "conditional.odin",
+            "package p\n\
+             import \"core:os\"\n\
+             check :: proc() -> (err, other: os.Error, next: ^int) {\n\
+             \tif err != nil {}\n\
+             \tif other != nil {}\n\
+             \tif next != nil {}\n\
+             \treturn\n\
+             }\n",
+        ),
+    ] {
+        with_facts(path, source, |facts| {
+            let lines: Vec<u32> = facts.handlers.iter().map(|h| h.pos.line).collect();
+            assert_eq!(
+                lines,
+                vec![4, 5],
+                "{path}: the err and other checks are handlers and no other result is, got {lines:?}"
+            );
+            assert!(
+                facts
+                    .handlers
+                    .iter()
+                    .all(|handler| handler.stmts.is_empty()),
+                "{path}: the grouped checks have empty bodies: {:?}",
+                facts.handlers
+            );
+        });
+    }
+}
+
+#[test]
+fn bare_return_in_grouped_named_err_branch_is_a_rethrow() {
+    with_facts(
+        "rethrow.odin",
+        "package p\n\
+         import \"core:os\"\n\
+         check :: proc() -> (err, other: os.Error) {\n\
+         \tif err != nil {\n\
+         \t\treturn\n\
+         \t}\n\
+         }\n",
+        |facts| {
+            let [handler] = facts.handlers.as_slice() else {
+                panic!("expected the grouped err check, got {:?}", facts.handlers);
+            };
+            assert_eq!(handler.pos.line, 4, "the handler is the err check");
+            assert_eq!(
+                handler.stmts,
+                vec![Stmt::Rethrow],
+                "a bare return from the grouped named err branch propagates it, got {:?}",
+                handler.stmts
+            );
+        },
+    );
+}
+
+#[test]
+fn shadowed_parameter_and_result_err_are_not_handlers_inside_the_block() {
+    for (path, source, expected_lines) in [
+        (
+            "param.odin",
+            "package p\n\
+             import \"core:os\"\n\
+             check :: proc(err: os.Error) {\n\
+             \t{\n\
+             \t\terr: ^int\n\
+             \t\t_ = 1\n\
+             \t\tif err != nil {}\n\
+             \t}\n\
+             \tif err != nil {}\n\
+             }\n",
+            vec![9],
+        ),
+        (
+            "pointer.odin",
+            "package p\n\
+             import \"core:os\"\n\
+             check :: proc() -> (err, other: os.Error) {\n\
+             \t{\n\
+             \t\terr: ^int\n\
+             \t\t_ = other\n\
+             \t\tif err != nil {}\n\
+             \t}\n\
+             \tif err != nil {}\n\
+             \treturn\n\
+             }\n",
+            vec![9],
+        ),
+        (
+            "typed.odin",
+            "package p\n\
+             import \"core:os\"\n\
+             check :: proc() -> (err, other: os.Error) {\n\
+             \t{\n\
+             \t\terr: ^int\n\
+             \t\terr = nil\n\
+             \t\tif err != nil {}\n\
+             \t}\n\
+             \treturn\n\
+             }\n",
+            vec![],
+        ),
+    ] {
+        with_facts(path, source, |facts| {
+            let lines: Vec<u32> = facts.handlers.iter().map(|h| h.pos.line).collect();
+            assert_eq!(
+                lines, expected_lines,
+                "{path}: only an unshadowed err check is a handler, got {lines:?}"
+            );
+        });
+    }
+}
+
+#[test]
+fn shadowed_local_err_from_a_call_is_a_handler_but_its_bare_return_is_not_a_rethrow() {
+    with_facts(
+        "shadow.odin",
+        "package p\n\
+         import \"core:os\"\n\
+         check :: proc() -> (err, other: os.Error) {\n\
+         \t{\n\
+         \t\terr := os.remove(\"x\")\n\
+         \t\t_ = other\n\
+         \t\tif err != nil { return }\n\
+         \t}\n\
+         \treturn\n\
+         }\n",
+        |facts| {
+            assert!(
+                facts.calls.iter().any(|call| call.callee == "os.remove"),
+                "the local err receives the os.remove result: {:?}",
+                facts.calls
+            );
+            let [handler] = facts.handlers.as_slice() else {
+                panic!(
+                    "expected the shadowed local err check, got {:?}",
+                    facts.handlers
+                );
+            };
+            assert_eq!(handler.pos.line, 7, "the handler is the local err check");
+            assert_eq!(
+                handler.stmts,
+                vec![Stmt::Other],
+                "a bare return from the shadowed local branch does not propagate the named result, got {:?}",
+                handler.stmts
+            );
+        },
+    );
 }
 
 #[test]

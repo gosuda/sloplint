@@ -205,6 +205,29 @@ fn switch_two_constants_count_two_variants() {
 }
 
 #[test]
+fn guarded_switch_when_variable_lowers_guard_and_arm_calls() {
+    let analysis = run(
+        "Case.java",
+        "class A {\n  int run(Object value) {\n    return switch (value) {\n      case String when when !when.isEmpty() -> when.length();\n      case String s -> s.length();\n      default -> 0;\n    };\n  }\n}\n",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| (call.callee, call.callee_root, call.is_simple_path))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("when.isEmpty", Some("when"), true),
+            ("when.length", Some("when"), true),
+            ("s.length", Some("s"), true)
+        ]
+    );
+}
+
+#[test]
 fn assert_true_bare_identifier_is_bare_name() {
     let analysis = run(
         "Case.java",
@@ -275,8 +298,8 @@ fn interface_method_without_body_emits_function() {
         .expect("has interface declaration");
     assert_eq!(
         decl.visibility,
-        Visibility::Exported,
-        "interface member is exported"
+        Visibility::Restricted,
+        "a package-private interface restricts its members"
     );
     assert!(decl.is_trait_item, "interface member is a trait item");
     assert_eq!(decl.params.len(), 1, "one boolean parameter");
@@ -456,4 +479,24 @@ fn deprecated_and_decorated_marks_come_from_annotations() {
         .expect("has plain method");
     assert!(!plain.is_deprecated, "plain method is not deprecated");
     assert!(!plain.is_decorated, "plain method is not decorated");
+}
+
+#[test]
+fn record_copy_counts_components_from_the_read_local() {
+    let analysis = run(
+        "Case.java",
+        "record User(String name, int age) {}\nrecord Dto(String name, int age) {\n  static Dto of(User user) {\n    return new Dto(user.name(), user.age());\n  }\n}\n",
+    );
+    assert!(analysis.parse_error.is_none(), "parses");
+    let copies: Vec<_> = analysis
+        .facts
+        .field_copies
+        .iter()
+        .map(|copy| (copy.pos.line, copy.fields, copy.source))
+        .collect();
+    assert_eq!(
+        copies,
+        [(4, 2, Some("user"))],
+        "each canonical component is copied from local `user`"
+    );
 }

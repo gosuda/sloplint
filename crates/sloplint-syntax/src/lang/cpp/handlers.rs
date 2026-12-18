@@ -4,7 +4,8 @@ use sloplint_core::facts::{AmbientKind, CallKind, Pos, ScrutineeKind, Stmt};
 use tree_sitter::Node;
 
 use crate::hooks::{
-    Cx, child_by_field, first_named_child, first_named_child_matching, named_children, narrow, text,
+    Cx, FileSetKind, child_by_field, first_named_child, first_named_child_matching, named_children,
+    narrow, pos_of, text,
 };
 use crate::lang::c_family::{self, CPP_DECLARATORS, word};
 
@@ -105,25 +106,70 @@ pub(crate) fn catch_stmt<'s>(cx: &Cx<'_, 's>, stmt: Node<'_>, bound: Option<&'s 
     Stmt::Other
 }
 
-pub(crate) fn global_ambient<'s>(
-    cx: &Cx<'_, 's>,
-    n: Node<'_>,
-    out: &mut Vec<(AmbientKind, &'s str, Pos)>,
-) {
+fn mutable_global_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<(&'s str, Pos)> {
     if word(
         cx,
         n,
         &["type_qualifier", "storage_class_specifier"],
         &["const", "constexpr", "extern"],
     ) {
-        return;
+        return Vec::new();
     }
-    let (names, func) = c_family::decl_info(cx, n, CPP_DECLARATORS.wrap);
-    if func {
-        return;
-    }
-    if let Some((name, pos)) = names.into_iter().next() {
+    c_family::decl_info(cx, n, CPP_DECLARATORS.wrap).0
+}
+
+pub(crate) fn global_ambient<'s>(
+    cx: &Cx<'_, 's>,
+    n: Node<'_>,
+    out: &mut Vec<(AmbientKind, &'s str, Pos)>,
+) {
+    for (name, pos) in mutable_global_names(cx, n) {
         out.push((AmbientKind::GlobalMutable, name, pos));
+    }
+}
+
+fn file_mutable_globals<'a, 's>(cx: &'a Cx<'_, 's>) -> &'a [&'s str] {
+    cx.file_names(FileSetKind::Scope, || {
+        let Some(root) = cx.root() else {
+            return Vec::new();
+        };
+        let mut names: Vec<_> = named_children(root)
+            .into_iter()
+            .filter(|child| child.kind() == "declaration")
+            .flat_map(|child| mutable_global_names(cx, child))
+            .map(|(name, _)| name)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    })
+}
+
+pub(crate) fn write_ambient<'s>(
+    cx: &Cx<'_, 's>,
+    n: Node<'_>,
+    in_function: bool,
+    out: &mut Vec<(AmbientKind, &'s str, Pos)>,
+) {
+    if !in_function {
+        return;
+    }
+    let target = match n.kind() {
+        "assignment_expression" => child_by_field(n, "left"),
+        "update_expression" => child_by_field(n, "argument"),
+        _ => return,
+    };
+    let Some(target) = target else {
+        return;
+    };
+    let Some((name, _pos)) = c_family::root_of(cx, target) else {
+        return;
+    };
+    if name == "_" {
+        return;
+    }
+    if file_mutable_globals(cx).binary_search(&name).is_ok() {
+        out.push((AmbientKind::GlobalWrite, name, pos_of(n)));
     }
 }
 

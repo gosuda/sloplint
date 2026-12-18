@@ -1,8 +1,9 @@
 //! Go block bindings for `:=`: a short declaration reuses the outer binding only
 //! in the same block scope, sibling and nested blocks declare fresh bindings,
-//! and a func literal parameter keeps inner writes local.
+//! a func literal parameter keeps inner writes local, and range, receive, and
+//! type-switch binders are scoped to the bodies that see them.
 
-use sloplint_core::facts::MutBinding;
+use sloplint_core::facts::{ClosureScope, MutBinding};
 use sloplint_core::lang::Lang;
 
 use crate::support::run_clean;
@@ -17,6 +18,87 @@ fn named_all<'a>(found: &'a [MutBinding<'a>], name: &str) -> Vec<&'a MutBinding<
         .iter()
         .filter(|binding| binding.name == name)
         .collect()
+}
+
+/// Scopes naming `name`, and for each occurrence of `name` except the binder
+/// at index `binder`, whether one of those scopes covers it.
+fn scoped_reads(source: &str, name: &str, binder: usize) -> (usize, Vec<bool>) {
+    let analysis = run_clean(Lang::Go, "case.go", source);
+    let scopes: Vec<&ClosureScope<'_>> = analysis
+        .facts
+        .closure_scopes
+        .iter()
+        .filter(|scope| scope.names.contains(&name))
+        .collect();
+    for scope in &scopes {
+        for pos in [scope.start, scope.end] {
+            let line = source[..pos.byte as usize].matches('\n').count() + 1;
+            assert_eq!(pos.line as usize, line, "line agrees with byte: {scope:?}");
+        }
+    }
+    let visible = source
+        .match_indices(name)
+        .enumerate()
+        .filter(|&(index, _)| index != binder)
+        .map(|(_, (byte, _))| {
+            scopes
+                .iter()
+                .any(|scope| (scope.start.byte as usize..scope.end.byte as usize).contains(&byte))
+        })
+        .collect();
+    (scopes.len(), visible)
+}
+
+#[test]
+fn range_binder_is_visible_only_in_the_loop_body() {
+    let source = "package p\n\nfunc f(xs [][]int, render []int) int {\nfor _, render := range append(xs, render) {\n_ = render\ng := func() int { return len(render) }\n_ = g\n}\nreturn len(render)\n}\n";
+    assert_eq!(
+        scoped_reads(source, "render", 1),
+        (1, vec![false, false, true, true, false]),
+        "parameter, range operand, body, closure in body, read after the loop"
+    );
+}
+
+#[test]
+fn receive_binder_is_visible_only_in_its_select_clause() {
+    let source = "package p\n\nfunc f(pick func(chan int) chan int, render chan int) {\nselect {\ncase render := <-pick(render):\n_ = render\ncase v := <-render:\n_ = v\n_ = render\ndefault:\n_ = render\n}\n}\n";
+    assert_eq!(
+        scoped_reads(source, "render", 1),
+        (1, vec![false, false, true, false, false, false]),
+        "parameter, receive operand, own clause, sibling operand, sibling body, default"
+    );
+}
+
+#[test]
+fn type_switch_alias_is_visible_only_in_clause_bodies() {
+    let source = "package p\n\nfunc f(x any, render int) {\nswitch y := any(render); render := y.(type) {\ncase [len([1]int{render})]int, bool:\n_ = render\ndefault:\n_ = render\n}\n_ = render\n}\n";
+    assert_eq!(
+        scoped_reads(source, "render", 2),
+        (2, vec![false, false, false, true, true, false]),
+        "parameter, initializer, case label, case body, default body, read after the switch"
+    );
+}
+
+#[test]
+fn commented_operator_does_not_turn_an_assignment_into_a_declaration() {
+    let source = "package p\n\nfunc f(xs []int, ch chan int) int {\nv := 0\nfor _, v /* := */ = range xs {\nv = v + 1\n}\nselect {\ncase v /* := */ = <-ch:\nv++\n}\nfor _, w /* = */ := range xs {\n_ = w\n}\nreturn v\n}\n";
+    let analysis = run_clean(Lang::Go, "case.go", source);
+    let found = &analysis.facts.bindings;
+    let outer = named_all(found, "v");
+    assert_eq!(outer.len(), 1, "both loops assign the outer v: {found:?}");
+    assert_eq!(
+        outer[0].write_lines, 2,
+        "the range body and receive clause writes reach the outer v: {found:?}"
+    );
+    let scopes = &analysis.facts.closure_scopes;
+    assert_eq!(
+        (
+            scopes.iter().filter(|s| s.names.contains(&"v")).count(),
+            scopes.iter().filter(|s| s.names.contains(&"w")).count(),
+        ),
+        (0, 1),
+        "only the real := declares a scoped binder: {scopes:?}"
+    );
 }
 
 #[test]

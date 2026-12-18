@@ -1,1 +1,1 @@
-# Near-miss: qualified name is not generic; private run is not public.
+# Near-miss: qualified name is not generic; private run is not public; a private given hides its members.

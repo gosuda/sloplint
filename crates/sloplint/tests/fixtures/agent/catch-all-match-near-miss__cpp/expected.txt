@@ -1,1 +1,3 @@
-# near-miss: wildcard over integer literals is not enum-like.
+# near-miss: wildcard over integer literals is not enum-like; a single
+# qualified case plus default has variant_count 1; an exhaustive switch with
+# no default has no wildcard arm at all.

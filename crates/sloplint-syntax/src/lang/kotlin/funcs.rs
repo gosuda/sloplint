@@ -1,14 +1,10 @@
 use sloplint_core::facts::{Param, PrimitiveKind, Visibility};
-use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
-use super::{
-    annotation_names, first_code, has_modifier_word, is_comment, modifiers_of, stricter_visibility,
-    type_after_colon, type_visibility,
-};
+use super::{first_code, is_comment, modifiers_of, stricter_visibility, type_after_colon};
 use crate::hooks::{
-    Cx, FunctionHead, any_named_child, attributed_region, child_by_field, first_of_kind,
-    named_children, only_named_child_matching, pos_of, preceding_comments, rfind_named_child, text,
+    Cx, FunctionHead, child_by_field, first_of_kind, named_children, only_named_child_matching,
+    pos_of, preceding_comments, region_of, rfind_named_child, text,
 };
 
 use super::COMMENTS;
@@ -27,14 +23,6 @@ pub(crate) fn primitive_of(ty: &str) -> PrimitiveKind {
         "Float" | "Double" => PrimitiveKind::Float,
         _ => PrimitiveKind::Other,
     }
-}
-
-fn has_visibility(cx: &Cx<'_, '_>, n: Node<'_>, words: &[&str]) -> bool {
-    modifiers_of(n).is_some_and(|mods| {
-        any_named_child(mods, |child| {
-            child.kind() == "visibility_modifier" && words.contains(&text(cx, child))
-        })
-    })
 }
 
 fn default_value(n: Node<'_>) -> Option<Node<'_>> {
@@ -286,8 +274,8 @@ fn scope_flags(cx: &Cx<'_, '_>) -> (Visibility, bool) {
     for p in cx.ancestors() {
         match p.kind() {
             "object_literal" => cap = Visibility::Private,
-            "class_declaration" | "object_declaration" => {
-                cap = stricter_visibility(cap, type_visibility(cx, p));
+            "class_declaration" | "object_declaration" | "companion_object" => {
+                cap = stricter_visibility(cap, modifiers_of(cx, p).visibility);
             }
             "function_declaration"
             | "secondary_constructor"
@@ -331,20 +319,13 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
     if is_declaration && return_type.is_none() && expression_body(n) {
         missing.push("return");
     }
-    let annotations = annotation_names(cx, n);
-    let tested = annotations
-        .iter()
-        .any(|a| super::TEST_ANNOTATIONS.contains(a));
-    let benched = !tested && annotations.contains(&"Benchmark");
+    let modifiers = modifiers_of(cx, n);
     let (enclosing, nested) = scope_flags(cx);
-    let own = if has_visibility(cx, n, &["private"]) || nested {
+    let visibility = if nested {
         Visibility::Private
-    } else if has_visibility(cx, n, &["internal"]) {
-        Visibility::Restricted
     } else {
-        Visibility::Exported
+        stricter_visibility(modifiers.visibility, enclosing)
     };
-    let visibility = stricter_visibility(own, enclosing);
     let in_trait = matches!(
         cx.innermost_container(),
         Some(crate::hooks::Container::Trait { .. })
@@ -355,16 +336,14 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         name,
         name_pos,
         visibility,
-        signature_forced: has_modifier_word(cx, n, "override"),
+        signature_forced: modifiers.is_override,
         entry_point: name == "main" && cx.parent().is_some_and(|p| p.kind() == "source_file"),
-        in_test: tested || benched,
+        in_test: modifiers.role.is_some(),
         is_overload: false,
-        is_deprecated: annotations.contains(&"Deprecated"),
-        is_decorated: !annotations.is_empty(),
+        is_deprecated: modifiers.is_deprecated,
+        is_decorated: modifiers.is_decorated,
         is_trait_item: in_trait,
-        region: tested
-            .then(|| attributed_region(n, modifiers_of(n), CodeRole::Test))
-            .or_else(|| benched.then(|| attributed_region(n, modifiers_of(n), CodeRole::Bench))),
+        region: modifiers.role.map(|role| region_of(n, role)),
         receiver: None,
         params: function_params(cx, n),
         return_type,

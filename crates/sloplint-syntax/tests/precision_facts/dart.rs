@@ -402,6 +402,43 @@ fn interpolated_symbol_names_are_dynamic() {
 }
 
 #[test]
+fn symbol_constructors_follow_core_prefixes_and_visible_bindings() {
+    for source in [
+        "Symbol direct(String n) => new Symbol(n);",
+        "Symbol value(String n) => Symbol.new(n);",
+        "import 'dart:core' as c;\nc.Symbol key(c.String n) => c.Symbol(n);",
+        "import 'dart:core' as c;\nc.Symbol key(c.String n) => new c.Symbol(n);",
+        "import 'dart:core' as c;\nc.Symbol key(c.String n) => c.Symbol.new(n);",
+        "dynamic key(String n) { { String Symbol(String s) => s; Symbol(n); } return Symbol(n); }",
+    ] {
+        let analysis = run("symbol.dart", source);
+        assert!(analysis.parse_error.is_none(), "{source}");
+        let [site] = analysis.facts.dynamic_symbols.as_slice() else {
+            panic!("expected one SDK lookup in {source}");
+        };
+        let offset = usize::try_from(site.pos.byte).expect("input fits in memory");
+        let expected = source
+            .rsplit_once("return ")
+            .or_else(|| source.rsplit_once("=> "))
+            .expect("one returned symbol")
+            .1;
+        assert_eq!(&source[offset..], expected, "{source}");
+    }
+    for source in [
+        "dynamic key(String n, dynamic Symbol) => Symbol(n);",
+        "dynamic make(dynamic Symbol) { dynamic inner(String name) => Symbol(name); return inner; }",
+        "import 'dart:core' hide Symbol;\nString Symbol(String s) => s;\nString key(String n) => Symbol(n);",
+        "import 'dart:core';\nimport 'dart:core' as c;\ndynamic key(String n, dynamic c) => c.Symbol(n);",
+        "class Local { String Symbol(String n) => n; String get(String n) => Symbol(n); }",
+        "import 'dart:core' as c;\nc.Symbol key() => const c.Symbol('fixed');",
+    ] {
+        let analysis = run("symbol.dart", source);
+        assert!(analysis.parse_error.is_none(), "{source}");
+        assert!(analysis.facts.dynamic_symbols.is_empty(), "{source}");
+    }
+}
+
+#[test]
 fn wildcard_arms_keep_values_after_reorder() {
     let analysis = run(
         "case.dart",

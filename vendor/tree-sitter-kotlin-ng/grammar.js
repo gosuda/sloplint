@@ -22,7 +22,10 @@ module.exports = grammar({
   name: 'kotlin',
 
   conflicts: $ => [
-    [$.class_body, $.enum_class_body],
+    [$._enum_modifiers, $.modifiers, $.type_modifiers, $.paren_type_modifiers, $.annotated_expression],
+    [$._enum_modifiers, $.modifiers, $.annotated_expression],
+    [$._enum_modifiers, $.modifiers, $.type_modifiers, $.annotated_expression],
+    [$._enum_modifiers, $._reserved_identifier],
     // `_file_statement` offers both `declaration` and `statement`, so a
     // top-level `class C {}` reduces under either supertype — the trees
     // are identical.
@@ -50,15 +53,13 @@ module.exports = grammar({
     [$.user_type],
     [$._simple_user_type, $.primary_expression],
     [$.type, $._receiver_type],
+    [$._dynamic_type, $._reserved_identifier],
 
-    [$.modifiers, $.annotated_expression],
 
     [$.delegation_specifier, $.type_modifiers, $.paren_type_modifiers],
     [$.delegation_specifier, $.paren_type_modifiers],
     [$.annotated_expression, $.type_modifiers],
-    [$.annotated_expression, $.type_modifiers, $.modifiers],
     [$.annotated_expression, $.type_modifiers, $.paren_type_modifiers],
-    [$.annotated_expression, $.type_modifiers, $.modifiers, $.paren_type_modifiers],
     [$.parameter_modifiers, $.type_modifiers],
     [$.parameter_modifiers, $.type_modifiers, $.paren_type_modifiers],
     // `suspend @Anno` — suspend is a function modifier, a type modifier,
@@ -84,6 +85,7 @@ module.exports = grammar({
     [$.member_modifier, $._reserved_identifier],
     [$.platform_modifier, $._reserved_identifier],
     [$.property_modifier, $._reserved_identifier],
+    [$.visibility_modifier, $._reserved_identifier],
 
     [$.explicit_delegation, $.expression],
     [$.qualified_identifier],
@@ -99,7 +101,6 @@ module.exports = grammar({
     [$.modifiers, $.type_modifiers, $.paren_type_modifiers, $.annotated_expression],
     [$.type_modifiers, $.paren_type_modifiers, $.annotated_expression],
     [$.type_modifiers, $.paren_type_modifiers],
-    [$.secondary_constructor, $._reserved_identifier],
   ],
 
   extras: $ => [
@@ -111,6 +112,7 @@ module.exports = grammar({
   externals: $ => [
     $._semi,
     $._class_member_semi,
+    $._when_entry_semi,
     $.block_comment,
     $._not_is,
     $._in,
@@ -136,9 +138,17 @@ module.exports = grammar({
     // break (`class D : Base\n() {}`) without the plain `_semi` competing
     // with the declaration-ending read (`class T : M<Int>` at EOF).
     $._delegation_semi,
+    'where',
+    $._template_width,
+    $._template_text,
+    $._raw_template_text,
+    $._template_dollars,
+    $._template_end,
+    $._raw_template_end,
   ],
 
   inline: $ => [
+    $._modifier,
     $._statements,
     $._identifier,
   ],
@@ -205,17 +215,29 @@ module.exports = grammar({
       $.type_alias,
     ),
 
-    class_declaration: $ => prec.right(seq(
-      optional($.context_parameters),
-      optional($.modifiers),
-      choice('class', seq(optional('fun'), 'interface')),
+    class_declaration: $ => prec.right(choice(
+      seq(
+        optional(choice($.modifiers, seq(optional($.modifiers), $.context_parameters, optional($.modifiers)))),
+        choice('class', seq(optional('fun'), 'interface')),
+        $._class_header,
+        optional($.class_body),
+      ),
+      seq(alias($._enum_modifiers, $.modifiers), 'class', $._class_header, optional($.enum_class_body)),
+    )),
+
+    _class_header: $ => prec.right(seq(
       field('name', $.identifier),
       optional($.type_parameters),
       optional($.primary_constructor),
       optional(seq(':', $.delegation_specifiers)),
       optional($.type_constraints),
-      optional(choice($.class_body, $.enum_class_body)),
     )),
+
+    _enum_modifiers: $ => seq(
+      repeat($._modifier),
+      alias('enum', $.class_modifier),
+      repeat($._modifier),
+    ),
 
     object_declaration: $ => prec.right(seq(
       optional($.modifiers),
@@ -239,8 +261,7 @@ module.exports = grammar({
     )),
 
     _property_declaration_head: $ => seq(
-      optional($.context_parameters),
-      optional($.modifiers),
+      optional(choice($.modifiers, seq(optional($.modifiers), $.context_parameters, optional($.modifiers)))),
       choice('val', 'var'),
       optional($.type_parameters),
       optional(seq($._receiver_type, optional('.'))),
@@ -369,8 +390,7 @@ module.exports = grammar({
     constructor_invocation: $ => seq($.type, $.value_arguments),
 
     function_declaration: $ => prec.right(1, seq(
-      optional($.context_parameters),
-      optional($.modifiers),
+      optional(choice($.modifiers, seq(optional($.modifiers), $.context_parameters, optional($.modifiers)))),
       'fun',
       optional($.type_parameters),
       optional(seq($._receiver_type, optional('.'))),
@@ -599,7 +619,9 @@ module.exports = grammar({
       $.statement,
     ),
 
-    modifiers: $ => prec.right(repeat1(choice(
+    modifiers: $ => prec.right(repeat1($._modifier)),
+
+    _modifier: $ => choice(
       $.annotation,
       $.class_modifier,
       $.member_modifier,
@@ -609,10 +631,9 @@ module.exports = grammar({
       $.inheritance_modifier,
       $.parameter_modifier,
       $.platform_modifier,
-    ))),
+    ),
 
     class_modifier: _ => choice(
-      'enum',
       'sealed',
       'annotation',
       'data',
@@ -699,8 +720,10 @@ module.exports = grammar({
       $.function_type,
       $.non_nullable_type,
       $.parenthesized_type,
-      'dynamic',
+      $._dynamic_type,
     ),
+
+    _dynamic_type: _ => prec.dynamic(1, 'dynamic'),
 
     user_type: $ => seq(
       optional($.type_modifiers),
@@ -730,7 +753,7 @@ module.exports = grammar({
       optional($.type_modifiers),
       choice(
         $.user_type,
-        'dynamic',
+        $._dynamic_type,
         $.parenthesized_type,
         $.nullable_type,
       ),
@@ -1041,7 +1064,7 @@ module.exports = grammar({
       ),
       '->',
       choice($.block, $.statement),
-      optional($._semi),
+      optional(choice($._semi, $._when_entry_semi)),
     ),
 
     _when_condition: $ => choice(
@@ -1129,34 +1152,66 @@ module.exports = grammar({
       $.class_body,
     ),
 
-    string_literal: $ => seq(
-      optional($._dollar_prefix),
-      '"',
-      repeat(choice(
-        alias(choice(
-          token.immediate(prec(2, seq('\\', /[^bnrt'\"\\\$]/))),
-          token.immediate(prec(1, /[^"\\\$]+/)),
-          '$',
-        ),
-        $.string_content,
-        ),
-        $.escape_sequence,
-        $.interpolation,
-      )),
-      '"',
+    string_literal: $ => choice(
+      seq(
+        '"',
+        repeat(choice(
+          alias(choice(
+            token.immediate(prec(2, seq('\\', /[^bnrt'\"\\\$]/))),
+            token.immediate(prec(1, /[^"\\\$]+/)),
+            '$',
+          ), $.string_content),
+          $.escape_sequence,
+          $.interpolation,
+        )),
+        '"',
+      ),
+      seq(
+        $._dollar_prefix,
+        '"',
+        repeat(choice(
+          alias($._template_text, $.string_content),
+          $.escape_sequence,
+          $._template_run,
+        )),
+        alias($._template_end, '"'),
+      ),
     ),
 
-    multiline_string_literal: $ => seq(
-      optional($._dollar_prefix),
-      '"""',
-      repeat(choice(
-        alias($._multiline_string_content, $.string_content),
-        $.interpolation,
-      )),
-      token(seq('"""', repeat('"'))),
+    multiline_string_literal: $ => choice(
+      seq(
+        '"""',
+        repeat(choice(
+          alias($._multiline_string_content, $.string_content),
+          $.interpolation,
+        )),
+        token(seq('"""', repeat('"'))),
+      ),
+      seq(
+        $._dollar_prefix,
+        '"""',
+        repeat(choice(
+          alias($._raw_template_text, $.string_content),
+          $._template_run,
+        )),
+        alias($._raw_template_end, '"""'),
+      ),
     ),
 
-    _dollar_prefix: _ => token(/\$\$+/),
+    _dollar_prefix: $ => seq(token(/\$/), $._template_width),
+
+    _template_run: $ => choice(
+      alias($._prefixed_interpolation, $.interpolation),
+      seq(
+        alias($._template_dollars, $.string_content),
+        alias(token.immediate(/[^\x00-\x7f\p{L}]/u), $.string_content),
+      ),
+    ),
+
+    _prefixed_interpolation: $ => seq(
+      $._template_dollars,
+      choice($._identifier, seq('{', $.expression, '}')),
+    ),
 
     interpolation: $ => choice(
       seq('$', $._identifier),
@@ -1246,6 +1301,7 @@ module.exports = grammar({
         'constructor',
         'const',
         'data',
+        'dynamic',
         'enum',
         'expect',
         'inner',
@@ -1255,7 +1311,12 @@ module.exports = grammar({
         'value',
         'context',
         'open',
+        'sealed',
         'override',
+        'public',
+        'private',
+        'protected',
+        'internal',
       ),
       $.identifier,
     )),

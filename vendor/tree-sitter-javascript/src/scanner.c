@@ -12,6 +12,11 @@ enum TokenType {
     ESCAPE_SEQUENCE,
     REGEX_PATTERN,
     JSX_TEXT,
+    JSX_DOUBLE_STRING_FRAGMENT,
+    JSX_SINGLE_STRING_FRAGMENT,
+    MODULE_AUTOMATIC_SEMICOLON,
+    FROM,
+    WITH,
 };
 
 void *tree_sitter_javascript_external_scanner_create() { return NULL; }
@@ -55,6 +60,15 @@ typedef enum {
     ACCEPT,     // Semicolon is legal, assuming a comment was encountered
 } WhitespaceResult;
 
+static bool is_line_terminator(int32_t ch) {
+    return ch == '\n' || ch == '\r' || ch == 0x2028 || ch == 0x2029;
+}
+
+static bool is_space(int32_t ch) {
+    return iswspace(ch) || ch == 0xa0 || ch == 0x1680 || (ch >= 0x2000 && ch <= 0x200a) || ch == 0x2028 ||
+           ch == 0x2029 || ch == 0x202f || ch == 0x205f || ch == 0x3000 || ch == 0xfeff;
+}
+
 /**
  * @param consume If false, only consume enough to check if comment indicates semicolon-legality
  */
@@ -62,7 +76,7 @@ static WhitespaceResult scan_whitespace_and_comments(TSLexer *lexer, bool *scann
     bool saw_block_newline = false;
 
     for (;;) {
-        while (iswspace(lexer->lookahead)) {
+        while (is_space(lexer->lookahead)) {
             skip(lexer);
         }
 
@@ -71,8 +85,7 @@ static WhitespaceResult scan_whitespace_and_comments(TSLexer *lexer, bool *scann
 
             if (lexer->lookahead == '/') {
                 skip(lexer);
-                while (lexer->lookahead != 0 && lexer->lookahead != '\n' && lexer->lookahead != 0x2028 &&
-                       lexer->lookahead != 0x2029) {
+                while (lexer->lookahead != 0 && !is_line_terminator(lexer->lookahead)) {
                     skip(lexer);
                 }
                 *scanned_comment = true;
@@ -85,13 +98,13 @@ static WhitespaceResult scan_whitespace_and_comments(TSLexer *lexer, bool *scann
                             skip(lexer);
                             *scanned_comment = true;
 
-                            if (lexer->lookahead != '/' && !consume) {
+                            if (!consume && (saw_block_newline || lexer->lookahead != '/')) {
                                 return saw_block_newline ? ACCEPT : NO_NEWLINE;
                             }
 
                             break;
                         }
-                    } else if (lexer->lookahead == '\n' || lexer->lookahead == 0x2028 || lexer->lookahead == 0x2029) {
+                    } else if (is_line_terminator(lexer->lookahead)) {
                         saw_block_newline = true;
                         skip(lexer);
                     } else {
@@ -107,8 +120,28 @@ static WhitespaceResult scan_whitespace_and_comments(TSLexer *lexer, bool *scann
     }
 }
 
-static bool scan_automatic_semicolon(TSLexer *lexer, bool comment_condition, bool *scanned_comment) {
-    lexer->result_symbol = AUTOMATIC_SEMICOLON;
+static bool scan_module_continuation(TSLexer *lexer, const bool *valid_symbols) {
+    const char *word;
+    if (valid_symbols[FROM] && lexer->lookahead == 'f') {
+        word = "from";
+    } else if (valid_symbols[WITH] && lexer->lookahead == 'w') {
+        word = "with";
+    } else {
+        return false;
+    }
+    while (*word) {
+        if (lexer->lookahead != *word++) {
+            return false;
+        }
+        skip(lexer);
+    }
+    int32_t ch = lexer->lookahead;
+    return is_space(ch) || (ch < 0x80 && !iswalnum(ch) && ch != '_' && ch != '$' && ch != '\\');
+}
+
+static bool scan_automatic_semicolon(TSLexer *lexer, const bool *valid_symbols, bool *scanned_comment) {
+    bool module = valid_symbols[MODULE_AUTOMATIC_SEMICOLON];
+    lexer->result_symbol = module ? MODULE_AUTOMATIC_SEMICOLON : AUTOMATIC_SEMICOLON;
     lexer->mark_end(lexer);
 
     for (;;) {
@@ -122,7 +155,11 @@ static bool scan_automatic_semicolon(TSLexer *lexer, bool comment_condition, boo
                 return false;
             }
 
-            if (result == ACCEPT && comment_condition && lexer->lookahead != ',' && lexer->lookahead != '=') {
+            if (result == ACCEPT && module) {
+                break;
+            }
+            if (result == ACCEPT && !valid_symbols[LOGICAL_OR] && lexer->lookahead != ',' &&
+                lexer->lookahead != '=') {
                 return true;
             }
         }
@@ -135,21 +172,24 @@ static bool scan_automatic_semicolon(TSLexer *lexer, bool comment_condition, boo
             return true;
         }
 
-        if (lexer->lookahead == '\n' || lexer->lookahead == 0x2028 || lexer->lookahead == 0x2029) {
+        if (is_line_terminator(lexer->lookahead)) {
+            skip(lexer);
             break;
         }
 
-        if (!iswspace(lexer->lookahead)) {
+        if (!is_space(lexer->lookahead)) {
             return false;
         }
 
         skip(lexer);
     }
 
-    skip(lexer);
-
     if (scan_whitespace_and_comments(lexer, scanned_comment, true) == REJECT) {
-        return false;
+        return module;
+    }
+
+    if (module) {
+        return lexer->lookahead != ';' && !scan_module_continuation(lexer, valid_symbols);
     }
 
     switch (lexer->lookahead) {
@@ -289,6 +329,77 @@ static bool scan_html_comment(TSLexer *lexer) {
     return true;
 }
 
+static inline bool is_ascii_alpha(int32_t c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+static inline bool is_ascii_digit(int32_t c) {
+    return c >= '0' && c <= '9';
+}
+
+static inline bool is_ascii_alnum(int32_t c) {
+    return is_ascii_alpha(c) || is_ascii_digit(c);
+}
+
+static inline bool is_ascii_xdigit(int32_t c) {
+    return is_ascii_digit(c) || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f');
+}
+
+static bool starts_html_character_reference(TSLexer *lexer) {
+    advance(lexer);
+    if (lexer->lookahead == '#') {
+        advance(lexer);
+        bool has_digits = false;
+        if (lexer->lookahead == 'x' || lexer->lookahead == 'X') {
+            advance(lexer);
+            while (is_ascii_xdigit(lexer->lookahead)) {
+                has_digits = true;
+                advance(lexer);
+            }
+        } else {
+            while (is_ascii_digit(lexer->lookahead)) {
+                has_digits = true;
+                advance(lexer);
+            }
+        }
+        return has_digits && lexer->lookahead == ';';
+    }
+    if (is_ascii_alpha(lexer->lookahead)) {
+        advance(lexer);
+        while (is_ascii_alnum(lexer->lookahead)) {
+            advance(lexer);
+        }
+        return lexer->lookahead == ';';
+    }
+    return false;
+}
+
+static bool scan_jsx_string_fragment(TSLexer *lexer, int32_t quote, enum TokenType symbol) {
+    bool has_content = false;
+
+    while (lexer->lookahead != 0 && lexer->lookahead != quote) {
+        if (lexer->lookahead == '&') {
+            lexer->mark_end(lexer);
+            if (starts_html_character_reference(lexer)) {
+                lexer->result_symbol = symbol;
+                return has_content;
+            }
+            has_content = true;
+            continue;
+        }
+        has_content = true;
+        advance(lexer);
+    }
+
+    if (lexer->lookahead == 0) {
+        return false;
+    }
+
+    lexer->mark_end(lexer);
+    lexer->result_symbol = symbol;
+    return has_content;
+}
+
 static bool scan_jsx_text(TSLexer *lexer) {
     // saw_text will be true if we see any non-whitespace content, or any whitespace content that is not a newline and
     // does not immediately follow a newline.
@@ -298,7 +409,17 @@ static bool scan_jsx_text(TSLexer *lexer) {
     bool at_newline = false;
 
     while (lexer->lookahead != 0 && lexer->lookahead != '<' && lexer->lookahead != '>' && lexer->lookahead != '{' &&
-           lexer->lookahead != '}' && lexer->lookahead != '&') {
+           lexer->lookahead != '}') {
+        if (lexer->lookahead == '&') {
+            lexer->mark_end(lexer);
+            if (starts_html_character_reference(lexer)) {
+                lexer->result_symbol = JSX_TEXT;
+                return saw_text;
+            }
+            at_newline = false;
+            saw_text = true;
+            continue;
+        }
         bool is_wspace = iswspace(lexer->lookahead);
         if (lexer->lookahead == '\n') {
             at_newline = true;
@@ -326,6 +447,7 @@ static bool scan_jsx_text(TSLexer *lexer) {
         advance(lexer);
     }
 
+    lexer->mark_end(lexer);
     lexer->result_symbol = JSX_TEXT;
     return saw_text;
 }
@@ -338,13 +460,21 @@ bool tree_sitter_javascript_external_scanner_scan(void *payload, TSLexer *lexer,
         return scan_template_chars(lexer);
     }
 
+    if (valid_symbols[JSX_DOUBLE_STRING_FRAGMENT] && !valid_symbols[AUTOMATIC_SEMICOLON]) {
+        return scan_jsx_string_fragment(lexer, '"', JSX_DOUBLE_STRING_FRAGMENT);
+    }
+
+    if (valid_symbols[JSX_SINGLE_STRING_FRAGMENT] && !valid_symbols[AUTOMATIC_SEMICOLON]) {
+        return scan_jsx_string_fragment(lexer, '\'', JSX_SINGLE_STRING_FRAGMENT);
+    }
+
     if (valid_symbols[JSX_TEXT] && scan_jsx_text(lexer)) {
         return true;
     }
 
-    if (valid_symbols[AUTOMATIC_SEMICOLON]) {
+    if (valid_symbols[AUTOMATIC_SEMICOLON] || valid_symbols[MODULE_AUTOMATIC_SEMICOLON]) {
         bool scanned_comment = false;
-        bool ret = scan_automatic_semicolon(lexer, !valid_symbols[LOGICAL_OR], &scanned_comment);
+        bool ret = scan_automatic_semicolon(lexer, valid_symbols, &scanned_comment);
         if (!ret && !scanned_comment && valid_symbols[TERNARY_QMARK] && lexer->lookahead == '?') {
             return scan_ternary_qmark(lexer);
         }

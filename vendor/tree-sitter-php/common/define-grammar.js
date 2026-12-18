@@ -106,6 +106,7 @@ module.exports = function defineGrammar(dialect) {
       [$.union_type, $.disjunctive_normal_form_type],
       [$.intersection_type],
       [$.if_statement],
+      ...(dialect === 'php' ? [[$.colon_block]] : []),
 
       [$.namespace_name],
       [$.parenthesized_expression, $.argument],
@@ -133,18 +134,10 @@ module.exports = function defineGrammar(dialect) {
       $.sentinel_error, // Unused token used to indicate error recovery mode
     ],
 
-    extras: $ => {
-      const extras = [
-        $.comment,
-        /[\s\u00A0\u200B\u2060\uFEFF]/,
-      ];
-
-      if (dialect === 'php') {
-        extras.push($.text_interpolation);
-      }
-
-      return extras;
-    },
+    extras: $ => [
+      $.comment,
+      /[\s\u00A0\u200B\u2060\uFEFF]/,
+    ],
 
     inline: $ => [
       $._variable,
@@ -177,27 +170,44 @@ module.exports = function defineGrammar(dialect) {
           return seq(
             optional($.text),
             optional(seq(
-              $.php_tag,
-              repeat($.statement),
+              $._opening_tag,
+              repeat($._statement_list_item),
             )),
           );
         }
 
         return seq(
-          optional($.php_tag),
+          optional($._opening_tag),
           repeat($.statement),
           optional($.php_end_tag),
         );
       },
 
-      php_tag: _ => /<\?([pP][hH][pP]|=)?/,
+      _opening_tag: $ => choice(
+        $.php_tag,
+        seq(alias('<?=', $.php_tag), alias($._echo_body, $.expression_statement)),
+      ),
+
+      php_tag: _ => /<\?([pP][hH][pP])?/,
       php_end_tag: _ => '?>',
 
-      text_interpolation: $ => seq(
-        $.php_end_tag,
-        optional($.text),
-        choice($.php_tag, $._eof),
+      _interpolation_start: $ => seq($.php_end_tag, optional($.text)),
+
+      text_interpolation: $ => seq($._interpolation_start, choice($.php_tag, $._eof)),
+
+      _short_echo_interpolation: $ => seq($._interpolation_start, alias('<?=', $.php_tag)),
+
+      _template_statement: $ => choice(
+        $.statement,
+        seq(
+          alias($._short_echo_interpolation, $.text_interpolation),
+          alias($._echo_body, $.expression_statement),
+        ),
       ),
+
+      _statement_list_item: $ => dialect === 'php'
+        ? choice($.text_interpolation, $._template_statement)
+        : $.statement,
 
       text: _ => repeat1(choice(
         token(prec(-1, /</)),
@@ -588,15 +598,27 @@ module.exports = function defineGrammar(dialect) {
         ')',
       ),
 
-      property_promotion_parameter: $ => seq(
-        optional(field('attributes', $.attribute_list)),
-        repeat1(field('visibility', $.visibility_modifier)),
-        optional(field('readonly', $.readonly_modifier)),
-        optional(field('type', $.type)), // Note: callable is not a valid type here, but instead of complicating the parser, we defer this checking to any intelligence using the parser
-        field('name', choice($.by_ref, $.variable_name)),
-        optional(seq('=', field('default_value', $.expression))),
-        optional($.property_hook_list),
-      ),
+      property_promotion_parameter: $ => {
+        const visibility = field('visibility', $.visibility_modifier);
+        const readonly = field('readonly', $.readonly_modifier);
+        const final = $.final_modifier;
+        const type = field('type', $.type);
+        const promoted = modifiers => seq(repeat(visibility), modifiers, repeat(visibility));
+        return seq(
+          optional(field('attributes', $.attribute_list)),
+          choice(
+            repeat1(visibility),
+            promoted(final),
+            promoted(readonly),
+            promoted(seq(final, repeat(visibility), readonly)),
+            promoted(seq(readonly, repeat(visibility), final)),
+          ),
+          optional(type),
+          field('name', choice($.by_ref, $.variable_name)),
+          optional(seq('=', field('default_value', $.expression))),
+          optional($.property_hook_list),
+        );
+      },
 
       simple_parameter: $ => seq(
         optional(field('attributes', $.attribute_list)),
@@ -692,7 +714,9 @@ module.exports = function defineGrammar(dialect) {
         $.expression,
       ),
 
-      echo_statement: $ => seq(keyword('echo'), $._expressions, $._semicolon),
+      echo_statement: $ => seq(keyword('echo'), $._echo_body),
+
+      _echo_body: $ => seq($._expressions, $._semicolon),
 
       exit_statement: $ => seq(
         keyword('exit'),
@@ -712,14 +736,14 @@ module.exports = function defineGrammar(dialect) {
       declare_statement: $ => seq(
         keyword('declare'),
         '(',
-        $.declare_directive,
+        commaSep1($.declare_directive),
         ')',
         choice(
           $.statement,
           $._semicolon,
           seq(
             ':',
-            repeat($.statement),
+            repeat($._statement_list_item),
             keyword('enddeclare'),
             $._semicolon,
           ),
@@ -804,7 +828,7 @@ module.exports = function defineGrammar(dialect) {
         choice(
           field('body', $.statement),
           seq(
-            field('body', $.colon_block),
+            $._colon_body,
             keyword('endwhile'),
             $._semicolon,
           ),
@@ -833,7 +857,7 @@ module.exports = function defineGrammar(dialect) {
           field('body', $.statement),
           seq(
             ':',
-            field('body', repeat($.statement)),
+            field('body', repeat($._statement_list_item)),
             keyword('endfor'),
             $._semicolon,
           ),
@@ -863,7 +887,7 @@ module.exports = function defineGrammar(dialect) {
           $._semicolon,
           field('body', $.statement),
           seq(
-            field('body', $.colon_block),
+            $._colon_body,
             keyword('endforeach'),
             $._semicolon,
           ),
@@ -888,7 +912,7 @@ module.exports = function defineGrammar(dialect) {
             optional(field('alternative', $.else_clause)),
           ),
           seq(
-            field('body', $.colon_block),
+            $._colon_body,
             repeat(field('alternative', alias($.else_if_clause_2, $.else_if_clause))),
             optional(field('alternative', alias($.else_clause_2, $.else_clause))),
             keyword('endif'),
@@ -897,9 +921,15 @@ module.exports = function defineGrammar(dialect) {
         ),
       ),
 
+      _colon_body: $ => dialect === 'php'
+        ? prec.dynamic(1, seq(field('body', $.colon_block), repeat($.text_interpolation)))
+        : field('body', $.colon_block),
+
       colon_block: $ => seq(
         ':',
-        repeat($.statement),
+        repeat(dialect === 'php'
+          ? seq(repeat($.text_interpolation), $._template_statement)
+          : $.statement),
       ),
 
       else_if_clause: $ => seq(
@@ -916,12 +946,12 @@ module.exports = function defineGrammar(dialect) {
       else_if_clause_2: $ => seq(
         keyword('elseif'),
         field('condition', $.parenthesized_expression),
-        field('body', $.colon_block),
+        $._colon_body,
       ),
 
       else_clause_2: $ => seq(
         keyword('else'),
-        field('body', $.colon_block),
+        $._colon_body,
       ),
 
       match_expression: $ => seq(
@@ -982,20 +1012,24 @@ module.exports = function defineGrammar(dialect) {
         keyword('case'),
         field('value', $.expression),
         choice(':', ';'),
-        repeat($.statement),
+        repeat($._statement_list_item),
       ),
 
       default_statement: $ => seq(
         keyword('default'),
         choice(':', ';'),
-        repeat($.statement),
+        repeat($._statement_list_item),
       ),
 
-      compound_statement: $ => seq('{', repeat($.statement), '}'),
+      compound_statement: $ => seq('{', repeat($._statement_list_item), '}'),
 
       named_label_statement: $ => seq($.name, ':'),
 
-      expression_statement: $ => seq($.expression, $._semicolon),
+      expression_statement: $ => seq(
+        optional(token(prec(1, /\([ \t]*void[ \t]*\)/i))),
+        $.expression,
+        $._semicolon,
+      ),
 
       expression: $ => choice(
         $.conditional_expression,

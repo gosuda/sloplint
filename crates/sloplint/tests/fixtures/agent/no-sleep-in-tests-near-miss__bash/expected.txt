@@ -1,0 +1,2 @@
+# Near-miss: the sleep in wait.sh is library code, clean_test.sh never sleeps,
+# and the sleep in note_test.sh lives only inside a comment.

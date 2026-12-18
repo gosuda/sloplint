@@ -370,14 +370,44 @@ fn tuple_struct_path_segments_are_not_binders() {
 }
 
 #[test]
+fn tuple_write_stays_with_inner_mutable_binding() {
+    let source = "fn f() {\n    let mut total = 0;\n    {\n        let (mut total, other) = (1, 2);\n        total += other;\n    }\n    total += 2;\n}\n";
+    with_rust_bindings(source, |found| {
+        let totals = named_all(found, "total");
+        assert_eq!(
+            totals
+                .iter()
+                .map(|b| (b.write_lines, b.first_write_line))
+                .collect::<Vec<_>>(),
+            [(1, 7), (1, 5)]
+        );
+    });
+}
+
+#[test]
+fn immutable_reference_writes_do_not_extend_mutable_span() {
+    let source = "fn f(x: &mut [i32]) {\n    let v = x;\n    v[0] = 1;\n    v[1] = 2;\n}\n";
+    with_rust_bindings(source, |found| {
+        let v = named_all(found, "v")[0];
+        assert_eq!(v.write_lines, 0);
+        let visible = v.visibility_bytes.as_ref().unwrap();
+        assert_eq!(
+            &source[visible.start as usize..visible.end as usize],
+            "\n    v[0] = 1;\n    v[1] = 2;\n}"
+        );
+    });
+}
+
+#[test]
 fn plain_let_then_let_mut_redeclares() {
     let source = "fn f() -> i32 {\n    let mut n = 0;\n    let n = 1;\n    let mut n = 2;\n    n += 3;\n    n\n}\n";
     with_rust_bindings(source, |found| {
         let ns = named_all(found, "n");
         assert_eq!(
-            ns.len(),
-            2,
-            "the middle plain let shadows without declaring: {found:?}"
+            ns.iter()
+                .map(|b| (b.pos.line, b.write_lines))
+                .collect::<Vec<_>>(),
+            [(2, 0), (3, 0), (4, 1)]
         );
         assert_eq!(
             (ns[0].write_lines, ns[0].first_write_line),
@@ -386,9 +416,9 @@ fn plain_let_then_let_mut_redeclares() {
         );
         assert_eq!(
             (
-                ns[1].write_lines,
-                ns[1].first_write_line,
-                ns[1].last_write_line
+                ns[2].write_lines,
+                ns[2].first_write_line,
+                ns[2].last_write_line
             ),
             (1, 5, 5),
             "the redeclared let mut takes the later write: {found:?}"

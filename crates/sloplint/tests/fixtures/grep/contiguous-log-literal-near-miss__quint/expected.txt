@@ -1,1 +1,1 @@
-# Quint has no logging primitives, so calls never match a log callee.
+# The debug message is searchable. A short string passed to g is not a log.

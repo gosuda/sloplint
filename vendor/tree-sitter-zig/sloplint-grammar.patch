@@ -5,11 +5,23 @@
 # union). The queries commit 5ce23f05 rides directly in
 # queries/highlights.scm, not in this grammar.js-only patch. All other
 # hunks are self-authored (Z-A struct asm clobbers, Z-B async/await
-# identifiers, Z-C bare error-set field, bare-`bitpack` identifier);
+# identifiers, Z-C error-set fields, bare-`bitpack` identifier, Z-E empty
+# containers, Z-F negation and qualified error union payloads, Z-G
+# conditional element types, Z-H literal spellings as labels, Z-I
+# labeled slice endpoints);
 # see vendor/tree-sitter-zig/SLOPLINT.md.
 --- a/grammar.js
 +++ b/grammar.js
-@@ -63,6 +63,8 @@
+@@ -59,10 +59,17 @@
+     [$.while_expression],
+ 
+     [$.expression, $._function_prototype],
++    [$.expression, $._error_union_payload],
+     [$.expression, $.if_type_expression],
++    [$.primary_type_expression, $.block_label],
++    [$.block_label, $.boolean],
++    [$.container_field, $.block_label],
++    [$.parameter, $.block_label],
  
      [$.comptime_type_expression, $.expression],
      [$.comptime_type_expression, $.parameter],
@@ -18,16 +30,34 @@
    ],
  
    extras: $ => [
-@@ -126,7 +128,7 @@
+@@ -124,9 +131,9 @@
+         seq(
+           field('name', choice($.identifier, $._reserved_identifier, alias($.builtin_type, $.identifier))),
            ':',
-           field('type', choice($.primary_type_expression, $.if_type_expression, $.comptime_type_expression)),
+-          field('type', choice($.primary_type_expression, $.if_type_expression, $.comptime_type_expression)),
++          field('type', choice($.primary_type_expression, $.if_type_expression, $.comptime_type_expression, $.error_set_declaration)),
          ),
 -        field('name', choice($.primary_type_expression, $.if_type_expression, $.comptime_type_expression)),
 +        field('name', choice($.primary_type_expression, $.if_type_expression, $.comptime_type_expression, $.error_set_declaration)),
        ),
        optional($.byte_alignment),
        optional(seq('=', $.expression)),
-@@ -239,7 +241,7 @@
+@@ -208,7 +215,13 @@
+       optional($.address_space),
+       optional($.link_section),
+       optional($.calling_convention),
+-      field('type', choice($.type_expression, $.if_type_expression, $.comptime_type_expression)),
++      field('type', choice(
++        $.type_expression,
++        $.if_type_expression,
++        $.comptime_type_expression,
++        prec(1, $.error_union_type),
++        alias($._error_union_payload, $.error_union_type),
++      )),
+     ),
+ 
+     parameters: $ => seq('(', optionalCommaSep($.parameter), ')'),
+@@ -239,33 +252,33 @@
      ),
  
      struct_declaration: $ => seq(
@@ -36,7 +66,9 @@
        'struct',
        optional(seq('(', $.expression, ')')),
        '{',
-@@ -248,7 +250,7 @@
+-      $._container_members,
++      optional($._container_members),
+       '}',
      ),
  
      opaque_declaration: $ => seq(
@@ -44,8 +76,9 @@
 +      optional(choice('extern', 'packed', 'bitpack')),
        'opaque',
        '{',
-       $._container_members,
-@@ -256,7 +258,7 @@
+-      $._container_members,
++      optional($._container_members),
+       '}',
      ),
  
      enum_declaration: $ => seq(
@@ -54,7 +87,9 @@
        'enum',
        optional(seq('(', $.expression, ')')),
        '{',
-@@ -265,7 +267,7 @@
+-      $._container_members,
++      optional($._container_members),
+       '}',
      ),
  
      union_declaration: $ => seq(
@@ -63,7 +98,16 @@
        'union',
        optional(seq(
          '(',
-@@ -454,7 +456,10 @@
+@@ -276,7 +289,7 @@
+         ')',
+       )),
+       '{',
+-      $._container_members,
++      optional($._container_members),
+       '}',
+     ),
+ 
+@@ -454,7 +467,10 @@
        $.expression,
        ')',
      ),
@@ -75,7 +119,54 @@
  
      if_expression: $ => prec.right(seq(
        $._if_prefix,
-@@ -849,7 +854,10 @@
+@@ -660,7 +676,7 @@
+         'volatile',
+         'allowzero',
+       )),
+-      $.type_expression,
++      choice($.type_expression, $.if_type_expression),
+     )),
+ 
+     pointer_type: $ => prec.right(1, seq(
+@@ -686,7 +702,7 @@
+         'volatile',
+         'allowzero',
+       )),
+-      $.type_expression,
++      choice($.type_expression, $.if_type_expression),
+     )),
+ 
+     array_type: $ => prec(1, seq(
+@@ -694,11 +710,15 @@
+       $.expression,
+       optional(seq(':', $.expression)),
+       ']',
+-      $.type_expression,
++      choice($.type_expression, $.if_type_expression),
+     )),
+ 
+     error_union_type: $ => prec.right(2, seq(
+-      optional(field('error', $.type_expression)),
++      field('error', $.type_expression),
++      $._error_union_payload,
++    )),
++
++    _error_union_payload: $ => prec.right(seq(
+       '!',
+       field('ok', $.type_expression),
+     )),
+@@ -764,8 +784,8 @@
+ 
+     parenthesized_expression: $ => seq('(', $.expression, ')'),
+ 
+-    block_label: $ => prec(-1, seq(
+-      choice($.identifier, alias($.builtin_type, $.identifier)),
++    block_label: $ => prec.dynamic(1, seq(
++      choice($.identifier, alias($.builtin_type, $.identifier), alias($._reserved_identifier, $.identifier)),
+       ':',
+     )),
+     break_label: $ => seq(':', $.identifier),
+@@ -849,7 +869,10 @@
  
      builtin_identifier: _ => /@[A-Za-z_][A-Za-z0-9_]*/,
  

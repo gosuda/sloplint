@@ -1,1 +1,2 @@
 a.rb:2 info grep/no-dynamic-symbol
+a.rb:3 info grep/no-dynamic-symbol

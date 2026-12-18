@@ -1,0 +1,3 @@
+# Near-miss: the then-branch must exit unconditionally and the if must sit
+# in statement position. A logging then-branch, a tail-value if, an
+# assert-false (stripped by -noassert) and an else-less guard all stay silent.

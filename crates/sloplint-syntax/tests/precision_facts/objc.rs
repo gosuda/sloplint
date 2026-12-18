@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use sloplint_core::facts::{AmbientKind, ArgShape, ScrutineeKind};
+use sloplint_core::facts::{AmbientKind, ArgShape, CallKind, ScrutineeKind, Stmt};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
@@ -150,6 +150,89 @@ fn callee_chains_root_the_leftmost_identifier() {
     assert_eq!(
         calls, expected,
         "roots follow identifier chains, got {calls:?}"
+    );
+}
+
+#[test]
+fn catch_rethrows_only_the_bound_exception_or_a_bare_throw() {
+    let log = || Stmt::Call {
+        callee: "NSLog",
+        kind: CallKind::Plain,
+    };
+    let rethrow = [log(), Stmt::Rethrow];
+    let other = [log(), Stmt::Other];
+    for binding in ["id e", "NSException *e"] {
+        for (body, reachable) in [
+            (r#"NSLog(@"%@", e); @throw e;"#, &rethrow[..]),
+            (r#"NSLog(@"%@", e); @throw (e);"#, &rethrow[..]),
+            (r#"NSLog(@"%@", e); @throw;"#, &rethrow[..]),
+            (r#"NSLog(@"%@", e); @throw other;"#, &other[..]),
+            (r#"NSLog(@"%@", e); @throw [self other];"#, &other[..]),
+            (
+                r#"NSLog(@"%@", e); @throw e; [self recover];"#,
+                &rethrow[..],
+            ),
+            ("@throw e; [self recover];", &[Stmt::Rethrow][..]),
+        ] {
+            let source = format!(
+                r#"@class NSException;
+void NSLog(id message, ...);
+@interface Example
+- (void)recover;
+- (id)other;
+@end
+@implementation Example
+- (void)run:(id)other {{
+    @try {{ [self recover]; }}
+    @catch ({binding}) {{ {body} }}
+}}
+@end"#
+            );
+            let analysis = facts_of(&source);
+            assert!(
+                analysis.parse_error.is_none(),
+                "{source}: {:?}",
+                analysis.parse_error
+            );
+            let [handler] = analysis.facts.handlers.as_slice() else {
+                panic!("expected one handler in {source}");
+            };
+            assert!(
+                handler.stmts.starts_with(reachable),
+                "{source}: expected {reachable:?}, got {:?}",
+                handler.stmts
+            );
+        }
+    }
+}
+
+#[test]
+fn grouped_nsstring_arguments_preserve_the_static_text_length() {
+    let analysis = facts_of(
+        r#"void NSLog(id message, ...);
+void report(void) {
+    NSLog((@"cannot load file"));
+    NSLog((@"oops"));
+}"#,
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    let shapes = analysis
+        .facts
+        .calls
+        .iter()
+        .filter(|c| c.callee == "NSLog")
+        .map(|c| c.args.first().map(|a| &a.shape))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        shapes,
+        [
+            Some(&ArgShape::Str { longest_static: 16 }),
+            Some(&ArgShape::Str { longest_static: 4 }),
+        ]
     );
 }
 

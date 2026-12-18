@@ -81,7 +81,7 @@ impl Default for ProjectConfig {
             fail_on_skipped: false,
             exclude: split_csv(DEFAULT_EXCLUDE),
             extend_exclude: Vec::new(),
-            test_globs: split_csv(DEFAULT_TEST_GLOBS),
+            test_globs: owned(DEFAULT_TEST_GLOBS),
             bench_globs: split_csv(DEFAULT_BENCH_GLOBS),
             example_globs: split_csv(DEFAULT_EXAMPLE_GLOBS),
             support_globs: split_csv(DEFAULT_SUPPORT_GLOBS),
@@ -231,6 +231,7 @@ fn max_file_bytes_error(origin: &str, limit: i64) -> ConfigError {
         message: format!("max_file_bytes {limit} exceeds ceiling of {MAX_SOURCE_FILE_BYTES} bytes"),
     }
 }
+
 fn merge_project(
     config: &mut Config,
     project: RawProject,
@@ -256,7 +257,10 @@ fn merge_project(
     overwrite(&mut target.entry_globs, project.entry_globs);
     overwrite(&mut target.data_globs, project.data_globs);
     if let Some(limit) = project.max_file_bytes {
-        let bytes = u64::try_from(limit).map_err(|_| max_file_bytes_error(origin, limit))?;
+        let bytes = u64::try_from(limit).map_err(|_| ConfigError::Toml {
+            origin: origin.to_owned(),
+            message: format!("max_file_bytes {limit} must be a non-negative integer"),
+        })?;
         if bytes > MAX_SOURCE_FILE_BYTES {
             return Err(max_file_bytes_error(origin, limit));
         }
@@ -509,7 +513,7 @@ const DEFAULT_LOG_CALLEES: [(&str, &str); 31] = [
         "lean",
         "dbg_trace,IO.println,IO.print,logInfo,logWarning,logError",
     ),
-    ("quint", "print"),
+    ("quint", "print,q::debug"),
     ("tlaplus", "Print,PrintT"),
     // Alloy has no logging or output facility. The sentinel ends in `!`,
     // which the Alloy `name` regex cannot produce, so no callee can ever
@@ -531,20 +535,11 @@ const DEFAULT_LOG_CALLEES: [(&str, &str); 31] = [
     ),
 ];
 
-const DEFAULT_EXCLUDE: &str = "**/node_modules/**,**/target/**,**/vendor/**,**/dist/**,**/build/**,**/.venv/**,**/venv/**,**/__pycache__/**,**/*.d.ts,**/.git/**,**/.sloplint/**";
-
-const DEFAULT_TEST_GLOBS: &str = "**/tests/**,**/test/**,**/__tests__/**,**/*_test.go,**/*_test.lgo,**/test_*.py,**/*_test.py,**/*.test.ts,**/*.test.tsx,**/*.spec.ts,**/*.spec.tsx,**/*_test.c,**/test_*.c,**/*_test.cc,**/*_test.cpp,**/*_test.cxx,**/*_unittest.cc,**/test_*.cc,**/test_*.cpp,**/*Tests.m,**/*Tests.cs,**/*Test.cs,**/*.Tests/**,**/*_test.dart,**/*Spec.scala,**/*Test.scala,**/*Suite.scala,**/*.test.js,**/*.test.jsx,**/*.test.mjs,**/*.test.cjs,**/*.spec.js,**/*.spec.jsx,**/*.spec.mjs,**/*.spec.cjs,**/*Test.java,**/*Tests.java,**/*Test.kt,**/*Tests.kt,**/Tests/**,**/*Tests.swift,**/*Test.php,**/*_spec.rb,**/*_test.rb,**/spec/**,**/*.bats,**/test_*.sh,**/*_test.sh,**/tests/**/*.sh,**/*.Tests.ps1,**/*.tests.ps1,**/tests/**/*.ps1,**/test.rkt,**/tests.rkt,**/test.rktl,**/tests.rktl,**/test.rktd,**/tests.rktd";
-
-const DEFAULT_BENCH_GLOBS: &str = "**/benches/**,**/bench/**,**/benchmarks/**,**/benchmark/**,**/fuzz/**,**/fuzz_targets/**,**/*_bench.rs,**/*.bench.ts,**/*.bench.tsx,**/*.bench.js,**/*.bench.mjs,**/*_bench.py,**/bench_*.py,**/*_benchmark.cc,**/*_benchmark.cpp,**/*_bench.cc,**/*_bench.cpp,**/*_fuzzer.cc,**/*_fuzzer.cpp,**/src/jmh/**";
-
-const DEFAULT_EXAMPLE_GLOBS: &str = "**/examples/**,**/example/**,**/_examples/**";
-
-const DEFAULT_SUPPORT_GLOBS: &str = "**/conftest.py,**/testutil/**,**/testutils/**,**/test_util/**,**/test_utils/**,**/test_helpers/**,**/test_support/**,**/testing/**,**/tests/common/**,**/tests/support/**,**/tests/shared/**,**/tests/helpers/**,**/test/common/**,**/test/support/**,**/test/shared/**,**/test/helpers/**,**/spec/support/**,**/__mocks__/**";
-
-const DEFAULT_ENTRY_GLOBS: &str = "**/src/main.rs,**/src/bin/**,**/build.rs,**/main.go,**/main.lgo,**/cmd/**,**/__main__.py,**/manage.py,**/scripts/**";
-
-const DEFAULT_DATA_GLOBS: &str =
-    "**/testdata/**,**/test-data/**,**/__fixtures__/**,**/__snapshots__/**";
+mod globs;
+use globs::{
+    DEFAULT_BENCH_GLOBS, DEFAULT_DATA_GLOBS, DEFAULT_ENTRY_GLOBS, DEFAULT_EXAMPLE_GLOBS,
+    DEFAULT_EXCLUDE, DEFAULT_SUPPORT_GLOBS, DEFAULT_TEST_GLOBS,
+};
 
 #[cfg(test)]
 #[path = "config_tests.rs"]

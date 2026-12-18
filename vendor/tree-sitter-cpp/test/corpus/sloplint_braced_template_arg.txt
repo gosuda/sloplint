@@ -1,0 +1,151 @@
+==================================================================
+Braced designated initializer as class-type template argument
+==================================================================
+
+struct Cost { double scale = 0; double offset = 0; };
+template <Cost kCost> struct Timer { Timer(int limit, int work) {} };
+template <Cost kCost> int Charge(int work) { return work; }
+using SlowTimer = Timer<{.scale = 1.0e-06}>;
+
+void Run(int limit) {
+  Timer<{.scale = 2.5e-08, .offset = 5.5e-08}> timer(limit, 2);
+  Timer<{0.5, 1.0}> positional{limit, 3};
+  Timer<{}> idle(limit, 0);
+  Charge<{.scale = 3.0e-07}>(limit);
+}
+
+---
+
+(translation_unit
+  (struct_specifier
+    (type_identifier)
+    (field_declaration_list
+      (field_declaration
+        (primitive_type)
+        (field_identifier)
+        (number_literal))
+      (field_declaration
+        (primitive_type)
+        (field_identifier)
+        (number_literal))))
+  (template_declaration
+    (template_parameter_list
+      (parameter_declaration
+        (type_identifier)
+        (identifier)))
+    (struct_specifier
+      (type_identifier)
+      (field_declaration_list
+        (function_definition
+          (function_declarator
+            (identifier)
+            (parameter_list
+              (parameter_declaration
+                (primitive_type)
+                (identifier))
+              (parameter_declaration
+                (primitive_type)
+                (identifier))))
+          (compound_statement)))))
+  (template_declaration
+    (template_parameter_list
+      (parameter_declaration
+        (type_identifier)
+        (identifier)))
+    (function_definition
+      (primitive_type)
+      (function_declarator
+        (identifier)
+        (parameter_list
+          (parameter_declaration
+            (primitive_type)
+            (identifier))))
+      (compound_statement
+        (return_statement
+          (identifier)))))
+  (alias_declaration
+    (type_identifier)
+    (type_descriptor
+      (template_type
+        (type_identifier)
+        (template_argument_list
+          (initializer_list
+            (initializer_pair
+              (field_designator
+                (field_identifier))
+              (number_literal)))))))
+  (function_definition
+    (primitive_type)
+    (function_declarator
+      (identifier)
+      (parameter_list
+        (parameter_declaration
+          (primitive_type)
+          (identifier))))
+    (compound_statement
+      (declaration
+        (template_type
+          (type_identifier)
+          (template_argument_list
+            (initializer_list
+              (initializer_pair
+                (field_designator
+                  (field_identifier))
+                (number_literal))
+              (initializer_pair
+                (field_designator
+                  (field_identifier))
+                (number_literal)))))
+        (init_declarator
+          (identifier)
+          (argument_list
+            (identifier)
+            (number_literal))))
+      (declaration
+        (template_type
+          (type_identifier)
+          (template_argument_list
+            (initializer_list
+              (number_literal)
+              (number_literal))))
+        (init_declarator
+          (identifier)
+          (initializer_list
+            (identifier)
+            (number_literal))))
+      (declaration
+        (template_type
+          (type_identifier)
+          (template_argument_list
+            (initializer_list)))
+        (init_declarator
+          (identifier)
+          (argument_list
+            (identifier)
+            (number_literal))))
+      (expression_statement
+        (call_expression
+          (template_function
+            (identifier)
+            (template_argument_list
+              (initializer_list
+                (initializer_pair
+                  (field_designator
+                    (field_identifier))
+                  (number_literal)))))
+          (argument_list
+            (identifier)))))))
+
+==================================================================
+Braced template argument with missing designated value
+:error
+==================================================================
+
+struct Cost { double scale = 0; double offset = 0; };
+template <Cost kCost> struct Timer { Timer(int limit, int work) {} };
+
+void Run(int limit) {
+  Timer<{.scale = 2.5e-08, .offset = }> timer(limit, 2);
+}
+
+---

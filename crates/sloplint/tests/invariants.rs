@@ -11,6 +11,8 @@ mod corpus_invariants;
 mod custom_files;
 #[path = "invariants/isolated_cache.rs"]
 mod isolated_cache;
+#[path = "invariants/language_boundaries.rs"]
+mod language_boundaries;
 #[path = "invariants/ocaml_interface.rs"]
 mod ocaml_interface;
 #[path = "invariants/persistence.rs"]

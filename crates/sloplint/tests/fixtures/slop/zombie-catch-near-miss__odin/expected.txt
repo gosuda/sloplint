@@ -1,2 +1,4 @@
 # Near-miss: the rule fires nothing here. a.odin checks the result and handles it; propagation/a.odin
 # is a separate package: propagation is not a handler, `or_return` returns the error without handling it.
+# guards.odin: a bare propagation, a logged error turned into a status, an empty check with an else, a deferred cleanup check, and a nil check on a value that is no error.
+# call_results.odin: an err-named result whose type, declared in this file, is a pointer, a Maybe of a builtin, or a grouped pointer result holds no error.

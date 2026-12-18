@@ -3,3 +3,19 @@ import "reflect"
 func Lookup(v reflect.Value) reflect.Value {
 	return v.MethodByName("Foo")
 }
+
+type ledger struct{}
+
+func (ledger) MethodByName(name string) string {
+	return "ledger:" + name
+}
+
+func Fetch(l ledger, name string) string {
+	return l.MethodByName(name)
+}
+
+func FetchFromLocal(name string) string {
+	var explicit ledger
+	target := ledger{}
+	return explicit.MethodByName(name) + target.MethodByName(name)
+}

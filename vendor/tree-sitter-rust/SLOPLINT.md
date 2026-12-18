@@ -2,20 +2,21 @@ SLOPLINT NOTES FOR VENDORED tree-sitter-rust
 =============================================
 
 Upstream repo: https://github.com/tree-sitter/tree-sitter-rust
-Upstream tag: v0.24.2 (commit 77a3747266f4d621d0757825e6b11edcbf991ca5).
+Published crate commit: e2bee853694a1d3e0f6ef308fe3674542fec95d7.
+Upstream tag: v0.24.2 points to 77a3747266f4d621d0757825e6b11edcbf991ca5.
 Published crate: tree-sitter-rust 0.24.2 (name and version unchanged).
-Regenerated: 2026-10-20 with tree-sitter-cli 0.27.1.
+Regenerated: 2026-12-13 with tree-sitter-cli 0.27.1.
 
-Command used (run in a clean v0.24.2 checkout after editing grammar.js):
+Regenerate from the patched crate sources with tree-sitter-cli 0.27.1:
 
-  tree-sitter generate
+  tree-sitter generate --abi 15 --js-runtime native
 
 Regenerated files: src/parser.c, src/grammar.json, src/node-types.json,
 src/tree_sitter/array.h. The array.h change is the CLI 0.27.1 bundled
 runtime header (C++ decltype cast fix); scanner.c is byte-identical to
-upstream. The full grammar.js diff against the v0.24.2 tag is saved in
+upstream. The full grammar.js diff against the published crate is saved in
 sloplint-grammar.patch. Guard cases live in
-test/corpus/sloplint_cases.txt (22 cases, upstream corpus format).
+test/corpus/sloplint_cases.txt (27 cases, upstream corpus format).
 
 Why vendored: several valid Rust constructs fail to parse with 0.24.2
 and make sloplint skip whole files with meta/parse-error. Each fix below
@@ -65,6 +66,12 @@ Grammar.js changes, one bullet per construct fixed:
 - Row 18: `range_expression` accepts a prefix `..=` (`..=5`,
   `|end| ..=end`). Without it `..=5` silently misparsed as an
   assignment of `5` to the range `..`, and `..=end` failed outright.
+- Row 18 (cont.): In `0..[1, 2, 5][i]`, the index belongs to the
+  range endpoint. This also applies to `..=` and to ranges with no
+  lower bound. An incomplete index and `0..1..3` remain syntax
+  errors. See `indexed_array_range_half_open_endpoint_parses` in
+  `crates/sloplint-syntax/tests/grammar_gaps/rust.rs`. With
+  tree-sitter-cli 0.27.1 and ABI 15, all 27 local cases passed.
 - Row 19: a where predicate may end in a bare colon with empty bounds
   (`where C: {}`). This is a declared conflict; the empty branch only
   applies before `,` or a block and never before a bound.
@@ -74,8 +81,25 @@ Grammar.js changes, one bullet per construct fixed:
   as a variable, field, parameter, or type name keep parsing.
 - Row 21: `struct_pattern` accepts a turbofish type
   (`let R::<u8> { s, e } = r;`).
+- Row 21 (cont.): `field_pattern` accepts a decimal tuple index as a field name in the colon form (`let S { 0: a, 10: b, .. } = s;`, nushell `TypeMismatch { 0: expected, 1: found, .. }`). Only `0` and `[1-9][0-9]*` are accepted; hex, suffixed, underscored, leading-zero, negative, float and shorthand indices stay errors, as rustc rejects them. The `ref`/`mut` prefix moves to the shorthand form only, so `ref 0: a`, `mut 0: a` and `ref a: b` are errors, as in rustc.
+- Function pointer and callable trait casts accept inferred reference
+  targets, as in Deno's `Box<dyn Fn(&_, &_) -> _>` and Wasmtime's
+  `fn(&_)`. Function types use parameter names or `_` before a colon,
+  not destructuring patterns. This keeps `_` inside `&_` in type
+  position, including in tuples and slices. Definitions still parse
+  `&_: &u8` as a reference pattern and reject `fn missing(&_) {}`.
+  This local patch preserves the `parameters`, `parameter` and
+  `variadic_parameter` nodes and their fields. The reproductions come
+  from the public Rust corpus. No upstream patch was used.
 
-Constructs verified fixed: all of the above, each with a corpus case in
+- Closure parameters accept a trailing comma after the last parameter. A comma without a parameter, doubled separators and a missing closing bar remain errors.
+- Type paths accept an explicit `::` before generic arguments. This
+  includes nested applications such as `Vec::<Option::<u8>>::new()`,
+  argument and result types, and trait bounds. These paths keep the
+  `generic_type` node. The Rust grammar gap tests reject incomplete
+  type arguments. The syntax controls use rustc 1.100.0, edition 2024.
+
+The original regression cases are in
 test/corpus/sloplint_cases.txt.
 
 Constructs known still failing (deliberately, rustc rejects them too):
@@ -99,6 +123,9 @@ without a `bounds` field; the adapter never reads that field.
 Corpus results with tree-sitter-cli 0.27.1 `tree-sitter test`:
 
 - Before (pristine v0.24.2 checkout): 151/151 pass.
-- After (patched): 151/151 pass, plus 22/22 new sloplint cases.
+- Before the numeric tuple-field change: 151/151 upstream and 22/22 local cases passed.
+- With inferred function parameters: 27/27 local cases passed. The two
+  new positive cases also compile with rustc 1.100.1 in editions 2015,
+  2021 and 2024. This vendored copy contains only the local cases.
 - One interim regression during development (`impl 'a + Clone` tree
   shape) was caught by the corpus and reverted before vendoring.

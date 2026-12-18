@@ -534,6 +534,50 @@ class Alphabet {
               (integer_literal))))))))
 
 ================================================================================
+Ownership accessors
+================================================================================
+
+class OwnershipAccessors {
+    var borrowed: Int {
+        borrowing get { 1 }
+    }
+    var consumed: Int {
+        consuming get { 2 }
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    (type_identifier)
+    (class_body
+      (property_declaration
+        (value_binding_pattern)
+        (pattern
+          (simple_identifier))
+        (type_annotation
+          (user_type
+            (type_identifier)))
+        (computed_property
+          (computed_getter
+            (getter_specifier)
+            (statements
+              (integer_literal)))))
+      (property_declaration
+        (value_binding_pattern)
+        (pattern
+          (simple_identifier))
+        (type_annotation
+          (user_type
+            (type_identifier)))
+        (computed_property
+          (computed_getter
+            (getter_specifier)
+            (statements
+              (integer_literal))))))))
+
+================================================================================
 Class declaration without any newlines
 ================================================================================
 

@@ -46,10 +46,9 @@ impl FileRule for NoWildcardImport {
             return;
         }
         for import in &facts.imports {
-            if import.kind != ImportKind::Wildcard
+            if !opens_names(facts.lang, import)
                 || import.scope != ImportScope::Module
-                || prelude_segment(import)
-                || self_segment(import)
+                || (facts.lang == Lang::Rust && rust_glob_exempt(&import.module))
             {
                 continue;
             }
@@ -59,22 +58,31 @@ impl FileRule for NoWildcardImport {
                 INFO.id,
                 Severity::Major,
                 format!("wildcard import from `{}`", import.module),
-                "list the imported names explicitly".to_string(),
+                match facts.lang {
+                    Lang::Tlaplus => "name the instance and qualify references to its definitions",
+                    Lang::Alloy => "name the opened module with `as` and qualify its members",
+                    _ => "list the imported names explicitly",
+                }
+                .to_string(),
             ));
         }
     }
 }
 
-fn prelude_segment(import: &Import<'_>) -> bool {
-    import
-        .module
-        .split([':', '.'])
-        .any(|segment| segment == "prelude" || segment.ends_with("_prelude"))
+fn opens_names(lang: Lang, import: &Import<'_>) -> bool {
+    import.kind == ImportKind::Wildcard
+        || (matches!(lang, Lang::Dart | Lang::Swift)
+            && import.kind == ImportKind::Namespace
+            && import.alias.is_none()
+            && !import.is_reexport)
 }
 
-fn self_segment(import: &Import<'_>) -> bool {
-    let module = import.module.as_ref();
-    module == "self" || module.starts_with("self::")
+fn rust_glob_exempt(module: &str) -> bool {
+    module == "self"
+        || module.starts_with("self::")
+        || module
+            .split("::")
+            .any(|segment| segment == "prelude" || segment.ends_with("_prelude"))
 }
 
 #[cfg(test)]
@@ -108,12 +116,15 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         }
@@ -147,6 +158,33 @@ mod tests {
             vec![import("crate::alloc_prelude", ImportScope::Module)],
         );
         assert!(out.is_empty(), "prelude globs stay silent: {out:?}");
+    }
+
+    #[test]
+    fn rust_glob_exemptions_do_not_apply_to_other_languages() {
+        for lang in [Lang::Tlaplus, Lang::Python, Lang::Java] {
+            let mut facts = facts(vec![
+                import("Registry_prelude", ImportScope::Module),
+                import("prelude", ImportScope::Module),
+                import("self", ImportScope::Module),
+            ]);
+            facts.lang = lang;
+            let mut out = Vec::new();
+            rule().check(&facts, &mut out);
+            let messages: Vec<_> = out
+                .iter()
+                .map(|finding| finding.message.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                messages,
+                vec![
+                    "wildcard import from `Registry_prelude`",
+                    "wildcard import from `prelude`",
+                    "wildcard import from `self`",
+                ],
+                "Registry_prelude, prelude, and self are ordinary wildcard sources outside Rust: {messages:?}"
+            );
+        }
     }
 
     #[test]

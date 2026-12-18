@@ -11,7 +11,7 @@ use crate::hooks::{
 };
 
 use super::calls::builtin_name;
-use super::funcs::has_pub;
+use super::funcs::zig_visibility;
 use super::write_root;
 
 fn case_has_enum(cx: &Cx<'_, '_>, s: Node<'_>) -> bool {
@@ -198,11 +198,7 @@ pub(crate) fn zig_typedef<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'
         return None;
     }
     let name_node = first_named_child_matching(holder, &["identifier"])?;
-    let visibility = if has_pub(holder) {
-        Visibility::Exported
-    } else {
-        Visibility::Private
-    };
+    let visibility = zig_visibility(holder, cx);
     let abstraction = n.kind() == "opaque_declaration";
     let name = text(cx, name_node);
     let exported = visibility == Visibility::Exported;

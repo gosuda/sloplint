@@ -1,0 +1,5 @@
+# Positive: `else` follows a branch that exits with `return` or `throw`.
+src/guard.scala:5 info slop/redundant-else
+src/guard.scala:14 info slop/redundant-else
+src/guard.scala:21 info slop/redundant-else
+src/guard.scala:26 info slop/redundant-else

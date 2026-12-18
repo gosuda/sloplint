@@ -1,0 +1,268 @@
+================================================================================
+Re-export from clause with import attributes
+================================================================================
+
+export * from "pkg" with { type: "json" };
+export * as ns from "pkg" with { "resolution-mode": "import", for: "k", type: "v", };
+export { "default" as payload } from "pkg" with {};
+export {} from "pkg" with { default: "js" };
+
+---
+
+(program
+  (export_statement
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment))))))
+  (export_statement
+    (namespace_export
+      (identifier))
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (string
+            (string_fragment))
+          value: (string
+            (string_fragment)))
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment)))
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment))))))
+  (export_statement
+    (export_clause
+      (export_specifier
+        name: (string
+          (string_fragment))
+        alias: (identifier)))
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object)))
+  (export_statement
+    (export_clause)
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment)))))))
+
+================================================================================
+Import attributes continue across line terminators and comments
+================================================================================
+
+import "pkg"
+with { type: "json" }
+[0];
+export { data }
+from "pkg"
+with { type: "json" }
+(run)();
+export * from "pkg" /* a
+*/ with /* b */ { k: "v" } // c
+/* d */ /a/.test(a);
+const x = 1;
+export { x }
+fromage();
+export * from "pkg"
+withhold: foo();
+
+---
+
+(program
+  (import_statement
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment))))))
+  (expression_statement
+    (array
+      (number)))
+  (export_statement
+    (export_clause
+      (export_specifier
+        name: (identifier)))
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment))))))
+  (expression_statement
+    (call_expression
+      function: (parenthesized_expression
+        (identifier))
+      arguments: (arguments)))
+  (export_statement
+    source: (string
+      (string_fragment))
+    (comment)
+    (import_attribute
+      (comment)
+      (object
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment)))))
+    (comment))
+  (comment)
+  (expression_statement
+    (call_expression
+      function: (member_expression
+        object: (regex
+          pattern: (regex_pattern))
+        property: (property_identifier))
+      arguments: (arguments
+        (identifier))))
+  (lexical_declaration
+    (variable_declarator
+      name: (identifier)
+      value: (number)))
+  (export_statement
+    (export_clause
+      (export_specifier
+        name: (identifier))))
+  (expression_statement
+    (call_expression
+      function: (identifier)
+      arguments: (arguments)))
+  (export_statement
+    source: (string
+      (string_fragment)))
+  (labeled_statement
+    label: (statement_identifier)
+    body: (expression_statement
+      (call_expression
+        function: (identifier)
+        arguments: (arguments)))))
+
+================================================================================
+Same-line statement after import attributes requires a separator
+:error
+================================================================================
+
+export * from "pkg" with {} [0];
+
+---
+
+================================================================================
+Empty comma in export or import clause is rejected
+:error
+================================================================================
+
+export {,} from "pkg" with {};
+
+---
+
+================================================================================
+Empty comma in named imports is rejected
+:error
+================================================================================
+
+import {,} from "pkg" with {};
+
+---
+
+================================================================================
+Empty comma in import attributes is rejected
+:error
+================================================================================
+
+export * from "pkg" with {,};
+
+---
+
+================================================================================
+Local export followed by from call on next line is rejected
+:error
+================================================================================
+
+const x = 1;
+export { x }
+from();
+
+---
+
+================================================================================
+Re-export followed by with statement on next line is rejected
+:error
+================================================================================
+
+export * from "pkg"
+with (obj) {}
+
+---
+
+================================================================================
+Computed key in import attributes is rejected
+:error
+================================================================================
+
+export * from "pkg" with { [k]: "json" };
+
+---
+
+================================================================================
+Spread in import attributes is rejected
+:error
+================================================================================
+
+import "pkg" with { ...opts };
+
+---
+
+================================================================================
+Non-string value in import attributes is rejected
+:error
+================================================================================
+
+export * from "pkg" with { type: f() };
+
+---
+
+================================================================================
+Numeric key in import attributes is rejected
+:error
+================================================================================
+
+export * from "pkg" with { 1: "json" };
+
+---
+
+================================================================================
+Legacy assert keyword on re-export is rejected
+:error
+================================================================================
+
+export * from "pkg" assert { type: "json" };
+
+---
+
+================================================================================
+Attributes on local export without from clause are rejected
+:error
+================================================================================
+
+const x = 1;
+export { x } with {};
+
+---

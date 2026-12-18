@@ -11,16 +11,28 @@
 //! grammar leaves as plain terms), which is the call. `for x in xs do`
 //! maps via the dedicated `for_loop` node; `while` inside `do` blocks
 //! still parses as generic `app` chains.
+//! A hidden `class` is an abstraction; `instance` declarations, `@[instance]`
+//! definitions, `deriving`, and subclass `extends` are its implementations.
 
-use sloplint_core::facts::{Import, Pos, Visibility, WildcardArm};
+use sloplint_core::facts::{
+    AmbientKind, Assertion, FieldCopy, Import, Pos, Visibility, WildcardArm,
+};
 use tree_sitter::Node;
 
 use crate::hooks::{CallHead, Cx, FunctionHead, LangHooks, TypeHead, child_by_field};
 use crate::spec::Role;
 
+mod ambient;
+mod barrel;
 mod calls;
+mod classes;
+mod flow;
 mod funcs;
 mod items;
+pub(crate) mod normalize;
+mod references;
+mod scope;
+pub(crate) mod variables;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("def", Role::Function),
@@ -39,6 +51,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("for_loop", Role::Loop),
     ("app", Role::Call),
     ("let", Role::Decl),
+    ("initialize", Role::Decl),
     ("have", Role::Decl),
     ("block_assign", Role::Write),
     ("import", Role::Import),
@@ -46,11 +59,16 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("export", Role::Import),
     ("inductive", Role::TypeDef),
     ("structure", Role::TypeDef),
+    ("declaration", Role::Impl),
+    ("deriving_cmd", Role::Impl),
     ("line_comment", Role::Comment),
     ("block_comment", Role::Comment),
     ("doc_comment", Role::Comment),
     ("module_doc_comment", Role::Comment),
     ("match_alt", Role::MatchArm),
+    ("struct_lit", Role::StructLit),
+    ("do_try", Role::Catch),
+    ("hash_cmd", Role::Assert),
 ];
 
 pub(crate) struct LeanHooks;
@@ -115,11 +133,25 @@ impl LangHooks for LeanHooks {
         funcs::closure_head(cx, n)
     }
 
+    fn function_symbols<'s>(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, 's>,
+        functions: &[sloplint_core::facts::Function<'s>],
+        _references: Vec<sloplint_core::facts::FunctionReference<'s>>,
+    ) -> sloplint_core::facts::FunctionSymbols<'s> {
+        references::function_symbols(cx, root, functions)
+    }
+
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
         parent.is_some_and(|parent| {
             parent.kind() == "if_then_else"
                 && child_by_field(parent, "else").is_some_and(|alt| alt.id() == n.id())
         })
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(cx, n)
     }
 
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
@@ -139,11 +171,54 @@ impl LangHooks for LeanHooks {
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
-        items::typedef_head(cx, n)
+        match n.kind() {
+            "declaration" | "deriving_cmd" => classes::impls_head(cx, n),
+            _ => items::typedef_head(cx, n),
+        }
+    }
+
+    fn handler<'s>(
+        &self,
+        n: Node<'_>,
+        cx: &Cx<'_, 's>,
+    ) -> Option<sloplint_core::facts::Handler<'s>> {
+        items::handler(cx, n)
+    }
+    fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
+        items::assertion(cx, n)
+    }
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        calls::sleep(cx, n)
     }
 
     fn match_arm(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<WildcardArm> {
         items::match_arm_head(n, cx)
+    }
+
+    fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
+        items::struct_lit(cx, n)
+    }
+
+    fn ambient<'s>(
+        &self,
+        n: Node<'_>,
+        cx: &Cx<'_, 's>,
+        in_function: bool,
+        out: &mut Vec<(AmbientKind, &'s str, Pos)>,
+    ) {
+        ambient::ambient(cx, n, in_function, out);
+    }
+
+    fn dynamic(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
+        calls::dynamic(cx, n)
+    }
+
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        barrel::type_module(cx, root)
     }
 }
 
@@ -154,7 +229,7 @@ mod tests {
     #[test]
     fn lean_only_kinds_keep_their_roles() {
         let spec = spec(sloplint_core::lang::Lang::Lean);
-        let source = "-- identity\ndef id (x : Nat) : Nat := x\ndef useIt : Nat := id 0\n";
+        let source = "-- identity\ndef id (x : Nat) : Nat := x\ndef useIt : Nat := id 0\n#guard id 0 == 0\ndef t : IO Unit := do\n  try pure () catch _ => pure ()\n";
         let mut parser = tree_sitter::Parser::new();
         parser
             .set_language(&spec.language)
@@ -177,6 +252,8 @@ mod tests {
                         ("explicit_binder", Role::None),
                         ("identifier", Role::None),
                         ("app", Role::Call),
+                        ("do_try", Role::Catch),
+                        ("hash_cmd", Role::Assert),
                         ("line_comment", Role::Comment),
                     ] {
                         let got = roles

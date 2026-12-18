@@ -1,2 +1,3 @@
 # near-miss: argument spans 5 lines < strict Minor(15).
 # Retired positive (CalcRetired.java): binary-operator arg is not a Collection, so it stays silent.
+# Bound.java: 17-line array creation in a binding initializer stays silent (initializes_binding exemption).

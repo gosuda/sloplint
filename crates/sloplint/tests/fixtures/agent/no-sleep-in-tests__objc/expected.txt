@@ -1,0 +1,12 @@
+# Positive: wall-clock sleep in a test-role file reports at the send.
+Tests/WaitTests.m:4 info agent/no-sleep-in-tests
+Tests/WaitTests.m:11 info agent/no-sleep-in-tests
+Tests/WaitTests.m:12 info agent/no-sleep-in-tests
+Tests/WaitTests.m:13 info agent/no-sleep-in-tests
+Tests/WaitTests.m:21 info agent/no-sleep-in-tests
+Tests/WaitTests.m:36 info agent/no-sleep-in-tests
+Tests/WaitTests.m:37 info agent/no-sleep-in-tests
+Tests/WaitTests.m:38 info agent/no-sleep-in-tests
+Tests/WaitTests.m:39 info agent/no-sleep-in-tests
+Tests/WaitTests.m:40 info agent/no-sleep-in-tests
+Tests/WaitTests.m:41 info agent/no-sleep-in-tests

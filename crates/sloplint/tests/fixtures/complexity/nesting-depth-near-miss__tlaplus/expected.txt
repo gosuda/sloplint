@@ -1,1 +1,2 @@
-# Near-miss: the rule fires nothing here.
+# Near-miss: IF nesting in a TLA+ operator is modeled behavior, so the rule
+# stays silent even at depth five (b.tla). a.tla stays shallow and silent too.

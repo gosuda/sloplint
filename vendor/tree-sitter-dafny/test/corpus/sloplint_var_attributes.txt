@@ -1,0 +1,341 @@
+================================================================================
+Such-that variable with a trigger attribute
+================================================================================
+
+method M() {
+  var k {:trigger P(k)} :| P(k);
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_decl
+    (identifier)
+    (formals)
+    (block_statement
+      (var_decl_statement
+        (case_pattern
+          (identifier))
+        (attribute
+          (identifier)
+          (equiv_expression
+            (implies_explies_expression
+              (logical_expression
+                (relational_expression
+                  (shift_term
+                    (term
+                      (factor
+                        (bitvector_factor
+                          (as_expression
+                            (unary_expression
+                              (suffix_expression
+                                (equiv_expression
+                                  (implies_explies_expression
+                                    (logical_expression
+                                      (relational_expression
+                                        (shift_term
+                                          (term
+                                            (factor
+                                              (bitvector_factor
+                                                (as_expression
+                                                  (unary_expression
+                                                    (name_segment
+                                                      (identifier))))))))))))
+                                (actual_binding
+                                  (equiv_expression
+                                    (implies_explies_expression
+                                      (logical_expression
+                                        (relational_expression
+                                          (shift_term
+                                            (term
+                                              (factor
+                                                (bitvector_factor
+                                                  (as_expression
+                                                    (unary_expression
+                                                      (name_segment
+                                                        (identifier)))))))))))))))))))))))))
+        (equiv_expression
+          (implies_explies_expression
+            (logical_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (suffix_expression
+                              (equiv_expression
+                                (implies_explies_expression
+                                  (logical_expression
+                                    (relational_expression
+                                      (shift_term
+                                        (term
+                                          (factor
+                                            (bitvector_factor
+                                              (as_expression
+                                                (unary_expression
+                                                  (name_segment
+                                                    (identifier))))))))))))
+                              (actual_binding
+                                (equiv_expression
+                                  (implies_explies_expression
+                                    (logical_expression
+                                      (relational_expression
+                                        (shift_term
+                                          (term
+                                            (factor
+                                              (bitvector_factor
+                                                (as_expression
+                                                  (unary_expression
+                                                    (name_segment
+                                                      (identifier))))))))))))))))))))))))))))
+
+================================================================================
+Typed ghost such-that variable with attributes before the operator and after assume
+================================================================================
+
+method M() {
+  ghost var w: bool {:nowarn} :| assume {:axiom} w;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_decl
+    (identifier)
+    (formals)
+    (block_statement
+      (var_decl_statement
+        (local_var_decl
+          (identifier)
+          (bool_type))
+        (attribute
+          (identifier))
+        (attribute
+          (identifier))
+        (equiv_expression
+          (implies_explies_expression
+            (logical_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (name_segment
+                              (identifier))))))))))))))))
+
+================================================================================
+Attributes on later variables of a declaration
+================================================================================
+
+method M() {
+  var lo, {:ghost} hi := Pick();
+  ghost var a: bool, {:assumption} b: bool;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_decl
+    (identifier)
+    (formals)
+    (block_statement
+      (var_decl_statement
+        (local_var_decl
+          (identifier))
+        (attribute
+          (identifier))
+        (local_var_decl
+          (identifier))
+        (rhs
+          (equiv_expression
+            (implies_explies_expression
+              (logical_expression
+                (relational_expression
+                  (shift_term
+                    (term
+                      (factor
+                        (bitvector_factor
+                          (as_expression
+                            (unary_expression
+                              (suffix_expression
+                                (equiv_expression
+                                  (implies_explies_expression
+                                    (logical_expression
+                                      (relational_expression
+                                        (shift_term
+                                          (term
+                                            (factor
+                                              (bitvector_factor
+                                                (as_expression
+                                                  (unary_expression
+                                                    (name_segment
+                                                      (identifier)))))))))))))))))))))))))
+      (var_decl_statement
+        (local_var_decl
+          (identifier)
+          (bool_type))
+        (attribute
+          (identifier))
+        (local_var_decl
+          (identifier)
+          (bool_type))))))
+
+================================================================================
+Let expressions with an attribute before the such-that operator
+================================================================================
+
+function F(): bool {
+  var s: bool {:nowarn} :| s; s
+}
+
+method M() {
+  assert var y: bool {:nowarn} :| y; y;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_decl
+    (identifier)
+    (formals)
+    (bool_type)
+    (function_body
+      (fn_let_expression
+        (case_pattern
+          (identifier)
+          (bool_type))
+        (attribute
+          (identifier))
+        (equiv_expression
+          (implies_explies_expression
+            (logical_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (name_segment
+                              (identifier))))))))))))
+        (equiv_expression
+          (implies_explies_expression
+            (logical_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (name_segment
+                              (identifier)))))))))))))))
+  (method_decl
+    (identifier)
+    (formals)
+    (block_statement
+      (assert_statement
+        (equiv_expression
+          (implies_explies_expression
+            (logical_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (let_expression
+                              (case_pattern
+                                (identifier)
+                                (bool_type))
+                              (attribute
+                                (identifier))
+                              (equiv_expression
+                                (implies_explies_expression
+                                  (logical_expression
+                                    (relational_expression
+                                      (shift_term
+                                        (term
+                                          (factor
+                                            (bitvector_factor
+                                              (as_expression
+                                                (unary_expression
+                                                  (name_segment
+                                                    (identifier))))))))))))
+                              (equiv_expression
+                                (implies_explies_expression
+                                  (logical_expression
+                                    (relational_expression
+                                      (shift_term
+                                        (term
+                                          (factor
+                                            (bitvector_factor
+                                              (as_expression
+                                                (unary_expression
+                                                  (name_segment
+                                                    (identifier)))))))))))))))))))))))))))
+
+================================================================================
+Leading attribute on a such-that variable keeps its shape
+================================================================================
+
+method M() {
+  var {:nowarn} z: bool :| z;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_decl
+    (identifier)
+    (formals)
+    (block_statement
+      (var_decl_statement
+        (attribute
+          (identifier))
+        (local_var_decl
+          (identifier)
+          (bool_type))
+        (equiv_expression
+          (implies_explies_expression
+            (logical_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (name_segment
+                              (identifier))))))))))))))))
+
+================================================================================
+Attribute before an assignment is an error
+:error
+================================================================================
+
+method M() {
+  var k {:trigger k} := 4;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file)
+
+================================================================================
+Attribute without a following variable is an error
+:error
+================================================================================
+
+method M() {
+  var lo, {:ghost} := 1, 2;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file)

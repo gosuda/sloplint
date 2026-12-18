@@ -1,0 +1,1 @@
+# Near-miss: constants are not enum-like, one variant is not a set, and a command result is not a scrutinee value.

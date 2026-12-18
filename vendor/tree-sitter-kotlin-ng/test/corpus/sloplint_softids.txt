@@ -179,6 +179,90 @@ internal class D
     (class_body)))
 
 ================================================================================
+K-NESTEDCTOR: nested class primary constructor on the next line
+================================================================================
+
+// `public class Builder\n  internal constructor(...)` inside a class body
+// — kotlinpoet, detekt. The scanner took `constructor` as a secondary
+// constructor of the outer class; Kotlin binds it to the open class head.
+
+class Outer(val y: Int) {
+    class Builder
+    internal constructor(val name: String) :
+        Base<Builder> {
+    }
+
+    class Symbols
+    /* levels */
+    constructor(x: Int)
+
+    class Inner : Base
+    constructor(z: String) : this(z.length)
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (line_comment)
+  (line_comment)
+  (line_comment)
+  (class_declaration
+    name: (identifier)
+    (primary_constructor
+      (class_parameters
+        (class_parameter
+          (identifier)
+          (user_type
+            (identifier)))))
+    (class_body
+      (class_declaration
+        name: (identifier)
+        (primary_constructor
+          (modifiers
+            (visibility_modifier))
+          (class_parameters
+            (class_parameter
+              (identifier)
+              (user_type
+                (identifier)))))
+        (delegation_specifiers
+          (delegation_specifier
+            (user_type
+              (identifier)
+              (type_arguments
+                (type_projection
+                  (user_type
+                    (identifier)))))))
+        (class_body))
+      (class_declaration
+        name: (identifier)
+        (block_comment)
+        (primary_constructor
+          (class_parameters
+            (class_parameter
+              (identifier)
+              (user_type
+                (identifier))))))
+      (class_declaration
+        name: (identifier)
+        (delegation_specifiers
+          (delegation_specifier
+            (user_type
+              (identifier)))))
+      (secondary_constructor
+        (function_value_parameters
+          (parameter
+            (identifier)
+            (user_type
+              (identifier))))
+        (constructor_delegation_call
+          (value_arguments
+            (value_argument
+              (navigation_expression
+                (identifier)
+                (identifier)))))))))
+
+================================================================================
 K-SUPERNL: superclass call arguments on the next line
 ================================================================================
 
@@ -327,3 +411,50 @@ fun f() {
             (call_expression
               (identifier)
               (value_arguments))))))))
+
+================================================================================
+K-WHERE: constraint after declaration, separate statements after expressions
+================================================================================
+
+fun <T> f(x: T)
+    where T : Any {
+    var where: T? = x
+    where?.toString()
+    where = null
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (type_parameters
+      (type_parameter
+        (identifier)))
+    name: (identifier)
+    (function_value_parameters
+      (parameter
+        (identifier)
+        (user_type
+          (identifier))))
+    (type_constraints
+      (type_constraint
+        (identifier)
+        (user_type
+          (identifier))))
+    (function_body
+      (block
+        (property_declaration
+          (variable_declaration
+            (identifier)
+            (nullable_type
+              (user_type
+                (identifier))))
+          (identifier))
+        (call_expression
+          (navigation_expression
+            (identifier)
+            (identifier))
+          (value_arguments))
+        (assignment
+          left: (identifier)
+          right: (identifier))))))

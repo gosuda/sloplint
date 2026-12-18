@@ -18,30 +18,38 @@
 - Copied verbatim from upstream: `Cargo.toml`, `Cargo.toml.orig`,
   `Cargo.lock`, `LICENSE`, `README.md`, `bindings/`, `queries/`,
   `tree-sitter.json`, and `test/corpus/*.txt` (10 files).
-- Changed: `grammar.js` and `src/scanner.c` (see `sloplint-grammar.patch`,
-  2925 lines, 73 hunks), and `src/` regenerated.
+- Changed: `grammar.js` and `src/scanner.c` (see `sloplint-grammar.patch`),
+  and `src/` regenerated.
 - Added: `test/corpus/sloplint_endnew.txt`, `sloplint_parenif.txt`,
   `sloplint_instar.txt`, `sloplint_oplam.txt`, `sloplint_multipat.txt`,
-  `sloplint_softkw.txt`, `sloplint_enum.txt`, `sloplint_opcmt.txt`.
+  `sloplint_softkw.txt`, `sloplint_enum.txt`, `sloplint_opcmt.txt`,
+  `sloplint_iftry.txt`.
 - Removed: `scala.so` (a stale build artifact with no references).
 
 ## Regeneration
 
 - Tool: tree-sitter CLI 0.27.1 (pinned binary), run in this directory:
-  `tree-sitter generate`. Give the run a private `TREE_SITTER_LIBDIR`
+  `tree-sitter generate --abi 15`. Give the run a private `TREE_SITTER_LIBDIR`
   and an isolated `XDG_CACHE_HOME`.
 - The generation reports the same warnings as pristine upstream HEAD:
   two `_definition`/`_pattern` supertype-inlined notes and one
   pre-existing unnecessary-conflict note
   (`_simple_expression`, `_single_lambda_param`).
-- Test: `tree-sitter test` in this directory: 367/367 (upstream cases
+- Test: `tree-sitter test` in this directory: 374/374 (upstream cases
   plus the sloplint files below).
 
 ## Changes to grammar.js
 
+A generator can have consecutive guards without a semicolon. For example, `for (x <- xs if present(x) if allowed(x)) yield send(x)` retains both guard calls.
+
+- Scala 3 permits Unicode decimal digits after the first character of an identifier, including in string interpolation. A digit cannot start the identifier.
+- A single non-ASCII mathematical operator can name a value or method, including `⁄` and `⦁`. The Scala 2 arrow `⇒` remains a lambda arrow.
+
 Kept hunks (each names the shape it fixes; none of these parses cleanly
 on pristine HEAD):
 
+- Scala 2 can use `enum`, `given` and `export` as infix and postfix
+  operator names. An enum declaration still needs its header and body.
 - SC-MULTIPAT: `val_definition`/`var_definition` take a comma-separated
   pattern list (`val a2_1, List(a2_2) = …`; SLS PatDef). Successors after
   the first comma exclude unparenthesized infix patterns, so
@@ -91,6 +99,18 @@ on pristine HEAD):
   `split_call_condition` reading (function plus arguments across the
   line break) instead of failing. Upstream e2f0983 covers only the
   same-line `then`; covered by `sloplint_parenif.txt`.
+- SC-IFTRY (local): an `if` branch can be a `try` followed by `else`,
+  as in Metals' `JavaDefinitionProvider.scala` and Scala's partest
+  `package.scala`. The shared control-tail gate does not distinguish
+  `else` from `finally`. A static right shift consumed the gate before
+  the parser could reduce the `try` and attach `else` to the `if`.
+  Keep both readings until the keyword decides. A direct nested `try`
+  body gets a dynamic preference so the nearest `try` still owns its
+  `catch` and `finally`. Reserve `catch` and `else` to prevent a missing
+  body from swallowing either keyword as an identifier. Scala 2 symbol
+  literals and backquoted names retain their identifier nodes. This
+  follows the Scala compiler's `Parsers.scala` (`expr0`, `IF` and `TRY`)
+  and `Scanners.scala` (`allKeywords`); no upstream patch was used.
 
 Dropped hunks (upstream now covers them, each verified clean on HEAD):
 
@@ -182,6 +202,10 @@ Guard hunk (the one intentional difference from upstream HEAD):
   indent could otherwise insert an automatic semicolon before a continued
   block argument (`g(1)` with a deeper `  { 2 }` line and `  { 3 }` after
   it keeps both continuations).
+- Soft modifiers need a definition or another modifier followed by a
+  definition. In `update map { x => f(x) }`, `update` is an ordinary
+  receiver. Parameter modifiers and the scrutinee of `inline match`
+  keep their own lookahead rules.
 - Upstream scanner work (perf lexing, trivial-end semicolon, continuing
   paren lines, NAME_GATE, word-operator EOL, case-body indent) is taken
   verbatim.
@@ -249,6 +273,15 @@ invalid-control guard only narrows the empty-body alternative.
   pattern lists; `(using T) => R` with a plain arrow.
 
 ## Verification
+
+- SC-IFTRY: the frozen parser passed 1 of the 7 new cases. The patched
+  parser passed all 7 and all 367 existing cases. The two source files
+  above now parse without error or missing nodes on tree-sitter 0.27.2.
+  In both trees the `try_expression` is the consequence and the `else`
+  branch is the alternative. The 49 already-clean Scala and Metals
+  source controls containing `try` retained their tree shapes.
+
+Earlier rebase checks:
 
 - Parse battery over the 28 sloplint corpus inputs: 27 clean, only the
   invalid control errors (byte-identical accept set to the vendored

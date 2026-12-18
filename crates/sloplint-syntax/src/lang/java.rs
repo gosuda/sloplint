@@ -1,4 +1,6 @@
-use sloplint_core::facts::{AmbientKind, Assertion, FieldCopy, Handler, Import, Pos, WildcardArm};
+use sloplint_core::facts::{
+    AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Pos, WildcardArm,
+};
 use tree_sitter::Node;
 
 use crate::hooks::{
@@ -8,7 +10,9 @@ use crate::hooks::{
 use crate::spec::Role;
 
 mod ambient;
+mod barrel;
 mod calls;
+mod copies;
 mod funcs;
 mod items;
 pub(crate) mod sleeps;
@@ -212,6 +216,10 @@ impl LangHooks for JavaHooks {
         }
     }
 
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        barrel::barrel(cx, root)
+    }
+
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
         items::typedef_head(cx, n)
     }
@@ -224,6 +232,10 @@ impl LangHooks for JavaHooks {
         items::handler_site(cx, n)
     }
 
+    fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
+        copies::copy_site(cx, n)
+    }
+
     fn ambient<'s>(
         &self,
         n: Node<'_>,
@@ -232,10 +244,6 @@ impl LangHooks for JavaHooks {
         out: &mut Vec<(AmbientKind, &'s str, Pos)>,
     ) {
         ambient::ambient_sites(cx, n, out);
-    }
-
-    fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
-        calls::struct_copy(cx, n)
     }
 
     fn dynamic(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {

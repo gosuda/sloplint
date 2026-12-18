@@ -105,10 +105,11 @@ module.exports = grammar({
     // Local ambiguity due to anonymous types:
     // See https://internals.rust-lang.org/t/pre-rfc-deprecating-anonymous-parameters/3710
     [$._type, $._pattern],
+    [$.generic_type_with_turbofish, $.generic_pattern],
     [$.unit_type, $.tuple_pattern],
     [$.scoped_identifier, $.scoped_type_identifier],
-    [$.parameters, $._pattern],
-    [$.parameters, $.tuple_struct_pattern],
+    [$._function_type_parameters, $._pattern],
+    [$._function_type_parameters, $.tuple_struct_pattern],
     [$.array_expression],
     [$.visibility_modifier],
     [$.visibility_modifier, $.scoped_identifier, $.scoped_type_identifier],
@@ -681,19 +682,35 @@ module.exports = grammar({
       '*',
     ),
 
-    parameters: $ => seq(
-      '(',
-      sepBy(',', seq(
-        repeat($.attribute_item),
-        choice(
-          $.parameter,
-          $.self_parameter,
-          $.variadic_parameter,
-          '_',
-          $._type,
-        ))),
-      optional(','),
-      ')',
+    parameters: $ => parameterList($,
+      $.parameter,
+      $.self_parameter,
+      $.variadic_parameter,
+    ),
+
+    _function_type_parameters: $ => parameterList($,
+      alias($._function_type_parameter, $.parameter),
+      alias($._function_type_variadic, $.variadic_parameter),
+    ),
+
+    _function_type_parameter_name: $ => seq(
+      field('pattern', choice(
+        $.identifier,
+        $._reserved_identifier,
+        alias(choice(...primitiveTypes), $.identifier),
+        '_',
+      )),
+      ':',
+    ),
+
+    _function_type_parameter: $ => seq(
+      $._function_type_parameter_name,
+      field('type', $._type),
+    ),
+
+    _function_type_variadic: $ => seq(
+      optional($._function_type_parameter_name),
+      '...',
     ),
 
     self_parameter: $ => seq(
@@ -752,6 +769,7 @@ module.exports = grammar({
       $.metavariable,
       $.pointer_type,
       $.generic_type,
+      alias($.generic_type_with_turbofish, $.generic_type),
       $.scoped_type_identifier,
       $.tuple_type,
       $.unit_type,
@@ -815,7 +833,7 @@ module.exports = grammar({
             'fn',
           ),
         ),
-        field('parameters', $.parameters),
+        field('parameters', alias($._function_type_parameters, $.parameters)),
       )),
       optional(seq('->', field('return_type', $._type))),
     ),
@@ -853,6 +871,7 @@ module.exports = grammar({
     generic_type_with_turbofish: $ => seq(
       field('type', choice(
         $._type_identifier,
+        $._reserved_identifier,
         alias(choice(...primitiveTypes), $.identifier),
         $.scoped_identifier,
       )),
@@ -1063,10 +1082,10 @@ module.exports = grammar({
     ),
 
     range_expression: $ => prec.left(PREC.range, choice(
-      seq($._expression, choice('..', '...', '..='), $._expression),
-      seq($._expression, '..'),
-      seq('..', $._expression),
-      seq('..=', $._expression),
+      seq($._expression_except_range, choice('..', '...', '..='), $._expression_except_range),
+      seq($._expression_except_range, '..'),
+      seq('..', $._expression_except_range),
+      seq('..=', $._expression_except_range),
       '..',
     )),
 
@@ -1339,12 +1358,12 @@ module.exports = grammar({
 
     closure_parameters: $ => seq(
       '|',
-      sepBy(',', seq(
-        repeat($.attribute_item),
-        choice(
-          $._pattern,
-          $.parameter,
-        ),
+      optional(seq(
+        sepBy1(',', seq(
+          repeat($.attribute_item),
+          choice($._pattern, $.parameter),
+        )),
+        optional(','),
       )),
       '|',
     ),
@@ -1355,7 +1374,7 @@ module.exports = grammar({
 
     continue_expression: $ => prec.left(seq('continue', optional($.label))),
 
-    index_expression: $ => prec(PREC.call, seq($._expression, '[', $._expression, ']')),
+    index_expression: $ => prec(PREC.call, seq($._expression_except_range, '[', $._expression, ']')),
 
     await_expression: $ => prec(PREC.field, seq(
       $._expression,
@@ -1478,12 +1497,14 @@ module.exports = grammar({
 
     field_pattern: $ => seq(
       repeat($.attribute_item),
-      optional('ref'),
-      optional($.mutable_specifier),
       choice(
-        field('name', alias($.identifier, $.shorthand_field_identifier)),
         seq(
-          field('name', $._field_identifier),
+          optional('ref'),
+          optional($.mutable_specifier),
+          field('name', alias($.identifier, $.shorthand_field_identifier)),
+        ),
+        seq(
+          field('name', choice($._field_identifier, alias(/0|[1-9][0-9]*/, $.integer_literal))),
           ':',
           field('pattern', $._pattern),
         ),
@@ -1729,4 +1750,16 @@ function sepBy1(sep, rule) {
  */
 function sepBy(sep, rule) {
   return optional(sepBy1(sep, rule));
+}
+
+function parameterList($, ...parameters) {
+  return seq(
+    '(',
+    sepBy(',', seq(
+      repeat($.attribute_item),
+      choice(...parameters, '_', $._type),
+    )),
+    optional(','),
+    ')',
+  );
 }

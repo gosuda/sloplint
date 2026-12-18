@@ -6,8 +6,8 @@ use sloplint_core::facts::Pos;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    Cx, FileSetKind, child_by_field, code_children, has_child_kind, named_children, pos_of,
-    rfind_named_child, text,
+    Cx, FileSetKind, child_by_field, code_children, first_of_kind, has_child_kind, named_children,
+    only_named_child_matching, pos_of, rfind_named_child, text,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -23,12 +23,19 @@ pub(crate) fn blocking_sleep(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
     let function = child_by_field(n, "function")?;
     let (form, name) = if function.kind() == "identifier" && ident(cx, function) == "Sleep" {
         (ImportForm::Function, "Sleep")
-    } else if function.kind() == "member_access_expression"
-        && child_by_field(function, "name")
-            .is_some_and(|name| name.kind() == "identifier" && ident(cx, name) == "Sleep")
-    {
-        let receiver = child_by_field(function, "expression")?;
-        let name = if path_is(receiver, cx, &["System", "Threading", "Thread"], false) {
+    } else {
+        let method = child_by_field(function, "name")?;
+        if method.kind() != "identifier" || ident(cx, method) != "Sleep" {
+            return None;
+        }
+        let receiver = match function.kind() {
+            "member_access_expression" => child_by_field(function, "expression")?,
+            "member_binding_expression" => chain_receiver(n, cx)?,
+            _ => return None,
+        };
+        let name = if receiver.kind() == "conditional_chain_expression" {
+            guarded_thread_name(receiver, cx)?
+        } else if path_is(receiver, cx, &["System", "Threading", "Thread"], false) {
             "System.Threading.Thread"
         } else if path_is(receiver, cx, &["System", "Threading", "Thread"], true) {
             "global::System.Threading.Thread"
@@ -38,8 +45,6 @@ pub(crate) fn blocking_sleep(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
             return None;
         };
         (ImportForm::Type, name)
-    } else {
-        return None;
     };
     let slot = match form {
         ImportForm::Type => FileSetKind::SleepModules,
@@ -59,6 +64,61 @@ pub(crate) fn blocking_sleep(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
         return None;
     }
     Some(pos_of(n))
+}
+
+fn guarded_thread_name(chain: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
+    let base = child_by_field(chain, "expression")?;
+    let path = if path_is(base, cx, &["System", "Threading"], true) {
+        "global::System.Threading.Thread"
+    } else if path_is(base, cx, &["System", "Threading"], false) {
+        "System.Threading.Thread"
+    } else {
+        return None;
+    };
+    let mut arm = only_named_child_matching(chain, |c| c.kind() == "preproc_if")?;
+    loop {
+        let condition = child_by_field(arm, "condition");
+        let alternative = child_by_field(arm, "alternative");
+        let member = only_named_child_matching(arm, |c| {
+            !c.is_extra() && Some(c) != condition && Some(c) != alternative
+        })?;
+        if member.kind() != "member_binding_expression" || has_child_kind(arm, "?") {
+            return None;
+        }
+        let name = child_by_field(member, "name")?;
+        if name.kind() != "identifier" || ident(cx, name) != "Thread" {
+            return None;
+        }
+        if arm.kind() == "preproc_else" {
+            return Some(path);
+        }
+        arm = alternative?;
+    }
+}
+
+fn chain_receiver<'t>(call: Node<'_>, cx: &Cx<'t, '_>) -> Option<Node<'t>> {
+    const SEGMENTS: &[&str] = &[
+        "?",
+        "member_binding_expression",
+        "invocation_expression",
+        "preproc_if",
+    ];
+    let mut segment = call;
+    for parent in cx.ancestors() {
+        match parent.kind() {
+            "conditional_chain_expression" if segment.kind() == "preproc_if" => {
+                return child_by_field(parent, "expression");
+            }
+            "preproc_if" | "preproc_elif" | "preproc_else" => {}
+            _ => return None,
+        }
+        let starts_alternative = matches!(segment.kind(), "preproc_elif" | "preproc_else");
+        if !starts_alternative && first_of_kind(parent, SEGMENTS)?.id() != segment.id() {
+            return None;
+        }
+        segment = parent;
+    }
+    None
 }
 
 fn imported_names<'s>(cx: &Cx<'_, 's>, wanted: ImportForm) -> Vec<&'s str> {

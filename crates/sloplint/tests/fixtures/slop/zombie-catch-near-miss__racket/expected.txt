@@ -1,0 +1,1 @@
+# Near miss: handlers return a fallback, log and recover, or rethrow without logging; the quoted handler list is data.

@@ -116,10 +116,20 @@ static SAMPLES: &[Sample] = &[
         file: "src/lib.ml",
         comment: |d| format!("(* {d} *)\n"),
         source: |d| format!("{d}let handle (flag : bool) (other : bool) = ()\n"),
-        control: &[("complexity/boolean-params", 1), ("grep/generic-name", 1)],
-        after_exact: &[("complexity/boolean-params", 2)],
+        control: &[
+            ("agent/explicit-boundary-types", 1),
+            ("complexity/boolean-params", 1),
+            ("grep/generic-name", 1),
+        ],
+        after_exact: &[
+            ("agent/explicit-boundary-types", 2),
+            ("complexity/boolean-params", 2),
+        ],
         family: "complexity/*",
-        after_family: &[("grep/generic-name", 2)],
+        after_family: &[
+            ("agent/explicit-boundary-types", 2),
+            ("grep/generic-name", 2),
+        ],
         query: "(let_binding) @match",
     },
     Sample {

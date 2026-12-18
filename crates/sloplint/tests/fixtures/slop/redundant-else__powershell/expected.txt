@@ -1,0 +1,7 @@
+# Positive: every `else` follows a branch that already exits.
+a.ps1:4 info slop/redundant-else
+a.ps1:12 info slop/redundant-else
+a.ps1:21 info slop/redundant-else
+nested.ps1:4 info slop/redundant-else
+nested.ps1:15 info slop/redundant-else
+nested.ps1:23 info slop/redundant-else

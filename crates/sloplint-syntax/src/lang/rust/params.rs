@@ -1,6 +1,8 @@
 use sloplint_core::facts::{Param, Pos, PrimitiveKind};
 use tree_sitter::Node;
 
+use super::boundary::resolves_to_bool;
+use super::identifier;
 use crate::hooks::{Cx, child_by_field, has_child_kind, named_children, pos_of, text};
 
 pub(super) fn push_ident_tree<'a>(root: Node<'a>, out: &mut Vec<Node<'a>>) {
@@ -8,19 +10,6 @@ pub(super) fn push_ident_tree<'a>(root: Node<'a>, out: &mut Vec<Node<'a>>) {
     while let Some(cur) = stack.pop() {
         if cur.kind() == "identifier" || cur.kind() == "shorthand_field_identifier" {
             out.push(cur);
-        } else {
-            push_pattern_kids(cur, &mut stack);
-        }
-    }
-}
-
-pub(super) fn push_mut_idents<'a>(root: Node<'a>, out: &mut Vec<Node<'a>>) {
-    let mut stack = vec![root];
-    while let Some(cur) = stack.pop() {
-        if cur.kind() == "mut_pattern"
-            || cur.kind() == "field_pattern" && has_child_kind(cur, "mutable_specifier")
-        {
-            push_ident_tree(cur, out);
         } else {
             push_pattern_kids(cur, &mut stack);
         }
@@ -107,11 +96,11 @@ pub(super) fn primitive_kind_of(ty: Option<&str>) -> PrimitiveKind {
     }
 }
 
-fn typed_param<'s>(name: &'s str, ty: Option<&'s str>) -> Param<'s> {
+fn typed_param<'s>(name: &'s str, ty: Option<&'s str>, kind: PrimitiveKind) -> Param<'s> {
     Param {
         name,
         ty,
-        primitive_kind: primitive_kind_of(ty),
+        primitive_kind: kind,
         has_default: false,
         bool_default: false,
         keyword_only: false,
@@ -123,15 +112,16 @@ fn push_pattern_params<'s>(
     cx: &Cx<'_, 's>,
     pattern: Node<'_>,
     ty: Option<&'s str>,
+    kind: PrimitiveKind,
     out: &mut Vec<Param<'s>>,
 ) {
     let mut ids = Vec::new();
     push_ident_tree(pattern, &mut ids);
     if ids.is_empty() {
-        out.push(typed_param("", ty));
+        out.push(typed_param("", ty, kind));
     }
     for id in ids {
-        out.push(typed_param(text(cx, id), ty));
+        out.push(typed_param(identifier(text(cx, id)), ty, kind));
     }
 }
 
@@ -146,8 +136,16 @@ pub(super) fn rust_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Param<
         let Some(pattern) = child_by_field(child, "pattern") else {
             continue;
         };
-        let ty = child_by_field(child, "type").map(|t| text(cx, t));
-        push_pattern_params(cx, pattern, ty, out);
+        let node = child_by_field(child, "type");
+        let ty = node.map(|t| text(cx, t));
+        let mut kind = primitive_kind_of(ty);
+        if matches!(kind, PrimitiveKind::Other)
+            && let Some(node) = node
+            && resolves_to_bool(cx, n, node)
+        {
+            kind = PrimitiveKind::Bool;
+        }
+        push_pattern_params(cx, pattern, ty, kind, out);
     }
 }
 
@@ -161,9 +159,9 @@ pub(super) fn closure_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Par
                 continue;
             };
             let ty = child_by_field(child, "type").map(|t| text(cx, t));
-            push_pattern_params(cx, pattern, ty, out);
+            push_pattern_params(cx, pattern, ty, primitive_kind_of(ty), out);
         } else if child.kind() != "attribute_item" {
-            push_pattern_params(cx, child, None, out);
+            push_pattern_params(cx, child, None, primitive_kind_of(None), out);
         }
     }
 }
@@ -175,13 +173,18 @@ pub(super) fn decl_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s st
                 return;
             };
             let mut found = Vec::new();
-            if has_child_kind(n, "mutable_specifier") {
-                push_ident_tree(pat, &mut found);
-            } else {
-                push_mut_idents(pat, &mut found);
-            }
+            push_ident_tree(pat, &mut found);
+            let mutable = has_child_kind(n, "mutable_specifier");
             for id in found {
-                out.push((text(cx, id), pos_of(id)));
+                let name = identifier(text(cx, id));
+                if is_pat_binding(name)
+                    || mutable
+                    || id
+                        .parent()
+                        .is_some_and(|p| has_child_kind(p, "mutable_specifier"))
+                {
+                    out.push((name, pos_of(id)));
+                }
             }
         }
         "for_expression" => {
@@ -268,7 +271,7 @@ fn push_flow_binder_names<'s>(cx: &Cx<'_, 's>, root: Node<'_>, out: &mut Vec<(&'
             let mut found = Vec::new();
             push_ident_tree(cur, &mut found);
             for id in found {
-                out.push((text(cx, id), pos_of(id)));
+                out.push((identifier(text(cx, id)), pos_of(id)));
             }
         } else {
             push_pattern_kids(cur, &mut stack);
@@ -297,7 +300,7 @@ fn push_shadow_pattern_names<'s>(cx: &Cx<'_, 's>, root: Node<'_>, out: &mut Vec<
             continue;
         }
         if cur.kind() == "identifier" || cur.kind() == "shorthand_field_identifier" {
-            let name = text(cx, cur);
+            let name = identifier(text(cx, cur));
             if is_pat_binding(name) {
                 out.push(name);
             }

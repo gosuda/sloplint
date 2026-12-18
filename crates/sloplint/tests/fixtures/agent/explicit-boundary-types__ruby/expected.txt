@@ -1,0 +1,2 @@
+format.rb:5 minor agent/explicit-boundary-types
+receiver.rb:5 minor agent/explicit-boundary-types

@@ -1,0 +1,3 @@
+# Positive: tuple argument spans lines 6-23 (18 lines >= strict Minor(15)); finding at the call.
+# Control: the two-element tuple on one line stays silent.
+src/renderer.scala:5 info grep/multiline-argument

@@ -1,0 +1,69 @@
+================================================================================
+A leading subscript belongs to the key path, not a call on a missing member
+================================================================================
+
+read(\.[index], \[Int].[0], \.[id: key]!)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (call_expression
+    (simple_identifier)
+    (call_suffix
+      (value_arguments
+        (value_argument
+          (key_path_expression
+            (value_argument
+              (simple_identifier))))
+        (value_argument
+          (key_path_expression
+            (array_type
+              (user_type
+                (type_identifier)))
+            (value_argument
+              (integer_literal))))
+        (value_argument
+          (key_path_expression
+            (value_argument
+              (value_argument_label
+                (simple_identifier))
+              (simple_identifier))
+            (bang)))))))
+
+================================================================================
+A key path subscript label requires a value
+================================================================================
+
+let path = \.[id:]
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (key_path_expression
+      (value_argument
+        (value_argument_label
+          (simple_identifier))
+        (bang
+          (MISSING "!"))))))
+
+================================================================================
+A space before an unwrap cannot terminate the path and force the whole expression
+================================================================================
+
+let key = \.[index] !
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (property_declaration
+    (value_binding_pattern)
+    (pattern
+      (simple_identifier))
+    (key_path_expression
+      (value_argument
+        (simple_identifier))))
+  (ERROR))

@@ -1,21 +1,20 @@
 use sloplint_core::facts::{Pos, Visibility};
-use sloplint_core::lang::Lang;
 use tree_sitter::Node;
 
-use super::OcamlHooks;
 use super::params::{is_let_binding, is_parameter, missing_of, ocaml_params, spec_signature};
+use super::{LOCAL_SCOPES, OcamlHooks};
 use crate::hooks::{
     Cx, FunctionHead, any_named_child, child_by_field, find_named_child, first_named_child,
     first_of_kind, named_children, pos_of, preceding_comments, text,
 };
 
 fn module_constrained(cx: &Cx<'_, '_>) -> bool {
-    for ancestor in cx.ancestors() {
-        if ancestor.kind() == "module_binding" {
-            return child_by_field(ancestor, "module_type").is_some();
-        }
-    }
-    false
+    cx.ancestors().any(|ancestor| {
+        matches!(
+            ancestor.kind(),
+            "module_binding" | "typed_module_expression"
+        ) && child_by_field(ancestor, "module_type").is_some()
+    })
 }
 
 fn push_pattern_name<'s>(cx: &Cx<'_, 's>, node: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
@@ -39,6 +38,10 @@ pub(crate) fn pattern_names<'s>(cx: &Cx<'_, 's>, pat: Node<'_>, out: &mut Vec<(&
         if kind == "field_pattern" {
             if let Some(inner) = child_by_field(node, "pattern") {
                 stack.push(inner);
+            } else if let Some(field_name) = first_of_kind(node, &["field_path"])
+                .and_then(|path| first_of_kind(path, &["field_name"]))
+            {
+                push_pattern_name(cx, field_name, out);
             }
             continue;
         }
@@ -165,9 +168,6 @@ pub(crate) fn function_head<'s>(
 ) -> Option<FunctionHead<'s>> {
     match n.kind() {
         "let_binding" => {
-            if cx.lang != Lang::Ocaml {
-                return None;
-            }
             let body = child_by_field(n, "body")?;
             let closure = body.kind() == "fun_expression" || body.kind() == "function_expression";
             let typed = any_named_child(n, |c| is_parameter(&c));
@@ -187,12 +187,23 @@ pub(crate) fn function_head<'s>(
         "value_specification" => {
             let name_node = first_of_kind(n, &["value_name"])?;
             let (params, return_type) = spec_signature(cx, n);
+            if params.is_empty() {
+                return None;
+            }
             let (doc, doc_pos) = preceding_comments(cx, n, &["comment"], &[]);
+            let local = cx
+                .ancestors()
+                .any(|parent| LOCAL_SCOPES.contains(&parent.kind()));
+            let visibility = if local {
+                Visibility::Private
+            } else {
+                Visibility::Exported
+            };
             Some(FunctionHead {
                 shadow_params: Vec::new(),
                 name: text(cx, name_node),
                 name_pos: pos_of(name_node),
-                visibility: Visibility::Exported,
+                visibility,
                 signature_forced: false,
                 entry_point: false,
                 in_test: false,
@@ -282,16 +293,25 @@ pub(crate) fn closure_head<'s>(
         && child_by_field(parent, "body").is_some_and(|b| b.id() == n.id())
     {
         if n.kind() == "function_expression" {
-            return Some(let_head(
-                cx,
-                parent,
-                parent,
-                n,
-                hooks.visibility_at(cx, parent),
-            ));
+            let mut head = let_head(cx, parent, parent, n, hooks.visibility_at(cx, parent));
+            head.return_type = spec_signature(cx, parent).1;
+            head.missing_annotations = missing_of(&head.params, head.return_type);
+            return Some(head);
         }
         let fun_body = child_by_field(n, "body")?;
         let mut head = let_head(cx, parent, n, fun_body, hooks.visibility_at(cx, parent));
+        if child_by_field(parent, "type").is_some() {
+            let (signature, result) = spec_signature(cx, parent);
+            for (param, declared) in head.params.iter_mut().zip(signature) {
+                if param.ty.is_none() {
+                    param.ty = declared.ty;
+                    param.primitive_kind = declared.primitive_kind;
+                }
+            }
+            head.return_type = result;
+        } else {
+            head.return_type = child_by_field(n, "type").map(|ty| text(cx, ty));
+        }
         let mut params = ocaml_params(cx, parent);
         params.append(&mut head.params);
         head.params = params;

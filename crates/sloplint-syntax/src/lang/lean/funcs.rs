@@ -1,11 +1,14 @@
 //! Lean definition, closure, parameter, and visibility heads.
 
+use std::cell::RefCell;
+
 use sloplint_core::facts::{Param, Pos, PrimitiveKind, Visibility};
 use tree_sitter::Node;
 
 use super::{COMMENT_KINDS, declaration_of, field_term};
 use crate::hooks::{
-    Cx, FunctionHead, child_by_field, named_children, pos_of, preceding_comments, text, trimmed,
+    Cx, FunctionHead, child_by_field, has_child_kind, named_children, pos_of, preceding_comments,
+    text, trimmed,
 };
 
 pub(crate) const BINDER_KINDS: &[&str] = &[
@@ -27,7 +30,7 @@ pub(crate) fn lean_primitive_kind(ty: Option<&str>) -> PrimitiveKind {
     }
 }
 
-fn binder_names<'s>(cx: &Cx<'_, 's>, binder: Node<'_>, out: &mut Vec<&'s str>) {
+pub(super) fn binder_names<'s>(cx: &Cx<'_, 's>, binder: Node<'_>, out: &mut Vec<&'s str>) {
     let mut cursor = binder.walk();
     for name in binder.children_by_field_name("name", &mut cursor) {
         if name.kind() == "identifier" {
@@ -140,13 +143,57 @@ fn declaration_text<'s>(cx: &Cx<'_, 's>, decl: Node<'_>, kind: &str) -> Option<&
         .map(|child| text(cx, child))
 }
 
+/// Whether the top-level command holding the visited node exports by scope.
+/// Outside the module system every non-`private` declaration is public; a
+/// `module` file exports only inside a `public section`. Scopes inherit
+/// publicness and nest once per name component, so `end A.B` closes two.
+fn scope_exports(cx: &Cx<'_, '_>) -> bool {
+    let command = cx.levels.get(1).and_then(|level| level.last());
+    let (Some(root), Some(&command)) = (cx.root(), command) else {
+        return true;
+    };
+    let scopes: RefCell<Option<Vec<bool>>> = RefCell::new(None);
+    cx.members
+        .state_before(root, command, |sibling| {
+            scope_marker(cx, sibling, &mut scopes.borrow_mut())
+        })
+        .unwrap_or(true)
+}
+
+fn scope_marker(
+    cx: &Cx<'_, '_>,
+    command: Node<'_>,
+    scopes: &mut Option<Vec<bool>>,
+) -> Option<bool> {
+    if command.kind() == "moduleTk" {
+        *scopes = Some(Vec::new());
+        return Some(false);
+    }
+    let open = scopes.as_mut()?;
+    match command.kind() {
+        "section" | "namespace" | "mutual" => {
+            let public = open.last() == Some(&true) || has_child_kind(command, "public");
+            open.resize(open.len() + name_depth(cx, command), public);
+        }
+        "end" => open.truncate(open.len().saturating_sub(name_depth(cx, command))),
+        _ => return None,
+    }
+    Some(open.last() == Some(&true))
+}
+
+/// Scopes a `section`, `namespace`, or `end` command opens or closes: one per
+/// name component, one when unnamed.
+pub(super) fn name_depth(cx: &Cx<'_, '_>, command: Node<'_>) -> usize {
+    child_by_field(command, "name")
+        .map_or(1, |name| super::items::components(text(cx, name)).count())
+}
+
 pub(crate) fn lean_visibility<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Visibility {
     if n.kind() == "example" || n.kind() == "where_aux_def" {
         return Visibility::Private;
     }
-    if let Some(decl) = declaration_of(n, cx)
-        && has_private_modifier(cx, decl)
-    {
+    let decl = declaration_of(n, cx);
+    if decl.is_some_and(|decl| has_private_modifier(cx, decl)) {
         return Visibility::Private;
     }
     let mut current = cx.parent();
@@ -156,7 +203,11 @@ pub(crate) fn lean_visibility<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Visibility {
         }
         current = cx.parent_of(node);
     }
-    Visibility::Exported
+    if decl.is_some_and(|decl| has_child_kind(decl, "public")) || scope_exports(cx) {
+        Visibility::Exported
+    } else {
+        Visibility::Private
+    }
 }
 
 fn lean_doc<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> (Vec<&'s str>, Option<Pos>) {
@@ -200,6 +251,17 @@ fn sole_app(body: Node<'_>) -> Option<Node<'_>> {
     }
 }
 
+fn section_callee<'s>(cx: &Cx<'_, 's>, mut app: Node<'_>) -> Option<&'s str> {
+    while app.kind() == "app" {
+        app = child_by_field(app, "fn")?;
+    }
+    if app.kind() != "identifier" {
+        return None;
+    }
+    let name = super::items::components(text(cx, app)).next()?;
+    cx.lean_variable(name, app.start_byte()).then_some(name)
+}
+
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> FunctionHead<'s> {
     let name_node = child_by_field(n, "name");
     let name = name_node.map_or("", |name| trimmed(cx, name));
@@ -214,8 +276,12 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> FunctionHead<'s
     let body = field_term(n, "body");
     let decl = declaration_of(n, cx);
     let (doc, doc_pos) = lean_doc(cx, n);
+    let sole = body.and_then(sole_app);
     FunctionHead {
-        shadow_params: Vec::new(),
+        shadow_params: sole
+            .and_then(|app| section_callee(cx, app))
+            .into_iter()
+            .collect(),
         name,
         name_pos: name_node.map_or_else(|| pos_of(n), pos_of),
         visibility: lean_visibility(cx, n),
@@ -233,7 +299,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> FunctionHead<'s
         missing_annotations,
         doc,
         doc_pos,
-        sole_call: body.and_then(sole_app).map(|app| app.id()),
+        sole_call: sole.map(|app| app.id()),
     }
 }
 

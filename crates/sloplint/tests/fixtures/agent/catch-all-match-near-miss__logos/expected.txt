@@ -1,1 +1,1 @@
-# Wildcard over integer literals is not enum-like, and Go-shaped switch dialects are out of scope.
+# Value switches, open or shadowed types, single-member extracts and exhaustive switches have no eligible wildcard.

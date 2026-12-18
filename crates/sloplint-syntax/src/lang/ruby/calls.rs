@@ -15,7 +15,7 @@ const CHAIN_REF: u8 = 2;
 
 pub(crate) fn ruby_callee<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
     let Some(method) = child_by_field(n, "method") else {
-        return "";
+        return "call";
     };
     let Some(recv) = child_by_field(n, "receiver") else {
         return text(cx, method);
@@ -158,6 +158,21 @@ pub(crate) fn call_args(n: Node<'_>) -> Vec<Node<'_>> {
             .filter(|c| c.kind() != "comment")
             .collect(),
         None => Vec::new(),
+    }
+}
+pub(super) fn static_dispatch_name(call: Node<'_>) -> bool {
+    let Some(args) = first_of_kind(call, &["argument_list"]) else {
+        return false;
+    };
+    let mut cursor = args.walk();
+    let Some(arg) = args.named_children(&mut cursor).find(|arg| !arg.is_extra()) else {
+        return false;
+    };
+    let name = unwrap_paren(arg);
+    match name.kind() {
+        "simple_symbol" => true,
+        "delimited_symbol" | "string" => !has_child_kind(name, "interpolation"),
+        _ => false,
     }
 }
 pub(crate) fn ruby_is_simple_path(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {

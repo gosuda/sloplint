@@ -1,0 +1,20 @@
+def work (xs : List Nat) : Nat := Id.run do
+  let y1 := xs.length + 1
+  let y2 := xs.length + 2
+  let y3 := xs.length + 3
+  let y4 := xs.length + 4
+  let y5 := xs.length + 5
+  let y6 := xs.length + 6
+  let y1 := xs.length + 1
+  let y2 := xs.length + 2
+  let y3 := xs.length + 3
+  let y4 := xs.length + 4
+  let y5 := xs.length + 5
+  let y6 := xs.length + 6
+  let y1 := xs.length + 1
+  let y2 := xs.length + 2
+  let y3 := xs.length + 3
+  let y4 := xs.length + 4
+  let y5 := xs.length + 5
+  let y6 := xs.length + 6
+  pure 0

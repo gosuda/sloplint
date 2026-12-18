@@ -289,7 +289,7 @@ string="has a quote with an escaped end quote\"""";
 escape sequences
 ===============
 
-"\n\a\b\fhi im a piece of text\t\v and im some more text \\\'\"\?";
+"\n\s\b\fhi im a piece of text\t\r and im some more text \\\'\"\177";
 
 ---
 
@@ -372,7 +372,7 @@ octal escapes
 unicode escapes
 =========================================
 
-'\\u2122=\u2122';
+'\uu2122';
 
 ---
 
@@ -381,7 +381,26 @@ unicode escapes
     (character_literal)))
 
 =================
-ascii escapes
+Non-Java string escapes
+:error
+=================
+
+"\a\v\?";
+
+---
+
+=================
+A character literal cannot contain a string
+:error
+=================
+
+'\\u2122=\u2122';
+
+---
+
+=================
+Named ASCII escapes are not Java characters
+:error
 =================
 
 '\NUL';
@@ -418,72 +437,6 @@ ascii escapes
 '\US';
 
 ---
-
-(program
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal))
-  (expression_statement
-    (character_literal)))
 
 ========================
 class literals

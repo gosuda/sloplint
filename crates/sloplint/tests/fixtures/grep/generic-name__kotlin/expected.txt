@@ -1,1 +1,2 @@
+src/companion.kt:3 minor grep/generic-name
 src/process.kt:1 minor grep/generic-name

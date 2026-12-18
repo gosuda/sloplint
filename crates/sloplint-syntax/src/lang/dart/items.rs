@@ -9,7 +9,7 @@ use sloplint_core::facts::{
 };
 use tree_sitter::Node;
 
-use super::funcs::{closure_shadow_params, visibility_of};
+use super::funcs::visibility_of;
 use super::syntax::{COMMENTS, has_anon, label_text, last_ident};
 
 pub(crate) fn decl_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
@@ -129,13 +129,12 @@ fn super_impls<'s>(cx: &Cx<'_, 's>, c: Node<'_>, impls: &mut Vec<ImplRef<'s>>) {
 }
 
 fn extension_container<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
-    let name_node = child_by_field(n, "name")?;
-    let name = text(cx, name_node);
+    let exported = child_by_field(n, "name").is_some_and(|name| !text(cx, name).starts_with('_'));
     Some(TypeHead {
         def: None,
         impls: Vec::new(),
         container: Some(Container::Class {
-            exported: !name.starts_with('_'),
+            exported,
             implements: false,
         }),
     })
@@ -510,8 +509,8 @@ pub(crate) fn ambient<'s>(
 
 pub(crate) fn closure_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> FunctionHead<'s> {
     let mut shadow = Vec::new();
-    closure_shadow_params(cx, n, &mut shadow);
-    super::shadow::closure_bare_params(cx, n, &mut shadow);
+    super::shadow::shadow_names(cx, n, &mut shadow);
+
     FunctionHead {
         shadow_params: shadow,
         name: "",

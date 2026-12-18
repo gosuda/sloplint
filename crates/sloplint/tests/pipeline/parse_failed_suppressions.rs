@@ -6,12 +6,14 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use serde::Deserialize;
 use sloplint::{Report, RunOptions, run};
 use sloplint_core::config::{Mode, Strictness};
 
 const PARSE_ERROR: &str = "meta/parse-error";
 const INVALID: &str = "meta/invalid-suppression";
 const UNUSED: &str = "meta/unused-suppression";
+const GENERIC: &str = "grep/generic-name";
 const ALLOW: &str = "// sloplint-allow(grep/generic-name): reviewed\n";
 
 fn project() -> (tempfile::TempDir, PathBuf) {
@@ -71,6 +73,30 @@ fn cli(root: &Path, cache_home: &Path, args: &[&str]) -> Output {
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[derive(Deserialize)]
+struct JsonFinding {
+    path: String,
+    rule: String,
+}
+
+#[derive(Deserialize)]
+struct JsonSummary {
+    files: usize,
+    skipped: usize,
+}
+
+#[derive(Deserialize)]
+struct JsonDoc {
+    findings: Vec<JsonFinding>,
+    summary: JsonSummary,
+}
+
+fn cli_doc(out: &Output) -> JsonDoc {
+    assert!(out.status.success(), "CLI failed: {}", text(&out.stderr));
+    sonic_rs::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("parse CLI JSON {}: {e}", text(&out.stdout)))
 }
 
 #[test]
@@ -138,4 +164,75 @@ fn a_cached_unparseable_file_stays_free_of_unused_suppression_findings() {
         cold.stdout, warm.stdout,
         "a cache hit must equal the cold run"
     );
+}
+
+#[test]
+fn a_warmed_cache_keeps_parse_failure_scope_across_same_size_edits() {
+    let (_tmp, root) = project();
+    let cache_home = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+    let args = ["check", "--format", "json", "--fail-on", "never"];
+
+    let handle_body = "pub fn handle() {}\n";
+    let matching = format!("{ALLOW}{handle_body}");
+    let restored = format!("{ALLOW}{handle_body}");
+    let unused = format!("{ALLOW}pub fn tidy_x() {{}}\n");
+    let mut unsuppressed = String::from("pub fn handle() {");
+    unsuppressed.push_str(&" ".repeat(matching.len() - handle_body.len()));
+    unsuppressed.push_str("}\n");
+    let broken = format!(
+        "{ALLOW}fn ({}\n",
+        " ".repeat(matching.len() - ALLOW.len() - "fn (\n".len())
+    );
+    let broken_malformed = format!(
+        "// sloplint-allow(complexity/nesting-depth)\nfn ({}\n",
+        " ".repeat(matching.len() - "// sloplint-allow(complexity/nesting-depth)\nfn (\n".len())
+    );
+    let target_len = matching.len();
+
+    let phases = vec![
+        ("matching source", matching, expected(&[])),
+        (
+            "broken source",
+            broken,
+            expected(&[("sample.rs", PARSE_ERROR)]),
+        ),
+        (
+            "broken malformed source",
+            broken_malformed,
+            expected(&[("sample.rs", INVALID), ("sample.rs", PARSE_ERROR)]),
+        ),
+        (
+            "unsuppressed source",
+            unsuppressed,
+            expected(&[("sample.rs", GENERIC)]),
+        ),
+        ("unused source", unused, expected(&[("sample.rs", UNUSED)])),
+        ("restored matching source", restored, expected(&[])),
+    ];
+
+    for (label, source, want) in phases {
+        assert_eq!(
+            source.len(),
+            target_len,
+            "{label}: source must keep the warmed byte length"
+        );
+        put(&root, "sample.rs", &source);
+        let out = cli(&root, cache_home.path(), &args);
+        let JsonDoc {
+            findings,
+            summary: JsonSummary { files, skipped },
+        } = cli_doc(&out);
+        assert_eq!(
+            (files, skipped),
+            (1, 0),
+            "{label}: summary: {}",
+            text(&out.stdout)
+        );
+        let mut found: Vec<(String, String)> = findings
+            .into_iter()
+            .map(|JsonFinding { path, rule }| (path, rule))
+            .collect();
+        found.sort();
+        assert_eq!(found, want, "{label}: {}", text(&out.stdout));
+    }
 }

@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use sloplint_core::facts::{ImplRef, Import, ImportKind, ImportScope, Pos};
+use sloplint_core::facts::{Barrel, ImplRef, Import, ImportKind, ImportScope, Pos};
 use tree_sitter::Node;
 
 use crate::hooks::{
@@ -337,4 +337,30 @@ pub(crate) fn export_stmt<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Import
         return;
     }
     push_named_exports(specs, &site, out);
+}
+
+pub(crate) fn ts_barrel(root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+    if root.kind() != "program" {
+        return None;
+    }
+    let mut sources = Vec::new();
+    for child in named_children(root) {
+        if child.kind() == "comment" {
+            continue;
+        }
+        if child.kind() == "export_statement" && child_by_field(child, "source").is_some() {
+            sources.push(child_by_field(child, "source").map_or("", |s| strip_quotes(text(cx, s))));
+            continue;
+        }
+        return None;
+    }
+    if sources.is_empty() {
+        return None;
+    }
+    let dir = parent_dir(cx.path);
+    let mut targets = Vec::new();
+    for src in sources {
+        targets.push(ts_targets(dir, src));
+    }
+    Some(Barrel { targets })
 }

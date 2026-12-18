@@ -224,27 +224,24 @@ fn push_pattern_names<'s>(
 ) {
     let mut stack = vec![(root, govern)];
     while let Some((current, govern)) = stack.pop() {
-        if current.kind() == "switch_pattern" {
-            push_switch_members(current, govern, &mut stack);
-            continue;
+        let binding = direct_mutability(cx, current).or(govern);
+        match (current.kind(), binding) {
+            ("pattern", Some(is_var)) => {
+                push_pattern_children(cx, current, is_var, &mut stack, out);
+            }
+            ("switch_pattern" | "pattern", _) => push_nested_patterns(current, binding, &mut stack),
+            _ => {}
         }
-        if current.kind() != "pattern" {
-            continue;
-        }
-        let govern = direct_mutability(cx, current).or(govern);
-        let Some(govern) = govern else {
-            continue;
-        };
-        push_pattern_children(cx, current, govern, &mut stack, out);
     }
 }
 
-fn push_switch_members<'t>(
+fn push_nested_patterns<'t>(
     node: Node<'t>,
     govern: Option<bool>,
     stack: &mut Vec<(Node<'t>, Option<bool>)>,
 ) {
-    for child in named_children(node) {
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
         if child.kind() == "pattern" {
             stack.push((child, govern));
         }
@@ -281,8 +278,8 @@ fn push_pattern_children<'s, 't>(
 }
 
 fn direct_mutability(cx: &Cx<'_, '_>, node: Node<'_>) -> Option<bool> {
-    named_children(node)
-        .into_iter()
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
         .find(|child| child.kind() == "value_binding_pattern")
         .map(|binding| trimmed(cx, binding) == "var")
 }

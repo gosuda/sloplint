@@ -1,0 +1,4 @@
+Replica.tla:7 info agent/informative-assertions
+Replica.tla:8 info agent/informative-assertions
+Replica.tla:9 info agent/informative-assertions
+tests/Readiness.tla:6 info agent/informative-assertions

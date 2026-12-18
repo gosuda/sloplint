@@ -1,0 +1,1 @@
+# Propagation and explicit handling are safe. Event.Failure has no failure protocol, and Status.IsFailure names a different case.

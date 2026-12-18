@@ -100,12 +100,160 @@ fn is_dafny_deprecated(doc: &[&str]) -> bool {
         .any(|line| line.to_lowercase().contains("deprecat"))
 }
 
-pub(crate) fn dafny_visibility(name: &str) -> Visibility {
-    if name.starts_with('_') {
-        Visibility::Private
-    } else {
-        Visibility::Exported
+/// Dafny rejects declared names that begin with `_`, so reach comes from the
+/// export sets a module declares or inherits from the modules it refines or
+/// replaces: a chain without any exports everything, and one with them
+/// exports only what a `provides` or `reveals` list names or covers with `*`.
+/// A base module this file does not define hides its sets, so its heirs'
+/// declarations stay exported.
+pub(crate) fn dafny_visibility(cx: &Cx<'_, '_>, decl: Node<'_>, name: &str) -> Visibility {
+    let mut owner = None;
+    let mut scope = decl.parent();
+    if let Some(member) = scope.filter(|node| node.kind() == "class_member") {
+        let owner_decl = member.parent();
+        owner = owner_decl
+            .and_then(|node| child_by_field(node, "name"))
+            .map(|id| text(cx, id));
+        scope = owner_decl.and_then(|node| node.parent());
     }
+    let Some(module) = scope
+        .filter(|node| node.kind() == "module_body")
+        .and_then(|body| body.parent())
+    else {
+        return Visibility::Exported;
+    };
+    let Some(exports) = export_chain(cx, module) else {
+        return Visibility::Exported;
+    };
+    if exports.is_empty()
+        || exports
+            .iter()
+            .any(|export| export_lists(cx, *export, owner, name))
+    {
+        Visibility::Exported
+    } else {
+        Visibility::Restricted
+    }
+}
+
+/// The export declarations `module` makes or inherits through `refines` and
+/// `replaces`, or `None` when a base module is not defined in this file.
+fn export_chain<'t>(cx: &Cx<'_, '_>, module: Node<'t>) -> Option<Vec<Node<'t>>> {
+    let mut exports = Vec::new();
+    let mut seen = Vec::new();
+    let mut current = module;
+    loop {
+        if seen.contains(&current.id()) {
+            return None;
+        }
+        seen.push(current.id());
+        if let Some(body) = first_named_child_matching(current, &["module_body"]) {
+            exports.extend(
+                named_children(body)
+                    .into_iter()
+                    .filter(|node| node.kind() == "module_export"),
+            );
+        }
+        let Some(clause) =
+            first_named_child_matching(current, &["refines_clause", "replaces_clause"])
+        else {
+            return Some(exports);
+        };
+        current = base_module(cx, current, clause)?;
+    }
+}
+
+/// Resolves a `refines` or `replaces` target as Dafny does: the first segment
+/// through the enclosing module scopes outward, each later segment inside the
+/// module found. A target bound by an import, a prefix-named module, or
+/// another file stays unresolved.
+fn base_module<'t>(cx: &Cx<'_, '_>, module: Node<'t>, clause: Node<'t>) -> Option<Node<'t>> {
+    let mut path = path_segments(cx, first_named_child_matching(clause, &["qualified_name"])?);
+    let first = path.next()?;
+    let mut scope = module;
+    let mut base = loop {
+        let container = plain_module(cx, scope)?.parent()?;
+        if let Some(bound) = binding(cx, container, first) {
+            break bound;
+        }
+        scope = container.parent()?;
+    };
+    for segment in path {
+        let body = first_named_child_matching(plain_module(cx, base)?, &["module_body"])?;
+        base = binding(cx, body, segment)?;
+    }
+    plain_module(cx, base)
+}
+
+/// The module definition or import that binds `name` directly in `scope`. A
+/// prefix-named `module name.Sub` binds `name` too, unless a definition of
+/// `name` itself sits beside it.
+fn binding<'t>(cx: &Cx<'_, '_>, scope: Node<'t>, name: &str) -> Option<Node<'t>> {
+    let mut prefixed = None;
+    for child in named_children(scope) {
+        match child.kind() {
+            "module_definition" => {
+                let Some(path) = child_by_field(child, "name") else {
+                    continue;
+                };
+                let mut segments = path_segments(cx, path);
+                if segments.next() == Some(name) {
+                    if segments.next().is_none() {
+                        return Some(child);
+                    }
+                    prefixed = Some(child);
+                }
+            }
+            "module_import" => {
+                let local = child_by_field(child, "name")
+                    .map(|alias| text(cx, alias))
+                    .or_else(|| {
+                        first_named_child_matching(child, &["qualified_name"])
+                            .and_then(|path| path_segments(cx, path).last())
+                    });
+                if local == Some(name) {
+                    return Some(child);
+                }
+            }
+            _ => {}
+        }
+    }
+    prefixed
+}
+
+/// `node` when it is a module definition named by one identifier, the only
+/// binding whose contents this file fully shows.
+fn plain_module<'t>(cx: &Cx<'_, '_>, node: Node<'t>) -> Option<Node<'t>> {
+    let path = child_by_field(node, "name").filter(|_| node.kind() == "module_definition")?;
+    path_segments(cx, path).nth(1).is_none().then_some(node)
+}
+
+fn path_segments<'s>(cx: &Cx<'_, 's>, path: Node<'_>) -> impl Iterator<Item = &'s str> {
+    named_children(path)
+        .into_iter()
+        .filter(|id| id.kind() == "identifier")
+        .map(move |id| text(cx, id))
+}
+
+fn export_lists(cx: &Cx<'_, '_>, export: Node<'_>, owner: Option<&str>, name: &str) -> bool {
+    let mut listing = false;
+    let mut cursor = export.walk();
+    for child in export.children(&mut cursor) {
+        match child.kind() {
+            "provides" | "reveals" => listing = true,
+            "extends" => listing = false,
+            "export_id" if listing => {
+                let Some(path) = first_named_child_matching(child, &["qualified_name"]) else {
+                    return true;
+                };
+                if path_segments(cx, path).eq(owner.into_iter().chain([name])) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn return_type_of<'s>(
@@ -148,7 +296,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         shadow_params: Vec::new(),
         name,
         name_pos: pos_of(name_node),
-        visibility: dafny_visibility(name),
+        visibility: dafny_visibility(cx, n, name),
         signature_forced: false,
         entry_point: name == "Main",
         in_test: false,

@@ -1101,6 +1101,7 @@ name = "sloplint-grammar-objc"
 version = "0.2.0"
 dependencies = [
  "cc",
+ "ruzstd",
  "tree-sitter-language",
 ]
 

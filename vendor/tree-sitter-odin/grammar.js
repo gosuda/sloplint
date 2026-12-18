@@ -399,7 +399,7 @@ module.exports = grammar({
     parameters: $ => seq(
       '(',
       optional(seq(
-        commaSep1(choice($.parameter, $.default_parameter, '..')),
+        commaSep1(choice($.parameter, $.default_parameter)),
         optional(','),
       )),
       ')',
@@ -918,6 +918,7 @@ module.exports = grammar({
     tagged_call_expression: $ => seq($.tag, choice($.call_expression, $.selector_call_expression)),
 
     _expression_no_tag: $ => choice(
+      alias($._value_directive, $.tag),
       $.tag,
       $.unary_expression,
       $.binary_expression,
@@ -1014,7 +1015,7 @@ module.exports = grammar({
         // `f(, x)` — an empty first argument (ObjC runtime calls)
         optional(','),
         commaSep1(seq(
-          field('argument', choice($.expression, $.array_type, $.struct_type, $.pointer_type, $.procedure)),
+          field('argument', choice($.expression, $.array_type, $.bit_set_type, $.struct_type, $.pointer_type, $.procedure)),
           optional(seq('=', choice($.expression))),
         )),
         optional(','),
@@ -1160,10 +1161,12 @@ module.exports = grammar({
       '}',
     )),
 
+    _bit_set_element: $ => choice($.constant_type, $.expression, $.enum_type),
+
     bit_set_type: $ => seq(
       'bit_set',
       '[',
-      choice($.constant_type, $.expression),
+      $._bit_set_element,
       optional(seq(';', $.type)),
       ']',
     ),
@@ -1183,7 +1186,7 @@ module.exports = grammar({
     tuple_type: $ => seq(
       '(',
       optional(seq(
-        commaSep1(choice($.type, $.named_type, $.default_type, '..')),
+        commaSep1(choice($.type, $.named_type, $.default_type)),
         optional(','),
       )),
       ')',
@@ -1221,8 +1224,10 @@ module.exports = grammar({
       'enum',
       optional(field('underlying_type', $.type)),
       '{',
-      commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
-      optional(','),
+      optional(seq(
+        commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
+        optional(','),
+      )),
       '}',
     ),
 
@@ -1315,14 +1320,17 @@ module.exports = grammar({
     bit_set: $ => seq(
       'bit_set',
       '[',
-      $.expression,
+      $._bit_set_element,
       optional(seq(
         ';',
         field('underlying_type', $.type),
       )),
       ']',
       '{',
-      commaSep($.expression),
+      optional(seq(
+        commaSep1($.expression),
+        optional(','),
+      )),
       '}',
     ),
 
@@ -1406,6 +1414,7 @@ module.exports = grammar({
           prec.dynamic(1, $._matrix_key),
           $.expression,
           $.array_type,
+          $.bit_set_type,
           $.struct_type,
           $.pointer_type,
         ))),
@@ -1500,6 +1509,7 @@ module.exports = grammar({
 
     uninitialized: _ => '---',
 
+    _value_directive: _ => token(/#(procedure|file|line|caller_location|caller_expression|directory)/),
     // The parenthesized part lives in the grammar rules, not the token, so
     // `#assert(...)`/`#config(...)` at declaration scope and `#align (8)` with
     // whitespace all reach real argument lists instead of one opaque token.

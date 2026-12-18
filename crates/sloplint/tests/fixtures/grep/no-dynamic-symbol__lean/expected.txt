@@ -1,0 +1,4 @@
+Handlers.lean:5 info grep/no-dynamic-symbol
+Handlers.lean:8 info grep/no-dynamic-symbol
+Handlers.lean:11 info grep/no-dynamic-symbol
+Handlers.lean:14 info grep/no-dynamic-symbol

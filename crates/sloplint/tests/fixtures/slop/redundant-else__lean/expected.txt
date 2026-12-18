@@ -1,0 +1,2 @@
+Guard.lean:2 info slop/redundant-else
+Guard.lean:7 info slop/redundant-else

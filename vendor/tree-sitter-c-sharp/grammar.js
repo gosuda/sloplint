@@ -33,8 +33,31 @@ const PREC = {
   COALESCING: 3,
   CONDITIONAL: 2,
   ASSIGN: 1,
+  ARGUMENT: 1,
   SELECT: 0,
 };
+
+const BINARY_OPERATORS = [
+  ['&&', PREC.LOGICAL_AND],
+  ['||', PREC.LOGICAL_OR],
+  ['>>', PREC.SHIFT],
+  ['>>>', PREC.SHIFT],
+  ['<<', PREC.SHIFT],
+  ['&', PREC.AND],
+  ['^', PREC.XOR],
+  ['|', PREC.OR],
+  ['+', PREC.ADD],
+  ['-', PREC.ADD],
+  ['*', PREC.MULT],
+  ['/', PREC.MULT],
+  ['%', PREC.MULT],
+  ['<', PREC.REL],
+  ['<=', PREC.REL],
+  ['==', PREC.EQUAL],
+  ['!=', PREC.EQUAL],
+  ['>=', PREC.REL],
+  ['>', PREC.REL],
+];
 
 const decimalDigitSequence = /([0-9][0-9_]*[0-9]|[0-9])/;
 
@@ -44,6 +67,61 @@ export default grammar({
   name: 'c_sharp',
 
   conflicts: $ => [
+    [$._type_declaration_name, $.preproc_else_in_class_head],
+    [$._type_declaration_name, $.preproc_if_in_class_head],
+    [$.preproc_else_in_class_head],
+    [$.preproc_if_in_class_head],
+    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_argument_list_tail],
+    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list_tail],
+    [$.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list, $.preproc_elif_in_argument_list_tail],
+    [$.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
+    [$.attribute_argument, $.argument],
+    [$.attribute_argument, $._preproc_binary_expression, $.conditional_chain_expression, $._conditional_member_chain],
+    [$.preproc_else_in_expression, $.preproc_else_in_function_body],
+    [$.preproc_if_in_top_level, $.preproc_if_in_expression],
+    [$.preproc_elif_in_attribute_arguments, $.preproc_elif_in_attribute_prefix, $.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_argument_list, $.preproc_elif_in_argument_list_tail],
+    [$.preproc_else_in_expression, $.preproc_else_in_field_value],
+    [$.preproc_else_in_attribute_arguments, $.preproc_else_in_attribute_prefix, $.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
+    [$.preproc_if_in_attribute_prefix, $.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
+    [$.preproc_else_in_attribute_arguments, $.preproc_else_in_attribute_prefix],
+    [$.preproc_if_in_attribute_arguments, $.preproc_if_in_attribute_prefix],
+    [$.preproc_if_in_binary_head, $.preproc_if_in_attribute_list, $.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
+    [$.preproc_if_in_argument_list, $.preproc_if_in_argument_list_tail],
+    [$.preproc_else_in_argument_list, $.preproc_else_in_argument_list_tail],
+    [$.attribute_argument, $.argument, $._preproc_binary_expression, $.conditional_chain_expression, $._conditional_member_chain],
+    [$._initializer_items, $.preproc_if_in_expression],
+    [$.preproc_elif_in_top_level, $.preproc_elif_in_binary_head, $.preproc_elif_in_initializer, $.preproc_elif_in_attribute_list, $.preproc_elif_in_class_head],
+    [$.argument, $.binary_expression, $.preproc_elif_in_binary_head],
+    [$.preproc_else_in_top_level, $.preproc_else_in_binary_head, $.preproc_else_in_initializer, $.preproc_else_in_attribute_list, $.preproc_else_in_class_head],
+    [$.preproc_if_in_top_level, $.preproc_if_in_binary_head, $.preproc_if_in_initializer, $.preproc_if_in_class_head],
+    [$.argument, $.binary_expression, $.preproc_else_in_binary_head],
+    [$.preproc_elif_in_top_level, $.preproc_elif_in_binary_head, $.preproc_elif_in_attribute_list, $.preproc_elif_in_class_head],
+    [$.argument, $.binary_expression, $.preproc_if_in_binary_head],
+    [$.preproc_if_in_binary_head, $.preproc_if_in_initializer],
+    [$.preproc_if_in_binary_head, $.preproc_if_in_collection],
+    [$.preproc_else_in_top_level, $.preproc_else_in_binary_head, $.preproc_else_in_attribute_list, $.preproc_else_in_class_head],
+    [$.preproc_if_in_top_level, $.preproc_if_in_binary_head, $.preproc_if_in_class_head],
+    [$.argument, $._preproc_binary_expression, $.conditional_chain_expression, $._conditional_member_chain, $.ref_expression],
+    [$.argument, $._preproc_binary_expression, $.conditional_chain_expression, $._conditional_member_chain],
+    [$._switch_item, $.preproc_if_in_switch_labels],
+    [$._switch_item],
+    [$.preproc_elif_in_function_body, $.preproc_elif_in_constraints],
+    [$._record_declaration_initializer, $.preproc_else_in_class_head],
+    [$._interface_declaration_initializer, $.preproc_else_in_class_head],
+    [$._struct_declaration_initializer, $.preproc_else_in_class_head],
+    [$._enum_declaration_initializer, $.preproc_else_in_class_head],
+    [$._class_declaration_initializer, $.preproc_else_in_class_head],
+    [$._constraint_clause],
+    [$.preproc_else_in_function_body, $.preproc_else_in_constraints],
+    [$.preproc_if_in_function_body, $.preproc_if_in_constraints],
+    [$.type_parameter_constraints_clause],
+    [$._method_declaration_initializer],
+    [$._record_declaration_initializer, $.preproc_if_in_class_head],
+    [$._interface_declaration_initializer, $.preproc_if_in_class_head],
+    [$._struct_declaration_initializer, $.preproc_if_in_class_head],
+    [$._enum_declaration_initializer, $.preproc_if_in_class_head],
+    [$._class_declaration_initializer, $.preproc_if_in_class_head],
+    [$.switch_section],
     [$._simple_name, $.generic_name],
     [$._simple_name, $.type_parameter],
     [$._simple_name, $.subpattern],
@@ -64,9 +142,6 @@ export default grammar({
     [$.type, $.attribute],
     [$.extension_declaration, $._reserved_identifier],
     [$.type_parameter_constraints_clause, $._reserved_identifier],
-    [$.preproc_if_in_top_level, $.preproc_if_in_initializer, $.preproc_if_in_class_head],
-    [$.preproc_else_in_top_level, $.preproc_else_in_expression, $.preproc_else_in_initializer, $.preproc_else_in_attribute_list, $.preproc_else_in_class_head],
-    [$.preproc_elif_in_top_level, $.preproc_elif_in_expression, $.preproc_elif_in_initializer, $.preproc_elif_in_attribute_list, $.preproc_elif_in_class_head],
     [$.type, $.nullable_type],
     [$.type, $.nullable_type, $.array_creation_expression],
     [$.type, $._array_base_type],
@@ -84,8 +159,6 @@ export default grammar({
     [$.preproc_elif, $.preproc_elif_in_attribute_list, $.preproc_elif_in_class_head, $.preproc_elif_in_method_head],
     [$.record_base, $.type],
     [$.primary_constructor_base_type, $.type],
-    [$.preproc_else_in_top_level, $.preproc_else_in_expression, $.preproc_else_in_attribute_list, $.preproc_else_in_class_head],
-    [$.preproc_elif_in_top_level, $.preproc_elif_in_expression, $.preproc_elif_in_attribute_list, $.preproc_elif_in_class_head],
     [$.preproc_else, $.preproc_else_in_enum_member_declaration, $.preproc_else_in_attribute_list, $.preproc_else_in_class_head, $.preproc_else_in_method_head],
     [$.preproc_elif, $.preproc_elif_in_enum_member_declaration, $.preproc_elif_in_attribute_list, $.preproc_elif_in_class_head, $.preproc_elif_in_method_head],
     [$.preproc_if_in_class_head, $.preproc_if_in_method_head],
@@ -111,14 +184,14 @@ export default grammar({
     [$.attribute, $.type, $._name_invocation_pattern, $.recursive_pattern],
 
     [$.parenthesized_pattern, $._parenthesized_pattern_with_designation],
+    [$.parenthesized_pattern, $._parenthesized_pattern_with_designation, $.subpattern],
 
     [$.expression_element, $.argument],
+    [$._chain_segment, $._chain_member],
     [$.spread_element, $.range_expression],
     [$._list_pattern_body, $.collection_expression],
 
     [$._reserved_identifier, $.modifier],
-    [$.preproc_if_in_expression, $.preproc_if_in_initializer],
-    [$.preproc_if_in_expression, $.preproc_if_in_collection],
     [$._reserved_identifier, $.scoped_type],
     [$._reserved_identifier, $.implicit_type],
     [$._reserved_identifier, $.from_clause],
@@ -276,11 +349,21 @@ export default grammar({
 
     attribute_argument_list: $ => prec(-1, seq(
       '(',
-      commaSep($.attribute_argument),
+      optional(choice(
+        alias($.preproc_if_in_attribute_arguments, $.preproc_if),
+        seq(
+          repeat(alias($.preproc_if_in_attribute_prefix, $.preproc_if)),
+          $.attribute_argument,
+          repeat(choice(
+            seq(',', $.attribute_argument),
+            alias($.preproc_if_in_attribute_tail, $.preproc_if),
+          )),
+        ),
+      )),
       ')',
     )),
 
-    attribute_argument: $ => prec(-1, seq(
+    attribute_argument: $ => prec(PREC.ARGUMENT, seq(
       optional(prec(1, seq(field('name', $.identifier), choice(':', '=')))),
       $.expression,
     )),
@@ -311,8 +394,16 @@ export default grammar({
     ),
 
     namespace_declaration: $ => seq(
-      'namespace',
-      field('name', $._name),
+      choice(
+        seq(
+          'namespace',
+          field('name', choice(
+            $._name,
+            alias($.preproc_if_in_namespace_name, $.preproc_if),
+          )),
+        ),
+        field('name', alias($.preproc_if_in_namespace_head, $.preproc_if)),
+      ),
       field('body', $.declaration_list),
       $._optional_semi,
     ),
@@ -340,13 +431,18 @@ export default grammar({
       $._declaration_list_body,
     ),
 
+    _type_declaration_name: $ => choice(
+      $.identifier, alias($.preproc_if_in_class_name, $.preproc_if),
+    ),
+
     _class_declaration_initializer: $ => seq(
       repeat($._attribute_list),
+      optional(alias($.preproc_if_in_access, $.preproc_if)),
       repeat($.modifier),
       'class',
-      field('name', $.identifier),
-      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list)),
-      repeat($.type_parameter_constraints_clause),
+      field('name', $._type_declaration_name),
+      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
+      repeat($._constraint_clause),
     ),
 
     struct_declaration: $ => seq(
@@ -365,9 +461,9 @@ export default grammar({
       // the modifier repeat without swallowing ref types elsewhere.
       optional(seq('ref', optional('partial'))),
       'struct',
-      field('name', $.identifier),
-      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list)),
-      repeat($.type_parameter_constraints_clause),
+      field('name', $._type_declaration_name),
+      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
+      repeat($._constraint_clause),
     ),
 
     enum_declaration: $ => seq(
@@ -385,8 +481,8 @@ export default grammar({
       repeat($._attribute_list),
       repeat($.modifier),
       'enum',
-      field('name', $.identifier),
-      optional($.base_list),
+      field('name', $._type_declaration_name),
+      optional(choice($.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
     ),
 
     enum_member_declaration_list: $ => seq(
@@ -417,15 +513,15 @@ export default grammar({
       repeat($._attribute_list),
       repeat($.modifier),
       'interface',
-      field('name', $.identifier),
+      field('name', $._type_declaration_name),
       field('type_parameters', optional($.type_parameter_list)),
-      optional($.base_list),
-      repeat($.type_parameter_constraints_clause),
+      optional(choice($.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
+      repeat($._constraint_clause),
     ),
 
     delegate_declaration: $ => seq(
       $._delegate_declaration_initializer,
-      repeat($.type_parameter_constraints_clause),
+      repeat($._constraint_clause),
       ';',
     ),
 
@@ -434,7 +530,7 @@ export default grammar({
       repeat($.modifier),
       'delegate',
       field('type', $.type),
-      field('name', $.identifier),
+      field('name', $._type_declaration_name),
       field('type_parameters', optional($.type_parameter_list)),
       field('parameters', $.parameter_list),
     ),
@@ -452,10 +548,10 @@ export default grammar({
       repeat($.modifier),
       'record',
       optional(choice('class', 'struct')),
-      field('name', $.identifier),
+      field('name', $._type_declaration_name),
       repeat(choice($.type_parameter_list, $.parameter_list)),
-      optional(alias($.record_base, $.base_list)),
-      repeat($.type_parameter_constraints_clause),
+      optional(choice(alias($.record_base, $.base_list), alias($.preproc_if_in_guarded_record_base, $.preproc_if))),
+      repeat($._constraint_clause),
     ),
 
     record_base: $ => choice(
@@ -473,20 +569,19 @@ export default grammar({
       $.argument_list,
     ),
 
-    modifier: _ => prec.right(choice(
+    _access_modifier: _ => choice('internal', 'private', 'protected', 'public'),
+
+    modifier: $ => prec.right(choice(
+      $._access_modifier,
       'abstract',
       'async',
       'const',
       'extern',
       'file',
       'fixed',
-      'internal',
       'new',
       'override',
       'partial',
-      'private',
-      'protected',
-      'public',
       'readonly',
       'required',
       // 'ref',     // `ref` as a modifier can only be used on struct declarations. Other than that it's a ref type or a ref parameter in a declaration.
@@ -524,11 +619,20 @@ export default grammar({
       )),
     ),
 
+    _constraint_clause: $ => choice(
+      $.type_parameter_constraints_clause,
+      alias($.preproc_if_in_constraints, $.preproc_if),
+    ),
+
     type_parameter_constraints_clause: $ => seq(
       'where',
       $.identifier,
       ':',
-      commaSep1($.type_parameter_constraint),
+      $.type_parameter_constraint,
+      repeat(choice(
+        seq(',', $.type_parameter_constraint),
+        alias($.preproc_if_in_constraint_tail, $.preproc_if),
+      )),
     ),
 
     type_parameter_constraint: $ => choice(
@@ -646,7 +750,7 @@ export default grammar({
       '(',
       $.receiver_parameter,
       ')',
-      repeat($.type_parameter_constraints_clause),
+      repeat($._constraint_clause),
       $.extension_body,
     )),
 
@@ -722,13 +826,14 @@ export default grammar({
 
     _method_declaration_initializer: $ => seq(
       repeat($._attribute_list),
+      optional(alias($.preproc_if_in_access, $.preproc_if)),
       repeat($.modifier),
       field('returns', $.type),
       optional($.explicit_interface_specifier),
       field('name', $.identifier),
       field('type_parameters', optional($.type_parameter_list)),
       field('parameters', $.parameter_list),
-      repeat($.type_parameter_constraints_clause),
+      repeat($._constraint_clause),
     ),
 
     event_declaration: $ => seq(
@@ -813,9 +918,22 @@ export default grammar({
 
     parameter_list: $ => seq(
       '(',
-      sep(choice($.parameter, $._parameter_array), ','),
-      ')',
+      choice(
+        ')',
+        seq(
+          repeat(choice(
+            seq($._parameter_item, ','),
+            alias($.preproc_if_in_parameter_prefix, $.preproc_if),
+          )),
+          choice(
+            seq($._parameter_item, ')'),
+            alias($.preproc_if_in_parameter_tail, $.preproc_if),
+          ),
+        ),
+      ),
     ),
+
+    _parameter_item: $ => choice($.parameter, $._parameter_array),
 
     _parameter_type_with_modifiers: $ => seq(
       repeat(choice(
@@ -847,19 +965,24 @@ export default grammar({
       $.argument_list,
     ),
 
+    _guarded_argument: $ => seq(
+      repeat(alias($.preproc_if_in_argument_list_tail, $.preproc_if)),
+      $.argument,
+    ),
+
     argument_list: $ => seq(
       '(',
       optional(seq(
         choice(
-          $.argument,
+          $._guarded_argument,
           alias($.preproc_if_in_argument_list, $.preproc_if),
         ),
         repeat(choice(
           seq(',', choice(
-            $.argument,
+            $._guarded_argument,
             alias($.preproc_if_in_argument_list, $.preproc_if),
           )),
-          alias($.preproc_if_in_argument_list, $.preproc_if),
+          alias($.preproc_if_in_argument_list_suffix, $.preproc_if),
         )),
         optional(','),
       )),
@@ -876,7 +999,7 @@ export default grammar({
       ')',
     ),
 
-    argument: $ => prec(1, seq(
+    argument: $ => prec(PREC.ARGUMENT, seq(
       optional(seq(field('name', $.identifier), ':')),
       optional(choice('ref', 'out', 'in')),
       choice(
@@ -1162,7 +1285,12 @@ export default grammar({
 
     expression_statement: $ => seq($._expression_statement_expression, ';'),
 
-    fixed_statement: $ => seq('fixed', '(', $.variable_declaration, ')', $.statement),
+    fixed_statement: $ => choice(
+      seq($._fixed_head, $.statement),
+      seq(alias($.preproc_if_in_fixed_head, $.preproc_if), field('body', $.statement)),
+    ),
+
+    _fixed_head: $ => seq('fixed', '(', $.variable_declaration, ')'),
 
     for_statement: $ => seq(
       'for',
@@ -1199,7 +1327,12 @@ export default grammar({
       field('alternative', alias($.preproc_if_in_statement_tail, $.preproc_if)),
     ),
 
-    lock_statement: $ => seq('lock', '(', $.expression, ')', $.statement),
+    lock_statement: $ => choice(
+      seq($._lock_head, $.statement),
+      seq(alias($.preproc_if_in_lock_head, $.preproc_if), field('body', $.statement)),
+    ),
+
+    _lock_head: $ => seq('lock', '(', $.expression, ')'),
 
     yield_statement: $ => seq(
       'yield',
@@ -1223,9 +1356,18 @@ export default grammar({
       field('body', $.switch_body),
     ),
 
-    switch_body: $ => seq('{', repeat($.switch_section), '}'),
+    switch_body: $ => seq('{', repeat($._switch_item), '}'),
 
-    switch_section: $ => prec.left(seq(
+    _switch_item: $ => choice(
+      seq($.switch_section, repeat(seq(
+        alias($.preproc_if_in_switch_body, $.preproc_if),
+        repeat1($.statement),
+      ))),
+      alias($.preproc_if_in_switch_body, $.preproc_if),
+      prec.left(seq(alias($.preproc_if_in_switch_labels, $.preproc_if), repeat1($.statement))),
+    ),
+
+    switch_section: $ => seq(
       choice(
         seq(
           'case',
@@ -1238,7 +1380,7 @@ export default grammar({
       ),
       ':',
       repeat($.statement),
-    )),
+    ),
 
     throw_statement: $ => seq('throw', optional($.expression), ';'),
 
@@ -1281,7 +1423,10 @@ export default grammar({
     ),
 
     foreach_statement: $ => seq(
-      $._foreach_statement_initializer,
+      choice(
+        $._foreach_statement_initializer,
+        alias($.preproc_if_in_foreach_head, $.preproc_if),
+      ),
       field('body', $.statement),
     ),
 
@@ -1314,34 +1459,32 @@ export default grammar({
       $.statement,
     ),
 
-    if_statement: $ => prec.right(seq(
-      'if',
-      '(',
-      field('condition', $.expression),
-      ')',
-      field('consequence', $.statement),
-      optional(choice(
-        seq(
-          'else',
-          field('alternative', $.statement),
+    if_statement: $ => prec.right(choice(
+      seq(
+        choice(
+          seq('if', '(', field('condition', $.expression), ')'),
+          field('condition', alias($.preproc_if_in_if_head, $.preproc_if)),
         ),
-        // `if (a) { } #if X else if (b) { } #endif`: the `else` lives in the block.
-        // A plain `else` may still follow `#endif` and continue the chain.
-        seq(
-          alias($.preproc_if_in_else, $.preproc_if),
-          optional(seq(
-            'else',
-            field('alternative', $.statement),
-          )),
-        ),
-      )),
+        field('consequence', $.statement),
+        optional(choice(
+          seq('else', field('alternative', $.statement)),
+          seq(
+            alias($.preproc_if_in_else, $.preproc_if),
+            optional(seq('else', field('alternative', $.statement))),
+          ),
+        )),
+      ),
+      seq(
+        alias($.preproc_if_in_else_head, $.preproc_if),
+        field('alternative', $.statement),
+      ),
     )),
 
     while_statement: $ => seq(
-      'while',
-      '(',
-      field('condition', $.expression),
-      ')',
+      choice(
+        seq('while', '(', field('condition', $.expression), ')'),
+        field('condition', alias($.preproc_if_in_while_head, $.preproc_if)),
+      ),
       field('body', $.statement),
     ),
 
@@ -1355,7 +1498,7 @@ export default grammar({
 
     local_function_statement: $ => seq(
       $._local_function_declaration,
-      repeat($.type_parameter_constraints_clause),
+      repeat($._constraint_clause),
       $._function_body,
     ),
 
@@ -1502,10 +1645,10 @@ export default grammar({
       // no type, just pattern clauses (no variable designation to avoid conflict with above)
       seq(
         choice(
-          seq(
+          prec.dynamic(2, seq(
             $.positional_pattern_clause,
             $.property_pattern_clause,
-          ),
+          )),
           $.property_pattern_clause,
         ),
         optional($._variable_designation),
@@ -1525,7 +1668,7 @@ export default grammar({
       '}',
     )),
 
-    subpattern: $ => prec.right(seq(
+    subpattern: $ => seq(
       optional(
         choice(
           seq($.expression, ':'),
@@ -1533,7 +1676,7 @@ export default grammar({
         ),
       ),
       $.pattern,
-    )),
+    ),
 
     relational_pattern: $ => choice(
       seq('<', $.expression),
@@ -1581,6 +1724,7 @@ export default grammar({
     non_lvalue_expression: $ => choice(
       'base',
       $.binary_expression,
+      alias($._preproc_binary_expression, $.binary_expression),
       $.interpolated_string_expression,
       $.conditional_expression,
       $.conditional_access_expression,
@@ -1639,6 +1783,7 @@ export default grammar({
     _expression_statement_expression: $ => choice(
       $.assignment_expression,
       $.invocation_expression,
+      $.conditional_chain_expression,
       $.postfix_unary_expression,
       $.prefix_unary_expression,
       $.await_expression,
@@ -1651,6 +1796,7 @@ export default grammar({
         $.lvalue_expression,
         $.invocation_expression,
         $.conditional_access_expression,
+        alias($._conditional_member_chain, $.conditional_chain_expression),
         $.parenthesized_expression,
       )),
       field('operator',
@@ -1674,27 +1820,7 @@ export default grammar({
     )),
 
     binary_expression: $ => choice(
-      ...[
-        ['&&', PREC.LOGICAL_AND],
-        ['||', PREC.LOGICAL_OR],
-        ['>>', PREC.SHIFT],
-        ['>>>', PREC.SHIFT],
-        ['<<', PREC.SHIFT],
-        ['&', PREC.AND],
-        ['^', PREC.XOR],
-        ['|', PREC.OR],
-        ['+', PREC.ADD],
-        ['-', PREC.ADD],
-        ['*', PREC.MULT],
-        ['/', PREC.MULT],
-        ['%', PREC.MULT],
-        ['<', PREC.REL],
-        ['<=', PREC.REL],
-        ['==', PREC.EQUAL],
-        ['!=', PREC.EQUAL],
-        ['>=', PREC.REL],
-        ['>', PREC.REL],
-      ].map(([operator, precedence]) =>
+      ...BINARY_OPERATORS.map(([operator, precedence]) =>
         prec.left(precedence, seq(
           field('left', $.expression),
           // @ts-ignore
@@ -1708,6 +1834,11 @@ export default grammar({
         field('right', $.expression),
       )),
     ),
+
+    _preproc_binary_expression: $ => prec.left(PREC.ARGUMENT, choice(
+      seq(field('left', $.expression), alias($.preproc_if_in_binary, $.preproc_if)),
+      seq(alias($.preproc_if_in_binary_head, $.preproc_if), field('right', $.expression)),
+    )),
 
     postfix_unary_expression: $ => prec(PREC.POSTFIX, seq(
       $.expression,
@@ -1888,6 +2019,28 @@ export default grammar({
       field('function', $.expression),
       field('arguments', $.argument_list),
     )),
+
+    conditional_chain_expression: $ => prec(PREC.ARGUMENT, seq(
+      field('expression', $.expression),
+      alias($.preproc_if_in_chain, $.preproc_if),
+    )),
+
+    _conditional_member_chain: $ => prec(PREC.ARGUMENT, seq(
+      field('expression', $.expression),
+      alias($.preproc_if_in_member_chain, $.preproc_if),
+    )),
+
+    _chain_member: $ => seq(optional('?'), $.member_binding_expression),
+
+    _chain_segment: $ => choice(
+      $.member_binding_expression,
+      alias($._chain_invocation, $.invocation_expression),
+    ),
+
+    _chain_invocation: $ => seq(
+      field('function', $._chain_segment),
+      field('arguments', $.argument_list),
+    ),
 
     switch_expression: $ => prec(PREC.SWITCH, seq(
       $.expression,
@@ -2337,6 +2490,7 @@ export default grammar({
       'allows',
       'ascending',
       'async',
+      prec.dynamic(-1, 'await'),
       'by',
       'descending',
       'equals',
@@ -2375,11 +2529,25 @@ export default grammar({
 
     // Preprocessor
 
-    ...preprocIf('', $ => $.declaration),
-    ...preprocIf('_in_top_level', $ => choice($._top_level_item_no_statement, $.statement)),
-    ...preprocIf('_in_expression', $ => $.expression, -2, false),
+    ...preprocIf('', $ => choice($.declaration, $._expression_error)),
+    ...preprocIf('_in_top_level', $ => choice($._top_level_item_no_statement, $.statement, $._expression_error)),
+    _expression_error: $ => alias(token(prec(1, /#[ \t]*error([ \t]+[^\r\n]*)?\r?\n/)), $.preproc_error),
+    ...preprocChoice('_in_expression', $ => choice(
+      $.expression,
+      $._expression_error,
+    )),
+    ...preprocIf('_in_attribute_arguments', $ => commaSep1($.attribute_argument), -2, false),
+    ...preprocIf('_in_attribute_prefix', $ => seq($.attribute_argument, ',')),
+    ...preprocIf('_in_attribute_tail', $ => seq(',', $.attribute_argument)),
+    ...preprocIf('_in_binary', $ => seq(choice(...BINARY_OPERATORS.map(([operator]) => operator), '??'), $.expression), -2, false),
+    ...preprocIf('_in_binary_head', $ => seq($.expression, choice(...BINARY_OPERATORS.map(([operator]) => operator), '??')), -2, false),
+    ...preprocIf('_in_chain', $ => choice(
+      seq(optional('?'), $._chain_segment),
+      alias($.preproc_if_in_chain, $.preproc_if),
+    )),
     ...preprocIf('_in_statement_tail', $ => seq($.expression, ';'), 0, false),
     ...preprocIf('_in_function_body', $ => choice(
+      $._expression_error,
       seq(repeat($.type_parameter_constraints_clause), $._plain_function_body),
       seq($.expression, ';'),
     ), 0, false),
@@ -2391,7 +2559,7 @@ export default grammar({
     ...preprocIf('_in_initializer', $ => $._initializer_items, -2, false),
     ...preprocIf('_in_enum_member_declaration', $ => $.enum_member_declaration, 0, false),
     ...preprocIf('_in_attribute_list', $ => $.attribute_list, -1, false),
-    ...preprocIf('_in_field_value', $ => seq($.expression, ';')),
+    ...preprocChoice('_in_field_value', $ => choice(seq($.expression, ';'), $._expression_error)),
     ...preprocIf('_in_constructor_initializer', $ => $.constructor_initializer, 0, false),
     // else-clause position: only binds when an arm actually carries an
     // `else stmt` — `repeat`, not `optional`, so a bare `#if X C(); #endif`
@@ -2403,7 +2571,61 @@ export default grammar({
       $._function_body,
     )),
     ...preprocIf('_in_base_list', $ => seq(optional(','), $.type, optional($.argument_list))),
-    ...preprocIf('_in_argument_list', $ => seq(optional(','), $.argument)),
+    ...preprocIf('_in_argument_list', $ => commaSep1($.argument), 0, false),
+    ...preprocIf('_in_argument_list_suffix', $ => seq(',', $.argument)),
+    ...preprocIf('_in_argument_list_tail', $ => seq($.argument, ',')),
+    ...preprocIf('_in_parameter_prefix', $ => seq($.parameter, ',')),
+    ...preprocIf('_in_constraints', $ => $.type_parameter_constraints_clause),
+    ...preprocIf('_in_constraint_tail', $ => seq(',', $.type_parameter_constraint)),
+    ...preprocIf('_in_switch_body', $ => $._switch_item),
+    ...preprocChoice('_in_switch_labels', $ => repeat1($.switch_section)),
+    ...preprocChoice('_in_namespace_head', $ => seq('namespace', field('name', $._name))),
+    ...preprocChoice('_in_namespace_name', $ => field('name', $._name)),
+    ...preprocChoice('_in_guarded_base', $ => choice(
+      $.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if),
+    )),
+    ...preprocChoice('_in_guarded_record_base', $ => choice(
+      alias($.record_base, $.base_list), alias($.preproc_if_in_guarded_record_base, $.preproc_if),
+    )),
+    ...preprocChoice('_in_class_name', $ => field('name', $.identifier)),
+    ...preprocChoice('_in_if_head', $ => seq('if', '(', $.expression, ')')),
+    ...preprocChoice('_in_while_head', $ => seq('while', '(', $.expression, ')')),
+    ...preprocChoice('_in_foreach_head', $ => $._foreach_statement_initializer),
+    ...preprocChoice('_in_fixed_head', $ => $._fixed_head),
+    ...preprocChoice('_in_lock_head', $ => choice($._lock_head, alias($.preproc_if_in_lock_head, $.preproc_if))),
+    ...preprocChoice('_in_access', $ => alias($._access_modifier, $.modifier)),
+    ...preprocChoice('_in_member_chain', $ => repeat1($._chain_member)),
+    preproc_if_in_else_head: $ => seq(
+      preprocessor('if'),
+      field('condition', $._preproc_expression),
+      /\n/,
+      'if', '(', $.expression, ')',
+      field('consequence', $.statement),
+      'else',
+      preprocessor('endif'),
+      /\n/,
+    ),
+    preproc_if_in_parameter_tail: $ => seq(
+      preprocessor('if'),
+      field('condition', $._preproc_expression),
+      /\n/,
+      $._parameter_tail,
+      field('alternative', $._parameter_tail_alternative),
+      preprocessor('endif'),
+    ),
+    _parameter_tail: $ => seq(repeat(seq($.parameter, ',')), $._parameter_item, ')'),
+    _parameter_tail_alternative: $ => choice(
+      alias($.preproc_else_in_parameter_tail, $.preproc_else),
+      alias($.preproc_elif_in_parameter_tail, $.preproc_elif),
+    ),
+    preproc_else_in_parameter_tail: $ => seq(preprocessor('else'), $._parameter_tail),
+    preproc_elif_in_parameter_tail: $ => seq(
+      preprocessor('elif'),
+      field('condition', $._preproc_expression),
+      /\n/,
+      $._parameter_tail,
+      field('alternative', $._parameter_tail_alternative),
+    ),
     // One variant serves every type head sharing the `name` + type
     // params + base list shape (class/struct/interface/record/enum) —
     // `#if`-split heads like `#if A public class X #else public class Y
@@ -2419,7 +2641,7 @@ export default grammar({
         'enum',
       ),
       field('name', $.identifier),
-      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list)),
+      repeat(choice($.type_parameter_list, $.parameter_list, $.base_list, alias($.preproc_if_in_guarded_base, $.preproc_if))),
       repeat($.type_parameter_constraints_clause),
     )),
 
@@ -2633,6 +2855,38 @@ function preprocessor(command) {
 }
 
 /**
+ * @param {string} suffix
+ * @param {RuleBuilder<string>} content
+ * @returns {RuleBuilders<string, string>}
+ */
+function preprocChoice(suffix, content) {
+  /** @param {GrammarSymbols<string>} $ */
+  function arm($) {
+    const alternative = choice(
+      alias($['preproc_else' + suffix], $.preproc_else),
+      alias($['preproc_elif' + suffix], $.preproc_elif),
+    );
+    return seq(
+      field('condition', $._preproc_expression),
+      /\n/,
+      content($),
+      field('alternative', ['_in_access', '_in_lock_head', '_in_guarded_base', '_in_guarded_record_base'].includes(suffix) ? optional(alternative) : alternative),
+    );
+  }
+
+  return {
+    ['preproc_if' + suffix]: $ => seq(
+      preprocessor('if'),
+      arm($),
+      preprocessor('endif'),
+      ...(suffix === '_in_member_chain' ? [/\n/] : []),
+    ),
+    ['preproc_elif' + suffix]: $ => seq(preprocessor('elif'), arm($)),
+    ['preproc_else' + suffix]: $ => seq(preprocessor('else'), content($)),
+  };
+}
+
+/**
  *
  * @param {string} suffix
  *
@@ -2666,6 +2920,7 @@ function preprocIf(suffix, content, precedence = 0, rep = true, ifToken = null) 
       rep ? repeat(content($)) : optional(content($)),
       field('alternative', optional(alternativeBlock($))),
       preprocessor('endif'),
+      ...(suffix === '_in_chain' ? [/\n/] : []),
     )),
 
     ['preproc_else' + suffix]: $ => prec(precedence, seq(

@@ -1,2 +1,4 @@
 # Near-miss: 5-line closure arg < strict Minor(15).
 # Retired positive (calls.scala): nested-call arg is not a Collection, so it stays silent.
+# Binding initializer (binding.scala): the wide tuple initializes a binding, so the call stays silent.
+# Short tuple (binding.scala): two-element tuple on one line is below Minor(15).

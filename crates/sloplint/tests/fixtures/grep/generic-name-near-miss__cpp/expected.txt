@@ -1,1 +1,4 @@
-# near-miss: qualified name is not generic; static run is not public.
+# near-miss: qualified name is not generic; static run is not public; a private
+# overload and a private member reached through a nested inline namespace are
+# not public; a definition after a static declaration of its own overload in the
+# same namespace has internal linkage.

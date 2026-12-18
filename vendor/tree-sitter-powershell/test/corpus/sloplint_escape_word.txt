@@ -32,7 +32,9 @@ Write-Output $x"cat"$y
           (command_name)
           (command_elements
             (command_argument_sep)
-            (generic_token)))))))
+            (generic_token
+              (variable)
+              (variable))))))))
 
 ===
 sloplint: variable word does not swallow a following command
@@ -50,7 +52,8 @@ Write-Output $x"cat"; Write-Host "ok"
           (command_name)
           (command_elements
             (command_argument_sep)
-            (generic_token)))))
+            (generic_token
+              (variable))))))
     (empty_statement)
     (pipeline
       (pipeline_chain

@@ -1,2 +1,4 @@
+Convert.java:15 minor slop/field-copy
+Convert.java:5 minor slop/field-copy
 src/Converter.java:3 minor slop/field-copy
 src/Converter.java:7 minor slop/field-copy

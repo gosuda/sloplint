@@ -1,0 +1,2 @@
+# Positive: array argument spans lines 6-22 (17 lines >= strict minor at 15); finding at the call.
+src/a.m:6 info grep/multiline-argument

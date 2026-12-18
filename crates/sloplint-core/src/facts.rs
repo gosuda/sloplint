@@ -1,11 +1,17 @@
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
 use crate::finding::source_column;
 use crate::lang::Lang;
 use crate::role::{CodeRole, RoleRegion, role_at};
+
+pub mod implementation;
+pub mod logos;
+mod type_module;
+
+pub use type_module::{TypeDeclaration, TypeModule, TypeSource, TypeTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Pos {
@@ -27,6 +33,37 @@ pub enum PrimitiveKind {
     Int,
     Float,
     Other,
+}
+
+/// Returns the canonical scalar spelling and kind, retaining unknown types and arrays verbatim.
+#[must_use]
+pub fn powershell_primitive(ty: &str) -> (&str, PrimitiveKind) {
+    const TYPES: &[(&str, PrimitiveKind, &[&str])] = &[
+        ("string", PrimitiveKind::Str, &["System.String"]),
+        ("int", PrimitiveKind::Int, &["Int32", "System.Int32"]),
+        ("long", PrimitiveKind::Int, &["Int64", "System.Int64"]),
+        ("short", PrimitiveKind::Int, &["Int16", "System.Int16"]),
+        ("bool", PrimitiveKind::Bool, &["Boolean", "System.Boolean"]),
+        (
+            "switch",
+            PrimitiveKind::Bool,
+            &["System.Management.Automation.SwitchParameter"],
+        ),
+    ];
+    let inner = ty
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(ty);
+    for &(name, kind, aliases) in TYPES {
+        if inner.eq_ignore_ascii_case(name)
+            || aliases
+                .iter()
+                .any(|alias| inner.eq_ignore_ascii_case(alias))
+        {
+            return (name, kind);
+        }
+    }
+    (ty, PrimitiveKind::Other)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +89,8 @@ pub enum AssertShape {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileFacts<'s> {
+    pub function_symbols: FunctionSymbols<'s>,
+    pub closure_scopes: Vec<ClosureScope<'s>>,
     pub lang: Lang,
     pub path: &'s str,
     pub source: &'s str,
@@ -78,7 +117,47 @@ pub struct FileFacts<'s> {
     pub dynamic_symbols: Vec<DynamicSymbol>,
     pub ambient: Vec<Ambient<'s>>,
     pub barrel: Option<Barrel>,
+    pub type_module: Option<TypeModule>,
     pub has_inline_tests: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureScope<'s> {
+    pub start: Pos,
+    pub end: Pos,
+    pub names: Vec<&'s str>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum FunctionSymbols<'s> {
+    /// Name-wide lexical matching.
+    #[default]
+    Lexical,
+    /// Identifier byte offsets of repeated names bound to their declaration group.
+    Scoped(HashMap<u32, FunctionBinding>),
+    /// Named references resolved by the adapter, independent of lexical reads.
+    Resolved(ResolvedFunctions<'s>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FunctionBinding {
+    /// First definition of the group, the identity shared by overloads.
+    pub declaration: Pos,
+    /// Qualified reads bypass unqualified local bindings.
+    pub qualified: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolvedFunctions<'s> {
+    pub references: Vec<FunctionReference<'s>>,
+    pub redeclarations: Vec<Pos>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionReference<'s> {
+    pub name: &'s str,
+    pub pos: Pos,
+    pub declaration: Option<Pos>,
 }
 
 impl<'s> FileFacts<'s> {
@@ -89,6 +168,9 @@ impl<'s> FileFacts<'s> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Function<'s> {
+    pub body_start_byte: u32,
+    pub end_byte: u32,
+    pub shadow_params: Vec<&'s str>,
     pub name: &'s str,
     pub pos: Pos,
     pub doc: Vec<&'s str>,
@@ -183,6 +265,7 @@ pub enum ArgShape<'s> {
 pub struct MutBinding<'s> {
     pub name: &'s str,
     pub pos: Pos,
+    pub visibility_bytes: Option<std::ops::Range<u32>>,
     /// Line where the binding's scope closed; `u32::MAX` while the scope
     /// is still open or when the language is not block-scoped.
     pub end_line: u32,
@@ -293,7 +376,7 @@ pub struct Ambient<'s> {
     pub in_function: Option<u32>,
 }
 
-/// Per re-export, candidate `/`-separated rel paths in priority order.
+/// Each export lists candidate paths in priority order. For Dart each path is a required platform branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Barrel {
     pub targets: Vec<Vec<String>>,
@@ -327,6 +410,7 @@ pub struct WorldFacts {
     pub abstractions: Vec<NamedSite>,
     pub impls: Vec<NamedSite>,
     pub barrel: Option<Vec<Vec<String>>>,
+    pub type_module: Option<TypeModule>,
     pub imports: Vec<Box<str>>,
     pub reexports: Vec<Reexport>,
 }
@@ -377,6 +461,7 @@ impl WorldFacts {
                 .map(|i| named_site(facts, i.pos, i.name))
                 .collect(),
             barrel: facts.barrel.as_ref().map(|b| b.targets.clone()),
+            type_module: facts.type_module.clone(),
             imports: import_targets(facts),
             reexports: reexports_of(facts),
         }
@@ -436,12 +521,14 @@ fn named_site(facts: &FileFacts<'_>, pos: Pos, name: &str) -> NamedSite {
 pub enum ManifestKind {
     JavaScript,
     Python,
+    Dart,
 }
 
 fn manifest_kind_for(lang: Lang) -> Option<ManifestKind> {
     match lang {
         Lang::TypeScript | Lang::Tsx | Lang::JavaScript => Some(ManifestKind::JavaScript),
         Lang::Python => Some(ManifestKind::Python),
+        Lang::Dart => Some(ManifestKind::Dart),
         _ => None,
     }
 }
@@ -464,17 +551,22 @@ fn nearest_manifest(
     manifests: &BTreeSet<(ManifestKind, String)>,
     kind: ManifestKind,
 ) -> Option<String> {
-    let mut prefix = path;
-    while let Some(i) = prefix.rfind('/') {
-        prefix = &prefix[..i];
-        if manifests.contains(&(kind, prefix.to_string())) {
-            return Some(prefix.to_string());
+    if manifests.is_empty() {
+        return None;
+    }
+    let mut key = (
+        kind,
+        path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned(),
+    );
+    loop {
+        if manifests.contains(&key) {
+            return Some(key.1);
         }
+        if key.1.is_empty() {
+            return None;
+        }
+        key.1.truncate(key.1.rfind('/').unwrap_or(0));
     }
-    if manifests.contains(&(kind, String::new())) {
-        return Some(String::new());
-    }
-    None
 }
 
 fn legacy_package_key(lang: Lang, path: &str) -> String {

@@ -11,7 +11,7 @@ use crate::rules::{parse_options, threshold_options};
 pub(crate) const INFO: RuleInfo = RuleInfo {
     id: "complexity/mutable-span",
     family: Family::Complexity,
-    summary: "bindings that stay mutable across too many lines",
+    summary: "bindings that stay mutable across too many lines (LoGOs minimum thresholds: 30/45/60/90)",
     why: "A long-lived mutable binding forces the reader to replay every write.",
     confidence: Confidence::Low,
     roles: RolePolicy {
@@ -150,12 +150,15 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         };
@@ -177,6 +180,7 @@ mod tests {
             last_write_line: last,
             write_lines: 2,
             loop_depth: 0,
+            visibility_bytes: None,
         }
     }
 

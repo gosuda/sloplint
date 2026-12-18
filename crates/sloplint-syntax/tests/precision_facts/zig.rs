@@ -1,6 +1,8 @@
 use std::sync::LazyLock;
 
-use sloplint_core::facts::{AmbientKind, ArgShape, AssertShape, ScrutineeKind, Visibility};
+use sloplint_core::facts::{
+    AmbientKind, ArgShape, AssertShape, ImportScope, ScrutineeKind, Visibility,
+};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
@@ -103,8 +105,16 @@ fn const_call_initializes_binding() {
 }
 
 #[test]
-fn imports_stay_module_scope_without_external_root() {
-    let analysis = facts_of("const std = @import(\"std\");\nconst foo = @import(\"mylib\");\n");
+fn only_named_dependencies_have_external_roots() {
+    let analysis = facts_of(
+        r#"const std = @import("std");
+const builtin = @import("builtin");
+const root = @import("root");
+const data = @import("data.zon");
+const local = @import("model/item.zig");
+const foo = @import("mylib");
+"#,
+    );
     assert!(
         analysis.parse_error.is_none(),
         "parses, got {:?}",
@@ -118,20 +128,12 @@ fn imports_stay_module_scope_without_external_root() {
             .find(|i| i.name == name)
             .unwrap_or_else(|| panic!("has import {name}"))
     };
-    assert_eq!(
-        import("std").external_root,
-        None,
-        "std has no external root"
-    );
-    assert_eq!(
-        import("foo").external_root,
-        None,
-        "zig leaves third-party roots at None"
-    );
-    assert!(
-        import("std").scope == import("foo").scope,
-        "both imports share module scope"
-    );
+    for name in ["std", "builtin", "root", "data", "local"] {
+        assert_eq!(import(name).external_root, None, "{name}");
+        assert_eq!(import(name).scope, ImportScope::Module, "{name}");
+    }
+    assert_eq!(import("foo").external_root, Some("mylib"));
+    assert_eq!(import("foo").scope, ImportScope::Module);
 }
 
 #[test]

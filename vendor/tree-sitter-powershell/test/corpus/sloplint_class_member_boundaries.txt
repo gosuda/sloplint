@@ -1,0 +1,8 @@
+====================
+Class : an interleaved field cannot swallow a missing member separator
+:error
+====================
+
+class C { [int] [ValidateNotNull()] $x [string] $y }
+
+---

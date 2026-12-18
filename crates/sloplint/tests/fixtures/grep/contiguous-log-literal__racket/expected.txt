@@ -1,0 +1,3 @@
+# Positive: both format strings are only a value directive.
+src/report.rkt:5 info grep/contiguous-log-literal
+src/report.rkt:6 info grep/contiguous-log-literal

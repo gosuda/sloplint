@@ -32,14 +32,9 @@ pub(crate) fn binary_concat(
 ) -> bool {
     let mut current = n;
     loop {
-        let (Some(left), Some(op), Some(right)) =
-            (current.child(0), current.child(1), current.child(2))
-        else {
+        let Some([left, right]) = binary_operands(cx, current, op_text) else {
             return false;
         };
-        if current.child_count() != 3 || text(cx, op) != op_text {
-            return false;
-        }
         if string_kinds.contains(&left.kind()) || string_kinds.contains(&right.kind()) {
             return true;
         }
@@ -48,4 +43,17 @@ pub(crate) fn binary_concat(
         }
         current = left;
     }
+}
+
+pub(crate) fn binary_operands<'tree>(
+    cx: &Cx<'_, '_>,
+    node: Node<'tree>,
+    operator: &str,
+) -> Option<[Node<'tree>; 2]> {
+    let mut cursor = node.walk();
+    let mut children = node.children(&mut cursor).filter(|child| !child.is_extra());
+    let left = children.next()?;
+    let op = children.next()?;
+    let right = children.next()?;
+    (children.next().is_none() && text(cx, op) == operator).then_some([left, right])
 }

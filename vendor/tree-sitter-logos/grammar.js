@@ -795,21 +795,20 @@ module.exports = grammar({
       $.block,
     ),
 
-    // `const switch T { case U: ...; case ~V: ... }` switches on a type
-    // at compile time (SPEC T-205). There is no default arm.
+    // `const switch T { case U, ~V: ...; default: ... }` picks a case by
+    // type (SPEC T-205); each listed type may carry its own `~`.
     const_switch_statement: $ => seq(
       'const',
       'switch',
       field('type', $._type),
       '{',
-      repeat($.const_case),
+      repeat(choice($.const_case, $.default_case)),
       '}',
     ),
 
     const_case: $ => seq(
       'case',
-      optional('~'),
-      field('type', $._type),
+      commaSep1(field('type', $._type)),
       ':',
       optional($.statement_list),
     ),

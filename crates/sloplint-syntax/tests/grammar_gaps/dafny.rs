@@ -1,13 +1,9 @@
 //! Dafny source exercising the shapes the sloplint adapter reads.
 //!
-//! The vendored grammar is the published tree-sitter-dafny 0.1.0 crate at
-//! `8085572` plus the `sloplint-grammar.patch` deviation: stray `;` after a
-//! top-level declaration parses (upstream errors on it — see
-//! `stray_semicolons_between_top_level_decls_parse`). The remaining valid
-//! cases parse against the published grammar too. The tests pin the
-//! adapter-visible shapes (a grammar change that renames or restructures
-//! them shows up here) and the documented upstream gaps that must still
-//! error.
+//! The vendored grammar is tree-sitter-dafny 0.1.0 at `8085572` with
+//! local fixes for stray declaration semicolons and array allocation
+//! with qualified element types. These tests pin adapter-visible shapes
+//! and the documented upstream gaps that must still error.
 
 use std::sync::LazyLock;
 
@@ -28,15 +24,19 @@ pub(crate) fn run(source: &str) -> Analysis<'_> {
     analyze(&mut Parsers::new(), &input, &NO_CUSTOM)
 }
 
-/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
-/// `parse_error` alone could false-green; the raw tree must be healthy too.
-pub(crate) fn assert_raw_clean(source: &str) {
+fn parse_raw(source: &str) -> tree_sitter::Tree {
     let language: tree_sitter::Language = tree_sitter_dafny::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
     parser
         .set_language(&language)
         .expect("dafny language loads");
-    let tree = parser.parse(source, None).expect("parser returns a tree");
+    parser.parse(source, None).expect("parser returns a tree")
+}
+
+/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
+/// `parse_error` alone could false-green; the raw tree must be healthy too.
+pub(crate) fn assert_raw_clean(source: &str) {
+    let tree = parse_raw(source);
     let root = tree.root_node();
     assert!(
         !root.has_error() && !root.to_sexp().contains("MISSING"),
@@ -58,6 +58,11 @@ pub(crate) fn run_clean(source: &str) -> Analysis<'_> {
 
 fn run_error(source: &str) {
     let analysis = run(source);
+    assert!(!analysis.timed_out, "Dafny parse timed out:\n{source}");
+    assert!(
+        parse_raw(source).root_node().has_error(),
+        "invalid Dafny must leave an error on the raw tree:\n{source}"
+    );
     assert!(
         analysis.parse_error.is_some(),
         "invalid Dafny must still report a parse error:\n{source}"
@@ -362,6 +367,288 @@ fn spec_clause_calls_are_not_linted() {
 }
 
 #[test]
+fn statement_expressions_in_specs_stay_out_of_runtime_calls() {
+    for source in [
+        "opaque predicate P() { true }\nlemma L()\n  ensures reveal P(); P()\n{}\n",
+        "predicate P(x: int) { x >= 0 }\nlemma L(x: int)\n  requires x >= 0 && assert P(x) by {} P(x)\n{}\n",
+    ] {
+        let analysis = run_clean(source);
+        assert!(function_names(&analysis).contains(&"L"));
+        assert!(!analysis.facts.calls.iter().any(|call| call.callee == "P"));
+    }
+    for broken in ["reveal P() P()", "reveal ; P()"] {
+        run_error(&format!(
+            "opaque predicate P() {{ true }}\nlemma L() ensures {broken}\n{{}}\n"
+        ));
+    }
+}
+
+#[test]
+fn each_numeric_separator_requires_two_adjacent_digits() {
+    for statement in [
+        "assert 1__0: true;",
+        "label 1__2: while false {}",
+        "var x := 1__0;",
+        "var x := 0x0__A;",
+        "var x := 1.0__2;",
+        "var x := 1__0.02;",
+    ] {
+        run_error(&format!("method N() {{ {statement} }}"));
+    }
+    let analysis = run_clean(
+        "method Lead() { assert 007: true; var x := 0x0_A; var y := 1_0.0_2; var z := 1e0_1; }",
+    );
+    assert_eq!(function_names(&analysis), ["Lead"]);
+    assert_eq!(analysis.facts.assertions.len(), 1);
+}
+
+#[test]
+fn decimal_labels_keep_their_statement_and_proof_continuations() {
+    for label in ["24", "1_000", "Loop"] {
+        let source = format!(
+            "method Count() {{ label {label}: while true {{ break {label}; }} }}\nfunction Score(): int {{ assert 5: true; 7 }}\nmethod Store() {{ var x := assert 3: true; 4; }}\n"
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["Count", "Score", "Store"]);
+        let lines: Vec<_> = analysis
+            .facts
+            .assertions
+            .iter()
+            .map(|a| a.pos.line)
+            .collect();
+        assert_eq!(lines, [2, 3]);
+        assert!(analysis.facts.calls.is_empty());
+    }
+    for bad in ["0x1", "1.5", "-2", ""] {
+        run_error(&format!("method Bad() {{ label {bad}: while false {{}} }}"));
+    }
+    run_error("method Bad() { var n := assert 3: true; ; }");
+}
+
+#[test]
+fn numeric_contract_leading_decimals_parse_in_contracts_asserts_and_proof() {
+    for (source, name) in [
+        (
+            "method Clamp(x: int) returns (y: int)\n  ensures 0 <= y && y <= 10\n{ y := x; }",
+            "Clamp",
+        ),
+        ("method Check(x: int) requires 0 <= x { }", "Check"),
+        (
+            "method Count(x: int) { var y := 0; while y < x invariant 0 <= y { y := y + 1; } }",
+            "Count",
+        ),
+        ("method Assert(x: int) { assert 0 == x; }", "Assert"),
+        (
+            "function Result(x: int): int { assert 0 <= x; x }",
+            "Result",
+        ),
+        ("method M(x: int) { assert 1 <= x by { } }", "M"),
+        ("method H(x: int) requires 1_000 <= x { }", "H"),
+        ("method M(x: int) { var a := assert 0 < x; 1; }", "M"),
+        ("method M(x: int) requires -1 < x { assert -5 <= x; }", "M"),
+        ("method M(x: int) { assert 1 - 2 <= x; }", "M"),
+        ("method M() { assert 0 < 1 && 2 < 3; }", "M"),
+        ("method M(x:int) requires 10 > x { assert 4 >= x; }", "M"),
+        (
+            "method M(x: int) { assert {:msg \"nonnegative\"} 0 <= x; }",
+            "M",
+        ),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), [name]);
+        assert!(
+            analysis.facts.calls.is_empty(),
+            "contract and proof expressions are not runtime calls in: {source}"
+        );
+    }
+}
+
+#[test]
+fn numeric_contract_labelled_requires_and_asserts_keep_continuations() {
+    for (source, name) in [
+        (
+            "method M(x: int) requires 10: 0 <= x { assert 3: 0 <= x; }",
+            "M",
+        ),
+        (
+            "method M(x: int) requires 1_000: x >= 0 { assert 5: 0 <= x; }",
+            "M",
+        ),
+        ("method M(x: int) requires 7 : x == x { }", "M"),
+        ("method M(x: int) requires 12 /* label */ : x == x { }", "M"),
+        (
+            "method M(x: int) requires 0 <= x requires 2: 0 <= x {}",
+            "M",
+        ),
+        ("method M() { assert 12 : true; }", "M"),
+        ("method M() { assert 12 /* comment */ : true; }", "M"),
+        ("method M() { assert 73: 0 < 1; }", "M"),
+        ("method M(x: int) { assert Check: 0 <= x; }", "M"),
+        (
+            "method M(x: int) requires 5: 0 < x { reveal 5; assert 0 <= x; }",
+            "M",
+        ),
+        (
+            "method M(x: int) { label 23: assert true; assert old@23(x) == x; }",
+            "M",
+        ),
+        (
+            "method M(a: array<int>) requires 0 < a.Length { label 2: assert true; assert old@2(a[0]) == a[0]; }",
+            "M",
+        ),
+        ("method M() { label 0: assert 1 < 2; }", "M"),
+        ("method M() { label 12: while true { break 12; } }", "M"),
+        ("method M() { label L: while true { break L; } }", "M"),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), [name]);
+        assert!(
+            analysis.facts.calls.is_empty(),
+            "labelled contract and proof expressions are not runtime calls in: {source}"
+        );
+    }
+}
+
+#[test]
+fn numeric_contract_labels_are_rejected_in_ensures_and_invariant() {
+    for source in [
+        "method M(x: int) ensures 7 : x == x { }",
+        "method M(x: int) ensures 12 /* still a label */ : x == x { }",
+        "method M(x: int) ensures 7: x == x { }",
+        "method M() ensures 12: { }",
+        "method M(x: int) ensures E: x == x { }",
+        "method M(x: int) { while x < 0 invariant 2: 0 <= x {} }",
+        "method M(x: int) { while x < 0 invariant Loop: x <= 0 {} }",
+    ] {
+        run_error(source);
+    }
+}
+
+#[test]
+fn numeric_contract_malformed_separators_hex_and_reals_stay_distinct() {
+    for (source, name) in [
+        ("method H(x: int) requires 0x10 <= x { }", "H"),
+        ("method M(x: int) { assert 0xA <= x; }", "M"),
+        (
+            "method M(x: real) requires 1.25 < x { assert 1.5e2 > 2.0; }",
+            "M",
+        ),
+        ("method M(x: real) requires 0.1 <= x {}", "M"),
+        ("method M() { var a := [0, 0xA, 3_000]; }", "M"),
+    ] {
+        let analysis = run_clean(source);
+        assert_eq!(function_names(&analysis), [name]);
+    }
+    for source in [
+        "method M() { assert 1__2: true; }",
+        "method M() { assert 23_: true; }",
+        "method M(x: int) { assert 0__1 < x; }",
+        "method M() { label 1: while true { break 1__2; } }",
+        "method M(x: int) { assert 4: ; }",
+        "method M() { assert 2: ; }",
+        "method M(x: int) requires 0 <= ; {}",
+        "method M() { label 0x12: while false {} }",
+        "method M(x: int) requires 0x1: 0 <= x {}",
+        "method M() { assert 0x10: true; }",
+        "method M() { label 1.5: while false {} }",
+    ] {
+        run_error(source);
+    }
+}
+
+#[test]
+fn numeric_contract_testclamp_keeps_single_call_and_both_expects() {
+    for (suffix, has_message) in [
+        ("", false),
+        (", \"input above the ceiling saturates to it\"", true),
+    ] {
+        let source = format!(
+            r#"method TestClamp(input: int)
+{{
+  var result := ClampValue(42);
+  assert result >= 0;
+  expect result <= 10, "clamped result does not exceed the ceiling";
+  expect result == 10{suffix};
+}}
+method ClampValue(x: int) returns (y: int)
+  ensures 0 <= y && y <= 10
+{{ y := x; if y < 0 {{ y := 0; }} if y > 10 {{ y := 10; }} }}
+"#
+        );
+        let analysis = run_clean(&source);
+        assert_eq!(function_names(&analysis), ["TestClamp", "ClampValue"]);
+        let callees: Vec<&str> = analysis
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .collect();
+        assert_eq!(callees, ["ClampValue"]);
+        let facts: Vec<_> = analysis
+            .facts
+            .assertions
+            .iter()
+            .map(|assertion| (assertion.pos.line, assertion.has_message))
+            .collect();
+        assert_eq!(facts, [(4, false), (5, true), (6, has_message)]);
+    }
+}
+
+#[test]
+fn proof_operands_keep_the_guard_and_result() {
+    let source = concat!(
+        "ghost predicate Verified(a: bool, b: bool) { a ==> assert b; b }\n",
+        "lemma Use(a: bool, b: bool) { if Verified(a,b) { assert a ==> b; } }\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["Verified", "Use"]);
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| call.callee)
+        .collect();
+    assert_eq!(calls, ["Verified"]);
+    let lines: Vec<_> = analysis
+        .facts
+        .assertions
+        .iter()
+        .map(|assertion| assertion.pos.line)
+        .collect();
+    assert_eq!(lines, [1, 2]);
+    for expression in [
+        "a ==> b ==> assert a; b",
+        "a && assert a; b",
+        "a <==> assert a; b",
+        "a ==> assert a by { } b",
+        "!assert a; b",
+        "a ==> calc { true; true; } b",
+    ] {
+        run_clean(&format!(
+            "ghost predicate P(a: bool, b: bool) {{ {expression} }}"
+        ));
+    }
+    run_clean("ghost function Sum(x:int): int { x + assert x == x; 1 }");
+}
+
+#[test]
+fn proof_operands_require_a_trailing_expression() {
+    for expression in [
+        "a ==> assert b;",
+        "a && assert a;",
+        "a ==> assert b b",
+        "a ==> assume a;",
+        "a ==> expect a;",
+        "a ==> reveal *;",
+        "a ==> calc { true; true; }",
+    ] {
+        run_error(&format!(
+            "ghost predicate P(a: bool, b: bool) {{ {expression} }}"
+        ));
+    }
+}
+
+#[test]
 fn returns_clause_and_type_colon_report_output_types() {
     let analysis = run_clean(concat!(
         "method M(x: int) returns (r: int) {\n",
@@ -518,6 +805,35 @@ fn plain_witness_expressions_are_lintable() {
 }
 
 #[test]
+fn qualified_array_allocations_keep_dimension_calls() {
+    let analysis = run_clean(concat!(
+        "module Types {\n",
+        "  type Item = int\n",
+        "  type Box<T> = seq<T>\n",
+        "}\n",
+        "function Width(): int { 4 }\n",
+        "method Fill() {\n",
+        "  var xs := new Types.Item[Width()];\n",
+        "  var grid := new Types.Box<int>[2, 3]((i, j) => [i, j]);\n",
+        "  xs := new Types.Item[0 as Types.Item];\n",
+        "}\n",
+    ));
+    assert!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .any(|call| call.callee == "Width")
+    );
+}
+
+#[test]
+fn qualified_array_element_types_require_a_named_path() {
+    run_error("method M() { var xs := new Types.[5]; }\n");
+    run_error("method Allocate() { var xs := new int.T[1]; }\n");
+}
+
+#[test]
 fn datatype_updates_are_not_calls() {
     // `p.(x := 1)` is a datatype update — a `.` then `(` suffix — not a call.
     let analysis = run_clean(concat!(
@@ -579,4 +895,33 @@ fn if_inside_an_else_operand_still_counts_as_nesting() {
         "nested conditional inside the else operand must count: {}",
         f.max_depth
     );
+}
+
+#[test]
+fn named_constructor_bindings_keep_nested_call() {
+    let analysis = run_clean(concat!(
+        "class Plan {\n",
+        "  var title: string\n",
+        "  var weight: int\n",
+        "  constructor(title: string, weight: int)\n",
+        "  {\n",
+        "    this.title := title;\n",
+        "    this.weight := weight;\n",
+        "  }\n",
+        "}\n",
+        "function Scale(factor: int): int { factor * 2 }\n",
+        "method Probe() {\n",
+        "  var plan := new Plan(title := \"ok\", weight := Scale(factor := 3));\n",
+        "}\n",
+    ));
+    assert!(function_names(&analysis).contains(&"Scale"));
+    assert!(
+        analysis
+            .facts
+            .calls
+            .iter()
+            .any(|call| call.callee == "Scale")
+    );
+    run_error("method Probe() { var broken := new Plan(title := , weight := 3); }\n");
+    run_error("method Probe() { var broken := new int[size := 3]; }\n");
 }

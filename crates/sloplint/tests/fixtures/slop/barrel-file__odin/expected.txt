@@ -1,0 +1,3 @@
+bridge/public.odin:1 minor slop/barrel-file
+front/aliased.odin:1 minor slop/barrel-file
+front/api.odin:1 minor slop/barrel-file

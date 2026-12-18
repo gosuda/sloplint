@@ -8,7 +8,7 @@
 
 use std::sync::LazyLock;
 
-use sloplint_core::facts::CallKind;
+use sloplint_core::facts::{CallKind, TypeSource};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
@@ -256,6 +256,63 @@ fn wildcard_typed_lambda_parses() {
 }
 
 #[test]
+fn lambda_binders_exclude_wildcards_and_types() {
+    let source = concat!(
+        "object O {\n",
+        "  val f = [T] => (Upper: T, _: Int, _value: Int, `wrapped`: Int) => Upper\n",
+        "  val g: Int => Int = _ => 1\n",
+        "  val h = { _: Int => 2 }\n",
+        "}\n",
+    );
+    let analysis = run_clean(source);
+    assert!(analysis.facts.functions.is_empty());
+    let [scope] = analysis.facts.closure_scopes.as_slice() else {
+        panic!(
+            "only f has named term parameters: {:?}",
+            analysis.facts.closure_scopes
+        );
+    };
+    assert_eq!(scope.names, ["Upper", "_value", "wrapped"]);
+}
+
+#[test]
+fn lambda_parameters_shadow_only_inside_their_closure() {
+    let mut config = sloplint_core::Config::default();
+    config.project.strictness = sloplint_core::Strictness::Strict;
+    let rules = sloplint_core::RuleSet::new(&config, &sloplint_core::RuleFilter::default())
+        .expect("strict rules resolve");
+    for (usage, report) in [
+        ("val f = (wrapper: Int) => sink(wrapper)", true),
+        ("val f: Int => Int = wrapper => sink(wrapper)", true),
+        (
+            "val f: ((Int, Int)) => Int = (x, wrapper) => sink(wrapper)",
+            true,
+        ),
+        ("val f = { wrapper: Int => sink(wrapper) }", true),
+        (
+            "def outer(a: Int): Int = { val f = (wrapper: Int) => {\n    sink(wrapper)\n  }; f(a) }",
+            true,
+        ),
+        ("val f: Int => Int = _ => sinkFn(wrapper)", false),
+        ("val f = (_: Int) => sinkFn(wrapper)", false),
+        ("val f = (x: Int) => sinkFn(wrapper)", false),
+        (
+            "def outer(a: Int): Int = { val f = (wrapper: Int) => sink(wrapper); sinkFn(wrapper) }",
+            false,
+        ),
+    ] {
+        let source = format!(
+            "object O {{\n  def callee(x: Int): Int = x + 1\n  def wrapper(x: Int): Int = callee(x)\n  def sink(x: Int): Int = x\n  def sinkFn(f: Int => Int): Int = f(1)\n  {usage}\n}}\n"
+        );
+        let analysis = run_clean(&source);
+        let reported = rules.check_file(&analysis.facts).iter().any(|finding| {
+            finding.rule.as_ref() == "slop/passthrough-wrapper" && finding.line == 3
+        });
+        assert_eq!(reported, report, "{source}");
+    }
+}
+
+#[test]
 fn keyword_and_operator_symbol_literals_parse() {
     // scalding writes `'row, 'col, 'val` column literals and `x == '*)`:
     // a quote head can name `val` or an operator.
@@ -276,6 +333,43 @@ fn stray_semicolons_after_package_parse() {
     // breeze ships `package breeze.plot;;;` — scalac skips the extra `;`.
     let source = concat!("package breeze.plot;;;\n", "\n", "trait Dataset\n");
     run_clean(source);
+}
+
+#[test]
+fn private_objects_block_resolution_even_with_unrepresentable_siblings() {
+    let hidden = "private object Hidden { export Origin.value }";
+    for (before, after) in [
+        ("", ""),
+        ("object `a.b` {}", ""),
+        ("", "object `a.b` {}"),
+        ("package partial.`a.b` { object Leaked {} }", ""),
+    ] {
+        let source = format!("package app\n{before}\n{hidden}\n{after}\n");
+        let analysis = run_clean(&source);
+        let module = analysis
+            .facts
+            .type_module
+            .as_ref()
+            .expect("namespace facts");
+        assert!(module.package.is_empty(), "{source}");
+        assert!(module.declarations.is_empty(), "{source}");
+        let mut names: Vec<&str> = module
+            .sources
+            .iter()
+            .map(|s| match s {
+                TypeSource::ScalaNamespace(name) => name.as_ref(),
+                _ => panic!("private object exposed an export in {source}"),
+            })
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["app", "app.Hidden"], "{source}");
+    }
+}
+
+#[test]
+fn unrepresentable_unbraced_package_does_not_expose_descendants() {
+    let analysis = run_clean("package app.`a.b`\nobject Leaked { val x = 1 }\n");
+    assert!(analysis.facts.type_module.is_none());
 }
 
 #[test]
@@ -471,6 +565,14 @@ fn braced_lambda_wildcard_and_eol_colon_call() {
 }
 
 #[test]
+fn decimal_continuations_preserve_the_whole_identifier() {
+    let analysis = run_clean("object Words { def x𝟏 = 1; def y١ = 2; def z１ = s\"$x𝟏$y١\" }\n");
+    assert_eq!(function_names(&analysis), ["x𝟏", "y١", "z１"]);
+    let bad = run("object Words { def ١x = 1 }\n");
+    assert!(bad.parse_error.is_some() && !bad.timed_out);
+}
+
+#[test]
 fn char_literal_and_comment_colon_and_unicode_symbol() {
     // `'/'` is a character literal, `x:/*note*/ T` still opens a typed
     // lambda colon, and `'op` quote names accept Unicode operator chars.
@@ -533,6 +635,20 @@ fn nested_using_call_after_first_argument_stays_a_call() {
 }
 
 #[test]
+fn ordinary_update_receiver_keeps_nested_call() {
+    // `update` as an ordinary receiver: the nested callback call inside
+    // `update onSuccess { ... }` must still be recorded.
+    let source = "object X { def f() = { update onSuccess { watcher.process(_) } } }";
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["f"]);
+    assert!(
+        callees(&analysis).contains(&"watcher.process"),
+        "nested call inside update receiver must surface: {:?}",
+        callees(&analysis)
+    );
+}
+
+#[test]
 fn rooted_java_thread_imports_keep_one_blocking_sleep_in_either_order() {
     for import in [
         "import _root_.java.lang.Thread",
@@ -564,4 +680,100 @@ fn rooted_application_thread_imports_still_shadow_java_lang_thread() {
         assert_eq!(callees(&analysis), ["Thread.sleep"], "{import}");
         assert!(analysis.facts.blocking_sleeps.is_empty(), "{import}");
     }
+}
+
+#[test]
+fn update_receiver_in_infix_chain_keeps_nested_call() {
+    // An `update` receiver in an infix chain keeps the innermost nested
+    // call in its callback.
+    let source = "object X { def f() = broker ! result onSuccess { _ => update onSuccess { _ => setWatch() } } }";
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["f"]);
+    assert!(
+        callees(&analysis).contains(&"setWatch"),
+        "nested call inside infix update receiver must surface: {:?}",
+        callees(&analysis)
+    );
+}
+
+#[test]
+fn update_modifier_def_in_class_still_registers() {
+    // `update def put` is a modifier definition, not an infix receiver:
+    // both it and the following plain `def` must register as functions.
+    let source =
+        "class C {\n  update def put(x: Int): Unit = ()\n  def drop(x: Int): Unit = ()\n}\n";
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["put", "drop"]);
+}
+
+#[test]
+fn unbalanced_update_receiver_still_errors() {
+    // Dropping the final object closing brace from the ordinary update
+    // receiver source must not parse.
+    let source = "object X { def f() = { update onSuccess { watcher.process(_) } }";
+    assert!(
+        run(source).parse_error.is_some(),
+        "an unbalanced update receiver must not parse"
+    );
+}
+
+#[test]
+fn soft_names_in_an_operator_position_keep_the_callback() {
+    for operator in ["given", "enum", "export"] {
+        let source =
+            format!("object X {{ def f() = {{ update {operator} {{ x => useIt(x) }} }} }}");
+        let analysis = run_clean(&source);
+        assert!(callees(&analysis).contains(&"useIt"), "{source}");
+    }
+    let analysis = run_clean("object X { def f() = { update enum next; useIt() } }");
+    assert!(callees(&analysis).contains(&"useIt"));
+    run_clean("open enum Status { case Good, Empty }");
+    run_clean("transparent case /* note */ class Foo(x: Int)");
+    run_clean("open enum Status(val id: Int) { case Good extends Status(0) }");
+    for expr in [
+        "update enum next(1)",
+        "update enum next { x => useIt(x) }",
+        "update given(1)",
+    ] {
+        let source = format!("object X {{ def f() = {{ {expr} }} }}");
+        let analysis = run_clean(&source);
+        assert!(
+            !analysis.facts.types.iter().any(|item| item.name == "next"),
+            "{expr}"
+        );
+    }
+}
+
+#[test]
+fn a_line_comment_does_not_erase_a_parameter_modifier() {
+    let analysis = run_clean("def f(erased // note\nctx: Ctx) = report(ctx)\n");
+    assert_eq!(function_names(&analysis), ["f"]);
+    assert_eq!(callees(&analysis), ["report"]);
+}
+
+#[test]
+fn the_next_case_does_not_turn_a_result_into_a_modifier() {
+    let source = "object X { def f(p: Int) = p match {\n  case erased if erased > 0 =>\n    erased\n  case _ => 0\n} }\n";
+    assert_eq!(function_names(&run_clean(source)), ["f"]);
+}
+
+#[test]
+fn repeated_if_guards_without_semicolons_keep_both_guard_calls() {
+    let source = concat!(
+        "object GuardCheck {\n",
+        "  def run(values: List[Int]) = for (value <- values if keepPositive(value) if belowLimit(value)) yield report(value)\n",
+        "}\n",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["run"]);
+    assert_eq!(callees(&analysis), ["keepPositive", "belowLimit", "report"]);
+    let bad = concat!(
+        "object GuardCheck {\n",
+        "  def run(values: List[Int]) = for (value <- values if keepPositive(value) if) yield report(value)\n",
+        "}\n",
+    );
+    assert!(
+        run(bad).parse_error.is_some(),
+        "a guard missing its expression after the second if must not parse"
+    );
 }

@@ -10,12 +10,13 @@ The crate name and version are unchanged. The workspace uses it as a path depend
 - Date of the patch: 2026-10-20.
 - Generator: tree-sitter-cli 0.27.1. Command, run in this directory: `tree-sitter generate`.
 - `grammar.js` is now an ES module: `export default grammar({...})`. The CLI 0.27.1 loads it.
-- `src/` is regenerated from `grammar.js`. `src/scanner.c` is unchanged.
+- `src/` is regenerated from `grammar.js`. `src/scanner.c` is patched to scan JSX text and quoted JSX attribute fragments with entity lookahead.
 - `test/corpus/` holds the upstream corpus and the `sloplint_*.txt` guard files.
-- `sloplint-grammar.patch` is the unified diff of `grammar.js` against the upstream tag.
+- `sloplint-grammar.patch` is the unified diff of `grammar.js` and `src/scanner.c` against the upstream tag.
 
 ## Grammar changes
 
+- A source import binds one name, as in `import source mod from "./mod.wasm";`. A dynamic `import.source(path)` takes one argument. In `import source from "./m.js";`, `source` is still the default binding.
 - Tagged templates: `template_string` uses the new token `_template_escape_sequence`.
   It is aliased to `escape_sequence`, so the tree shape is unchanged.
   The token accepts invalid escapes: `\x`, `\x4`, `\u`, `\u{`, `\u{12`, `\u12`.
@@ -24,6 +25,7 @@ The crate name and version are unchanged. The workspace uses it as a path depend
 - JSX names: `_jsx_identifier` and the property of `nested_identifier` use
   `reserved('properties', ...)`. `<div class="x" for="y" />` and `<Foo.default />` parse.
   Version 0.25.0 failed on them.
+- JSX text and quoted attributes accept literal ampersands while keeping complete `html_character_reference` nodes distinct. `html_character_reference` matches unbounded decimal (`&#[0-9]+;`), hexadecimal (`&#[xX][0-9a-fA-F]+;`), and alphanumeric named (`&[A-Za-z][A-Za-z0-9]*;`) references such as `&#128512;`, `&#0000038;`, `&#X1F600;`, `&CounterClockwiseContourIntegral;`, `&sup2;`, and `&frac12;`. `src/scanner.c` scans `jsx_text` and the external JSX attribute fragments in one linear pass, grouping literal ampersand runs without consuming the opening `&` of a following character reference (e.g. `&&amp;`) or crossing quote boundaries.
 - Export and import names: `_module_export_name` uses `reserved('properties', ...)`.
   `export { a as null }` and `export { x as function }` parse.
 - `for (using x = f();;)`: `for_statement.initializer` accepts `using_declaration`.

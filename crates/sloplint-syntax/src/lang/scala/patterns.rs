@@ -38,7 +38,7 @@ fn names_visible_type_alias(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool
 // (`def f[t]`, `class C[t]`): the parameter is a type where the body
 // sits, so a lowercase member with its name reads as a type, not a
 // fresh binder.
-fn names_type_parameter(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
+pub(super) fn names_type_parameter(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
     let mut scope = node.parent();
     while let Some(s) = scope {
         scope = s.parent();
@@ -52,6 +52,7 @@ fn names_type_parameter(node: Node<'_>, cx: &Cx<'_, '_>, name: &str) -> bool {
     }
     false
 }
+
 // Whether the `type_parameters` clause declares `name`. The clause carries
 // plain parameters as its own `name` fields (`f[A, B]`) and variance
 // wrappers on direct children (`+A` in `f[+A]`), so only those count.
@@ -238,8 +239,10 @@ fn is_named_container(n: Node<'_>) -> bool {
 
 // Whether a selector list `{...}` imports `name` as a type: a listed
 // name, a rename whose alias is `name` (the original is the member to
-// look up), or a wildcard. Renaming or hiding `name` itself (`name => _`)
-// takes it out of the wildcard; a `given` selector brings no types.
+// look up), or a wildcard. An explicit selector for the final name wins
+// over a hide of the same original regardless of order, and
+// renaming/hiding the name removes it from the wildcard; a `given`
+// selector brings no types.
 fn selectors_import_type(
     cx: &Cx<'_, '_>,
     selectors: Node<'_>,
@@ -247,6 +250,7 @@ fn selectors_import_type(
     declares: impl Fn(&str) -> bool,
 ) -> bool {
     let mut wildcard = false;
+    let mut hidden = false;
     for sel in named_children(selectors) {
         match sel.kind() {
             "identifier" | "operator_identifier" if unquote(text(cx, sel)) == name => {
@@ -255,18 +259,18 @@ fn selectors_import_type(
             "namespace_wildcard" => wildcard |= text(cx, sel) != "given",
             "as_renamed_identifier" | "arrow_renamed_identifier" => match rename_parts(cx, sel) {
                 Some((original, alias)) if alias == name => return declares(original),
-                Some((original, _)) if original == name => return false,
+                Some((original, _)) if original == name => hidden = true,
                 _ => {}
             },
             _ => {}
         }
     }
-    wildcard && declares(name)
+    wildcard && !hidden && declares(name)
 }
 
 // The original member and the local alias of a rename (`a as b`,
 // `a => b`); a hide (`a => _`) has the wildcard as its alias.
-fn rename_parts<'s>(cx: &Cx<'_, 's>, rename: Node<'_>) -> Option<(&'s str, &'s str)> {
+pub(super) fn rename_parts<'s>(cx: &Cx<'_, 's>, rename: Node<'_>) -> Option<(&'s str, &'s str)> {
     let original = child_by_field(rename, "name")?;
     let alias = child_by_field(rename, "alias")?;
     Some((unquote(text(cx, original)), unquote(text(cx, alias))))
@@ -527,8 +531,28 @@ fn push_for_binders<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     }
 }
 
+fn push_lambda_binders<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
+    let mut cursor = n.walk();
+    for param in n.children_by_field_name("parameters", &mut cursor) {
+        match param.kind() {
+            "identifier" | "operator_identifier" => out.push(unquote(text(cx, param))),
+            "bindings" => {
+                let mut bindings = param.walk();
+                out.extend(
+                    param
+                        .named_children(&mut bindings)
+                        .filter_map(|binding| child_by_field(binding, "name"))
+                        .map(|name| unquote(text(cx, name))),
+                );
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(crate) fn shadow_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     match n.kind() {
+        "lambda_expression" => push_lambda_binders(cx, n, out),
         "for_expression" => push_for_binders(cx, n, out),
         "case_clause" => {
             if let Some(pat) = child_by_field(n, "pattern") {

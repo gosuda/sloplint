@@ -51,13 +51,13 @@ const ALLOW_FILES: &[&str] = &[
 const ENV_OBJECTS: &[&str] = &["os.environ", "process.env"];
 
 const OWNED_FIX: &str = "move this state into a value owned by the caller and pass it explicitly";
-const ENV_MESSAGE: &str = "process environment read outside entry or config code";
+const ENV_MESSAGE: &str = "environment read in a function that also writes a global";
 const ENV_FIX: &str = "read configuration once at the entry point and pass it in as a parameter";
 
 pub(crate) const INFO: RuleInfo = RuleInfo {
     id: "agent/ambient-global-state",
     family: Family::Agent,
-    summary: "mutable globals, global writes, and environment reads outside entry code",
+    summary: "globals assigned in functions, environment object writes, and environment reads in functions that also write globals",
     why: "Hidden global inputs make behavior depend on state the signature does not show.",
     confidence: Confidence::Low,
     roles: RolePolicy {
@@ -255,6 +255,9 @@ mod tests {
             has_value_return: true,
             cognitive: 0,
             max_depth: 0,
+            body_start_byte: 0,
+            end_byte: u32::MAX,
+            shadow_params: Vec::new(),
             deepest_line: 0,
             end_line: 100,
             sole_call: None,
@@ -280,12 +283,15 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
             dynamic_symbols: Vec::new(),
             ambient,
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         }
@@ -367,6 +373,7 @@ mod tests {
             first_write_line: 5,
             write_lines: 0,
             loop_depth: 0,
+            visibility_bytes: None,
         });
         let mut out = Vec::new();
         rule().check(&checked, &mut out);

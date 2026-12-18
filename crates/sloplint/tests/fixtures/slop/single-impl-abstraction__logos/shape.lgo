@@ -1,0 +1,6 @@
+package parcels
+
+type measured interface {
+	const Width int
+	const Height int
+}

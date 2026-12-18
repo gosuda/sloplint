@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
-use sloplint_core::facts::{Ambient, AmbientKind, Call, DynamicSymbol, Function, Pos};
+use sloplint_core::facts::{
+    Ambient, AmbientKind, Call, ClosureScope, DynamicSymbol, Function, Pos,
+};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::{CodeRole, RoleRegion};
 
@@ -83,7 +85,12 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         self.push_handler(node);
     }
 
-    pub(crate) fn push_function(&mut self, node: tree_sitter::Node<'_>, head: FunctionHead<'s>) {
+    fn push_function(
+        &mut self,
+        node: tree_sitter::Node<'_>,
+        head: FunctionHead<'s>,
+        body: Option<tree_sitter::Node<'_>>,
+    ) {
         let untyped_throws = {
             let cx = self.make_cx();
             self.hooks.untyped_throws(node, &cx)
@@ -112,6 +119,9 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             || matches!(head.region, Some(region) if matches!(region.role, CodeRole::Test | CodeRole::Bench));
         self.facts.functions.push(Function {
             name: head.name,
+            body_start_byte: body.map_or(head.name_pos.byte, |body| narrow(body.start_byte())),
+            end_byte: narrow(node.end_byte()),
+            shadow_params: head.shadow_params,
             pos: head.name_pos,
             end_line: narrow(node.end_position().row) + 1,
             doc: head.doc,
@@ -176,10 +186,24 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             return;
         };
         let index = self.facts.calls.len();
-        if let Some(frame) = self.fn_stack.last_mut()
+        if let Some((frame, outer)) = self.fn_stack.split_last()
             && frame.sole_call == Some(node.id())
         {
-            self.facts.functions[frame.index].sole_call = Some(narrow(index));
+            let function = &mut self.facts.functions[frame.index];
+            function.sole_call = Some(narrow(index));
+            if let Some(root) = head.callee_root
+                && !matches!(
+                    self.lang,
+                    Lang::Rust | Lang::Ruby | Lang::Php | Lang::Odin | Lang::Zig
+                )
+                && outer
+                    .iter()
+                    .rev()
+                    .any(|parent| parent.params.contains(root))
+                && !frame.params.contains(root)
+            {
+                function.shadow_params.push(root);
+            }
         }
         self.facts.calls.push(Call {
             pos: pos_of(node),
@@ -371,10 +395,10 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             self.shadow_closure_params(node);
         }
         if let Some(head) = head {
-            self.push_function(node, head);
             let body = node
                 .child_by_field_name("body")
                 .or_else(|| Self::first_named_of_kind(node, "function_body"));
+            self.push_function(node, head, body);
             if let Some(body) = body {
                 let inner = if body.kind() == "function_body" {
                     body.named_child(0)
@@ -408,24 +432,25 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
     }
 
     fn shadow_closure_params(&mut self, node: tree_sitter::Node<'_>) {
-        if self.fn_stack.is_empty() {
-            return;
-        }
         let mut names = Vec::new();
-        {
-            let cx = self.make_cx();
-            self.hooks.shadow_names(node, &cx, &mut names);
-        }
+        self.hooks.shadow_names(node, &self.make_cx(), &mut names);
         if names.is_empty() {
             return;
         }
-        let depth = self.depth;
         if let Some(frame) = self.fn_stack.last_mut() {
-            for name in names {
-                frame.shadow.register(name, depth);
-                frame.only.register(name, depth);
+            for &name in &names {
+                frame.shadow.register(name, self.depth);
+                frame.only.register(name, self.depth);
             }
         }
+        self.facts.closure_scopes.push(ClosureScope {
+            start: pos_of(node),
+            end: Pos {
+                line: narrow(node.end_position().row) + 1,
+                byte: narrow(node.end_byte()),
+            },
+            names,
+        });
     }
 
     fn first_named_of_kind<'n>(

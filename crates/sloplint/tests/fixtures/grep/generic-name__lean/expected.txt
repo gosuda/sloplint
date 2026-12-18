@@ -1,2 +1,9 @@
 a.lean:1 minor grep/generic-name
 a.lean:4 minor grep/generic-name
+module.lean:2 minor grep/generic-name
+module.lean:7 minor grep/generic-name
+qualified.lean:2 minor grep/generic-name
+qualified.lean:3 minor grep/generic-name
+qualified.lean:4 minor grep/generic-name
+qualified.lean:5 minor grep/generic-name
+qualified.lean:6 minor grep/generic-name

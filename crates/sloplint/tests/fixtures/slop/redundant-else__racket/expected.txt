@@ -1,0 +1,2 @@
+# Positive: the first clause escapes through the let/ec continuation and the cond value is discarded.
+src/guard.rkt:5 info slop/redundant-else

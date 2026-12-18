@@ -7,11 +7,16 @@ use crate::hooks::{
 use crate::spec::Role;
 use sloplint_core::role::CodeRole;
 
+mod barrel;
+mod boundary;
 mod calls;
+mod flow;
 mod funcs;
 mod imports;
 mod items;
 mod patterns;
+mod sleeps;
+mod type_scope;
 mod writes;
 
 pub(crate) static TABLE: crate::lang::Table = &[
@@ -57,8 +62,16 @@ impl LangHooks for ScalaHooks {
         funcs::function_head(cx, n)
     }
 
+    fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        boundary::untyped_throws(n, cx)
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
     fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
-        calls::blocking_sleep(cx, n)
+        sleeps::blocking_sleep(n, cx)
     }
 
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
@@ -93,6 +106,14 @@ impl LangHooks for ScalaHooks {
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
         imports::push_imports(cx, n, out);
+    }
+
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        barrel::type_module(cx, root)
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {

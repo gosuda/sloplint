@@ -339,9 +339,8 @@ static inline void LogCount(NSString *name) {
 }
 ";
 
-/// A C++ header that the Objective-C grammar also accepts, because it reads `HttpRouter<...>
-/// router;` as an expression statement. The C grammar rejects the `namespace`.
-const CPP_AND_OBJC_HEADER: &str = "#include \"HttpRouter.h\"
+/// C++ namespaces require the C++ fallback.
+const NAMESPACED_HEADER: &str = "#include \"HttpRouter.h\"
 
 namespace uWS {
 
@@ -359,6 +358,10 @@ inline void load(const char *name) {
 }
 
 }
+";
+const CPP_AND_OBJC_HEADER: &str = "void Probe(const char *name);
+void emit(Box<Item> *value);
+inline void load(const char *name) { Probe(name); }
 ";
 
 /// `@interface` fails as C, fails as C++, and parses as Objective-C, so the facts must come
@@ -420,6 +423,9 @@ fn a_header_valid_as_cpp_and_as_objc_resolves_to_cpp() {
         );
         function(&analysis.facts, "load");
     }
+    let namespaced = run_clean(Lang::C, "Namespaced.h", NAMESPACED_HEADER);
+    assert_eq!(namespaced.facts.lang, Lang::Cpp);
+    function(&namespaced.facts, "load");
 }
 
 #[test]

@@ -230,3 +230,21 @@ undef self, super
   (undef
     (identifier)
     (identifier)))
+
+==================
+quoted global variable symbols
+==================
+
+x = :$' + 1
+y = :$"
+case :$`
+when :$~ then z = :$:
+end
+
+---
+
+(program
+  (assignment left: (identifier) right: (binary left: (simple_symbol) right: (integer)))
+  (assignment left: (identifier) right: (simple_symbol))
+  (case value: (simple_symbol)
+    (when pattern: (pattern (simple_symbol)) body: (then (assignment left: (identifier) right: (simple_symbol))))))

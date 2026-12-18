@@ -1,35 +1,132 @@
 # Provenance for the cherry-picked hunks below (base: upstream v0.25.0
 # 1547678a9da59885853f5f5cc8a99cc203fa2e2c).
 # G1: upstream PR #202 commit e97394289ad02c28ca4c60ad1ed2673b9cb90661,
-# carried verbatim (special_argument_list choice).
+# adapted to share final spread arguments with ordinary calls.
 # G2: upstream PR #198 commit 9c4b08267126b75137ae868c59f40230bb18dfb0,
 # carried verbatim (method type_parameters plus the conflict entry).
 # G3/G4/G5 (method-expression bases, statement lists, const groups) stay
 # self-authored; see vendor/tree-sitter-go/SLOPLINT.md.
+# Recognize predeclared names in binding positions; require identifier
+# lists for declarations and keep spread arguments in final position.
+# Preserve uniform parameter groups, label boundaries, parenthesized
+# builtin operands, and generic selector values.
 --- a/grammar.js
 +++ b/grammar.js
-@@ -90,6 +90,10 @@
+@@ -25,9 +25,36 @@
+ const assignmentOperators = multiplicativeOperators.concat(additiveOperators).map(operator => operator + '=').concat('=');
+ 
+ 
+-const newline = /\n/;
+-const terminator = choice(newline, ';', '\0');
++const literalName = $ => choice($.nil, $.true, $.false, $.iota);
++const nameToken = $ => choice($.identifier, 'new', 'make', prec.dynamic(-3, literalName($)));
+ 
++const parameters = (ordinary, variadic) => seq(
++  repeat(seq(ordinary, ',')),
++  choice(ordinary, variadic),
++  optional(','),
++);
++
++const cases = ($, clause, finalClause) => seq(
++  repeat(choice(clause, $.default_case)),
++  optional(choice(alias(finalClause, clause), alias($._final_default_case, $.default_case))),
++);
++
++const clauseBody = $ => optional(alias($._terminated_statements, $.statement_list));
++const finalBody = $ => alias($._final_statements, $.statement_list);
++const expressionCase = ($, body) => seq('case', field('value', $.expression_list), ':', body);
++const typeCase = ($, body) => seq('case', field('type', commaSep1($._type)), ':', body);
++const communicationCase = ($, body) => seq(
++  'case',
++  field('communication', choice($.send_statement, $.receive_statement)),
++  ':', body,
++);
++
++const commentEnd = /[^*]*\*+([^/*][^*]*\*+)*\//;
++const commentNewline = token(prec(1, seq('/*', /([^*\n]|\*+[^*/\n])*\**\n/, commentEnd)));
++const semicolon = $ => choice(';', alias(commentNewline, $.comment));
++const terminator = $ => choice(token(prec(2, /\n/)), '\0', semicolon($));
++const headerSeparator = ($, name, rule) => choice(';', seq(field(name, rule), semicolon($)));
++
+ const hexDigit = /[0-9a-fA-F]/;
+ const octalDigit = /[0-7]/;
+ const decimalDigit = /[0-9]/;
+@@ -77,6 +104,7 @@
+     $._type_identifier,
+     $._field_identifier,
+     $._package_identifier,
++    $._label_name,
+     $._top_level_declaration,
+     $._string_literal,
+     $._interface_elem,
+@@ -86,13 +114,21 @@
+ 
+   conflicts: $ => [
+     [$._simple_type, $._expression],
++    [$._simple_type, $._expression, $._parenthesized_builtin],
+     [$._simple_type, $.generic_type, $._expression],
      [$.qualified_type, $._expression],
++    [$._expression, $.type_instantiation_expression],
      [$.generic_type, $._simple_type],
-     [$.parameter_declaration, $._simple_type],
-+    [$.type_parameter_declaration, $._simple_type],
+-    [$.parameter_declaration, $._simple_type],
+-    [$.type_parameter_declaration, $._simple_type, $._expression],
+-    [$.type_parameter_declaration, $._expression],
+-    [$.type_parameter_declaration, $._simple_type, $.generic_type, $._expression],
 +    // `(*struct{ J })(x)` is a conversion; `(*struct{ J }).M` is a method
 +    // expression.
 +    [$._simple_type, $._type_literal],
-     [$.type_parameter_declaration, $._simple_type, $._expression],
-     [$.type_parameter_declaration, $._expression],
-     [$.type_parameter_declaration, $._simple_type, $.generic_type, $._expression],
-@@ -178,7 +182,8 @@
++    [$._declared_identifier, $._expression],
++    [$._declared_identifier, $._simple_type],
++    [$._declared_identifier, $._simple_type, $._expression],
++    [$._declared_identifier, $._simple_type, $.generic_type, $._expression],
++    [$._identifier_list, $._type_switch_header],
++    [$._identifier_list, $._range_or_receive_names],
++    [$.generic_type, $._declared_identifier],
+   ],
+ 
+   reserved: {
+@@ -119,8 +155,8 @@
+       repeat(choice(
+         // Unlike a Go compiler, we accept statements at top-level to enable
+         // parsing of partial code snippets in documentation (see #63).
+-        seq($._statement, terminator),
+-        seq($._top_level_declaration, terminator),
++        seq($._statement, terminator($)),
++        seq($._top_level_declaration, terminator($)),
+       )),
+       optional($._top_level_declaration),
+     ),
+@@ -160,8 +196,8 @@
+       '(',
+       optional(seq(
+         $.import_spec,
+-        repeat(seq(terminator, $.import_spec)),
+-        optional(terminator),
++        repeat(seq(terminator($), $.import_spec)),
++        optional(terminator($)),
+       )),
+       ')',
+     ),
+@@ -178,7 +214,8 @@
          $.const_spec,
          seq(
            '(',
 -          repeat(seq($.const_spec, terminator)),
 +          // The last spec may be followed directly by `)`: `const ( F = 1 )`.
-+          optionalTrailingSep($.const_spec, terminator),
++          optionalTrailingSep($.const_spec, terminator($)),
            ')',
          ),
        ),
-@@ -231,6 +236,7 @@
+@@ -214,7 +251,7 @@
+ 
+     var_spec_list: $ => seq(
+       '(',
+-      repeat(seq($.var_spec, terminator)),
++      repeat(seq($.var_spec, terminator($))),
+       ')',
+     ),
+ 
+@@ -231,6 +268,7 @@
        'func',
        field('receiver', $.parameter_list),
        field('name', $._field_identifier),
@@ -37,27 +134,161 @@
        field('parameters', $.parameter_list),
        field('result', optional(choice($.parameter_list, $._simple_type))),
        field('body', optional($.block)),
-@@ -442,19 +448,30 @@
+@@ -244,30 +282,40 @@
+     ),
+ 
+     type_parameter_declaration: $ => seq(
+-      commaSep1(field('name', $.identifier)),
++      commaSep1(field('name', $._declared_identifier)),
+       field('type', alias($.type_elem, $.type_constraint)),
+     ),
+ 
+     parameter_list: $ => seq(
+       '(',
+-      optional(seq(
+-        commaSep(choice($.parameter_declaration, $.variadic_parameter_declaration)),
+-        optional(','),
++      optional(choice(
++        parameters($.parameter_declaration, $.variadic_parameter_declaration),
++        parameters(
++          alias($._unnamed_parameter, $.parameter_declaration),
++          alias($._unnamed_variadic_parameter, $.variadic_parameter_declaration),
++        ),
+       )),
+       ')',
+     ),
+ 
+     parameter_declaration: $ => seq(
+-      commaSep(field('name', $.identifier)),
++      commaSep1(field('name', $._declared_identifier)),
+       field('type', $._type),
+     ),
+ 
++    _unnamed_parameter: $ => field('type', $._type),
++
+     variadic_parameter_declaration: $ => seq(
+-      field('name', optional($.identifier)),
++      field('name', $._declared_identifier),
+       '...',
+       field('type', $._type),
+     ),
+ 
++    _unnamed_variadic_parameter: $ => seq(
++      '...',
++      field('type', $._type),
++    ),
++
+     type_alias: $ => seq(
+       field('name', $._type_identifier),
+       field('type_parameters', optional($.type_parameter_list)),
+@@ -282,7 +330,7 @@
+         $.type_alias,
+         seq(
+           '(',
+-          optionalTrailingSep(choice($.type_spec, $.type_alias), terminator),
++          optionalTrailingSep(choice($.type_spec, $.type_alias), terminator($)),
+           ')',
+         ),
+       ),
+@@ -298,6 +346,18 @@
+ 
+     expression_list: $ => commaSep1($._expression),
+ 
++    _identifier_list: $ => commaSep1($._declared_identifier),
++
++    _range_or_receive_left: $ => choice(
++      seq(field('left', $.expression_list), '='),
++      seq(field('left', alias($._range_or_receive_names, $.expression_list)), ':='),
++    ),
++
++    _range_or_receive_names: $ => seq(
++      $._declared_identifier,
++      optional(seq(',', $._declared_identifier)),
++    ),
++
+     _type: $ => choice(
+       $._simple_type,
+       $.parenthesized_type,
+@@ -317,17 +377,16 @@
+       prec.dynamic(3, $.map_type),
+       $.channel_type,
+       $.function_type,
+-      $.negated_type,
+     ),
+ 
+     generic_type: $ => prec.dynamic(1, seq(
+-      field('type', choice($._type_identifier, $.qualified_type, $.negated_type)),
++      field('type', choice($._type_identifier, $.qualified_type)),
+       field('type_arguments', $.type_arguments),
+     )),
+ 
+     type_arguments: $ => prec.dynamic(2, seq(
+       '[',
+-      commaSep1($.type_elem),
++      commaSep1(alias($._type_argument, $.type_elem)),
+       optional(','),
+       ']',
+     )),
+@@ -368,8 +427,8 @@
+       '{',
+       optional(seq(
+         $.field_declaration,
+-        repeat(seq(terminator, $.field_declaration)),
+-        optional(terminator),
++        repeat(seq(terminator($), $.field_declaration)),
++        optional(terminator($)),
+       )),
+       '}',
+     ),
+@@ -397,8 +456,8 @@
+       '{',
+       optional(seq(
+         $._interface_elem,
+-        repeat(seq(terminator, $._interface_elem)),
+-        optional(terminator),
++        repeat(seq(terminator($), $._interface_elem)),
++        optional(terminator($)),
+       )),
+       '}',
+     ),
+@@ -414,8 +473,10 @@
+       field('result', optional(choice($.parameter_list, $._simple_type))),
+     ),
+ 
+-    type_elem: $ => sep1($._type, '|'),
++    _type_argument: $ => $._type,
+ 
++    type_elem: $ => sep1(choice($._type, $.negated_type), '|'),
++
+     map_type: $ => prec.right(seq(
+       'map',
+       '[',
+@@ -442,19 +503,32 @@
        '}',
      ),
  
-+    // An empty statement is its own terminator: it needs no further
-+    // terminator before the next statement (`{ ; f() }`, `f();; g()`).
-     statement_list: $ => choice(
-       seq(
+-    statement_list: $ => choice(
+-      seq(
 -        $._statement,
 -        repeat(seq(terminator, $._statement)),
 -        optional(seq(
 -          terminator,
 -          optional(alias($.empty_labeled_statement, $.labeled_statement)),
-+        repeat1(choice(
-+          seq($._non_empty_statement, terminator),
-+          $.empty_statement,
-         )),
-+        optional($._last_statement),
-       ),
-+      $._last_statement,
-+    ),
+-        )),
+-      ),
++    // An empty statement is its own terminator: it needs no further
++    // terminator before the next statement (`{ ; f() }`, `f();; g()`).
++    // A label on an empty statement inherits that: `L:;f()`, `A:B:;;g()`.
++    statement_list: $ => choice($._terminated_statements, $._final_statements),
++
++    _terminated_statements: $ => repeat1(choice(
++      seq($._non_empty_statement, terminator($)),
++      $.empty_statement,
++      alias($.labeled_empty_statement, $.labeled_statement),
++    )),
++
++    _final_statements: $ => seq(optional($._terminated_statements), $._last_statement),
++
 +
 +    _last_statement: $ => choice(
 +      $._non_empty_statement,
@@ -67,13 +298,14 @@
      _statement: $ => choice(
 +      $._non_empty_statement,
 +      $.empty_statement,
++      alias($.labeled_empty_statement, $.labeled_statement),
 +    ),
 +
 +    _non_empty_statement: $ => choice(
        $._declaration,
        $._simple_statement,
        $.return_statement,
-@@ -471,7 +488,6 @@
+@@ -471,7 +545,6 @@
        $.continue_statement,
        $.goto_statement,
        $.block,
@@ -81,60 +313,268 @@
      ),
  
      empty_statement: _ => ';',
-@@ -531,9 +547,11 @@
-       $._statement,
+@@ -494,10 +567,7 @@
+     ),
+ 
+     receive_statement: $ => seq(
+-      optional(seq(
+-        field('left', $.expression_list),
+-        choice('=', ':='),
+-      )),
++      optional($._range_or_receive_left),
+       field('right', $._expression),
+     ),
+ 
+@@ -518,34 +588,40 @@
+     ),
+ 
+     short_var_declaration: $ => seq(
+-      // TODO: this should really only allow identifier lists, but that causes
+-      // conflicts between identifiers as expressions vs identifiers here.
+-      field('left', $.expression_list),
++      field('left', alias($._identifier_list, $.expression_list)),
+       ':=',
+       field('right', $.expression_list),
+     ),
+ 
+     labeled_statement: $ => seq(
+-      field('label', alias($.identifier, $.label_name)),
++      field('label', $._label_name),
+       ':',
+-      $._statement,
++      $._non_empty_statement,
      ),
  
 +    // Labels at the end of a block nest: `L:` newline `L1:` newline `}`.
      empty_labeled_statement: $ => seq(
-       field('label', alias($.identifier, $.label_name)),
+-      field('label', alias($.identifier, $.label_name)),
++      field('label', $._label_name),
        ':',
 +      optional(alias($.empty_labeled_statement, $.labeled_statement)),
      ),
  
++    labeled_empty_statement: $ => seq(
++      field('label', $._label_name),
++      ':',
++      choice($.empty_statement, alias($.labeled_empty_statement, $.labeled_statement)),
++    ),
++
      // This is a hack to prevent `fallthrough_statement` from being parsed as
-@@ -556,7 +574,8 @@
+     // a single token. For consistency with `break_statement` etc it should
+     // be parsed as a parent node that *contains* a `fallthrough` token.
+     fallthrough_statement: _ => prec.left('fallthrough'),
+ 
+-    break_statement: $ => seq('break', optional(alias($.identifier, $.label_name))),
++    break_statement: $ => seq('break', optional($._label_name)),
+ 
+-    continue_statement: $ => seq('continue', optional(alias($.identifier, $.label_name))),
++    continue_statement: $ => seq('continue', optional($._label_name)),
+ 
+-    goto_statement: $ => seq('goto', alias($.identifier, $.label_name)),
++    goto_statement: $ => seq('goto', $._label_name),
+ 
+     return_statement: $ => seq('return', optional($.expression_list)),
+ 
+@@ -555,10 +631,7 @@
+ 
      if_statement: $ => seq(
        'if',
-       optional(seq(
+-      optional(seq(
 -        field('initializer', $._simple_statement),
-+        // The initializer may be empty: `if ; x {}`, `switch ; {}`.
-+        field('initializer', optional($._simple_statement)),
-         ';',
-       )),
+-        ';',
+-      )),
++      optional(headerSeparator($, 'initializer', $._simple_statement)),
        field('condition', $._expression),
-@@ -593,7 +612,7 @@
-     expression_switch_statement: $ => seq(
-       'switch',
+       field('consequence', $.block),
        optional(seq(
--        field('initializer', $._simple_statement),
-+        field('initializer', optional($._simple_statement)),
-         ';',
-       )),
-       field('value', optional($._expression)),
-@@ -625,7 +644,7 @@
- 
-     _type_switch_header: $ => seq(
-       optional(seq(
--        field('initializer', $._simple_statement),
-+        field('initializer', optional($._simple_statement)),
-         ';',
-       )),
-       optional(seq(field('alias', $.expression_list), ':=')),
-@@ -709,7 +728,9 @@
-     special_argument_list: $ => seq(
-       '(',
-       optional(seq(
--        $._type,
-+        // Go 1.26: `new` takes a value as well as a type. The type reading is
-+        // preferred (dynamic precedence) so `new(int)` / `new(T)` are unchanged.
-+        choice(prec.dynamic(2, $._type), $._expression),
-         repeat(seq(',', $._expression)),
-         optional(','),
-       )),
-@@ -727,11 +748,31 @@
+@@ -574,61 +647,43 @@
      ),
  
+     for_clause: $ => seq(
+-      field('initializer', optional($._simple_statement)),
+-      ';',
+-      field('condition', optional($._expression)),
+-      ';',
++      headerSeparator($, 'initializer', $._simple_statement),
++      headerSeparator($, 'condition', $._expression),
+       field('update', optional($._simple_statement)),
+     ),
+ 
+     range_clause: $ => seq(
+-      optional(seq(
+-        field('left', $.expression_list),
+-        choice('=', ':='),
+-      )),
++      optional($._range_or_receive_left),
+       'range',
+       field('right', $._expression),
+     ),
+ 
+     expression_switch_statement: $ => seq(
+       'switch',
+-      optional(seq(
+-        field('initializer', $._simple_statement),
+-        ';',
+-      )),
++      optional(headerSeparator($, 'initializer', $._simple_statement)),
+       field('value', optional($._expression)),
+       '{',
+-      repeat(choice($.expression_case, $.default_case)),
++      cases($, $.expression_case, $._final_expression_case),
+       '}',
+     ),
+ 
+-    expression_case: $ => seq(
+-      'case',
+-      field('value', $.expression_list),
+-      ':',
+-      optional($.statement_list),
+-    ),
++    expression_case: $ => expressionCase($, clauseBody($)),
++    _final_expression_case: $ => expressionCase($, finalBody($)),
+ 
+-    default_case: $ => seq(
+-      'default',
+-      ':',
+-      optional($.statement_list),
+-    ),
++    default_case: $ => seq('default', ':', clauseBody($)),
++    _final_default_case: $ => seq('default', ':', finalBody($)),
+ 
+     type_switch_statement: $ => seq(
+       'switch',
+       $._type_switch_header,
+       '{',
+-      repeat(choice($.type_case, $.default_case)),
++      cases($, $.type_case, $._final_type_case),
+       '}',
+     ),
+ 
+     _type_switch_header: $ => seq(
+-      optional(seq(
+-        field('initializer', $._simple_statement),
+-        ';',
+-      )),
+-      optional(seq(field('alias', $.expression_list), ':=')),
++      optional(headerSeparator($, 'initializer', $._simple_statement)),
++      optional(seq(field('alias', alias($._declared_identifier, $.expression_list)), ':=')),
+       field('value', $._expression),
+       '.',
+       '(',
+@@ -636,26 +691,18 @@
+       ')',
+     ),
+ 
+-    type_case: $ => seq(
+-      'case',
+-      field('type', commaSep1($._type)),
+-      ':',
+-      optional($.statement_list),
+-    ),
++    type_case: $ => typeCase($, clauseBody($)),
++    _final_type_case: $ => typeCase($, finalBody($)),
+ 
+     select_statement: $ => seq(
+       'select',
+       '{',
+-      repeat(choice($.communication_case, $.default_case)),
++      cases($, $.communication_case, $._final_communication_case),
+       '}',
+     ),
+ 
+-    communication_case: $ => seq(
+-      'case',
+-      field('communication', choice($.send_statement, $.receive_statement)),
+-      ':',
+-      optional($.statement_list),
+-    ),
++    communication_case: $ => communicationCase($, clauseBody($)),
++    _final_communication_case: $ => communicationCase($, finalBody($)),
+ 
+     _expression: $ => choice(
+       $.unary_expression,
+@@ -676,10 +723,7 @@
+       $.float_literal,
+       $.imaginary_literal,
+       $.rune_literal,
+-      $.nil,
+-      $.true,
+-      $.false,
+-      $.iota,
++      literalName($),
+       $.parenthesized_expression,
+     ),
+ 
+@@ -695,12 +739,32 @@
+         field('arguments', alias($.special_argument_list, $.argument_list)),
+       ),
+       seq(
++        field('function', alias($._parenthesized_builtin, $.parenthesized_expression)),
++        field('arguments', alias($._builtin_literal_arguments, $.argument_list)),
++      ),
++      seq(
+         field('function', $._expression),
+         field('type_arguments', optional($.type_arguments)),
+         field('arguments', $.argument_list),
+       ),
+     )),
+ 
++    _parenthesized_builtin: $ => seq(
++      '(',
++      choice(
++        alias(choice('new', 'make'), $.identifier),
++        alias($._parenthesized_builtin, $.parenthesized_expression),
++      ),
++      ')',
++    ),
++
++    _builtin_literal_arguments: $ => seq(
++      '(',
++      $._type_literal,
++      optional(seq(',', optional($._arguments))),
++      ')',
++    ),
++
+     variadic_argument: $ => prec.right(seq(
+       $._expression,
+       '...',
+@@ -708,30 +772,61 @@
+ 
+     special_argument_list: $ => seq(
+       '(',
+-      optional(seq(
+-        $._type,
+-        repeat(seq(',', $._expression)),
+-        optional(','),
++      optional(choice(
++        // Go 1.26: `new` takes a value as well as a type. The type reading is
++        // preferred (dynamic precedence) so `new(int)` / `new(T)` are unchanged.
++        seq(prec.dynamic(2, $._type), optional(seq(',', optional($._arguments)))),
++        $._arguments,
+       )),
+       ')',
+     ),
+ 
+     argument_list: $ => seq(
+       '(',
+-      optional(seq(
+-        choice($._expression, $.variadic_argument),
+-        repeat(seq(',', choice($._expression, $.variadic_argument))),
+-        optional(','),
+-      )),
++      optional($._arguments),
+       ')',
+     ),
+ 
++    // A spread argument is only allowed last, optionally followed by a comma.
++    _arguments: $ => choice(
++      seq(
++        commaSep1($._expression),
++        optional(seq(',', optional(seq($.variadic_argument, optional(','))))),
++      ),
++      seq($.variadic_argument, optional(',')),
++    ),
++
      selector_expression: $ => prec(PREC.primary, seq(
 -      field('operand', $._expression),
 +      field('operand', choice(
@@ -154,6 +594,11 @@
 +    _parenthesized_type_literal: $ => seq('(', $._type_literal, ')'),
 +
 +    _type_literal: $ => choice(
++      $.array_type,
++      $.slice_type,
++      $.map_type,
++      $.channel_type,
++      $.function_type,
 +      $.struct_type,
 +      $.interface_type,
 +      alias($._pointer_type_literal, $.pointer_type),
@@ -165,3 +610,54 @@
      index_expression: $ => prec(PREC.primary, prec.dynamic(1, seq(
        field('operand', $._expression),
        '[',
+@@ -775,13 +870,15 @@
+       ')',
+     )),
+ 
+-    type_instantiation_expression: $ => prec.dynamic(-1, seq(
+-      field('type', $._type),
+-      '[',
+-      commaSep1($._type),
+-      optional(','),
+-      ']',
+-    )),
++    // `F[A, B]` and `pkg.F[A, B]` keep the type reading; `x.y.F[A, B]` and
++    // `S[T]{}.M[A, B]` instantiate a generic function or method value.
++    type_instantiation_expression: $ => {
++      const typeArguments = seq('[', commaSep1($._type), optional(','), ']');
++      return choice(
++        prec.dynamic(-1, seq(field('type', $._type), typeArguments)),
++        prec.dynamic(-2, seq(field('operand', $.selector_expression), typeArguments)),
++      );
++    },
+ 
+     composite_literal: $ => prec(PREC.composite_literal, seq(
+       field('type', choice(
+@@ -859,9 +956,11 @@
+ 
+     identifier: _ => /[_\p{XID_Start}][_\p{XID_Continue}]*/,
+ 
+-    _type_identifier: $ => alias($.identifier, $.type_identifier),
+-    _field_identifier: $ => alias($.identifier, $.field_identifier),
+-    _package_identifier: $ => alias($.identifier, $.package_identifier),
++    _declared_identifier: $ => alias(nameToken($), $.identifier),
++    _label_name: $ => alias(nameToken($), $.label_name),
++    _type_identifier: $ => alias(nameToken($), $.type_identifier),
++    _field_identifier: $ => alias(nameToken($), $.field_identifier),
++    _package_identifier: $ => alias(nameToken($), $.package_identifier),
+ 
+     _string_literal: $ => choice(
+       $.raw_string_literal,
+@@ -926,11 +1025,7 @@
+     // http://stackoverflow.com/questions/13014947/regex-to-match-a-c-style-multiline-comment/36328890#36328890
+     comment: _ => token(choice(
+       seq('//', /.*/),
+-      seq(
+-        '/*',
+-        /[^*]*\*+([^/*][^*]*\*+)*/,
+-        '/',
+-      ),
++      seq('/*', commentEnd),
+     )),
+   },
+ });

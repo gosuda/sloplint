@@ -1,2 +1,17 @@
+src/members.py:5 minor grep/generic-name
+src/members.py:11 minor grep/generic-name
 src/names.py:1 minor grep/generic-name
 src/names.py:5 minor grep/generic-name
+src/overloads.py:9 minor grep/generic-name
+src/overloads.py:21 minor grep/generic-name
+src/overloads.py:27 minor grep/generic-name
+src/overloads.py:29 minor grep/generic-name
+src/overloads.py:32 minor grep/generic-name
+src/stubs.pyi:4 minor grep/generic-name
+src/stubs.pyi:6 minor grep/generic-name
+src/stubs.pyi:10 minor grep/generic-name
+src/stubs.pyi:12 minor grep/generic-name
+src/stubs.pyi:15 minor grep/generic-name
+src/stubs.pyi:20 minor grep/generic-name
+src/stubs.pyi:22 minor grep/generic-name
+src/stubs.pyi:23 minor grep/generic-name

@@ -1,1 +1,4 @@
 # Near-miss: const file-scope binding is immutable, not ambient mutable state.
+# Near-miss: a mutable global no function assigns is never reported.
+# Near-miss: writes to a block-local or parameter shadow of a global name are not global writes.
+# Near-miss: an environment read without a global write in the same function stays silent.

@@ -6,8 +6,6 @@ const PREC = {
   CURLY_BLOCK: 1,
   DO_BLOCK: -1,
 
-  AND: -2,
-  OR: -2,
   NOT: 5,
   DEFINED: 10,
   ALIAS: 11,
@@ -36,7 +34,7 @@ const ALPHA_CHAR = /[^\x00-\x1F\s0-9:;`"'@$#.,|^&<=>+\-*/\\%?!~()\[\]{}]/;
 
 module.exports = grammar({
   name: 'ruby',
-  inline: $ => [$._arg_rhs, $._call_operator],
+  inline: $ => [$._arg_rhs, $._call_operator, $._command_chain_head],
   externals: $ => [
     $._line_break,
     $._no_line_break,
@@ -83,6 +81,11 @@ module.exports = grammar({
     /\s/,
     /\\\r?\n/,
   ],
+
+  reserved: {
+    global: _ => [],
+    variables: _ => ['and', 'or'],
+  },
 
   word: $ => $.identifier,
 
@@ -135,6 +138,8 @@ module.exports = grammar({
     _statement: $ => choice(
       $.undef,
       $.alias,
+      alias($._command_method, $.method),
+      alias($._command_singleton_method, $.singleton_method),
       $.if_modifier,
       $.unless_modifier,
       $.while_modifier,
@@ -145,31 +150,55 @@ module.exports = grammar({
       $._expression,
     ),
 
-    method: $ => seq('def', choice(
-      seq(field('name', choice($._method_name, $._keyword_method_name)), $._method_rest),
-      seq(field('name', alias($._keyword_setter, $.setter)), $._method_body),
+    method: $ => choice(
+      seq($._method_head, $._method_rest),
+      seq('def', field('name', choice($._setter_name, alias($._keyword_setter, $.setter))), $._method_body),
+    ),
+
+    _method_head: $ => seq('def', field('name', choice($._method_basename, $._keyword_method_name))),
+
+    singleton_method: $ => choice(
+      seq($._singleton_head, $._method_rest),
+      seq($._singleton_receiver, field('name', $._setter_name), $._method_body),
+    ),
+
+    _singleton_head: $ => seq($._singleton_receiver, field('name', $._method_basename)),
+
+    _singleton_receiver: $ => seq(
+      'def',
+      field('object', choice($._variable, seq('(', $._arg, ')'))),
+      choice('.', '::'),
+    ),
+
+    _method_rest: $ => choice($._method_body, seq($._endless_start, $._body_expr)),
+
+    _endless_start: $ => seq(
+      optional(field('parameters', alias($.parameters, $.method_parameters))),
+      '=',
+    ),
+
+    _command_method: $ => seq($._method_head, $._endless_start, $._command_body),
+    _command_singleton_method: $ => seq($._singleton_head, $._endless_start, $._command_body),
+
+    _command_body: $ => field('body', choice(
+      $._endless_command,
+      alias($._command_rescue, $.rescue_modifier),
     )),
 
-    singleton_method: $ => seq(
-      'def',
-      seq(
-        choice(
-          field('object', $._variable),
-          seq('(', field('object', $._arg), ')'),
-        ),
-        choice('.', '::'),
-      ),
-      field('name', $._method_name),
-      $._method_rest,
+    _endless_command: $ => choice(
+      alias($.command_call, $.call),
+      alias($.yield_command, $.yield),
+      alias($.return_command, $.return),
+      alias($._negated_command, $.unary),
     ),
 
-    _method_rest: $ => choice(
-      $._method_body,
-      seq(
-        optional(field('parameters', alias($.parameters, $.method_parameters))),
-        $._body_expr,
-      ),
-    ),
+    _negated_command: $ => seq(field('operator', 'not'), field('operand', $._endless_command)),
+
+    _command_rescue: $ => prec(PREC.RESCUE, seq(
+      field('body', $._endless_command),
+      'rescue',
+      field('handler', $._arg),
+    )),
 
     _method_body: $ => seq(
       choice(
@@ -202,16 +231,12 @@ module.exports = grammar({
       ),
     ),
 
-    _body_expr: $ =>
-      seq(
-        '=',
-        field('body',
-          choice(
-            $._arg,
-            alias($.rescue_modifier_arg, $.rescue_modifier),
-          )),
-      ),
+    _body_expr: $ => field('body', choice($._arg_rhs, alias($._negated_arg, $.unary))),
 
+    _negated_arg: $ => seq(
+      field('operator', 'not'),
+      field('operand', choice($._arg, alias($._negated_arg, $.unary))),
+    ),
 
     parameters: $ => seq(
       '(',
@@ -661,7 +686,7 @@ module.exports = grammar({
       alias($.command_operator_assignment, $.operator_assignment),
       alias($.command_call, $.call),
       alias($.command_call_with_block, $.call),
-      prec.left(alias($._chained_command_call, $.call)),
+      prec.left(alias($.chained_command_call, $.call)),
       alias($.return_command, $.return),
       alias($.yield_command, $.yield),
       alias($.break_command, $.break),
@@ -756,7 +781,7 @@ module.exports = grammar({
     command_call: $ => seq(
       choice(
         $._call,
-        $._chained_command_call,
+        $._command_chain_head,
         field('method', choice(
           $._variable,
           $._function_identifier,
@@ -779,11 +804,17 @@ module.exports = grammar({
       );
     },
 
-    _chained_command_call: $ => seq(
-      field('receiver', alias($.command_call_with_block, $.call)),
+    chained_command_call: $ => prec.left(seq(
+      $._command_chain_head,
+      optional(field('arguments', $.argument_list)),
+      optional(field('block', choice($.block, $.do_block))),
+    )),
+
+    _command_chain_head: $ => prec(PREC.CALL, seq(
+      field('receiver', choice(alias($.command_call_with_block, $.call), alias($.chained_command_call, $.call))),
       field('operator', $._call_operator),
       field('method', choice($.identifier, $._function_identifier, $.operator, $.constant)),
-    ),
+    )),
 
     call: $ => {
       const receiver = choice(
@@ -794,17 +825,14 @@ module.exports = grammar({
       );
 
       const args = field('arguments', $.argument_list);
-      const receiverArguments =
-        seq(
-          choice(
-            receiver,
-            prec.left(PREC.CALL, seq(
-              field('receiver', $._primary),
-              field('operator', $._call_operator),
-            )),
-          ),
-          args,
-        );
+      const receiverArguments = choice(
+        seq(receiver, args),
+        prec.left(PREC.CALL, seq(
+          field('receiver', $._primary),
+          field('operator', $._call_operator),
+          field('arguments', alias($._implicit_arguments, $.argument_list)),
+        )),
+      );
 
       const block = field('block', $.block);
       const doBlock = field('block', $.do_block);
@@ -816,6 +844,8 @@ module.exports = grammar({
         prec(PREC.DO_BLOCK, seq(receiver, doBlock)),
       );
     },
+
+    _implicit_arguments: $ => seq('(', optional($._argument_list_with_trailing_comma), ')'),
 
     command_argument_list: $ => prec.right(commaSep1($._argument)),
 
@@ -916,8 +946,6 @@ module.exports = grammar({
 
     binary: $ => {
       const operators = [
-        [prec.left, PREC.AND, 'and'],
-        [prec.left, PREC.OR, 'or'],
         [prec.left, PREC.BOOLEAN_OR, '||'],
         [prec.left, PREC.BOOLEAN_AND, '&&'],
         [prec.left, PREC.SHIFT, choice('<<', '>>')],
@@ -1034,31 +1062,33 @@ module.exports = grammar({
       $.self,
       $.super,
       $._nonlocal_variable,
-      $.identifier,
+      reserved('variables', $.identifier),
       $.constant,
     )),
 
-    operator: _ => choice(
+    operator: $ => choice($._nonsetter_operator, '[]='),
+
+    _nonsetter_operator: _ => choice(
       '..', '|', '^', '&', '<=>', '==', '===', '=~', '>', '>=', '<', '<=', '+', '!=',
-      '-', '*', '/', '%', '!', '!~', '**', '<<', '>>', '~', '+@', '-@', '~@', '[]', '[]=', '`',
+      '-', '*', '/', '%', '!', '!~', '**', '<<', '>>', '~', '+@', '-@', '~@', '[]', '`',
     ),
 
-    _method_name: $ => choice(
+    _setter_name: $ => choice($.setter, alias('[]=', $.operator)),
+    _method_name: $ => choice($._method_basename, $._setter_name),
+
+    _method_basename: $ => choice(
       $.identifier,
       $._function_identifier,
       $.constant,
-      $.setter,
       $.simple_symbol,
       $.delimited_symbol,
-      $.operator,
+      alias($._nonsetter_operator, $.operator),
       $._nonlocal_variable,
     ),
 
-    // `self` and `super` are keywords. After `def` the keyword wins over
-    // `identifier`, because `def self.name` is also valid, so a method
-    // named `self` or `super` needs its own alternative. Every other
-    // reserved word already lexes as `identifier` here.
     _keyword_method_name: $ => choice(
+      alias('and', $.identifier),
+      alias('or', $.identifier),
       alias($.self, $.identifier),
       alias($.super, $.identifier),
     ),

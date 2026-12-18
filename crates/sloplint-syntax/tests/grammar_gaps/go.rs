@@ -1,8 +1,6 @@
 //! Valid Go that tree-sitter-go 0.25.0 rejected, observed through `analyze` only.
 //!
-//! Each repro below is accepted by `gofmt` and the Go 1.27.2 compiler; the vendored
-//! grammar in `vendor/tree-sitter-go` must parse it. The controls pin the facts the
-//! Go adapter reads, so a shape regression in the grammar patch shows up here.
+//! Check syntax separately from type checking and observe the facts the adapter reads.
 
 use sloplint_core::facts::{AmbientKind, Stmt};
 use std::sync::LazyLock;
@@ -24,8 +22,6 @@ fn run<'s>(path: &'s str, source: &'s str) -> Analysis<'s> {
     analyze(&mut Parsers::new(), &input, &NO_CUSTOM)
 }
 
-/// first_error_pos cannot see hidden MISSING recovery nodes, so a clean
-/// `parse_error` alone could false-green; the raw tree must be healthy too.
 fn assert_raw_clean(source: &str) {
     let language: tree_sitter::Language = tree_sitter_go::LANGUAGE.into();
     let mut parser = tree_sitter::Parser::new();
@@ -80,10 +76,10 @@ fn new_accepts_a_value_operand() {
 #[test]
 fn shadowed_new_takes_ordinary_arguments() {
     let source = "package p\n\
-        func new(name string, rest ...int) int { return len(rest) }\n\
-        var a = new(\"self\", 1, 2)\n\
-        var b = new(x.y)\n\
-        var c = new(true)\n";
+    func new(name string, rest ...int) int { return len(rest) }\n\
+    var a = new(\"self\", 1, 2)\n\
+    var b = new(x.y)\n\
+    var c = new(true)\n";
     let analysis = run_clean("shadowed_new.go", source);
     assert_eq!(function_names(&analysis), ["new"]);
     let three = analysis
@@ -93,6 +89,40 @@ fn shadowed_new_takes_ordinary_arguments() {
         .find(|c| c.callee == "new" && c.args.len() == 3)
         .expect("the three-argument call to the shadowed `new`");
     assert_eq!(three.callee, "new");
+}
+
+#[test]
+fn predeclared_spellings_bind_names_and_keep_spread_arguments() {
+    let source = concat!(
+        "package p\nimport make \"example.org/maker\"\n",
+        "func new(true int, false ...int) {}\n",
+        "func run(args []int) {\n",
+        "    nil := make.Generator{}\n",
+        "    iota: for { new(nil.Size(), args...); break iota }\n}",
+    );
+    let analysis = run_clean("predeclared.go", source);
+    let params = &analysis.facts.functions[0].params;
+    assert_eq!(
+        params
+            .iter()
+            .map(|p| (p.name, p.is_variadic))
+            .collect::<Vec<_>>(),
+        [("true", false), ("false", true)]
+    );
+    assert!(analysis.facts.bindings.iter().any(|b| b.name == "nil"));
+    let call = analysis
+        .facts
+        .calls
+        .iter()
+        .find(|c| c.callee == "new")
+        .expect("user-defined new");
+    assert_eq!(call.args.len(), 2);
+    for callee in ["make", "new", "ordinary"] {
+        for args in ["items..., n", "items..., more..."] {
+            let source = format!("package p\nfunc f() {{ {callee}({args}) }}\n");
+            assert!(run("spread.go", &source).parse_error.is_some(), "{source}");
+        }
+    }
 }
 
 #[test]
@@ -252,7 +282,6 @@ fn labels_at_the_end_of_a_block_nest() {
         \tcase 1:\n\
         \tL:\n\
         \tL1:\n\
-        \tcase 2:\n\
         \t}\n\
         }\n\
         func i() {\n\
@@ -287,12 +316,44 @@ fn single_line_const_groups_parse() {
     );
 }
 
+#[test]
+fn grouped_names_and_labeled_calls_keep_their_roles() {
+    let source = concat!(
+        "package p\nfunc f(true, false int, rest ...int) {\n",
+        "  goto L; L:; consume(true, false, rest)\n",
+        "  _ = (make)([]int, 0); _ = ((new))(map[string]int)\n",
+        "  _ = x.y.z[A, B]; _ = S[T, U]{}.M[A, B]\n}\n",
+    );
+    let analysis = run_clean("groups.go", source);
+    let params = &analysis.facts.functions[0].params;
+    assert_eq!(
+        params
+            .iter()
+            .map(|p| (p.name, p.is_variadic))
+            .collect::<Vec<_>>(),
+        [("true", false), ("false", false), ("rest", true)]
+    );
+    assert!(callees(&analysis).contains(&"consume"));
+}
+
 // The patched grammar must not turn invalid Go into valid Go.
 
 #[test]
 fn invalid_go_still_reports_a_parse_error() {
     let cases = [
         ("missing_condition.go", "package p\nfunc f() { if ; { } }\n"),
+        (
+            "bare_label.go",
+            "package p\nfunc f() { switch { case true: L: L1: default: } }\n",
+        ),
+        (
+            "mixed_names.go",
+            "package p\nfunc f(int, name string, bool) {}\n",
+        ),
+        (
+            "early_variadic.go",
+            "package p\nfunc f(x ...int, y ...int)\n",
+        ),
         ("open_call.go", "package p\nvar _ = new(\n"),
         ("double_equals.go", "package p\nconst ( F = = 1 )\n"),
         ("open_params.go", "package p\nfunc f( {}\n"),

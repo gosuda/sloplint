@@ -767,7 +767,8 @@ git add -- $env:TEMP/"first part"
             (generic_token)
             (command_parameter)
             (command_argument_sep)
-            (generic_token)))))))
+            (generic_token
+              (variable))))))))
 
 ===
 Native: escaped variable path preserves NBSP
@@ -788,7 +789,8 @@ git add -- $env:TEMP/first` part
             (generic_token)
             (command_parameter)
             (command_argument_sep)
-            (generic_token)))))))
+            (generic_token
+              (variable))))))))
 
 ===
 Native: unquoted variable path splits at NBSP
@@ -809,7 +811,8 @@ git add -- $env:TEMP/first part
             (generic_token)
             (command_parameter)
             (command_argument_sep)
-            (generic_token)
+            (generic_token
+              (variable))
             (command_argument_sep)
             (generic_token)))))))
 

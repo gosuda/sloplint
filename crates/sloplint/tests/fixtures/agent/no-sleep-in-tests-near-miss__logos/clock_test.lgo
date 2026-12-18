@@ -1,0 +1,13 @@
+package clocks
+
+import (
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+func TestTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Second)
+	})
+}

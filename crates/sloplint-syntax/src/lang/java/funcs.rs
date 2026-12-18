@@ -5,14 +5,15 @@ use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
 use super::{
-    COMMENTS, TEST_ANNOTATIONS, annotation_names, class_body_owner, code_children, first_code,
-    has_keyword, modifiers_of, named_container_exports,
+    COMMENTS, TEST_ANNOTATIONS, annotation_names, code_children, container_exports, first_code,
+    has_keyword, modifiers_of,
 };
 use crate::hooks::{
-    Cx, FunctionHead, any_named_child, attributed_region, child_by_field, find_named_child,
-    first_of_kind, only_named_child_matching, pos_of, preceding_comments, slice, text,
+    Container, Cx, FunctionHead, any_named_child, attributed_region, child_by_field,
+    find_named_child, first_of_kind, only_named_child_matching, pos_of, preceding_comments, slice,
+    text,
 };
-mod throws;
+pub(super) mod throws;
 
 fn primitive_of(ty: &str) -> PrimitiveKind {
     match ty.trim() {
@@ -154,13 +155,7 @@ fn sole_call_of(n: Node<'_>, body: Node<'_>) -> Option<usize> {
 }
 
 fn is_nested_method(cx: &Cx<'_, '_>) -> bool {
-    if matches!(
-        class_body_owner(cx),
-        Some("object_creation_expression" | "enum_constant")
-    ) {
-        return true;
-    }
-    cx.ancestors().take(8).any(|parent| {
+    cx.ancestors().any(|parent| {
         matches!(
             parent.kind(),
             "method_declaration"
@@ -169,6 +164,8 @@ fn is_nested_method(cx: &Cx<'_, '_>) -> bool {
                 | "block"
                 | "constructor_body"
                 | "lambda_expression"
+                | "object_creation_expression"
+                | "enum_constant"
         )
     })
 }
@@ -219,6 +216,45 @@ fn has_string_array_param<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
     formal_is_string_array(cx, first)
 }
 
+fn same_type(component: Option<&str>, param: Option<&str>) -> bool {
+    let (Some(component), Some(param)) = (component, param) else {
+        return false;
+    };
+    component
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .eq(param.chars().filter(|c| !c.is_whitespace()))
+}
+
+/// A record header dictates the whole signature of its canonical constructor, compact or
+/// explicit, and of each explicit accessor (JLS 8.10.3, 8.10.4).
+fn header_forced(cx: &Cx<'_, '_>, n: Node<'_>, name: &str, params: &[Param<'_>]) -> bool {
+    if n.kind() == "compact_constructor_declaration" {
+        return true;
+    }
+    let Some(header) = cx
+        .ancestors()
+        .nth(1)
+        .filter(|owner| owner.kind() == "record_declaration")
+        .and_then(|record| child_by_field(record, "parameters"))
+    else {
+        return false;
+    };
+    let components = formal_params(cx, header);
+    match n.kind() {
+        "constructor_declaration" => {
+            components.len() == params.len()
+                && components.iter().zip(params).all(|(component, param)| {
+                    component.name == param.name && same_type(component.ty, param.ty)
+                })
+        }
+        "method_declaration" => {
+            params.is_empty() && components.iter().any(|component| component.name == name)
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn untyped_throws(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
     first_of_kind(n, &["throws"])
         .is_some_and(|clause| any_named_child(clause, |ty| throws::is_broad(cx, n, ty)))
@@ -228,15 +264,19 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
     let body = child_by_field(n, "body");
     let name = child_by_field(n, "name")?;
     let annotations = annotation_names(cx, n);
-    let in_trait = cx.parent().is_some_and(|p| p.kind() == "interface_body");
-    let visibility = if has_keyword(n, "private") || is_nested_method(cx) {
+    let in_trait = matches!(cx.innermost_container(), Some(Container::Trait { .. }));
+    let private = has_keyword(n, "private") || is_nested_method(cx);
+    let visibility = if private {
         Visibility::Private
-    } else if in_trait
-        || (has_keyword(n, "public") || has_keyword(n, "protected")) && named_container_exports(cx)
-    {
+    } else if has_keyword(n, "public") || has_keyword(n, "protected") || in_trait {
         Visibility::Exported
     } else {
         Visibility::Restricted
+    };
+    let visibility = if visibility == Visibility::Exported && !container_exports(cx) {
+        Visibility::Restricted
+    } else {
+        visibility
     };
     let tested = annotations.iter().any(|a| TEST_ANNOTATIONS.contains(a));
     let benched = !tested && annotations.contains(&"Benchmark");
@@ -244,12 +284,16 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
     let entry_point =
         name_text == "main" && has_keyword(n, "static") && has_string_array_param(cx, n);
     let (doc, doc_pos) = preceding_comments(cx, n, COMMENTS, &[]);
+    let params =
+        child_by_field(n, "parameters").map_or_else(Vec::new, |list| formal_params(cx, list));
+    let signature_forced =
+        annotations.contains(&"Override") || header_forced(cx, n, name_text, &params);
     Some(FunctionHead {
         shadow_params: Vec::new(),
         name: name_text,
         name_pos: pos_of(name),
         visibility,
-        signature_forced: annotations.contains(&"Override"),
+        signature_forced,
         entry_point,
         in_test: tested || benched,
         is_overload: false,
@@ -260,8 +304,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
             .then(|| attributed_region(n, modifiers_of(n), CodeRole::Test))
             .or_else(|| benched.then(|| attributed_region(n, modifiers_of(n), CodeRole::Bench))),
         receiver: None,
-        params: child_by_field(n, "parameters")
-            .map_or_else(Vec::new, |list| formal_params(cx, list)),
+        params,
         return_type: child_by_field(n, "type").map(|ty| text(cx, ty)),
         missing_annotations: Vec::new(),
         doc,

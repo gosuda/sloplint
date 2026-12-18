@@ -243,8 +243,10 @@ pub(crate) fn dynamic_site(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str>
         return None;
     }
     let name = text(cx, child_by_field(n, "name")?);
-    let on_class = child_by_field(n, "object").is_some_and(|object| text(cx, object) == "Class");
-    if !((name == "forName" && on_class) || REFLECTION.contains(&name)) {
+    let for_name = name == "forName"
+        && child_by_field(n, "object")
+            .is_some_and(|object| super::funcs::throws::reflection_class(cx, object));
+    if !for_name && !REFLECTION.contains(&name) {
         return None;
     }
     let args = child_by_field(n, "arguments")?;

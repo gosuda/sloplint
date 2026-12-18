@@ -358,17 +358,11 @@ fn wrapped_initializer_takes_the_annotated_type() {
         "type Fn = (x: number) => number;\nexport const paren: Fn = ((x) => x);\nexport const checked = ((x) => x) satisfies Fn;\nexport const cast = (x) => x as Fn;\n",
     );
     assert!(a.parse_error.is_none(), "parses");
-    let wrapped: Vec<_> = a
-        .facts
-        .functions
-        .iter()
-        .filter(|f| f.name.is_empty())
-        .collect();
-    assert_eq!(wrapped.len(), 2, "two wrapped initializers: {wrapped:?}");
-    for function in wrapped {
+
+    for name in ["paren", "checked"] {
         assert!(
-            function.missing_annotations.is_empty(),
-            "a wrapped initializer is typed by its annotation: {function:?}"
+            missing_for(&a, name).is_empty(),
+            "{name} inherits the annotation"
         );
     }
     assert_eq!(
@@ -385,5 +379,31 @@ fn any_annotated_declarator_counts_as_annotated() {
     assert!(
         missing_for(&a, "loose").is_empty(),
         "`any` counts on the declarator as it does on a parameter"
+    );
+}
+
+#[test]
+fn concat_with_comment_keeps_static_run() {
+    let a = run(
+        "comment_concat.ts",
+        "const path = fetchPath();\nconsole.log('Failed to open config file at ' + /* where */ path);\nconsole.log('Failed to open config file at ' + path);\nconsole.log('at ' + /* where */ path);\nconsole.log('at ' + path);\n",
+    );
+    assert!(a.parse_error.is_none(), "parses");
+    let shapes: Vec<&ArgShape> = a
+        .facts
+        .calls
+        .iter()
+        .filter(|c| c.callee == "console.log")
+        .map(|c| &c.args.first().expect("call has an arg").shape)
+        .collect();
+    assert_eq!(
+        shapes,
+        vec![
+            &ArgShape::Concat { longest_static: 30 },
+            &ArgShape::Concat { longest_static: 30 },
+            &ArgShape::Concat { longest_static: 3 },
+            &ArgShape::Concat { longest_static: 3 },
+        ],
+        "a comment in a concat chain does not change its longest static run"
     );
 }

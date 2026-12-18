@@ -7,26 +7,24 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     Cx, find_named_child, first_named_child, first_named_child_matching, first_of_kind,
-    last_named_child, named_children, narrow, pos_of, strip_quotes, text, trimmed,
+    last_named_child, named_children, narrow, pos_of, text, trimmed,
 };
 
-use super::calls::{ps_command_call, ps_invokation_call};
+use super::calls::{pipeline_operand, ps_arg_value, ps_command_call, ps_invokation_call};
 use super::funcs::single_named;
 
 fn switch_condition_variant<'s>(cx: &Cx<'_, 's>, cond: Node<'_>) -> Option<(&'s str, &'s str)> {
-    let mut stack = vec![cond];
-    while let Some(current) = stack.pop() {
-        if current.kind() == "member_access"
-            && let (Some(ty), Some(member)) = (
-                first_of_kind(current, &["type_literal"]),
-                first_of_kind(current, &["member_name"]),
-            )
-        {
-            return Some((text(cx, ty), text(cx, member)));
-        }
-        stack.extend(named_children(current));
+    let access = ps_arg_value(single_named(cond)?);
+    if access.kind() != "member_access" {
+        return None;
     }
-    None
+    let ty = first_of_kind(access, &["type_literal"])?;
+    let member = first_of_kind(access, &["member_name"])?;
+    let name = first_of_kind(member, &["simple_name"])?;
+    if !text(cx, access).contains("::") {
+        return None;
+    }
+    Some((text(cx, ty), text(cx, name)))
 }
 
 fn switch_variant_facts<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> (bool, u32) {
@@ -49,6 +47,29 @@ fn switch_variant_facts<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> (bool, u32) {
     (best >= 2, narrow(best))
 }
 
+/// PowerShell clauses dispatch per-pattern (constants, script blocks,
+/// regex), so a kind is reported only when sibling `[Type]::Member`
+/// patterns prove enum dispatch; callers pass `enum_like` for that gate.
+fn switch_scrutinee(cx: &Cx<'_, '_>) -> ScrutineeKind {
+    let Some(switch) = cx.ancestors().find(|a| a.kind() == "switch_statement") else {
+        return ScrutineeKind::Other;
+    };
+    let Some(condition) = first_of_kind(switch, &["switch_condition"]) else {
+        return ScrutineeKind::Other;
+    };
+    if first_of_kind(condition, &["switch_filename"]).is_some() {
+        return ScrutineeKind::Other;
+    }
+    let Some(pipeline) = first_of_kind(condition, &["pipeline"]) else {
+        return ScrutineeKind::Other;
+    };
+    match ps_arg_value(pipeline).kind() {
+        "variable" => ScrutineeKind::Ident,
+        "member_access" => ScrutineeKind::Field,
+        _ => ScrutineeKind::Other,
+    }
+}
+
 pub(crate) fn ps_match_arm(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<WildcardArm> {
     if n.kind() != "switch_clause" {
         return None;
@@ -56,14 +77,18 @@ pub(crate) fn ps_match_arm(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<WildcardArm> 
     let arm = |enum_like: bool, variant_count: u32| WildcardArm {
         pos: pos_of(n),
         enum_like,
-        scrutinee: ScrutineeKind::Other,
+        scrutinee: if enum_like {
+            switch_scrutinee(cx)
+        } else {
+            ScrutineeKind::Other
+        },
         variant_count,
         has_nullable_ctor: false,
     };
     match first_of_kind(n, &["switch_clause_condition"]) {
         None => Some(arm(false, 0)),
         Some(cond) => {
-            if text(cx, cond) != "default" {
+            if !text(cx, cond).eq_ignore_ascii_case("default") {
                 return None;
             }
             let (enum_like, variant_count) = switch_variant_facts(cx, n);
@@ -110,19 +135,27 @@ fn ps_stmt<'s>(cx: &Cx<'_, 's>, stmt: Node<'_>) -> Stmt<'s> {
     Stmt::Other
 }
 
+fn is_because(t: &str) -> bool {
+    t.len() > 3
+        && "-Because"
+            .get(..t.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(t))
+}
+
 fn is_comparison_param(t: &str) -> bool {
-    matches!(
-        t,
-        "-Be"
-            | "-BeExactly"
-            | "-BeGreaterThan"
-            | "-BeGreaterOrEqual"
-            | "-BeLessThan"
-            | "-BeLessOrEqual"
-            | "-BeLike"
-            | "-Match"
-            | "-Contain"
-    )
+    [
+        "-Be",
+        "-BeExactly",
+        "-BeGreaterThan",
+        "-BeGreaterOrEqual",
+        "-BeLessThan",
+        "-BeLessOrEqual",
+        "-BeLike",
+        "-Match",
+        "-Contain",
+    ]
+    .iter()
+    .any(|param| t.eq_ignore_ascii_case(param))
 }
 
 pub(crate) fn ps_handler<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Handler<'s>> {
@@ -143,7 +176,10 @@ pub(crate) fn ps_handler<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Handler<'s>
         stmts,
         has_else: false,
         try_imports_only: false,
-        in_cleanup: false,
+        in_cleanup: cx
+            .ancestors()
+            .take_while(|ancestor| ancestor.kind() != "script_block")
+            .any(|ancestor| ancestor.kind() == "finally_clause"),
     })
 }
 
@@ -165,8 +201,8 @@ pub(crate) fn ps_struct_lit<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCop
     for &entry in &entries {
         let key = find_named_child(entry, |c| c.kind() == "key_expression")?;
         let value = find_named_child(entry, |c| c.kind() != "key_expression")?;
-        let want = strip_quotes(text(cx, key));
-        let unwrapped = super::calls::ps_arg_value(value);
+        let want = super::unquote(text(cx, key));
+        let unwrapped = ps_arg_value(value);
         if unwrapped.kind() != "member_access" {
             return None;
         }
@@ -191,6 +227,20 @@ pub(crate) fn ps_struct_lit<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCop
     })
 }
 
+fn bare_pipeline_variable(cx: &Cx<'_, '_>, command: Node<'_>) -> bool {
+    let Some(input) = pipeline_operand(cx, command) else {
+        return false;
+    };
+    let value = ps_arg_value(input);
+    if value.kind() != "variable" || input.byte_range() != value.byte_range() {
+        return false;
+    }
+    let name = super::funcs::ps_var_name(text(cx, value));
+    !["true", "false", "null"]
+        .iter()
+        .any(|literal| name.eq_ignore_ascii_case(literal))
+}
+
 pub(crate) fn ps_assertion(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
     if n.kind() != "command" {
         return None;
@@ -201,6 +251,7 @@ pub(crate) fn ps_assertion(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
     }
     let mut has_message = false;
     let mut comparison = false;
+    let mut boolean_matcher = false;
     let kids = match first_of_kind(n, &["command_elements"]) {
         Some(list) => named_children(list),
         None => named_children(n),
@@ -210,14 +261,19 @@ pub(crate) fn ps_assertion(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
             continue;
         }
         let t = trimmed(cx, child);
-        if t.starts_with("-Because") {
+        if is_because(t) {
             has_message = true;
         }
+        boolean_matcher |= t.eq_ignore_ascii_case("-BeTrue") || t.eq_ignore_ascii_case("-BeFalse");
         if is_comparison_param(t) {
             comparison = true;
         }
     }
-    let shape = AssertShape::Other;
+    let shape = if boolean_matcher && !comparison && bare_pipeline_variable(cx, n) {
+        AssertShape::BareName
+    } else {
+        AssertShape::Other
+    };
     Some(Assertion {
         pos: pos_of(n),
         has_message,

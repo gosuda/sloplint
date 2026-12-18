@@ -1,4 +1,70 @@
 ====================
+Attached stream redirects retain the operator and target
+====================
+
+cmd 2>$null >$null
+cmd 1>>out.log *>&1
+
+---
+
+(program
+  (statement_list
+    (pipeline
+      (pipeline_chain
+        (command
+          (command_name)
+          (command_elements
+            (command_argument_sep)
+            (redirection
+              (file_redirection_operator)
+              (redirected_file_name
+                (variable)))
+            (command_argument_sep)
+            (redirection
+              (file_redirection_operator)
+              (redirected_file_name
+                (variable)))))))
+    (pipeline
+      (pipeline_chain
+        (command
+          (command_name)
+          (command_elements
+            (command_argument_sep)
+            (redirection
+              (file_redirection_operator)
+              (redirected_file_name
+                (generic_token)))
+            (command_argument_sep)
+            (redirection
+              (merging_redirection_operator))))))))
+
+====================
+Only a stream prefix at a word boundary starts a redirect
+====================
+
+cmd left>right 12>file `>quoted 7>name 0>file
+
+---
+
+(program
+  (statement_list
+    (pipeline
+      (pipeline_chain
+        (command
+          (command_name)
+          (command_elements
+            (command_argument_sep)
+            (generic_token)
+            (command_argument_sep)
+            (generic_token)
+            (command_argument_sep)
+            (generic_token)
+            (command_argument_sep)
+            (generic_token)
+            (command_argument_sep)
+            (generic_token)))))))
+
+====================
 Variable path parses a balanced subexpression
 ====================
 
@@ -15,6 +81,7 @@ Copy-Item $PSScriptRoot/"$(Get-Date)" $dest
           command_elements: (command_elements
             (command_argument_sep)
             (generic_token
+              (variable)
               (sub_expression
                 statements: (statement_list
                   (pipeline
@@ -42,7 +109,8 @@ Copy-Item $PSScriptRoot/"`$(Get-Date" $dest
           command_name: (command_name)
           command_elements: (command_elements
             (command_argument_sep)
-            (generic_token)
+            (generic_token
+              (variable))
             (command_argument_sep)
             (array_literal_expression
               (unary_expression
@@ -93,7 +161,8 @@ Copy-Item $root/"#1.zip" $dest
           (command_name)
           (command_elements
             (command_argument_sep)
-            (generic_token)
+            (generic_token
+              (variable))
             (command_argument_sep)
             (array_literal_expression
               (unary_expression
@@ -104,7 +173,8 @@ Copy-Item $root/"#1.zip" $dest
           (command_name)
           (command_elements
             (command_argument_sep)
-            (generic_token)
+            (generic_token
+              (variable))
             (command_argument_sep)
             (array_literal_expression
               (unary_expression

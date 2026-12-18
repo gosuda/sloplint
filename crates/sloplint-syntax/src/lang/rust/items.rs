@@ -1,4 +1,4 @@
-use sloplint_core::facts::{Barrel, FieldCopy, Handler, ImplRef, Pos, Stmt, TypeDef, Visibility};
+use sloplint_core::facts::{FieldCopy, Handler, ImplRef, Pos, Stmt, TypeDef, Visibility};
 use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
@@ -8,11 +8,12 @@ use super::attrs::{
 };
 use super::calls::sole_call_id;
 use super::errors::{body_stmts, err_bound, has_err_selective_predecessor};
+use super::identifier;
 use super::params::{closure_params, rust_params};
 use crate::hooks::{
-    Container, Cx, FileSetKind, FunctionHead, TypeHead, attributed_region, child_by_field,
-    earliest_preceding, first_named_child, first_named_child_matching, has_child_kind,
-    last_segment, named_children, narrow, pos_of, preceding_comments, text,
+    Container, Cx, FileSetKind, FunctionHead, TypeHead, any_named_child, attributed_region,
+    child_by_field, earliest_preceding, first_named_child, first_named_child_matching,
+    has_child_kind, last_segment, named_children, narrow, pos_of, preceding_comments, text,
 };
 
 fn visibility_text<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
@@ -29,7 +30,7 @@ fn enclosing_trait_visibility<'s>(cx: &Cx<'_, 's>, _n: Node<'_>) -> Option<Visib
         }
         if node.kind() == "trait_item" {
             match visibility_text(cx, node) {
-                Some("pub") if !enclosed_in_private_mod(cx) => return Some(Visibility::Exported),
+                Some("pub") if !enclosed_in_private_scope(cx) => return Some(Visibility::Exported),
                 Some(_) => return Some(Visibility::Restricted),
                 None => return Some(Visibility::Private),
             }
@@ -48,16 +49,53 @@ fn mod_is_public(cx: &Cx<'_, '_>, m: Node<'_>) -> bool {
         .is_some_and(|v| text(cx, v) == "pub")
 }
 
-fn enclosed_in_private_mod(cx: &Cx<'_, '_>) -> bool {
+fn enclosed_in_private_scope(cx: &Cx<'_, '_>) -> bool {
+    if in_block_local_impl(cx) {
+        return true;
+    }
+    let mut placement_pending = true;
     for node in cx.ancestors() {
-        if node.kind() == "source_file" {
-            return false;
-        }
-        if node.kind() == "mod_item" && !mod_is_public(cx, node) {
-            return true;
+        match node.kind() {
+            "source_file" => return false,
+            "block" if placement_pending => return true,
+            "declaration_list" => placement_pending = false,
+            "mod_item" if !mod_is_public(cx, node) => return true,
+            "mod_item" | "trait_item" => placement_pending = true,
+            _ => {}
         }
     }
     false
+}
+
+fn in_block_local_impl(cx: &Cx<'_, '_>) -> bool {
+    let mut chain = cx.ancestors();
+    let (Some(body), Some(impl_node)) = (chain.next(), chain.next()) else {
+        return false;
+    };
+    if body.kind() != "declaration_list" || impl_node.kind() != "impl_item" {
+        return false;
+    }
+    let Some(target) = impl_target_name(cx, impl_node) else {
+        return false;
+    };
+    chain
+        .take_while(|scope| scope.kind() != "mod_item")
+        .any(|scope| scope.kind() == "block" && declares_type(cx, scope, target))
+}
+
+fn impl_target_name<'s>(cx: &Cx<'_, 's>, impl_node: Node<'_>) -> Option<&'s str> {
+    let mut target = child_by_field(impl_node, "type")?;
+    if target.kind() == "generic_type" {
+        target = child_by_field(target, "type")?;
+    }
+    matches!(target.kind(), "type_identifier" | "identifier").then(|| identifier(text(cx, target)))
+}
+
+fn declares_type(cx: &Cx<'_, '_>, block: Node<'_>, name: &str) -> bool {
+    any_named_child(block, |item| {
+        matches!(item.kind(), "struct_item" | "enum_item" | "union_item")
+            && child_by_field(item, "name").is_some_and(|n| identifier(text(cx, n)) == name)
+    })
 }
 
 pub(super) fn visibility_of<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Visibility {
@@ -77,7 +115,7 @@ pub(super) fn visibility_of<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Visibility {
         return Visibility::Private;
     }
     match visibility_text(cx, n) {
-        Some("pub") if !enclosed_in_private_mod(cx) => Visibility::Exported,
+        Some("pub") if !enclosed_in_private_scope(cx) => Visibility::Exported,
         Some("pub") => Visibility::Restricted,
         Some(_) => Visibility::Restricted,
         None => Visibility::Private,
@@ -196,7 +234,7 @@ fn shifted_doc_pos(src: &str, base: Pos, kept: &str, span: u32) -> Pos {
 pub(super) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
     let body = child_by_field(n, "body")?;
     let name_node = child_by_field(n, "name")?;
-    let name = text(cx, name_node);
+    let name = identifier(text(cx, name_node));
     let mut params = Vec::new();
     rust_params(cx, n, &mut params);
     let (mut doc, mut doc_pos) = preceding_comments(
@@ -320,6 +358,29 @@ fn child_is_abstract(cx: &Cx<'_, '_>, impl_node: Node<'_>) -> bool {
     !base.is_empty() && file_trait_names(cx).contains(&base)
 }
 
+fn is_blanket_impl(cx: &Cx<'_, '_>, impl_node: Node<'_>) -> bool {
+    let Some(params) = child_by_field(impl_node, "type_parameters") else {
+        return false;
+    };
+    let Some(mut ty) = child_by_field(impl_node, "type") else {
+        return false;
+    };
+    while matches!(ty.kind(), "reference_type" | "pointer_type") {
+        let Some(inner) = child_by_field(ty, "type") else {
+            return false;
+        };
+        ty = inner;
+    }
+    if ty.kind() != "type_identifier" {
+        return false;
+    }
+    let target = text(cx, ty);
+    any_named_child(params, |param| {
+        param.kind() == "type_parameter"
+            && child_by_field(param, "name").is_some_and(|name| text(cx, name) == target)
+    })
+}
+
 pub(super) fn typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
     if n.kind() == "impl_item" {
         let bound = child_by_field(n, "trait").is_some();
@@ -331,9 +392,9 @@ pub(super) fn typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> 
                 _ => text(cx, tr),
             };
             impls.push(ImplRef {
-                name: last_segment(base, &["::"]),
+                name: identifier(last_segment(base, &["::"])),
                 pos: pos_of(tr),
-                is_generic: child_by_field(n, "type_parameters").is_some(),
+                is_generic: is_blanket_impl(cx, n),
                 child_is_abstract: child_is_abstract(cx, n),
             });
         }
@@ -348,7 +409,7 @@ pub(super) fn typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> 
     let name_node = child_by_field(n, "name")?;
     let abstraction = n.kind() == "trait_item";
     let def = TypeDef {
-        name: text(cx, name_node),
+        name: identifier(text(cx, name_node)),
         pos: pos_of(name_node),
         visibility: visibility_of(cx, n),
         abstraction,
@@ -401,31 +462,6 @@ pub(super) fn module_leading<'t>(n: Node<'t>, _cx: &Cx<'_, '_>) -> Option<Node<'
         return None;
     }
     earliest_preceding(n, "attribute_item", &["line_comment", "block_comment"])
-}
-
-pub(super) fn barrel(root: Node<'_>) -> Option<Barrel> {
-    if root.kind() != "source_file" {
-        return None;
-    }
-    let mut uses: usize = 0;
-    for child in named_children(root) {
-        match child.kind() {
-            "line_comment" | "block_comment" | "attribute_item" => {}
-            "use_declaration" => {
-                if !has_child_kind(child, "visibility_modifier") {
-                    return None;
-                }
-                uses += 1;
-            }
-            _ => return None,
-        }
-    }
-    if uses == 0 {
-        return None;
-    }
-    Some(Barrel {
-        targets: vec![Vec::new(); uses],
-    })
 }
 
 fn field_text<'s>(cx: &Cx<'_, 's>, n: Node<'_>, field: &str) -> &'s str {

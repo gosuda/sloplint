@@ -1,0 +1,2 @@
+# Positive: 17 distinct external roots (vendor:*) exceed the strict minor threshold of 15; finding at the first import.
+a.odin:3 minor complexity/import-fan-out

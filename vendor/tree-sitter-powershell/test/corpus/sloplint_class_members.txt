@@ -1,0 +1,231 @@
+====================
+Class : fields and return types stay direct on either side of static
+====================
+
+class C {
+    [int] $plain
+    [int] static $first
+    static [int] $last
+    [void] static First() {}
+    static [void] Last() {}
+}
+
+---
+
+(program
+  (statement_list
+    (class_statement
+      (simple_name)
+      (class_property_definition
+        (type_literal (type_spec (type_name (type_identifier))))
+        (variable))
+      (class_property_definition
+        (type_literal (type_spec (type_name (type_identifier))))
+        (class_attribute)
+        (variable))
+      (class_property_definition
+        (class_attribute)
+        (type_literal (type_spec (type_name (type_identifier))))
+        (variable))
+      (class_method_definition
+        (type_literal (type_spec (type_name (type_identifier))))
+        (class_attribute)
+        (simple_name))
+      (class_method_definition
+        (class_attribute)
+        (type_literal (type_spec (type_name (type_identifier))))
+        (simple_name)))))
+
+====================
+Class : parenthesized attributes interleave with one type and distinct modifiers
+====================
+
+class C {
+    [Obsolete()] [int] static [ValidateNotNull()] $x
+    [void] hidden [Obsolete()] static M() {}
+    static [ValidateNotNull()] [ValidateNotNullOrEmpty()] [string] $label
+}
+
+---
+
+(program
+  (statement_list
+    (class_statement
+      (simple_name)
+      (class_property_definition
+        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
+        (type_literal (type_spec (type_name (type_identifier))))
+        (class_attribute)
+        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
+        (variable))
+      (class_method_definition
+        (type_literal (type_spec (type_name (type_identifier))))
+        (class_attribute)
+        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
+        (class_attribute)
+        (simple_name))
+      (class_property_definition
+        (class_attribute)
+        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
+        (attribute (attribute_name (type_spec (type_name (type_identifier)))))
+        (type_literal (type_spec (type_name (type_identifier))))
+        (variable)))))
+
+====================
+Class : a second bare bracket is not a field attribute
+:error
+====================
+
+class C { [string] [ValidateNotNull] $x }
+
+---
+
+====================
+Class : a method cannot declare two return types
+:error
+====================
+
+class C { [int] static [Obsolete()] [void] M() {} }
+
+---
+
+====================
+Class : a modifier cannot repeat across a type and attribute
+:error
+====================
+
+class C { hidden [string] [ValidateNotNull()] HIDDEN $x }
+
+---
+
+====================
+Class : static cannot repeat before a field
+:error
+====================
+
+class C { static static [int] $x }
+
+---
+
+====================
+Class : a member attribute requires its closing parenthesis
+:error
+====================
+
+class C { static [Obsolete(] [void] M() {} }
+
+---
+
+====================
+Class : a method name may start with a modifier keyword
+====================
+
+class C {
+    hidden [void] StaticCount() {}
+    static [void] hiddenText() {}
+    [void] hiDDen2() {}
+    HiddenHidden() {}
+    [void] static hidden staticCount() {}
+}
+
+---
+
+(program
+  (statement_list
+    (class_statement
+      (simple_name)
+      (class_method_definition
+        (class_attribute)
+        (type_literal (type_spec (type_name (type_identifier))))
+        (simple_name))
+      (class_method_definition
+        (class_attribute)
+        (type_literal (type_spec (type_name (type_identifier))))
+        (simple_name))
+      (class_method_definition
+        (type_literal (type_spec (type_name (type_identifier))))
+        (simple_name))
+      (class_method_definition
+        (simple_name))
+      (class_method_definition
+        (type_literal (type_spec (type_name (type_identifier))))
+        (class_attribute)
+        (class_attribute)
+        (simple_name)))))
+
+====================
+Class : a modifier keyword alone is not a method name
+:error
+====================
+
+class C { [void] Static() {} }
+
+---
+
+====================
+Class : a modifier keyword without a type is not a method name
+:error
+====================
+
+class C { Hidden() {} }
+
+---
+
+====================
+Class : a consumed static modifier cannot become a method name
+:error
+====================
+
+class C { static Static() {} }
+
+---
+
+====================
+Class : a consumed hidden modifier stays reserved across a type
+:error
+====================
+
+class C { hidden [void] Hidden() {} }
+
+---
+
+====================
+Class : both modifiers stay reserved after the full prefix
+:error
+====================
+
+class C { [void] Static hidden Hidden() {} }
+
+---
+
+====================
+Class : complete method names survive both modifiers and near misses
+====================
+
+class C {
+    [void] hidden static hiddenCount() {}
+    [void] static hidden M() {}
+    [void] Hidden_() {}
+    [void] HIiDEN() {}
+    Stati() {}
+    H() {}
+    ToString() {}
+}
+
+---
+
+(program
+  (statement_list
+    (class_statement
+      (simple_name)
+      (class_method_definition
+        (type_literal (type_spec (type_name (type_identifier))))
+        (class_attribute) (class_attribute) (simple_name))
+      (class_method_definition
+        (type_literal (type_spec (type_name (type_identifier))))
+        (class_attribute) (class_attribute) (simple_name))
+      (class_method_definition (type_literal (type_spec (type_name (type_identifier)))) (simple_name))
+      (class_method_definition (type_literal (type_spec (type_name (type_identifier)))) (simple_name))
+      (class_method_definition (simple_name))
+      (class_method_definition (simple_name))
+      (class_method_definition (simple_name)))))

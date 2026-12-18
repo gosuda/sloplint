@@ -1,0 +1,8 @@
+# Positive: a private (or, in a module, non-public) class with one explicit
+# instance: anonymous, named, scoped, qualified, rooted, or in a module.
+Geo/Draw.lean:1 minor slop/single-impl-abstraction
+Hidden/Pen.lean:3 minor slop/single-impl-abstraction
+Named/Area.lean:1 minor slop/single-impl-abstraction
+Rooted/Pigment.lean:3 minor slop/single-impl-abstraction
+Scoped/Ink.lean:5 minor slop/single-impl-abstraction
+Spaced/Shape.lean:3 minor slop/single-impl-abstraction

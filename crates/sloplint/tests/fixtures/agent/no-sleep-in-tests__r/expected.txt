@@ -1,0 +1,4 @@
+# Positive: `Sys.sleep` in test code waits a fixed delay instead of an
+# observable condition.
+tests/testthat/test-shadow.R:4 info agent/no-sleep-in-tests
+tests/testthat/test-wait.R:2 info agent/no-sleep-in-tests

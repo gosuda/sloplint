@@ -552,7 +552,15 @@
         "named": true
       },
       {
+        "type": "method",
+        "named": true
+      },
+      {
         "type": "rescue_modifier",
+        "named": true
+      },
+      {
+        "type": "singleton_method",
         "named": true
       },
       {
@@ -2478,7 +2486,19 @@
             "named": true
           },
           {
+            "type": "call",
+            "named": true
+          },
+          {
             "type": "rescue_modifier",
+            "named": true
+          },
+          {
+            "type": "return",
+            "named": true
+          },
+          {
+            "type": "yield",
             "named": true
           }
         ]
@@ -2488,7 +2508,31 @@
         "required": true,
         "types": [
           {
-            "type": "_method_name",
+            "type": "_nonlocal_variable",
+            "named": true
+          },
+          {
+            "type": "constant",
+            "named": true
+          },
+          {
+            "type": "delimited_symbol",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "operator",
+            "named": true
+          },
+          {
+            "type": "setter",
+            "named": true
+          },
+          {
+            "type": "simple_symbol",
             "named": true
           }
         ]
@@ -3152,7 +3196,19 @@
             "named": true
           },
           {
+            "type": "call",
+            "named": true
+          },
+          {
             "type": "rescue_modifier",
+            "named": true
+          },
+          {
+            "type": "return",
+            "named": true
+          },
+          {
+            "type": "yield",
             "named": true
           }
         ]
@@ -3162,15 +3218,47 @@
         "required": true,
         "types": [
           {
-            "type": "_method_name",
+            "type": "_nonlocal_variable",
+            "named": true
+          },
+          {
+            "type": "constant",
+            "named": true
+          },
+          {
+            "type": "delimited_symbol",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "operator",
+            "named": true
+          },
+          {
+            "type": "setter",
+            "named": true
+          },
+          {
+            "type": "simple_symbol",
             "named": true
           }
         ]
       },
       "object": {
-        "multiple": false,
+        "multiple": true,
         "required": true,
         "types": [
+          {
+            "type": "(",
+            "named": false
+          },
+          {
+            "type": ")",
+            "named": false
+          },
           {
             "type": "_arg",
             "named": true

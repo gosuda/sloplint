@@ -1,0 +1,280 @@
+=============|||
+Jlist continuation beyond a tab stop
+=============|||
+
+---- MODULE TabJlistValid ----
+Op ==
+        /\ IF TRUE THEN TRUE ELSE
+    		TRUE
+====
+
+-------------|||
+
+(source_file (module (header_line) (identifier) (header_line)
+  (operator_definition (identifier) (def_eq)
+    (conj_list
+      (conj_item (bullet_conj) (if_then_else (boolean) (boolean) (boolean)))
+    )
+  )
+(double_line)))
+
+=============|||
+Jlist continuation cannot align with the bullet
+:error
+=============|||
+
+---- MODULE TabJlistInvalid ----
+Op ==
+        /\ IF TRUE THEN TRUE ELSE
+    	TRUE
+====
+
+-------------|||
+
+=============|||
+Jlist nested on the same tabbed line with space-aligned sibling
+=============|||
+
+---- MODULE Nested ----
+Op ==
+	/\ /\ TRUE
+           /\ FALSE
+====
+
+-------------|||
+
+(source_file (module (header_line) (identifier) (header_line)
+  (operator_definition (identifier) (def_eq)
+    (conj_list
+      (conj_item (bullet_conj)
+        (conj_list
+          (conj_item (bullet_conj) (boolean))
+          (conj_item (bullet_conj) (boolean))
+        )
+      )
+    )
+  )
+(double_line)))
+
+=============|||
+Jlist repeated bullets with tabs and a blank line
+=============|||
+
+---- MODULE Repeat ----
+Op ==
+	/\ /\ TRUE
+	   /\ FALSE
+
+        /\ \/ TRUE
+	   \/ FALSE
+	/\ TRUE
+====
+
+-------------|||
+
+(source_file (module (header_line) (identifier) (header_line)
+  (operator_definition (identifier) (def_eq)
+    (conj_list
+      (conj_item (bullet_conj)
+        (conj_list
+          (conj_item (bullet_conj) (boolean))
+          (conj_item (bullet_conj) (boolean))
+        )
+      )
+      (conj_item (bullet_conj)
+        (disj_list
+          (disj_item (bullet_disj) (boolean))
+          (disj_item (bullet_disj) (boolean))
+        )
+      )
+      (conj_item (bullet_conj) (boolean))
+    )
+  )
+(double_line)))
+
+=============|||
+Jlist tabs between definition and nested bullets
+=============|||
+
+---- MODULE Midline ----
+Op ==	/\	\/ TRUE
+                \/ FALSE
+	/\ TRUE
+====
+
+-------------|||
+
+(source_file (module (header_line) (identifier) (header_line)
+  (operator_definition (identifier) (def_eq)
+    (conj_list
+      (conj_item (bullet_conj)
+        (disj_list
+          (disj_item (bullet_disj) (boolean))
+          (disj_item (bullet_disj) (boolean))
+        )
+      )
+      (conj_item (bullet_conj) (boolean))
+    )
+  )
+(double_line)))
+
+=============|||
+Jlist nested dedent after a tab
+:error
+=============|||
+
+---- MODULE Dedent ----
+Op ==
+	/\ /\ IF TRUE THEN TRUE ELSE
+	  TRUE
+====
+
+-------------|||
+
+=============|||
+Jlist spaces cannot continue at the inner tab-expanded column
+:error
+=============|||
+
+---- MODULE InvalidNested ----
+Op ==
+	/\ /\ IF TRUE THEN TRUE ELSE
+           TRUE
+====
+
+-------------|||
+
+=============|||
+Jlist ELSE infix remains inside a tabbed continuation
+=============|||
+
+---- MODULE Gap ----
+Op ==
+        /\ IF TRUE THEN TRUE ELSE
+		TRUE /\ FALSE
+====
+
+-------------|||
+
+(source_file (module (header_line) name: (identifier) (header_line)
+  (operator_definition name: (identifier) (def_eq)
+    definition: (conj_list
+      (conj_item (bullet_conj)
+        (if_then_else if: (boolean) then: (boolean)
+          else: (bound_infix_op lhs: (boolean) symbol: (land) rhs: (boolean))))))
+  (double_line)))
+
+=============|||
+Jlist tabbed continuation preserves nested IF
+=============|||
+
+---- MODULE Short ----
+Op ==
+        /\ IF TRUE THEN TRUE ELSE
+		IF TRUE THEN FALSE ELSE TRUE
+====
+
+-------------|||
+
+(source_file (module (header_line) name: (identifier) (header_line)
+  (operator_definition name: (identifier) (def_eq)
+    definition: (conj_list
+      (conj_item (bullet_conj)
+        (if_then_else if: (boolean) then: (boolean)
+          else: (if_then_else if: (boolean) then: (boolean) else: (boolean))))))
+  (double_line)))
+
+=============|||
+Jlist tab before the definition symbol
+=============|||
+
+---- MODULE Head ----
+Op	== /\ TRUE
+           /\ FALSE
+====
+
+-------------|||
+
+(source_file (module (header_line) (identifier) (header_line)
+  (operator_definition (identifier) (def_eq)
+    (conj_list
+      (conj_item (bullet_conj) (boolean))
+      (conj_item (bullet_conj) (boolean))))
+  (double_line)))
+
+=============|||
+Jlist alignment after a tab in a string
+=============|||
+
+---- MODULE StringAligned ----
+Op == IF "a	b" = "v" THEN /\ TRUE
+                              /\ FALSE
+      ELSE FALSE
+====
+
+-------------|||
+
+(source_file (module (header_line) (identifier) (header_line)
+  (operator_definition (identifier) (def_eq)
+    (if_then_else
+      (bound_infix_op (string) (eq) (string))
+      (conj_list
+        (conj_item (bullet_conj) (boolean))
+        (conj_item (bullet_conj) (boolean)))
+      (boolean)))
+  (double_line)))
+
+=============|||
+Jlist alignment after a contiguous block comment border
+=============|||
+
+---- MODULE BorderNL ----
+Op ==
+	(*a*)
+	(*b*) /\ TRUE
+              /\ FALSE
+====
+
+-------------|||
+
+(source_file (module (header_line) (identifier) (header_line)
+  (operator_definition (identifier) (def_eq)
+    (block_comment (block_comment_text))
+    (conj_list
+      (conj_item (bullet_conj) (boolean))
+      (conj_item (bullet_conj) (boolean))))
+  (double_line)))
+
+=============|||
+Jlist layout cannot split a radix literal
+:error
+=============|||
+
+---- MODULE BadRadix ----
+Op == \B	100
+====
+
+-------------|||
+
+=============|||
+Jlist layout cannot introduce a newline inside a string
+:error
+=============|||
+
+---- MODULE BadString ----
+Op == "a	
+b"
+====
+
+-------------|||
+
+=============|||
+Jlist layout cannot split a quoted PlusCal label
+:error
+=============|||
+
+---- MODULE BadGoto ----
+(* --algorithm A begin L: goto "	Hi"; end algorithm; *)
+====
+
+-------------|||

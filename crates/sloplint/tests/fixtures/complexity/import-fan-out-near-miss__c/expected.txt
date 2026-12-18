@@ -1,1 +1,1 @@
-# Near-miss: 9 distinct modules, below strict minor_at=10.
+# Near-miss: 9 system and 2 project includes; the C adapter records no external roots, so fan-out cannot grade them.

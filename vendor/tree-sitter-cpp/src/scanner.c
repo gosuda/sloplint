@@ -5,7 +5,7 @@
 #include <string.h>
 #include <wctype.h>
 
-enum TokenType { RAW_STRING_DELIMITER, RAW_STRING_CONTENT, MACRO_BRACED_OPEN };
+enum TokenType { RAW_STRING_DELIMITER, RAW_STRING_CONTENT, MACRO_BRACED_OPEN, METHOD_PREFIX };
 
 /// Bounds the look-ahead for the macro-brace probe.
 #define MACRO_BRACE_SCAN_LIMIT 65536
@@ -270,6 +270,360 @@ static bool is_block_keyword(const char *word, int len) {
     return false;
 }
 
+static bool is_method_prefix_space(int32_t c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+static bool spend_method_scan(size_t *scanned) {
+    if (++*scanned > MACRO_BRACE_SCAN_LIMIT) return false;
+    return true;
+}
+
+static bool is_method_scan_space(int32_t c) {
+    return c == ' ' || c == '\t' || c == '\v' || c == '\f';
+}
+
+static bool scan_line_comment(TSLexer *lexer, size_t *scanned) {
+    while (!lexer->eof(lexer)) {
+        int32_t c = lexer->lookahead;
+        if (c == '\n') return true;
+        if (!spend_method_scan(scanned)) return false;
+        advance(lexer);
+        if (c != '\\') continue;
+        while (!lexer->eof(lexer) && is_method_scan_space(lexer->lookahead)) {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+        }
+        if (lexer->eof(lexer)) return true;
+        if (lexer->lookahead == '\r') {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            if (!lexer->eof(lexer) && lexer->lookahead == '\n') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            }
+        } else if (lexer->lookahead == '\n') {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+        }
+    }
+    return true;
+}
+
+static bool scan_block_comment(TSLexer *lexer, size_t *scanned) {
+    while (!lexer->eof(lexer)) {
+        int32_t c = lexer->lookahead;
+        if (!spend_method_scan(scanned)) return false;
+        advance(lexer);
+        if (c == '*' && !lexer->eof(lexer) && lexer->lookahead == '/') {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool scan_method_prefix_trivia(TSLexer *lexer, size_t *scanned, bool *backslash_start) {
+    *backslash_start = false;
+    while (!lexer->eof(lexer)) {
+        int32_t c = lexer->lookahead;
+        if (is_method_prefix_space(c)) {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            continue;
+        }
+        if (c == '/') {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            if (lexer->eof(lexer)) return false;
+            if (lexer->lookahead == '/') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+                if (!scan_line_comment(lexer, scanned)) return false;
+                continue;
+            }
+            if (lexer->lookahead != '*') return false;
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            if (!scan_block_comment(lexer, scanned)) return false;
+            continue;
+        }
+        if (c == '\\') {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            if (!lexer->eof(lexer) &&
+                (lexer->lookahead == 'u' || lexer->lookahead == 'U')) {
+                *backslash_start = true;
+                return true;
+            }
+            while (!lexer->eof(lexer) && is_method_scan_space(lexer->lookahead)) {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            }
+            if (lexer->eof(lexer)) return false;
+            if (lexer->lookahead == '\r') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+                if (lexer->eof(lexer) || lexer->lookahead != '\n') return false;
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            } else if (lexer->lookahead == '\n') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            } else {
+                return false;
+            }
+            continue;
+        }
+        return true;
+    }
+    return true;
+}
+
+static bool scan_method_name(
+    TSLexer *lexer,
+    size_t *scanned,
+    bool backslash_start,
+    char spelling[14],
+    size_t *length,
+    bool *ascii
+) {
+    size_t n = 0;
+    bool ascii_spelling = true;
+    if (backslash_start) {
+        spelling[n++] = '\\';
+    }
+    while (!lexer->eof(lexer)) {
+        int32_t c = lexer->lookahead;
+        if (c == '\\') {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            if (!lexer->eof(lexer) &&
+                (lexer->lookahead == 'u' || lexer->lookahead == 'U')) {
+                if (n < 14) spelling[n] = '\\';
+                n++;
+                continue;
+            }
+            while (!lexer->eof(lexer) && is_method_scan_space(lexer->lookahead)) {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            }
+            if (lexer->eof(lexer)) return false;
+            if (lexer->lookahead == '\r') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+                if (lexer->eof(lexer) || lexer->lookahead != '\n') return false;
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            } else if (lexer->lookahead == '\n') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            } else {
+                return false;
+            }
+            continue;
+        }
+        if (!is_ident_char(c)) break;
+        if (!spend_method_scan(scanned)) return false;
+        if (n < 14) {
+            if (c > 0x7f) ascii_spelling = false;
+            spelling[n] = (char)c;
+        }
+        n++;
+        advance(lexer);
+    }
+    *length = n;
+    *ascii = ascii_spelling;
+    return n > 0;
+}
+
+static bool reserved_method_spelling(const char spelling[14], size_t length, bool ascii) {
+    if (!ascii) return false;
+    return (length == 13 && memcmp(spelling, "__attribute__", 13) == 0) ||
+           (length == 11 && memcmp(spelling, "__attribute", 11) == 0) ||
+           (length == 10 && memcmp(spelling, "__declspec", 10) == 0) ||
+           (length == 9 && memcmp(spelling, "_declspec", 9) == 0) ||
+           (length == 7 && memcmp(spelling, "alignas", 7) == 0) ||
+           (length == 8 && memcmp(spelling, "_Alignas", 8) == 0) ||
+           (length == 10 && memcmp(spelling, "GUARDED_BY", 10) == 0) ||
+           (length == 14 && memcmp(spelling, "TSA_GUARDED_BY", 14) == 0);
+}
+
+static bool operator_method_spelling(const char spelling[14], size_t length, bool ascii) {
+    return ascii && length == 8 && memcmp(spelling, "operator", 8) == 0;
+}
+
+static bool scan_operator_declarator(TSLexer *lexer, size_t *scanned) {
+    bool saw_name = false;
+    while (!lexer->eof(lexer)) {
+        int32_t c = lexer->lookahead;
+        if (is_method_prefix_space(c)) {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            continue;
+        }
+        if (c == '/') {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            if (lexer->eof(lexer)) return false;
+            if (lexer->lookahead == '/') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+                if (!scan_line_comment(lexer, scanned)) return false;
+                continue;
+            }
+            if (lexer->lookahead == '*') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+                if (!scan_block_comment(lexer, scanned)) return false;
+                continue;
+            }
+            saw_name = true;
+            continue;
+        }
+        if (c == '\\') {
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            if (!lexer->eof(lexer) &&
+                (lexer->lookahead == 'u' || lexer->lookahead == 'U')) {
+                saw_name = true;
+                continue;
+            }
+            while (!lexer->eof(lexer) && is_method_scan_space(lexer->lookahead)) {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            }
+            if (lexer->eof(lexer)) return false;
+            if (lexer->lookahead == '\r') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+                if (lexer->eof(lexer) || lexer->lookahead != '\n') return false;
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            } else if (lexer->lookahead == '\n') {
+                if (!spend_method_scan(scanned)) return false;
+                advance(lexer);
+            } else {
+                return false;
+            }
+            continue;
+        }
+        if (c == '(') {
+            if (saw_name) return true;
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            if (lexer->eof(lexer) || lexer->lookahead != ')') return false;
+            if (!spend_method_scan(scanned)) return false;
+            advance(lexer);
+            saw_name = true;
+            continue;
+        }
+        if (c == ';' || c == '{' || c == '}' || c == ')') return false;
+        if (!spend_method_scan(scanned)) return false;
+        advance(lexer);
+        saw_name = true;
+    }
+    return false;
+}
+
+static bool scan_method_prefix(TSLexer *lexer, size_t scanned) {
+    lexer->mark_end(lexer);
+    if (lexer->eof(lexer) || lexer->lookahead < 'A' || lexer->lookahead > 'Z') {
+        return false;
+    }
+    size_t prefix_length = 0;
+    bool vkapi_possible = true;
+    size_t component_length = 0;
+    char component_tail[4];
+    while ((lexer->lookahead >= 'A' && lexer->lookahead <= 'Z') ||
+           (lexer->lookahead >= '0' && lexer->lookahead <= '9') ||
+           lexer->lookahead == '_') {
+        int32_t c = lexer->lookahead;
+        if (++scanned > MACRO_BRACE_SCAN_LIMIT) return false;
+        if (vkapi_possible &&
+            (prefix_length >= 10 || c != "VKAPI_CALL"[prefix_length])) {
+            vkapi_possible = false;
+        }
+        prefix_length++;
+        if (c == '_') {
+            component_length = 0;
+        } else {
+            if (component_length < 4) {
+                component_tail[component_length] = (char)c;
+            }
+            component_length++;
+        }
+        advance(lexer);
+    }
+    if (vkapi_possible && prefix_length == 10) return false;
+    if (!((component_length == 4 && memcmp(component_tail, "CALL", 4) == 0) ||
+          (component_length == 2 && memcmp(component_tail, "CC", 2) == 0) ||
+          (component_length == 4 && memcmp(component_tail, "CONV", 4) == 0))) {
+        return false;
+    }
+    size_t scanned_before_trivia = scanned;
+    bool backslash_start = false;
+    if (!scan_method_prefix_trivia(lexer, &scanned, &backslash_start) ||
+        scanned == scanned_before_trivia) {
+        return false;
+    }
+    if (lexer->eof(lexer)) return false;
+    if (!backslash_start && !is_ident_start(lexer->lookahead)) return false;
+    char method_spelling[14];
+    size_t method_length = 0;
+    bool ascii_spelling = true;
+    if (!scan_method_name(
+            lexer,
+            &scanned,
+            backslash_start,
+            method_spelling,
+            &method_length,
+            &ascii_spelling)) {
+        return false;
+    }
+    if (operator_method_spelling(method_spelling, method_length, ascii_spelling)) {
+        return scan_operator_declarator(lexer, &scanned);
+    }
+    for (;;) {
+        bool pending_backslash = false;
+        if (!scan_method_prefix_trivia(lexer, &scanned, &pending_backslash)) {
+            return false;
+        }
+        if (!lexer->eof(lexer) && lexer->lookahead == ':' && !pending_backslash) {
+            if (!spend_method_scan(&scanned)) return false;
+            advance(lexer);
+            if (lexer->eof(lexer) || lexer->lookahead != ':') return false;
+            if (!spend_method_scan(&scanned)) return false;
+            advance(lexer);
+            if (!scan_method_prefix_trivia(lexer, &scanned, &pending_backslash)) {
+                return false;
+            }
+            if (lexer->eof(lexer)) return false;
+            if (!pending_backslash && !is_ident_start(lexer->lookahead)) return false;
+            if (!scan_method_name(
+                    lexer,
+                    &scanned,
+                    pending_backslash,
+                    method_spelling,
+                    &method_length,
+                    &ascii_spelling)) {
+                return false;
+            }
+            if (operator_method_spelling(method_spelling, method_length, ascii_spelling)) {
+                return scan_operator_declarator(lexer, &scanned);
+            }
+            continue;
+        }
+        if (pending_backslash) return false;
+        break;
+    }
+    if (reserved_method_spelling(method_spelling, method_length, ascii_spelling)) {
+        return false;
+    }
+    return !lexer->eof(lexer) && lexer->lookahead == '(';
+}
+
 /// `{` that opens a macro block (`ON_SCOPE_EXIT { f(); };`,
 /// `R_TRY_CATCH(e) { try { ... } catch { ... } }`,
 /// `MACRO { if (ok) {} }`): it is a macro block when the region holds
@@ -280,15 +634,6 @@ static bool is_block_keyword(const char *word, int len) {
 /// The token covers just the `{` itself; the look-ahead chars are
 /// re-lexed afterwards via mark_end.
 static bool scan_macro_braced_open(TSLexer *lexer) {
-    // External scans start at the raw position — skip whitespace up
-    // to the `{` itself (`NAME { ... }` has a space).
-    while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
-           lexer->lookahead == '\n' || lexer->lookahead == '\r') {
-        lexer->advance(lexer, true);
-    }
-    if (lexer->lookahead != '{') {
-        return false;
-    }
     advance(lexer);
     lexer->mark_end(lexer);
 
@@ -510,9 +855,26 @@ bool tree_sitter_cpp_external_scanner_scan(void *payload, TSLexer *lexer, const 
         return false;
     }
 
-    if (valid_symbols[MACRO_BRACED_OPEN]) {
-        lexer->result_symbol = MACRO_BRACED_OPEN;
-        return scan_macro_braced_open(lexer);
+    const bool brace_enabled = valid_symbols[MACRO_BRACED_OPEN];
+    const bool prefix_enabled = valid_symbols[METHOD_PREFIX] &&
+                                !valid_symbols[RAW_STRING_DELIMITER] &&
+                                !valid_symbols[RAW_STRING_CONTENT];
+    if (brace_enabled || prefix_enabled) {
+        size_t spaces = 0;
+        while (!lexer->eof(lexer) && is_method_prefix_space(lexer->lookahead) &&
+               (prefix_enabled || (lexer->lookahead != '\v' &&
+               lexer->lookahead != '\f'))) {
+            spaces++;
+            if (spaces > MACRO_BRACE_SCAN_LIMIT) return false;
+            lexer->advance(lexer, true);
+        }
+        if (brace_enabled && !lexer->eof(lexer) && lexer->lookahead == '{') {
+            lexer->result_symbol = MACRO_BRACED_OPEN;
+            return scan_macro_braced_open(lexer);
+        }
+        if (!prefix_enabled || spaces > MACRO_BRACE_SCAN_LIMIT) return false;
+        lexer->result_symbol = METHOD_PREFIX;
+        return scan_method_prefix(lexer, spaces);
     }
 
     // No skipping leading whitespace: raw-string grammar is space-sensitive.

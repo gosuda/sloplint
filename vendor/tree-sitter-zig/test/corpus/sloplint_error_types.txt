@@ -1,0 +1,136 @@
+================================================================================
+Prefix not negates the result of a call, not its callee
+================================================================================
+
+const x = !y;
+const z = !f(y);
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (unary_expression
+      argument: (identifier)))
+  (variable_declaration
+    (identifier)
+    (unary_expression
+      argument: (call_expression
+        function: (identifier)
+        arguments: (arguments (identifier))))))
+
+================================================================================
+Inferred and explicit error union returns remain types
+================================================================================
+
+fn inferred() !bool { return true; }
+fn explicit() E!bool { return false; }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    name: (identifier)
+    (parameters)
+    type: (error_union_type
+      ok: (builtin_type))
+    body: (block (expression_statement (return_expression (boolean)))))
+  (function_declaration
+    name: (identifier)
+    (parameters)
+    type: (error_union_type
+      error: (identifier)
+      ok: (builtin_type))
+    body: (block (expression_statement (return_expression (boolean))))))
+
+================================================================================
+Typed error set field ends before the next named field
+================================================================================
+
+const T = struct { x: error{bar}, y: u8 };
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (struct_declaration
+      (container_field
+        name: (identifier)
+        type: (error_set_declaration (identifier)))
+      (container_field
+        name: (identifier)
+        type: (builtin_type)))))
+
+================================================================================
+Private functions keep qualified success types inside the error union
+================================================================================
+
+const Surface = struct {
+    fn cursor() !app.Cursor { return .{}; }
+    fn options() Err!renderer.Device.Options { return .{}; }
+    fn list() !std.ArrayList(u8) { return .empty; }
+};
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (struct_declaration
+      (function_declaration
+        name: (identifier)
+        (parameters)
+        type: (error_union_type
+          ok: (field_expression
+            object: (identifier)
+            member: (identifier)))
+        body: (block
+          (expression_statement
+            (return_expression
+              (anonymous_struct_initializer (initializer_list))))))
+      (function_declaration
+        name: (identifier)
+        (parameters)
+        type: (error_union_type
+          error: (identifier)
+          ok: (field_expression
+            object: (field_expression
+              object: (identifier)
+              member: (identifier))
+            member: (identifier)))
+        body: (block
+          (expression_statement
+            (return_expression
+              (anonymous_struct_initializer (initializer_list))))))
+      (function_declaration
+        name: (identifier)
+        (parameters)
+        type: (error_union_type
+          ok: (call_expression
+            function: (field_expression
+              object: (identifier)
+              member: (identifier))
+            arguments: (arguments (builtin_type))))
+        body: (block
+          (expression_statement
+            (return_expression
+              (field_expression member: (identifier)))))))))
+
+================================================================================
+A qualified error union payload still needs a member name
+:error
+================================================================================
+
+fn broken() !app. { return .{}; }
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A variable type cannot infer its error set
+:error
+================================================================================
+
+const bad: !app.Cursor = undefined;
+
+--------------------------------------------------------------------------------

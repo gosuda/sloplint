@@ -1,0 +1,6 @@
+# near-miss: base R imports never alias (`library` has no rename form) and
+# `pkg::fun` qualification keeps the original name searchable.
+# box::use controls: members attached under their own names, a namespace
+# alias that keeps `$` qualification, a rename inside a function body that
+# never reaches module scope, and `pick = select` as a named argument of an
+# ordinary call.

@@ -7,16 +7,16 @@ use crate::scopes::Scopes;
 pub(crate) fn collect(
     pipe_skipped: Vec<crate::pipeline::SkippedFile>,
     discovery_skipped: &[(std::path::PathBuf, &'static str)],
-    scopes: Option<&Scopes>,
+    scopes: &Scopes,
 ) -> Vec<SkippedEntry> {
     let mut out = Vec::with_capacity(pipe_skipped.len() + discovery_skipped.len());
     for (rel, reason) in pipe_skipped {
-        if scopes.is_none_or(|scopes: &Scopes| scopes.contains(Path::new(&rel))) {
+        if scopes.contains(Path::new(&rel)) {
             out.push(entry(&escaped_valid(&rel), reason));
         }
     }
     for (rel, reason) in discovery_skipped {
-        if scopes.is_none_or(|scopes: &Scopes| scopes.contains(rel.as_path())) {
+        if scopes.contains(rel.as_path()) {
             out.push(entry(&rel_string(rel), reason));
         }
     }

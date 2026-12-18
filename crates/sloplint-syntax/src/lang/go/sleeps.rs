@@ -3,7 +3,6 @@
 use std::collections::HashSet;
 
 use sloplint_core::facts::Pos;
-use sloplint_core::lang::Lang;
 use tree_sitter::Node;
 
 use crate::hooks::{
@@ -11,7 +10,7 @@ use crate::hooks::{
 };
 
 pub(crate) fn blocking_sleep(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
-    if cx.lang != Lang::Go || n.kind() != "call_expression" {
+    if n.kind() != "call_expression" {
         return None;
     }
     let (module, member) = selector(child_by_field(n, "function")?, cx)?;
@@ -48,7 +47,10 @@ fn in_virtual_time(cx: &Cx<'_, '_>) -> bool {
     if modules.is_empty() {
         return false;
     }
-    for closure in cx.ancestors().filter(|n| n.kind() == "func_literal") {
+    for closure in cx
+        .ancestors()
+        .filter(|n| matches!(n.kind(), "func_literal" | "lambda_expression"))
+    {
         let mut parent = cx.parent_of(closure);
         while let Some(n) = parent.filter(|n| n.kind() == "parenthesized_expression") {
             parent = cx.parent_of(n);
@@ -68,11 +70,84 @@ fn in_virtual_time(cx: &Cx<'_, '_>) -> bool {
         if let Some((module, member)) = selector(function, cx)
             && matches!(member, "Test" | "Run")
             && modules.binary_search(&module).is_ok()
+            && post_bubble_call(call, closure, cx).is_none()
         {
             return true;
         }
     }
     false
+}
+
+fn post_bubble_call<'t>(bubble: Node<'t>, callback: Node<'_>, cx: &Cx<'_, '_>) -> Option<Node<'t>> {
+    let assignment = cx
+        .ancestors()
+        .find(|n| n.kind() == "assignment_statement")?;
+    let body = child_by_field(callback, "body")?;
+    let list = cx.parent_of(assignment)?;
+    if list != body && !(list.kind() == "statement_list" && cx.parent_of(list)? == body) {
+        return None;
+    }
+    let [target] = code_children(child_by_field(assignment, "left")?)[..] else {
+        return None;
+    };
+    let [literal] = code_children(child_by_field(assignment, "right")?)[..] else {
+        return None;
+    };
+    if target.kind() != "identifier"
+        || literal.kind() != "func_literal"
+        || cx.ancestors().any(|n| {
+            n.start_byte() > literal.start_byte()
+                && matches!(n.kind(), "func_literal" | "lambda_expression")
+        })
+    {
+        return None;
+    }
+
+    let statement = bubble.parent()?;
+    if statement.kind() != "expression_statement" {
+        return None;
+    }
+    let scope = statement.parent()?;
+    let name = text(cx, target);
+    let mut declared = false;
+    let mut stack = vec![scope];
+    while let Some(n) = stack.pop() {
+        if matches!(
+            n.kind(),
+            "return_statement" | "break_statement" | "continue_statement" | "goto_statement"
+        ) && n.parent() == Some(scope)
+        {
+            return None;
+        }
+        if n.kind() != "identifier" || n == target || text(cx, n) != name {
+            stack.extend(named_children(n).into_iter().rev());
+            continue;
+        }
+        let parent = n.parent()?;
+        match parent.kind() {
+            "var_spec"
+                if n.start_byte() < statement.start_byte()
+                    && parent.parent()?.parent() == Some(scope)
+                    && child_by_field(parent, "value").is_none() =>
+            {
+                declared = true;
+            }
+            "binary_expression"
+                if child_by_field(parent, "left")?.kind() == "nil"
+                    || child_by_field(parent, "right")?.kind() == "nil" => {}
+            "call_expression" if child_by_field(parent, "function") == Some(n) => {
+                let usage = parent.parent()?;
+                if usage.kind() == "expression_statement"
+                    && usage.parent() == Some(scope)
+                    && usage.start_byte() >= statement.end_byte()
+                {
+                    return declared.then_some(parent);
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 fn imported_modules<'s>(cx: &Cx<'_, 's>, package: &str) -> Vec<&'s str> {
@@ -128,6 +203,16 @@ fn import_binding<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<(&'s str, &'s str)
 
 fn bound_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut HashSet<&'s str>) {
     match n.kind() {
+        "lambda_expression" => {
+            let body = child_by_field(n, "body");
+            out.extend(
+                named_children(n)
+                    .into_iter()
+                    .take_while(|child| Some(*child) != body)
+                    .filter(|child| child.kind() == "identifier")
+                    .map(|child| text(cx, child)),
+            );
+        }
         "function_declaration" | "type_spec" | "type_alias" => {
             if let Some(name) = child_by_field(n, "name") {
                 out.insert(text(cx, name));

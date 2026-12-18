@@ -50,18 +50,37 @@ diff --git a/bindings/rust/build.rs b/bindings/rust/build.rs
      let scanner_path = src_dir.join("scanner.c");
      c_config.file(&scanner_path);
 diff --git a/grammar.js b/grammar.js
-index 31f12ce..517a094 100644
 --- a/grammar.js
 +++ b/grammar.js
-@@ -54,6 +54,7 @@ export default grammar({
+@@ -33,6 +33,19 @@
+ const sep1 = (rule, sep) => seq(rule, repeat(seq(sep, rule)));
+ const sep0 = (rule, sep) => optional(sep1(rule, sep));
+ 
++const blockBody = ($, ...extraStatements) => {
++  const item = choice(...extraStatements, prec.dynamic(1, $.calc_step), $._term);
++  return choice(
++    prec.right(sep1(field('inline', item), ';')),
++    seq(
++      $._indent,
++      sep1(field('stmt', choice($.block_assign, item)),
++           repeat1(choice(';', $._newline))),
++      $._dedent,
++    ),
++  );
++};
++
+ export default grammar({
+   name: 'lean',
+ 
+@@ -54,6 +67,7 @@
      $._norm_open,
      $._norm_close,
      $.error_sentinel,
 +    $._string_gap,
    ],
-
+ 
    extras: $ => [
-@@ -68,10 +69,29 @@ export default grammar({
+@@ -68,10 +82,31 @@
    conflicts: $ => [
      /* `public`/`meta` can start an `import`, a `public meta section`
         marker, or a Lean 4 visibility-prefixed declaration. */
@@ -78,6 +97,8 @@ index 31f12ce..517a094 100644
 +       can be a binary `=` term or the head of a `calc_step`; the `:=`
 +       after the rhs decides, which LR(1) cannot see. */
 +    [$._block_body, $.calc_step],
++    [$._do_block_body, $.calc_step],
++    [$._binder_ident, $._do_let_fallback],
 +    /* `Foo a.b` — custom_command arg atom vs an `_op_term` that can
 +       continue into a projection after the atom. decl_doc_cmd's
 +       atom-repeat shares the generated repeat node with
@@ -93,16 +114,16 @@ index 31f12ce..517a094 100644
      /* `{ ident <ident> … }` could be a function-style struct_field
         (`method args := body`) or the singleton-set `{ app args }`. We
         always prefer the struct_field when followed by `:=`. */
-@@ -99,7 +119,7 @@ export default grammar({
+@@ -99,7 +134,7 @@
        optional($.meta),
        'import',
        optional($.all),
 -      field('name', $.identifier),
 +      field('name', seq(repeat('.'), $.identifier)),
      ),
-
+ 
      public: _ => 'public',
-@@ -115,7 +135,6 @@ export default grammar({
+@@ -115,7 +150,6 @@
        $.reduce,
        $.namespace,
        $.section,
@@ -110,7 +131,7 @@ index 31f12ce..517a094 100644
        $.end,
        $.variable,
        $.universe,
-@@ -134,13 +153,55 @@ export default grammar({
+@@ -134,13 +168,55 @@
        $.macro_cmd,
        $.macro_rules_cmd,
        $.elab_rules_cmd,
@@ -127,7 +148,7 @@ index 31f12ce..517a094 100644
 +      $.lake_cmd,
        $.declaration,
      ),
-
+ 
 +    /* `run_meta e` evaluates a `MetaM` term at compile time. */
 +    run_meta_cmd: $ => prec.right(seq('run_meta', $._term)),
 +
@@ -166,8 +187,8 @@ index 31f12ce..517a094 100644
      /* `mutual … end` groups mutually-recursive declarations. Like
         `namespace`/`section`/`end`, it is modeled as a flat marker
         rather than a nesting block: the inner declarations parse as
-@@ -189,13 +250,16 @@ export default grammar({
-
+@@ -189,13 +265,16 @@
+ 
      /* `assert_not_exists Name`, `assert_not_imported Name`, etc. —
         Lean's lightweight assertion commands taking a single ident. */
 +    /* `#exit`, `#synth`, and `#version` are covered by `hash_cmd`; the
@@ -183,12 +204,12 @@ index 31f12ce..517a094 100644
 -      optional(field('target', $._term_atom)),
 +      field('target', $._term_atom),
      ),
-
+ 
      /* Lean/Mathlib commands that attach a doc/spelling/grind note or
-@@ -282,6 +346,33 @@ export default grammar({
+@@ -282,6 +361,33 @@
        repeat1($.match_alt),
      ),
-
+ 
 +    /* `elab [prec]? [(name := X)]? arg* : category => body` —
 +       declares an elaborator, same header shape as `macro`. The args
 +       are term atoms (string syntax atoms, quoted terms, etc.). */
@@ -219,7 +240,7 @@ index 31f12ce..517a094 100644
      /* `macro [prec]? [(name := X)]? "kw" arg* : category => body` —
         coarse parse of Lean's macro-declaration command. The macro's
         body after `=>` is a single term (typically a `(…)` quotation).
-@@ -405,61 +496,129 @@ export default grammar({
+@@ -405,61 +511,129 @@
         marker; everything below is exported. It has no body and no
         matching `end`. Optionally preceded by attributes
         (e.g. `@[expose] public section`). */
@@ -234,7 +255,7 @@ index 31f12ce..517a094 100644
      eval:   $ => seq('#eval',   field('term', $._term)),
      print:  $ => seq(choice('#print', '#print_axioms'),   field('term', $._term)),
      reduce: $ => seq('#reduce', field('term', $._term)),
-
+ 
 +    /* `#guard e`, `#guard_msgs in cmd`, `#find _ = _`, `#whnf t`,
 +       `#help tactic`, `#assert …`, `#lint`, and other #commands that
 +       macros/elaborators register — an open namespace, so the generic
@@ -312,7 +333,7 @@ index 31f12ce..517a094 100644
 +       `section`. */
 +    end: $ => prec.right(seq(
 +      'end', optional(field('name', $._name_or_head)))),
-
+ 
      /* `variable [Foo R]` declares one or more vars. `variable (R) in
         <cmd>` scopes the variable just to a single following command. */
      variable: $ => prec.right(seq(
@@ -326,7 +347,7 @@ index 31f12ce..517a094 100644
 +        seq($._binder_ident, optional($._type_spec)))),
        optional(seq('in', field('body', $._command))),
      )),
-
+ 
 -    universe: $ => seq(
 +    universe: $ => prec.right(seq(
        choice('universe', 'universes'),
@@ -334,7 +355,7 @@ index 31f12ce..517a094 100644
 -    ),
 +      repeat1(field('name', $._name_or_head)),
 +    )),
-
+ 
      open: $ => prec.right(seq(
        'open',
        $._open_decl,
@@ -367,9 +388,9 @@ index 31f12ce..517a094 100644
 +      choice('→', '->'),
 +      $.identifier,
      ),
-
+ 
      export: $ => seq(
-@@ -510,6 +669,8 @@ export default grammar({
+@@ -510,6 +684,8 @@
      attributes: $ => seq('@[', sep1($._attr_instance, ','), ']'),
      _attr_instance: $ => seq(
        optional(choice('scoped', 'local')),
@@ -378,7 +399,7 @@ index 31f12ce..517a094 100644
        $._attribute,
      ),
      /* Attributes can carry arguments (`@[simp 1000]`,
-@@ -823,7 +984,9 @@ export default grammar({
+@@ -823,7 +999,9 @@
         Supports nested forms like `⟨x, ⟨y, z⟩⟩`. */
      anon_ctor_binder: $ => seq(
        '⟨',
@@ -388,8 +409,23 @@ index 31f12ce..517a094 100644
 +      sep1(choice($._binder_ident, $.anon_ctor_binder, '-'), ','),
        '⟩',
      ),
-
-@@ -904,8 +1067,13 @@ export default grammar({
+ 
+@@ -877,12 +1055,12 @@
+      *   `_lead_term`    — terms that begin with a keyword and consume
+      *                     everything to their right at low precedence
+      *                     (fun/let/have/show/if/match/forall/exists/
+-     *                     by/do). Not allowed as binary-op operands.
++     *                     by/do). Full conditionals can be right operands.
+      *   `_op_term`      — terms that participate in operator chains:
+      *                     atoms, application, projection, binary ops,
+      *                     unary ops.
+      *
+-     * Restricting binary-op operands to `_op_term` rather than `_term`
++     * Restricting binary-op left operands to `_op_term` rather than `_term`
+      * stops every operator state from forking through every lead-term
+      * alternative. Lead terms can still wrap an op-term (`fun x => x + 1`)
+      * because the `_term` rule under fun's body covers both.
+@@ -904,8 +1082,13 @@
        $.big_op_binder,
        $.by,
        $.do_block,
@@ -401,11 +437,11 @@ index 31f12ce..517a094 100644
 +      $.calc,
 +      $.open_term,
      ),
-
+ 
      _op_term: $ => choice(
-@@ -1205,12 +1373,35 @@ export default grammar({
+@@ -1205,12 +1388,35 @@
      ),
-
+ 
      /* `f x` — left-associative application. The argument can be an
 -       atom or a lead term (`f fun x => x`, `g do return 1`), which is
 +       atom or a lead term (`f fun x => x`, `g by simp`), which is
@@ -439,9 +475,83 @@ index 31f12ce..517a094 100644
 +        $.tactic_case,
 +      )),
      )),
-
+ 
      proj: $ => prec.left(PREC.proj, seq(
-@@ -1458,7 +1649,8 @@ export default grammar({
+@@ -1333,19 +1539,19 @@
+       prec.right(PREC.append, seq(
+         field('lhs', $._op_term),
+         field('op', choice('::', '::ᵣ', '::ₘ')),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+       /* `<;>` — tactic-combinator (run-on-all-goals); appears in
+          tactic-block bodies. */
+       prec.left(PREC.pipe, seq(
+         field('lhs', $._op_term),
+         field('op', '<;>'),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+       prec.right(PREC.append, seq(
+         field('lhs', $._op_term),
+         field('op', '++'),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+       prec.left(PREC.add, seq(
+         field('lhs', $._op_term),
+@@ -1358,7 +1564,7 @@
+           /* Mathlib torsor & substitution operators. */
+           '-ᵥ', '+ᵥ', '▸',
+         )),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+       prec.left(PREC.mul, seq(
+         field('lhs', $._op_term),
+@@ -1380,12 +1586,12 @@
+              box product. */
+           '⊗ₖ', '⬝ᵥ', '⊙', '◫',
+         )),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+       prec.right(PREC.pow, seq(
+         field('lhs', $._op_term),
+         field('op', '^'),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+       prec.right(PREC.comp, seq(
+         field('lhs', $._op_term),
+@@ -1401,7 +1607,7 @@
+           /* Linear-map composition. */
+           '∘ₗ',
+         )),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+       prec.left(PREC.pipe, seq(
+         field('lhs', $._op_term),
+@@ -1414,7 +1620,7 @@
+       prec.right(PREC.arrow, seq(
+         field('lhs', $._op_term),
+         field('op', '$'),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+       /* Monad/applicative and parser-combinator operators. Grouped
+          together at "append" precedence since their actual notation
+@@ -1427,7 +1633,7 @@
+           '<$>', '<*>', '<|>', '<&>', '<&&>', '<||>',
+           '&&&', '|||', '^^^',
+         )),
+-        field('rhs', $._op_term),
++        field('rhs', choice($._op_term, $.if_then_else)),
+       )),
+     ),
+ 
+@@ -1458,7 +1664,8 @@
        optional(choice(
          $._type_spec,
          seq(
@@ -451,7 +561,7 @@ index 31f12ce..517a094 100644
            field('bound', $._op_term),
          ),
        )),
-@@ -1472,7 +1664,8 @@ export default grammar({
+@@ -1472,7 +1679,8 @@
        optional(choice(
          $._type_spec,
          seq(
@@ -461,7 +571,7 @@ index 31f12ce..517a094 100644
            field('bound', $._op_term),
          ),
        )),
-@@ -1541,11 +1734,17 @@ export default grammar({
+@@ -1541,11 +1749,17 @@
      have: $ => prec.right(seq(
        /* `haveI` is Mathlib's "have instance" variant. */
        choice('have', 'haveI'),
@@ -469,7 +579,7 @@ index 31f12ce..517a094 100644
 -      field('name', choice($._binder_ident, $.anon_ctor_binder)),
 +      /* Destructuring `have ⟨a, b⟩ := …` is common in Mathlib;
 +         anonymous `have : T` binds `this`. */
-+      optional(field('name', choice($._binder_ident, $.anon_ctor_binder))),
++      optional(seq(field('name', choice($._binder_ident, $.anon_ctor_binder)), optional(alias(repeat1($._bracketed_binder), $.binders)))),
        optional($._type_spec),
 -      ':=',
 -      field('value', $._term),
@@ -482,44 +592,122 @@ index 31f12ce..517a094 100644
 +      )),
        optional(seq(';', field('body', $._term))),
      )),
-
-@@ -1631,16 +1830,73 @@ export default grammar({
-
-     _block_body: $ => choice(
-       /* Inline `by tac; tac` and `do x; y` — multiple tactics
+ 
+@@ -1594,53 +1808,121 @@
+       )),
+     )),
+ 
+-    /* `if h : cond then a else b` — named hypothesis form. An
+-       optional `else` (for do-block `if cond then stmt`) was tried
+-       and abandoned twice: it splits LR states through the whole
+-       term grammar and generate runs for tens of minutes at
+-       multi-GB memory. Same for allowing `block_assign` in the
+-       branches. Do-block `if … then` without `else` therefore
+-       still parses with an error node. */
+-    if_then_else: $ => prec.right(seq(
++    _if_head: $ => seq(
+       'if',
+       optional(seq(field('hyp', $._binder_ident), ':')),
+       field('cond', $._term),
+       'then',
+-      field('then', $._term),
++    ),
++
++    _if_then: $ => seq($._if_head, field('then', $._term)),
++
++    if_then_else: $ => prec.right(seq(
++      choice($._if_then, seq('bif', field('cond', $._term), 'then', field('then', $._term))),
+       'else',
+       field('else', $._term),
+     )),
+ 
+-    /*
+-     * `by` and `do` accept either a single inline term or an
+-     * indent-delimited block of `;`/newline-separated terms.
+-     *
+-     * Tactics and do-elements are deliberately *not* given dedicated
+-     * rules. Every extra rule pulling on `_term` multiplied the LR
+-     * state count; an earlier draft with named tactic forms grew
+-     * parser.c to 10MB. Tooling can still recognize specific tactic
+-     * vocabulary by inspecting the head identifier of an `app` node.
+-     *
+-     * The grammar accepts `let mut`, `←`/`<-` (bind), and `for`/`while`
+-     * /`return` etc. by virtue of those being valid Lean syntax that
+-     * the term-tier rules already cover (via `let`, the `for` keyword
+-     * inside ranges, etc.). Coverage is approximate but far cheaper.
+-     */
++    _do_open_if: $ => prec.right(choice(
++      $._if_then,
++      seq($._if_head, field('then', alias($._do_open_if, $.if_then_else))),
++      seq($._if_then, 'else', field('else', alias($._do_open_if, $.if_then_else))),
++    )),
++
+     by: $ => seq('by', $._block_body),
+-    do_block: $ => seq('do', $._block_body),
++    do_block: $ => seq('do', $._do_block_body),
+ 
+-    _block_body: $ => choice(
+-      /* Inline `by tac; tac` and `do x; y` — multiple tactics
 -         separated by semicolons, all on one line. */
 -      prec.right(sep1(field('inline', $._term), ';')),
-+         separated by semicolons, all on one line. No `,`: inside
-+         `{ f := by t, g := 1 }` the comma ends the field, not the
-+         tactic. */
-+      /* `calc_step` inline too — `calc 0 = 0 := rfl` outside `by`.
-+         The `x = y` prefix also matches a binary `=` term, so GLR
-+         must prefer the step when `:=` follows. */
-+      prec.right(sep1(field('inline', choice(
-+        prec.dynamic(1, $.calc_step), $._term)), ';')),
-       seq(
-         $._indent,
+-      seq(
+-        $._indent,
 -        sep1(field('stmt', choice($.block_assign, $._term)),
 -             choice(';', $._newline)),
-+        /* `repeat1` on the separator lets a `;` begin the line
-+           after a NEWLINE (`e1\n    ; e2`): sepByIndentSemicolon
-+           writes separators at line-start. `calc_step` covers the
-+           `_ = x := h` shape inside `calc` blocks. */
-+        sep1(field('stmt', choice(
-+            $.block_assign, prec.dynamic(1, $.calc_step), $._term)),
-+             repeat1(choice(';', $._newline))),
+-        $._dedent,
++    _block_body: $ => blockBody($, $.rcases, $.simpa),
 +
-         $._dedent,
++    rcases: $ => prec.right(seq(
++      'rcases',
++      sep1(seq(
++        optional(prec(1, seq(field('equation', choice($.identifier, $.hole)), ':'))),
++        field('target', $._term),
++      ), ','),
++      optional(seq('with', field('pattern', $.rcases_pattern))),
++    )),
++
++    rcases_pattern: $ => prec.right(seq(
++      sep1(choice(
++        $._binder_ident,
++        '-',
++        seq('(', $.rcases_pattern, ')'),
++        seq(optional('@'), '⟨', sep0($.rcases_pattern, ','), '⟩'),
++      ), '|'),
++      optional($._type_spec),
++    )),
++
++    simpa: $ => prec.right(seq(
++      choice('simpa', 'simpa!', 'simpa?', 'simpa?!'),
++      repeat($.paren),
++      optional('only'),
++      optional($.list_lit),
++      optional(seq(choice('using', 'using!'), field('proof', $._term))),
++    )),
++
++    _do_block_body: $ => blockBody($,
++      alias($._do_let_fallback, $.let),
++      alias($._do_open_if, $.if_then_else),
++    ),
++
++    _do_let_fallback: $ => seq(
++      'let',
++      choice(
++        seq(field('constructor', $.identifier), field('name', $._binder_ident)),
++        seq('[', field('name', $._binder_ident), ']'),
        ),
++      choice(':=', '←', '<-'),
++      field('value', $._term),
++      '|',
++      field('fallback', $._term),
      ),
-
+ 
 +    /* `try stmts catch (pat (: T)?)? => term (| pat => term)*
 +       finally stmts` — do-block exception handling. Catch bodies are
 +       single terms (as in `match_alt`): an indented `do …` in that
 +       position is a `do_block` term with its own layout. */
 +    do_try: $ => prec.right(seq(
 +      'try',
-+      $._block_body,
++      $._do_block_body,
 +      optional(seq(
 +        'catch',
 +        choice(
@@ -533,7 +721,7 @@ index 31f12ce..517a094 100644
 +                      choice('=>', '↦'), field('body', $._term))),
 +        ),
 +      )),
-+      optional(seq('finally', $._block_body)),
++      optional(seq('finally', $._do_block_body)),
 +    )),
 +
 +    /* `for x in xs do …` / `for h : x in xs, y in ys do …` — do-block
@@ -555,14 +743,14 @@ index 31f12ce..517a094 100644
 +        field('range', $._term),
 +      ), ','),
 +      'do',
-+      $._block_body,
++      $._do_block_body,
 +    )),
 +
      /* `x := v` mutation, valid only inside a do-block. */
      block_assign: $ => seq(
        field('name', $.identifier),
-@@ -1650,18 +1906,46 @@ export default grammar({
-
+@@ -1650,18 +1932,46 @@
+ 
      match: $ => prec.right(seq(
        'match',
 -      sep1(field('scrutinee', $._term), ','),
@@ -583,7 +771,7 @@ index 31f12ce..517a094 100644
        choice('=>', '↦'),
        field('body', $._term),
      ),
-
+ 
 +    /* `conv [at h]? => rw [e]` — conversion tactics take an optional
 +       location then a `=>` conversion block. `conv_lhs`/`conv_rhs`/
 +       `conv_fun`/`conv_arg`/`conv_apply` select inside. */
@@ -610,7 +798,7 @@ index 31f12ce..517a094 100644
      /* `case name args => body` — Lean tactic-language case selection
         (analogous to a `match_alt` but goal-keyed). Stand-alone tactic
         statement; commonly chained as sibling at the same indent. */
-@@ -1699,6 +1983,7 @@ export default grammar({
+@@ -1699,6 +2009,7 @@
        '"',
        repeat(choice(
          $.escape_sequence,
@@ -618,7 +806,7 @@ index 31f12ce..517a094 100644
          token.immediate(prec(1, /[^"\\]+/)),
        )),
        '"',
-@@ -1709,15 +1994,13 @@ export default grammar({
+@@ -1709,15 +2020,13 @@
        /x[0-9a-fA-F]{2}/,
        /u[0-9a-fA-F]{4}/,
        /u\{[0-9a-fA-F]+\}/,
@@ -626,7 +814,7 @@ index 31f12ce..517a094 100644
 -         the next line's leading whitespace are consumed. */
 -      /\r?\n[ \t]*/,
      ))),
-
+ 
      interpolated_str: $ => seq(
        $._interp_open,
        repeat(choice(
@@ -635,7 +823,7 @@ index 31f12ce..517a094 100644
          $.interpolation,
          token.immediate(prec(1, /[^"\\\{]+/)),
        )),
-@@ -1758,6 +2041,16 @@ export default grammar({
+@@ -1758,6 +2067,16 @@
       * The scanner returns false (rewind to start) for the plain case,
       * letting internal lexing handle word/keyword arbitration. */
      identifier: $ => choice($._plain_ident, $._scanned_ident),
@@ -653,7 +841,6 @@ index 31f12ce..517a094 100644
    },
  });
 diff --git a/queries/highlights.scm b/queries/highlights.scm
-index 09aa103..852c8bd 100644
 --- a/queries/highlights.scm
 +++ b/queries/highlights.scm
 @@ -106,7 +106,6 @@
@@ -661,13 +848,13 @@ index 09aa103..852c8bd 100644
  (all)       @keyword.import
  "import"    @keyword.import
 -(public_section) @keyword.import
-
+ 
  [
    "namespace"
 diff --git a/src/scanner.c b/src/scanner.c
 --- a/src/scanner.c
 +++ b/src/scanner.c
-@@ -34,6 +34,7 @@
+@@ -34,10 +34,12 @@
    NORM_OPEN,
    NORM_CLOSE,
    ERROR_SENTINEL,
@@ -675,7 +862,12 @@ diff --git a/src/scanner.c b/src/scanner.c
  };
  
  #define NORM_BAR        0x2016 // ‖
-@@ -68,6 +69,17 @@
+ #define SUBSCRIPT_PLUS  0x208a // ₊
++#define SUBSCRIPT_E     0x2091
+ 
+ #define ID_BEGIN_ESCAPE 0x00ab // «
+ #define ID_END_ESCAPE   0x00bb // »
+@@ -68,6 +70,17 @@
        || c == 0x2c7c;
  }
  
@@ -693,7 +885,7 @@ diff --git a/src/scanner.c b/src/scanner.c
  static bool is_id_first(int32_t c) {
    return is_alpha_ascii(c) || c == '_' || is_letter_like(c);
  }
-@@ -76,7 +88,14 @@
+@@ -76,7 +89,14 @@
    return is_alpha_ascii(c)
        || is_digit_ascii(c)
        || c == '_' || c == '\'' || c == '!' || c == '?'
@@ -709,15 +901,98 @@ diff --git a/src/scanner.c b/src/scanner.c
  }
  
  /*
-@@ -249,6 +268,7 @@
-   }
+@@ -86,6 +106,9 @@
+  */
+ struct Scanner {
+   Array(uint16_t) indents;
++  /* Columns where a block comment ended and where code follows it on the
++     same line; zero when no comment-induced layout is pending. */
++  struct CommentLayout { uint16_t end, code; } after_comment;
+ };
  
-   if (!scan_block_comment_body(lexer)) return false;
+ static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
+@@ -188,6 +211,25 @@
+     return true;
+   }
+   if (!is_id_first(c)) return false;
++  if (c >= 'A' && c <= 'Z' && lexer->get_column(lexer) != 0) {
++    char word[6] = {0};
++    size_t len = 0;
++    while (lexer->lookahead < 0x80 && lexer->lookahead != '<'
++        && lexer->lookahead != '>' && is_id_rest(lexer->lookahead)) {
++      if (len < sizeof(word) - 1) word[len] = (char)lexer->lookahead;
++      len++;
++      advance(lexer);
++    }
++    lexer->mark_end(lexer);
++    if (lexer->lookahead != '<' && lexer->lookahead != '>'
++        && scan_identifier_continue(lexer, false)) return true;
++    if (len < sizeof(word)
++        && (strcmp(word, "Type") == 0 || strcmp(word, "Sort") == 0
++         || strcmp(word, "Prop") == 0 || strcmp(word, "True") == 0
++         || strcmp(word, "False") == 0)) return false;
++    lexer->result_symbol = SCANNED_IDENT;
++    return true;
++  }
+   bool seen_unusual = (c >= 0x80);
+   advance(lexer);
+   return scan_identifier_continue(lexer, seen_unusual);
+@@ -195,11 +237,18 @@
+ 
+ /* ---------- comments ----------------------------------------------------- */
+ 
++static bool scan_block_comment_start(TSLexer *lexer) {
++  advance(lexer);
++  if (lexer->lookahead != '-') return false;
++  advance(lexer);
++  return true;
++}
++
+ /*
+  * Consume the body of a `/- … -/` style comment, honoring nesting.
+  * The opening `/-` (or `/--`, `/-!`) must already have been consumed.
+  */
+-static bool scan_block_comment_body(TSLexer *lexer) {
++static bool scan_block_comment_body(TSLexer *lexer, enum TokenType kind) {
+   unsigned depth = 1;
+   while (depth > 0) {
+     if (lexer->eof(lexer)) return false;
+@@ -219,6 +268,8 @@
+       advance(lexer);
+     }
+   }
 +  lexer->mark_end(lexer);
-   lexer->result_symbol = kind;
++  lexer->result_symbol = kind;
    return true;
  }
-@@ -278,6 +298,7 @@
+ 
+@@ -228,12 +279,9 @@
+  */
+ static bool scan_block_or_doc_comment(TSLexer *lexer,
+                                       const bool *valid_symbols) {
+-  if (lexer->lookahead != '/') return false;
+-  advance(lexer);
+-  if (lexer->lookahead != '-') return false;
+-  advance(lexer);
++  if (!scan_block_comment_start(lexer)) return false;
+ 
+-  int kind;
++  enum TokenType kind;
+   if (lexer->lookahead == '-' && valid_symbols[DOC_COMMENT]) {
+     advance(lexer);
+     /* Avoid eating `/---` style ASCII rulers as doc comments? Lean does
+@@ -248,9 +296,7 @@
+     return false;
+   }
+ 
+-  if (!scan_block_comment_body(lexer)) return false;
+-  lexer->result_symbol = kind;
+-  return true;
++  return scan_block_comment_body(lexer, kind);
+ }
+ 
+ /* ---------- raw strings -------------------------------------------------- */
+@@ -278,6 +324,7 @@
          seen++;
        }
        if (seen == hashes) {
@@ -725,45 +1000,68 @@ diff --git a/src/scanner.c b/src/scanner.c
          lexer->result_symbol = RAW_STRING_LITERAL;
          return true;
        }
-@@ -303,13 +324,24 @@
+@@ -289,6 +336,24 @@
+ 
+ /* ---------- layout (indent / dedent / newline) -------------------------- */
+ 
++enum LayoutClause { NO_CLAUSE, TRY_CLAUSE, PROOF_CLAUSE };
++
++static enum LayoutClause layout_clause(TSLexer *lexer) {
++  if (lexer->lookahead != 'c' && lexer->lookahead != 'f'
++      && lexer->lookahead != 'b') return NO_CLAUSE;
++  char word[8];
++  int n = 0;
++  while (n < 7 && is_alpha_ascii(lexer->lookahead)) {
++    word[n++] = (char)lexer->lookahead;
++    advance(lexer);
++  }
++  if (is_id_rest(lexer->lookahead)) return NO_CLAUSE;
++  word[n] = 0;
++  if (strcmp(word, "catch") == 0 || strcmp(word, "finally") == 0) return TRY_CLAUSE;
++  if (strcmp(word, "by") == 0 || strcmp(word, "from") == 0) return PROOF_CLAUSE;
++  return NO_CLAUSE;
++}
++
+ /*
+  * If we're sitting on a newline AND any layout token is valid, walk
+  * forward to the next non-blank, non-comment line and report what
+@@ -303,13 +368,16 @@
   * participate — they're skipped, and we use the indent of the next
   * real content line.
   */
 -static bool scan_layout(struct Scanner *scanner, TSLexer *lexer,
 -                        const bool *valid_symbols) {
-+/* scan_layout returns 1 when it emits a layout token, -1 when it
-+ * suppresses a NEWLINE for an aligned catch/finally line (the peek has
-+ * already consumed the keyword characters, so the caller must return false
-+ * at once so tree-sitter rewinds and lexes the keyword first instead of
-+ * falling through to a block comment), and 0 when no layout token
-+ * applies. */
-+static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
-+                       const bool *valid_symbols) {
-   if (!(valid_symbols[INDENT]
-      || valid_symbols[DEDENT]
-      || valid_symbols[NEWLINE])) {
+-  if (!(valid_symbols[INDENT]
+-     || valid_symbols[DEDENT]
+-     || valid_symbols[NEWLINE])) {
 -    return false;
 -  }
-+    return 0;
-+  }
-+
++/* Return 1 for a token, -1 to rewind a peek for the internal lexer,
++ * or 0 to continue external dispatch. */
++static int scan_layout(struct Scanner *scanner, TSLexer *lexer,
++                       const bool *valid_symbols) {
 +  /* A dedent changes the stack but leaves its triggering newline unread.
 +     Further dedents and the enclosing separator re-measure that same input;
 +     every zero-width token therefore changes serialized scanner state. */
 +  lexer->mark_end(lexer);
++  bool resumes = scanner->after_comment.end != 0
++    && lexer->get_column(lexer) == scanner->after_comment.end;
  
    /* Skip trailing spaces/tabs on the current line; we only care about
       layout once we reach a newline. */
-@@ -319,7 +351,7 @@
+@@ -318,8 +386,9 @@
+     skip(lexer);
    }
  
-   /* If we're not at a newline (or EOF), no layout token applies. */
+-  /* If we're not at a newline (or EOF), no layout token applies. */
 -  if (lexer->lookahead != '\n' && !lexer->eof(lexer)) return false;
-+  if (lexer->lookahead != '\n' && !lexer->eof(lexer)) return 0;
++  /* If we're not at a newline (or EOF), no layout token applies, unless a
++     block comment hid the newline before this code. */
++  if (!resumes && lexer->lookahead != '\n' && !lexer->eof(lexer)) return 0;
  
    uint32_t indent = 0;
    bool saw_newline = false;
-@@ -339,16 +371,16 @@
+@@ -339,16 +408,20 @@
      } else if (lexer->eof(lexer)) {
        /* EOF closes every open block. */
        if (valid_symbols[DEDENT] && scanner->indents.size > 1) {
@@ -771,27 +1069,34 @@ diff --git a/src/scanner.c b/src/scanner.c
 +        (void)array_pop(&scanner->indents);
          lexer->result_symbol = DEDENT;
 -        return true;
--      }
--      return false;
 +        return 1;
-+      }
+       }
+-      return false;
 +      return 0;
      } else {
        break;
      }
    }
 -  if (!saw_newline) return false;
-+  if (!saw_newline) return 0;
++  if (saw_newline) scanner->after_comment = (struct CommentLayout){0};
++  else if (resumes && lexer->get_column(lexer) == scanner->after_comment.code) {
++    indent = scanner->after_comment.code;
++  }
++  else return 0;
  
    uint16_t top = scanner->indents.size > 0
      ? *array_back(&scanner->indents)
-@@ -358,30 +390,71 @@
+@@ -358,42 +431,113 @@
       pipe-operator) — never terminates a layout block. Suppress
       NEWLINE/DEDENT at the start of a `|`-line so the parser stays
       inside the match/inductive/etc. */
 -  if (lexer->lookahead == '|') return false;
 +  if (lexer->lookahead == '|') return 0;
  
++  /* Code between two levels after a comment-induced dedent starts a new
++     item of the enclosing block. */
++  if (!saw_newline && indent > top) indent = top;
++
    if (indent > top) {
      if (valid_symbols[INDENT]) {
        array_push(&scanner->indents, (uint16_t)indent);
@@ -800,50 +1105,78 @@ diff --git a/src/scanner.c b/src/scanner.c
 -      return true;
 +      return 1;
      }
-     /* Continuation of a multi-line expression: the new line is more
-        indented than the surrounding block, so neither INDENT, DEDENT,
-        nor NEWLINE applies. Returning nothing lets the parser keep
-        consuming tokens as part of the same enclosing rule. */
+-    /* Continuation of a multi-line expression: the new line is more
+-       indented than the surrounding block, so neither INDENT, DEDENT,
+-       nor NEWLINE applies. Returning nothing lets the parser keep
+-       consuming tokens as part of the same enclosing rule. */
 -    return false;
-+    return 0;
-   }
-   if (indent < top && valid_symbols[DEDENT]) {
--    array_pop(&scanner->indents);
-+    (void)array_pop(&scanner->indents);
-     lexer->result_symbol = DEDENT;
--    return true;
-+    return 1;
-   }
-   if (indent == top && valid_symbols[NEWLINE]) {
-+    lexer->mark_end(lexer);
-+    /* A `catch`/`finally` line closes out a do_try's inner block and
-+       attaches via extras — emitting NEWLINE here would feed the
-+       enclosing statement separator instead, orphaning the clause.
-+       mark_end before the peek: the word's characters must stay
-+       outside the NEWLINE token or any other `c`/`f`-led line
-+       (`for`, `fun`, `cases`, `calc`, …) would lose its first word. */
-+    if (lexer->lookahead == 'c' || lexer->lookahead == 'f') {
-+      lexer->mark_end(lexer);
-+      char word[8];
-+      int n = 0;
-+      while (n < 7 && is_alpha_ascii(lexer->lookahead)) {
-+        word[n++] = (char)lexer->lookahead;
-+        advance(lexer);
-+      }
-+      word[n] = 0;
-+      if (((n == 5 && memcmp(word, "catch", 5) == 0)
-+           || (n == 7 && memcmp(word, "finally", 7) == 0))
-+          && !is_id_rest(lexer->lookahead)) {
-+        return -1;
-+      }
++    if (valid_symbols[SCANNED_IDENT]
++        || (!is_id_first(lexer->lookahead) && lexer->lookahead != ID_BEGIN_ESCAPE)) {
++      return 0;
 +    }
-     lexer->result_symbol = NEWLINE;
+   }
+-  if (indent < top && valid_symbols[DEDENT]) {
+-    array_pop(&scanner->indents);
+-    lexer->result_symbol = DEDENT;
 -    return true;
--  }
++
++  enum TokenType layout = indent < top ? DEDENT : NEWLINE;
++  if (!valid_symbols[layout]) return 0;
++  if (layout == NEWLINE) lexer->mark_end(lexer);
++
++  if (lexer->lookahead == '-') {
++    advance(lexer);
++    if (lexer->lookahead == '-') return -1;
++  } else if (lexer->lookahead == '/' && valid_symbols[BLOCK_COMMENT]) {
++    if (scan_block_comment_start(lexer)
++        && lexer->lookahead != '-' && lexer->lookahead != '!'
++        && scan_block_comment_body(lexer, BLOCK_COMMENT)) {
++      return 1;
++    }
++  } else if (layout == NEWLINE) {
++    enum LayoutClause clause = layout_clause(lexer);
++    if (clause == TRY_CLAUSE || (indent > top && clause == PROOF_CLAUSE)) return -1;
+   }
+-  if (indent == top && valid_symbols[NEWLINE]) {
+-    lexer->result_symbol = NEWLINE;
+-    return true;
++  if (layout == DEDENT) {
++    (void)array_pop(&scanner->indents);
++    if (!saw_newline && indent >= *array_back(&scanner->indents)
++        && layout_clause(lexer) == TRY_CLAUSE) {
++      scanner->after_comment = (struct CommentLayout){0};
++    }
+   }
 -  return false;
-+    return 1;
++  lexer->result_symbol = layout;
++  return 1;
+ }
+ 
++/* A block comment can hide the newline that layout measures: code may follow
++   it on the comment's last line. Record the comment end and code columns so
++   the next scan, which starts at the comment end, measures that code. Keep
++   the record only when that scan emits DEDENT or NEWLINE. */
++static void record_comment_layout(struct Scanner *scanner, TSLexer *lexer,
++                                  const bool *valid_symbols) {
++  scanner->after_comment = (struct CommentLayout){0};
++  uint32_t end = lexer->get_column(lexer);
++  while (lexer->lookahead == ' ' || lexer->lookahead == '\t'
++      || lexer->lookahead == '\r') {
++    advance(lexer);
 +  }
-+  return 0;
++  if (lexer->eof(lexer) || lexer->lookahead == '\n'
++      || lexer->lookahead == '|' || lexer->lookahead == '/') return;
++  uint32_t code = lexer->get_column(lexer);
++  uint16_t top = *array_back(&scanner->indents);
++  if (code > top) return;
++  if (lexer->lookahead == '-') {
++    advance(lexer);
++    if (lexer->lookahead == '-') return;
++  } else if (code == top && layout_clause(lexer) == TRY_CLAUSE) {
++    return;
++  }
++  if (!valid_symbols[code < top ? DEDENT : NEWLINE]) return;
++  scanner->after_comment = (struct CommentLayout){(uint16_t)end, (uint16_t)code};
 +}
 +
 +/* String gaps consume exactly one physical line break. A second newline
@@ -862,10 +1195,10 @@ diff --git a/src/scanner.c b/src/scanner.c
 +  lexer->mark_end(lexer);
 +  lexer->result_symbol = STRING_GAP;
 +  return true;
- }
- 
++}
++
  /* ---------- dispatch ----------------------------------------------------- */
-@@ -389,11 +462,16 @@
+ 
  static bool scan(struct Scanner *scanner, TSLexer *lexer,
                   const bool *valid_symbols) {
    if (valid_symbols[ERROR_SENTINEL]) return false;
@@ -883,75 +1216,131 @@ diff --git a/src/scanner.c b/src/scanner.c
    }
  
    /* Skip plain whitespace so the rest of the scanner's view matches
+@@ -408,12 +552,14 @@
+   /* Norm bars `‖ … ‖`. The same glyph opens and closes, disambiguated
+      by parser context: prefer CLOSE (only valid once a norm is open and
+      its term parsed) so non-nested `‖x‖` closes eagerly; otherwise OPEN.
+-     A trailing `₊` (non-negative norm `‖x‖₊`) folds into the close. */
++     The closing token includes an adjacent `₊` or `ₑ`. */
+   if (lexer->lookahead == NORM_BAR
+       && (valid_symbols[NORM_OPEN] || valid_symbols[NORM_CLOSE])) {
+     advance(lexer);
+     if (valid_symbols[NORM_CLOSE]) {
+-      if (lexer->lookahead == SUBSCRIPT_PLUS) advance(lexer);
++      if (lexer->lookahead == SUBSCRIPT_PLUS || lexer->lookahead == SUBSCRIPT_E) {
++        advance(lexer);
++      }
+       lexer->mark_end(lexer);
+       lexer->result_symbol = NORM_CLOSE;
+       return true;
+@@ -488,6 +634,13 @@
+     memcpy(buffer + offset, &v, sizeof v);
+     offset += sizeof v;
+   }
++  /* An odd length marks a trailing comment layout record. */
++  if (s->after_comment.end != 0
++      && offset + sizeof s->after_comment < TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
++    memcpy(buffer + offset, &s->after_comment, sizeof s->after_comment);
++    offset += sizeof s->after_comment;
++    buffer[offset++] = 1;
++  }
+   return offset;
+ }
+ 
+@@ -496,6 +649,12 @@
+                                                    unsigned length) {
+   struct Scanner *s = payload;
+   array_clear(&s->indents);
++  s->after_comment = (struct CommentLayout){0};
++  if (length >= 1 + sizeof s->after_comment
++      && length % sizeof(uint16_t) != 0) {
++    length -= 1 + sizeof s->after_comment;
++    memcpy(&s->after_comment, buffer + length, sizeof s->after_comment);
++  }
+   unsigned offset = 0;
+   while (offset + sizeof(uint16_t) <= length) {
+     uint16_t v;
+@@ -508,5 +667,12 @@
+ 
+ bool tree_sitter_lean_external_scanner_scan(void *payload, TSLexer *lexer,
+                                             const bool *valid_symbols) {
+-  return scan((struct Scanner *)payload, lexer, valid_symbols);
++  struct Scanner *scanner = payload;
++  if (!scan(scanner, lexer, valid_symbols)) return false;
++  if (lexer->result_symbol == BLOCK_COMMENT) {
++    record_comment_layout(scanner, lexer, valid_symbols);
++  } else if (lexer->result_symbol != DEDENT) {
++    scanner->after_comment = (struct CommentLayout){0};
++  }
++  return true;
+ }
 diff --git a/test/corpus/comments.txt b/test/corpus/comments.txt
-index a99d365..82bc2ab 100644
 --- a/test/corpus/comments.txt
 +++ b/test/corpus/comments.txt
-@@ -9,7 +9,8 @@ import Foo
-
+@@ -9,7 +9,8 @@
+ 
  (module
    (line_comment)
 -  (import name: (identifier)))
 +  (import
 +    name: (identifier)))
-
+ 
  ==============
  Multiple line comments
-@@ -37,7 +38,8 @@ import Foo
-
+@@ -37,7 +38,8 @@
+ 
  (module
    (block_comment)
 -  (import name: (identifier)))
 +  (import
 +    name: (identifier)))
-
+ 
  ==============
  Multiline block comment
-@@ -87,7 +89,8 @@ import Foo
-
+@@ -87,7 +89,8 @@
+ 
  (module
    (doc_comment)
 -  (import name: (identifier)))
 +  (import
 +    name: (identifier)))
-
+ 
  ==============
  Module doc comment
-@@ -101,7 +104,8 @@ import Foo
-
+@@ -101,7 +104,8 @@
+ 
  (module
    (module_doc_comment)
 -  (import name: (identifier)))
 +  (import
 +    name: (identifier)))
-
+ 
  ==============
  Doc comment with block content
-@@ -117,7 +121,8 @@ import Foo
-
+@@ -117,7 +121,8 @@
+ 
  (module
    (doc_comment)
 -  (import name: (identifier)))
 +  (import
 +    name: (identifier)))
-
+ 
  ==============
  Module doc only valid at top
-@@ -129,5 +134,6 @@ import Foo
+@@ -129,5 +134,6 @@
  ---
-
+ 
  (module
 -  (import name: (identifier))
 +  (import
 +    name: (identifier))
    (block_comment))
 diff --git a/test/corpus/declarations.txt b/test/corpus/declarations.txt
-index 74ca71b..7de8b8d 100644
 --- a/test/corpus/declarations.txt
 +++ b/test/corpus/declarations.txt
-@@ -404,7 +404,11 @@ Interactive commands
+@@ -404,7 +404,11 @@
  ---
-
+ 
  (module
 -  (check term: (identifier))
 -  (eval term: (identifier))
@@ -966,12 +1355,11 @@ index 74ca71b..7de8b8d 100644
 +  (reduce
 +    term: (identifier)))
 diff --git a/test/corpus/module.txt b/test/corpus/module.txt
-index d49ea36..1435fed 100644
 --- a/test/corpus/module.txt
 +++ b/test/corpus/module.txt
-@@ -65,9 +65,12 @@ import Quux
+@@ -65,9 +65,12 @@
  ---
-
+ 
  (module
 -  (import name: (identifier))
 -  (import name: (identifier))
@@ -982,10 +1370,10 @@ index d49ea36..1435fed 100644
 +    name: (identifier))
 +  (import
 +    name: (identifier)))
-
+ 
  ==============
  Public import
-@@ -109,3 +112,21 @@ public meta import all Foo
+@@ -109,3 +112,21 @@
      (meta)
      (all)
      name: (identifier)))
@@ -1009,10 +1397,9 @@ index d49ea36..1435fed 100644
 +      (identifier))))
 diff --git a/test/corpus/sloplint-commands.txt b/test/corpus/sloplint-commands.txt
 new file mode 100644
-index 0000000..a8534d9
 --- /dev/null
 +++ b/test/corpus/sloplint-commands.txt
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,474 @@
 +==============
 +Sloplint: hash command
 +==============
@@ -1075,6 +1462,90 @@ index 0000000..a8534d9
 +        fn: (str_lit)
 +        arg: (identifier))
 +      arg: (str_lit))))
++
++==============
++Sloplint: capitalized arguments stop at a custom command
++==============
++
++def M := StateT Nat IO
++World "Lecture10"
++#check List
++  String
++#check List TypeName
++#check List Falsehood
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      body: (app
++        fn: (app
++          fn: (identifier)
++          arg: (identifier))
++        arg: (identifier))))
++  (custom_command
++    command: (custom_command_head)
++    arg: (str_lit))
++  (check
++    term: (app
++      fn: (identifier)
++      arg: (identifier)))
++  (check
++    term: (app
++      fn: (identifier)
++      arg: (identifier)))
++  (check
++    term: (app
++      fn: (identifier)
++      arg: (identifier))))
++
++==============
++Sloplint: capitalized constants still use the keyword lexer
++==============
++
++#check Type
++#check Prop
++#check Sort u
++#check True
++#check False
++
++---
++
++(module
++  (check
++    term: (type_const))
++  (check
++    term: (prop_const))
++  (check
++    term: (sort_const
++      (identifier)))
++  (check
++    term: (true_const))
++  (check
++    term: (false_const)))
++
++==============
++Sloplint: comparisons following capitalized names
++==============
++
++#check N>0
++#check f Index<1
++
++---
++
++(module
++  (check
++    term: (binary_op
++      lhs: (identifier)
++      rhs: (num_lit)))
++  (check
++    term: (binary_op
++      lhs: (app
++        fn: (identifier)
++        arg: (identifier))
++      rhs: (num_lit))))
 +
 +==============
 +Sloplint: try-catch-finally in do blocks
@@ -1405,7 +1876,6 @@ index 0000000..a8534d9
 +      body: (num_lit))))
 diff --git a/test/corpus/sloplint-string-gaps.txt b/test/corpus/sloplint-string-gaps.txt
 new file mode 100644
-index 0000000..cefc31b
 --- /dev/null
 +++ b/test/corpus/sloplint-string-gaps.txt
 @@ -0,0 +1,76 @@
@@ -1486,10 +1956,9 @@ index 0000000..cefc31b
 +
 +---
 diff --git a/test/corpus/syntax-extras.txt b/test/corpus/syntax-extras.txt
-index 0f49d67..c8a9a54 100644
 --- a/test/corpus/syntax-extras.txt
 +++ b/test/corpus/syntax-extras.txt
-@@ -60,7 +60,8 @@ Rest pattern
+@@ -60,7 +60,8 @@
        scrutinee: (identifier)
        (match_alt
          pattern: (app
@@ -1498,8 +1967,8 @@ index 0f49d67..c8a9a54 100644
 +            name: (identifier))
            arg: (rest_pat))
          body: (num_lit)))))
-
-@@ -156,7 +157,8 @@ App with fun arg
+ 
+@@ -156,7 +157,8 @@
          fn: (identifier)
          arg: (paren
            (fun
@@ -1509,7 +1978,7 @@ index 0f49d67..c8a9a54 100644
              body: (binary_op
                lhs: (identifier)
                rhs: (num_lit)))))
-@@ -175,7 +177,8 @@ App with bare fun arg
+@@ -175,7 +177,8 @@
      term: (app
        fn: (identifier)
        arg: (fun
@@ -1519,7 +1988,7 @@ index 0f49d67..c8a9a54 100644
          body: (binary_op
            lhs: (identifier)
            rhs: (num_lit))))))
-@@ -191,11 +194,12 @@ App with do arg
+@@ -191,11 +194,12 @@
  (module
    (check
      term: (app
@@ -1533,21 +2002,21 @@ index 0f49d67..c8a9a54 100644
 +          arg: (identifier))
 +        arg: (identifier))
 +      arg: (num_lit))))
-
+ 
  ==============
  Anonymous structure literal
-@@ -355,7 +359,7 @@ def x := 1
+@@ -355,7 +359,7 @@
  ---
-
+ 
  (module
 -  (public_section
 +  (section
      (public))
    (declaration
      (def
-@@ -584,8 +588,10 @@ Lowercase true/false
+@@ -584,8 +588,10 @@
  ---
-
+ 
  (module
 -  (check term: (true_const))
 -  (check term: (false_const)))
@@ -1555,62 +2024,49 @@ index 0f49d67..c8a9a54 100644
 +    term: (true_const))
 +  (check
 +    term: (false_const)))
-
+ 
  ==============
  Syntax quotation
-@@ -647,7 +653,7 @@ Public section with attribute
+@@ -647,7 +653,7 @@
  ---
-
+ 
  (module
 -  (public_section
 +  (section
      (attributes
        name: (identifier))
      (public)))
-@@ -988,7 +994,8 @@ assert_not_imported Mathlib.Data.Foo
+@@ -988,7 +994,8 @@
      target: (identifier))
    (assert_cmd
      target: (identifier))
 -  (assert_cmd))
 +  (hash_cmd
 +    command: (hash_name)))
-
+ 
  ==============
  Instance-implicit field
-@@ -1110,8 +1117,7 @@ Postfix operator opposite
-
+@@ -1110,8 +1117,7 @@
+ 
  (module
    (check
 -    term: (postfix_op
 -      term: (identifier))))
 +    term: (identifier)))
-
+ 
  ==============
  Postfix operator inverse
-@@ -1123,8 +1129,7 @@ Postfix operator inverse
-
+@@ -1123,8 +1129,7 @@
+ 
  (module
    (check
 -    term: (postfix_op
 -      term: (identifier))))
 +    term: (identifier)))
-
+ 
  ==============
  Cardinality prefix
-@@ -1726,9 +1731,9 @@ Mathematical double-struck identifier
-
- (module
-   (check
--    term: (app
--      fn: (identifier)
--      arg: (identifier))))
-+    term: (identifier))
-+  (custom_command
-+    command: (custom_command_head)))
-
- ==============
- Add decl doc command
-@@ -2041,7 +2046,8 @@ Explicit args mode on fun
+@@ -2041,7 +2046,8 @@
    (check
      term: (explicit_mode
        term: (fun
@@ -1618,36 +2074,357 @@ index 0f49d67..c8a9a54 100644
 +        (binders
 +          (identifier))
          body: (identifier)))))
-
+ 
  ==============
-@@ -2534,7 +2540,6 @@ structure Task (α : Type u) where
+@@ -2534,7 +2540,6 @@
        (identifier)
        (identifier))))
-
+ 
 -
  ==============
  Let rec with binders
  ==============
-@@ -2571,7 +2576,7 @@ public meta section
+@@ -2571,7 +2576,7 @@
  ---
-
+ 
  (module
 -  (public_section
 +  (section
      (public)
      (meta)))
-
+ 
 diff --git a/test/corpus/terms.txt b/test/corpus/terms.txt
-index 67f3811..913ae80 100644
 --- a/test/corpus/terms.txt
 +++ b/test/corpus/terms.txt
-@@ -666,8 +666,7 @@ Positive-part postfix operator
-
+@@ -643,6 +643,21 @@
+         (identifier)))))
+ 
+ ==============
++Extended norm bars
++==============
++
++#check ‖f x‖ₑ
++
++---
++
++(module
++  (check
++    term: (norm_lit
++      (app
++        fn: (identifier)
++        arg: (identifier)))))
++
++==============
+ Double angle bracket constructor
+ ==============
+ 
+@@ -666,8 +681,7 @@
+ 
  (module
    (check
 -    term: (postfix_op
 -      term: (identifier))))
 +    term: (identifier)))
-
+ 
  ==============
  Symmetric difference operator
+diff --git a/test/corpus/sloplint-comment-layout.txt b/test/corpus/sloplint-comment-layout.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/sloplint-comment-layout.txt
+@@ -0,0 +1,166 @@
++==============
++Sloplint: outdented comments between do statements
++==============
++
++def f : IO Nat := do
++  pure ()
++-- note
++/- a /- b -/
++   c -/
++  pure 2
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      type: (app fn: (identifier) arg: (identifier))
++      body: (do_block
++        stmt: (app fn: (identifier) arg: (paren))
++        (line_comment)
++        (block_comment)
++        stmt: (app fn: (identifier) arg: (num_lit))))))
++
++==============
++Sloplint: outdented comment before a continued argument
++==============
++
++def f : IO Nat := do
++  pure
++/- arg -/
++    42
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      type: (app fn: (identifier) arg: (identifier))
++      body: (do_block
++        stmt: (app
++          fn: (identifier)
++          (block_comment)
++          arg: (num_lit))))))
++
++==============
++Sloplint: outdented comment before a minus statement
++==============
++
++def f : Int := do
++  x
++-- note
++  -α
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      type: (identifier)
++      body: (do_block
++        stmt: (identifier)
++        (line_comment)
++        stmt: (unary_op rhs: (identifier))))))
++
++==============
++Sloplint: outdented doc after nested do blocks
++==============
++
++def f : IO Nat := do
++  do
++    pure 1
++/-- Second. -/
++def g := 2
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      type: (app fn: (identifier) arg: (identifier))
++      body: (do_block
++        stmt: (do_block
++          stmt: (app fn: (identifier) arg: (num_lit))))))
++  (doc_comment)
++  (declaration
++    (def name: (identifier) body: (num_lit))))
++
++==============
++Sloplint: code after a multiline comment closes two do blocks
++==============
++
++def f := do
++  do
++      do
++        x
++    /- note
++
++    /- deeper -/
++-/y
++  z
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      body: (do_block
++        stmt: (do_block
++          stmt: (do_block
++            stmt: (identifier)
++            (block_comment)))
++        stmt: (identifier)
++        stmt: (identifier)))))
++
++==============
++Sloplint: code after a block comment aligns inside or dedents between levels
++==============
++
++def f := do
++  do
++            x
++  /- a -/   y
++  /- b -/ z
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      body: (do_block
++        stmt: (do_block
++          stmt: (identifier)
++          (block_comment)
++          stmt: (identifier)
++          (block_comment))
++        stmt: (identifier)))))
++
++==============
++Sloplint: dedent before a block-commented catch keeps the catch body whole
++==============
++
++def f : IO Unit := do
++  try
++              x
++  /- c -/ catch e =>
++      foo bar
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      type: (app fn: (identifier) arg: (identifier))
++      body: (do_block
++        stmt: (do_try
++          stmt: (identifier)
++          (block_comment)
++          name: (identifier)
++          body: (app fn: (identifier) arg: (identifier)))))))
+diff --git a/test/corpus/sloplint-intermediate-indent.txt b/test/corpus/sloplint-intermediate-indent.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/sloplint-intermediate-indent.txt
+@@ -0,0 +1,124 @@
++==============
++Sloplint: a name between do levels starts an outer statement
++==============
++
++def h : IO Unit := do
++  let x ← do
++            pure 1
++          IO.println x
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      type: (app fn: (identifier) arg: (identifier))
++      body: (do_block
++        stmt: (let
++          name: (identifier)
++          value: (do_block
++            stmt: (app fn: (identifier) arg: (num_lit))))
++        stmt: (app fn: (identifier) arg: (identifier))))))
++
++==============
++Sloplint: a continuation stays inside the innermost do before two dedents
++==============
++
++def f := do
++  do
++    do
++      pure
++        x
++   catchment y
++  z
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      body: (do_block
++        stmt: (do_block
++          stmt: (do_block
++            stmt: (app fn: (identifier) arg: (identifier))))
++        stmt: (app fn: (identifier) arg: (identifier))
++        stmt: (identifier)))))
++
++==============
++Sloplint: intermediate catch and finally remain clauses of try
++==============
++
++def f := do
++  try
++    x
++   catch e =>
++     f e
++  finally
++    g
++
++def g := do
++  try
++    a
++   finally
++     b
++  c
++
++---
++
++(module
++  (declaration
++    (def
++      name: (identifier)
++      body: (do_block
++        stmt: (do_try
++          stmt: (identifier)
++          name: (identifier)
++          body: (app fn: (identifier) arg: (identifier))
++          stmt: (identifier)))))
++  (declaration
++    (def
++      name: (identifier)
++      body: (do_block
++        stmt: (do_try
++          stmt: (identifier)
++          stmt: (identifier))
++        stmt: (identifier)))))
++
++==============
++Sloplint: from and by can continue a proof after an indented type
++==============
++
++example : True := by
++  have h : by
++    exact True
++   from trivial
++  exact h
++
++example : True := by
++  show by
++    exact True
++   by trivial
++
++---
++
++(module
++  (declaration
++    (example
++      type: (true_const)
++      body: (by
++        stmt: (have
++          name: (identifier)
++          type: (by
++            stmt: (app fn: (identifier) arg: (true_const)))
++          value: (identifier))
++        stmt: (app fn: (identifier) arg: (identifier)))))
++  (declaration
++    (example
++      type: (true_const)
++      body: (by
++        stmt: (show
++          type: (by
++            stmt: (app fn: (identifier) arg: (true_const)))
++          (by inline: (identifier)))))))

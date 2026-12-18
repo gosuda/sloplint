@@ -1,0 +1,5 @@
+# Near-miss: Boundary.tla keeps the procedure-local `total` but its writes
+# sit at lines 10 and 24 (span 14), one line under the strict minor cut.
+# Near-miss: GlobalState.tla has the same 15-line write span, but `total` is
+# an algorithm-level variable: global spec state outside any procedure frame
+# forms no function-scoped mutable binding.

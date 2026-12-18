@@ -1,1 +1,2 @@
 src/top.nim:1 minor slop/barrel-file
+src/public_list.nim:1 minor slop/barrel-file

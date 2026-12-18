@@ -10,10 +10,41 @@ use crate::hooks::{
 };
 
 use super::funcs::{ps_var_name, single_named};
-use words::ps_word_shape;
+use super::{Quote, word_syntax};
+use words::{ps_expandable_run, ps_word_shape};
 
-fn ps_string_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
-    let fallback = narrow(text(cx, n).chars().count().saturating_sub(2));
+#[derive(Clone, Copy)]
+enum StringUse {
+    Literal,
+    Format,
+}
+
+fn here_body(raw: &str) -> &str {
+    let Some((_, body)) = raw.split_once('\n') else {
+        return "";
+    };
+    body.rsplit_once('\n').map_or("", |(content, _)| {
+        content.strip_suffix('\r').unwrap_or(content)
+    })
+}
+
+fn expandable_body<'s>(raw: &'s str, inner: Node<'_>) -> &'s str {
+    if inner.kind() == "expandable_here_string_literal" {
+        return here_body(raw);
+    }
+    if inner.child(0).is_some_and(|node| node.kind() == "\"\"") {
+        return raw.strip_circumfix("\"\"", "\"\"").unwrap_or_default();
+    }
+    let mark = |ch| Quote::of(ch) == Some(Quote::Expandable);
+    let Some(body) = raw.strip_prefix("`\"").or_else(|| raw.strip_prefix(mark)) else {
+        return "";
+    };
+    body.strip_suffix("`\"")
+        .or_else(|| body.strip_suffix(mark))
+        .unwrap_or_default()
+}
+
+fn ps_string_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>, usage: StringUse) -> ArgShape<'s> {
     let Some(inner) = first_of_kind(
         n,
         &[
@@ -22,85 +53,55 @@ fn ps_string_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
             "verbatim_here_string_characters",
         ],
     ) else {
+        let body = Quote::Verbatim.body(text(cx, n)).unwrap_or_default();
         return ArgShape::Str {
-            longest_static: fallback,
+            longest_static: narrow(Quote::Verbatim.literal_len(body)),
         };
     };
+    let raw = text(cx, inner);
     if inner.kind() == "verbatim_here_string_characters" {
         return ArgShape::Str {
-            longest_static: ps_verbatim_here_len(text(cx, inner)),
+            longest_static: narrow(here_body(raw).chars().count()),
         };
     }
-    if inner.kind() == "expandable_here_string_literal" {
-        return ArgShape::Concat {
-            longest_static: ps_static_run(cx, inner),
-        };
-    }
-    let interpolated = any_named_child(inner, |c| {
-        c.kind() == "variable" || c.kind() == "sub_expression"
-    });
-    if interpolated {
-        return ArgShape::Concat {
-            longest_static: ps_static_run(cx, inner),
-        };
-    }
-    let raw = text(cx, inner);
-    let body = raw
-        .strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(raw);
-    ArgShape::Str {
-        longest_static: longest_static_chunk_with_escape(&[body], b'`'),
-    }
-}
-
-fn ps_verbatim_here_len(raw: &str) -> u32 {
-    let start = raw.find('\n').map(|i| i + 1).unwrap_or(raw.len());
-    let end = raw.rfind("'@").unwrap_or(start).min(raw.len());
-    let start = start.min(end);
-    narrow(raw.get(start..end).map_or(0, |body| {
-        body.trim_end_matches(['\r', '\n']).chars().count()
-    }))
-}
-
-fn ps_static_run(cx: &Cx<'_, '_>, inner: Node<'_>) -> u32 {
-    let dynamics: Vec<Node<'_>> = named_children(inner)
-        .into_iter()
-        .filter(|c| c.kind() == "variable" || c.kind() == "sub_expression")
-        .collect();
-    let raw = text(cx, inner);
-    let mut start = inner.start_byte().saturating_add(1);
-    let mut end = inner.end_byte().saturating_sub(1);
-    if raw.starts_with("@\"") {
-        if let Some(nl) = raw.find('\n') {
-            start = inner.start_byte() + nl + 1;
+    let here = inner.kind() == "expandable_here_string_literal";
+    let body = expandable_body(raw, inner);
+    let measure = |segment: &str| match usage {
+        StringUse::Literal => ps_expandable_run(segment, (!here).then_some(Quote::Expandable)),
+        StringUse::Format => longest_static_chunk_with_escape(&[segment], b'`'),
+    };
+    let mut cursor = inner.start_byte() + raw.substr_range(body).map_or(0, |range| range.start);
+    let end = cursor + body.len();
+    let mut interpolated = here;
+    let mut longest_static = 0;
+    let mut walk = inner.walk();
+    for child in inner.named_children(&mut walk) {
+        if !matches!(child.kind(), "variable" | "sub_expression") {
+            continue;
         }
-        if let Some(close) = raw.rfind("\"@") {
-            let before = slice(cx.src, inner.start_byte(), inner.start_byte() + close);
-            end = inner.start_byte() + before.trim_end_matches(['\r', '\n']).len();
-        }
-    }
-    let mut gaps: Vec<&str> = Vec::new();
-    let mut cursor = start.min(end);
-    for dynamic in &dynamics {
-        gaps.push(slice(
+        interpolated = true;
+        longest_static = longest_static.max(measure(slice(
             cx.src,
-            cursor.min(dynamic.start_byte()),
-            dynamic.start_byte(),
-        ));
-        cursor = cursor.max(dynamic.end_byte());
+            cursor.min(child.start_byte()),
+            child.start_byte(),
+        )));
+        cursor = cursor.max(child.end_byte());
     }
-    gaps.push(slice(cx.src, cursor.min(end), end));
-    longest_static_chunk_with_escape(&gaps, b'`')
+    longest_static = longest_static.max(measure(slice(cx.src, cursor.min(end), end)));
+    if interpolated {
+        ArgShape::Concat { longest_static }
+    } else {
+        ArgShape::Str { longest_static }
+    }
 }
 
 fn ps_concat_static(cx: &Cx<'_, '_>, n: Node<'_>) -> u32 {
     let mut best = 0;
-    let mut stack = vec![n];
-    while let Some(current) = stack.pop() {
+    let mut stack = vec![(n, StringUse::Literal)];
+    while let Some((current, usage)) = stack.pop() {
         match current.kind() {
             "string_literal" => {
-                let run = match ps_string_shape(cx, current) {
+                let run = match ps_string_shape(cx, current, usage) {
                     ArgShape::Str { longest_static } | ArgShape::Concat { longest_static } => {
                         longest_static
                     }
@@ -112,14 +113,28 @@ fn ps_concat_static(cx: &Cx<'_, '_>, n: Node<'_>) -> u32 {
             | "sub_expression"
             | "script_block_expression"
             | "array_expression" => {}
-            _ => stack.extend(named_children(current)),
+            _ => {
+                let mut walk = current.walk();
+                for child in current.named_children(&mut walk) {
+                    let child_usage = if matches!(
+                        current.kind(),
+                        "format_expression" | "format_argument_expression"
+                    ) && child.kind() == current.kind()
+                    {
+                        StringUse::Format
+                    } else {
+                        usage
+                    };
+                    stack.push((child, child_usage));
+                }
+            }
         }
     }
     best
 }
 
 fn ps_collection_shape(n: Node<'_>) -> ArgShape<'static> {
-    if subtree_has_kind(n, "script_block_expression") {
+    if subtree_contains(n, &["script_block_expression"]) {
         ArgShape::CodeBody
     } else {
         ArgShape::Collection
@@ -129,7 +144,7 @@ fn ps_collection_shape(n: Node<'_>) -> ArgShape<'static> {
 fn ps_array_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
     let inner = unwrap_operand(n);
     if inner.kind() == "string_literal" {
-        ps_string_shape(cx, inner)
+        ps_string_shape(cx, inner, StringUse::Literal)
     } else if inner.kind() == "array_literal_expression"
         && first_of_kind(inner, &["generic_token"]).is_some()
     {
@@ -200,7 +215,7 @@ fn ps_generic_shape(cx: &Cx<'_, '_>, node: Node<'_>) -> ArgShape<'static> {
 fn ps_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
     let node = ps_arg_value(n);
     match node.kind() {
-        "string_literal" => ps_string_shape(cx, node),
+        "string_literal" => ps_string_shape(cx, node, StringUse::Literal),
         "generic_token" => ps_generic_shape(cx, node),
         "variable" => ArgShape::Ident(ps_var_name(text(cx, node))),
         "command_parameter" => ArgShape::Other,
@@ -239,7 +254,7 @@ fn ps_arg<'s>(cx: &Cx<'_, 's>, arg: Node<'_>) -> Arg<'s> {
     ps_span_arg(cx, arg, arg)
 }
 
-fn pipeline_operand<'a>(cx: &Cx<'_, '_>, n: Node<'a>) -> Option<Node<'a>> {
+pub(super) fn pipeline_operand<'a>(cx: &Cx<'_, '_>, n: Node<'a>) -> Option<Node<'a>> {
     let parent = cx.parent()?;
     if parent.kind() != "pipeline_chain" {
         return None;
@@ -309,20 +324,6 @@ fn ps_command_callee<'s>(name: Node<'_>, callee: &'s str) -> (Option<&'s str>, b
     (Some(callee), true)
 }
 
-fn ps_plain_variable_target(parent: Node<'_>) -> bool {
-    let Some(left) = first_of_kind(parent, &["left_assignment_expression"]) else {
-        return false;
-    };
-    let mut node = left;
-    for _ in 0..16 {
-        let Some(one) = single_named(node) else {
-            break;
-        };
-        node = one;
-    }
-    node.kind() == "variable"
-}
-
 fn ps_reaches_target(mut node: Node<'_>, target: Node<'_>) -> bool {
     for _ in 0..16 {
         if node.id() == target.id() {
@@ -344,7 +345,7 @@ fn ps_initializes_binding(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
         };
         if parent.kind() == "assignment_expression" {
             return child_by_field(parent, "value").is_some_and(|v| ps_reaches_target(v, current))
-                && ps_plain_variable_target(parent);
+                && super::stmts::assignment_variable(parent).is_some();
         }
         if single_named(parent).is_none_or(|one| one.id() != current.id()) {
             return false;
@@ -376,8 +377,7 @@ pub(crate) fn ps_command_call<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHe
                 let bare_value = prev_param
                     && arg.kind() == "generic_token"
                     && !text(cx, arg)
-                        .bytes()
-                        .any(|b| matches!(b, b'$' | b'"' | b'\'' | b'`' | b'=' | b'/' | b'\\'));
+                        .contains(|ch| word_syntax(ch) || matches!(ch, '=' | '/' | '\\'));
                 prev_param = arg.kind() == "command_parameter";
                 if bare_value {
                     args.push(ps_other_arg(arg));
@@ -493,10 +493,21 @@ pub(crate) fn ps_call<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<CallHead<'s>> 
     None
 }
 
-fn subtree_has_kind(n: Node<'_>, kind: &str) -> bool {
+pub(super) fn static_word<'s>(cx: &Cx<'_, 's>, arg: Node<'_>) -> Option<&'s str> {
+    let arg = ps_arg_value(arg);
+    let raw = text(cx, arg);
+    let word = match arg.kind() {
+        "generic_token" | "using_path" => raw,
+        "string_literal" => Quote::of(raw.chars().next()?)?.body(raw)?,
+        _ => return None,
+    };
+    (!word.is_empty() && !word.contains(word_syntax)).then_some(word)
+}
+
+fn subtree_contains(n: Node<'_>, kinds: &[&str]) -> bool {
     let mut stack = vec![n];
     while let Some(current) = stack.pop() {
-        if current.kind() == kind {
+        if kinds.contains(&current.kind()) {
             return true;
         }
         stack.extend(named_children(current));
@@ -504,14 +515,49 @@ fn subtree_has_kind(n: Node<'_>, kind: &str) -> bool {
     false
 }
 
+fn ps_defined_function_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
+    let name = first_of_kind(n, &["function_name"])?;
+    let raw = text(cx, name);
+    let bare = match raw.split_once(':') {
+        Some((scope, bare))
+            if scope.eq_ignore_ascii_case("global")
+                || scope.eq_ignore_ascii_case("script")
+                || scope.eq_ignore_ascii_case("local") =>
+        {
+            bare
+        }
+        Some(_) => return None,
+        None => raw,
+    };
+    (!bare.is_empty() && !bare.contains('\\')).then_some(bare)
+}
+
+fn ps_shadowed_by_preceding_function(cx: &Cx<'_, '_>) -> bool {
+    cx.levels.iter().any(|level| {
+        level.iter().any(|&sibling| {
+            sibling.kind() == "function_statement"
+                && ps_defined_function_name(cx, sibling)
+                    .is_some_and(|name| name.eq_ignore_ascii_case("invoke-expression"))
+        })
+    })
+}
+
 pub(crate) fn ps_dynamic(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
     if n.kind() == "command" {
         let name = first_named_child_matching(n, &["command_name", "command_name_expr"])?;
         let t = text(cx, name);
-        if t.eq_ignore_ascii_case("invoke-expression") || t.eq_ignore_ascii_case("iex") {
+        if t.eq_ignore_ascii_case("iex") {
             return Some("Invoke-Expression");
         }
-        if name.kind() == "command_name_expr" && subtree_has_kind(name, "variable") {
+        if t.eq_ignore_ascii_case("invoke-expression") {
+            if name.kind() == "command_name" && ps_shadowed_by_preceding_function(cx) {
+                return None;
+            }
+            return Some("Invoke-Expression");
+        }
+        if name.kind() == "command_name_expr"
+            && subtree_contains(name, &["variable", "sub_expression"])
+        {
             return Some("computed command name");
         }
         return None;

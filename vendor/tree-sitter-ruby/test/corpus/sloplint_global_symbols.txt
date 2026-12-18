@@ -1,0 +1,82 @@
+==================
+Punctuation global symbols as hash keys
+==================
+
+{:$= => [:$IGNORECASE], :$* => [:$ARGV]}
+
+---
+
+(program
+  (hash
+    (pair
+      key: (simple_symbol)
+      value: (array
+        (simple_symbol)))
+    (pair
+      key: (simple_symbol)
+      value: (array
+        (simple_symbol)))))
+
+==================
+Punctuation global symbols stop before adjacent operators
+==================
+
+{:$==>1, :$*=>2}
+:$===1
+:$**2
+
+---
+
+(program
+  (hash
+    (pair
+      key: (simple_symbol)
+      value: (integer))
+    (pair
+      key: (simple_symbol)
+      value: (integer)))
+  (binary
+    left: (simple_symbol)
+    right: (integer))
+  (binary
+    left: (simple_symbol)
+    right: (integer)))
+
+==================
+A single equals sign is not an operator symbol
+:error
+==================
+
+:=
+
+---
+
+(program
+  (ERROR))
+
+==================
+A second equals sign is not part of the global symbol
+:error
+==================
+
+:$==
+
+---
+
+(program
+  (simple_symbol)
+  (ERROR))
+
+==================
+A second star needs a right operand
+:error
+==================
+
+:$**
+
+---
+
+(program
+  (binary
+    left: (simple_symbol)
+    right: (MISSING identifier)))

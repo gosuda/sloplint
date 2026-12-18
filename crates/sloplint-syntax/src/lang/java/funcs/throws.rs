@@ -30,7 +30,10 @@ fn catchall(name: &str) -> bool {
 }
 
 fn split_name(path: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
-    if !matches!(path.kind(), "scoped_identifier" | "scoped_type_identifier") {
+    if !matches!(
+        path.kind(),
+        "scoped_identifier" | "scoped_type_identifier" | "field_access"
+    ) {
         return None;
     }
     let mut cursor = path.walk();
@@ -48,6 +51,17 @@ fn java_lang(cx: &Cx<'_, '_>, scope: Node<'_>) -> bool {
             && text(cx, java) == "java"
             && text(cx, lang) == "lang"
     })
+}
+
+pub(in crate::lang::java) fn reflection_class(cx: &Cx<'_, '_>, receiver: Node<'_>) -> bool {
+    if receiver.kind() == "identifier" {
+        return text(cx, receiver) == "Class"
+            && !cx
+                .ancestors()
+                .any(|scope| shadows(cx, scope, "Class", receiver.start_byte()));
+    }
+    split_name(receiver)
+        .is_some_and(|(scope, name)| text(cx, name) == "Class" && java_lang(cx, scope))
 }
 
 fn shadows(cx: &Cx<'_, '_>, node: Node<'_>, name: &str, at: usize) -> bool {
@@ -78,7 +92,7 @@ fn scope_bindings(cx: &Cx<'_, '_>, scope: Node<'_>) -> DeclPieces {
     let mut names = Vec::new();
     let mut record = |decl| {
         if let Some(id) = binding(cx, decl)
-            && catchall(text(cx, id))
+            && matches!(text(cx, id), "Throwable" | "Exception" | "Class")
         {
             names.push((id.start_byte(), id.end_byte() - id.start_byte(), pos_of(id)));
         }

@@ -3,7 +3,25 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
 
 --- a/grammar.js
 +++ b/grammar.js
-@@ -72,10 +72,13 @@
+@@ -6,8 +6,6 @@
+   CURLY_BLOCK: 1,
+   DO_BLOCK: -1,
+ 
+-  AND: -2,
+-  OR: -2,
+   NOT: 5,
+   DEFINED: 10,
+   ALIAS: 11,
+@@ -36,7 +34,7 @@
+ 
+ module.exports = grammar({
+   name: 'ruby',
+-  inline: $ => [$._arg_rhs, $._call_operator],
++  inline: $ => [$._arg_rhs, $._call_operator, $._command_chain_head],
+   externals: $ => [
+     $._line_break,
+     $._no_line_break,
+@@ -72,15 +70,23 @@
      $._binary_star_star,
      $._element_reference_bracket,
      $._short_interpolation,
@@ -17,39 +35,94 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
      $.heredoc_body,
      /\s/,
      /\\\r?\n/,
-@@ -142,7 +145,10 @@
+   ],
+ 
++  reserved: {
++    global: _ => [],
++    variables: _ => ['and', 'or'],
++  },
++
+   word: $ => $.identifier,
+ 
+   supertypes: $ => [
+@@ -132,6 +138,8 @@
+     _statement: $ => choice(
+       $.undef,
+       $.alias,
++      alias($._command_method, $.method),
++      alias($._command_singleton_method, $.singleton_method),
+       $.if_modifier,
+       $.unless_modifier,
+       $.while_modifier,
+@@ -142,41 +150,69 @@
        $._expression,
      ),
  
 -    method: $ => seq('def', $._method_rest),
-+    method: $ => seq('def', choice(
-+      seq(field('name', choice($._method_name, $._keyword_method_name)), $._method_rest),
-+      seq(field('name', alias($._keyword_setter, $.setter)), $._method_body),
-+    )),
++    method: $ => choice(
++      seq($._method_head, $._method_rest),
++      seq('def', field('name', choice($._setter_name, alias($._keyword_setter, $.setter))), $._method_body),
++    ),
  
-     singleton_method: $ => seq(
+-    singleton_method: $ => seq(
++    _method_head: $ => seq('def', field('name', choice($._method_basename, $._keyword_method_name))),
++
++    singleton_method: $ => choice(
++      seq($._singleton_head, $._method_rest),
++      seq($._singleton_receiver, field('name', $._setter_name), $._method_body),
++    ),
++
++    _singleton_head: $ => seq($._singleton_receiver, field('name', $._method_basename)),
++
++    _singleton_receiver: $ => seq(
        'def',
-@@ -153,30 +159,31 @@
-         ),
-         choice('.', '::'),
-       ),
-+      field('name', $._method_name),
-       $._method_rest,
+-      seq(
+-        choice(
+-          field('object', $._variable),
+-          seq('(', field('object', $._arg), ')'),
+-        ),
+-        choice('.', '::'),
+-      ),
+-      $._method_rest,
++      field('object', choice($._variable, seq('(', $._arg, ')'))),
++      choice('.', '::'),
      ),
  
 -    _method_rest: $ => seq(
 -      field('name', $._method_name),
--      choice(
-+    _method_rest: $ => choice(
-+      $._method_body,
-+      seq(
-+        optional(field('parameters', alias($.parameters, $.method_parameters))),
-         $._body_expr,
-+      ),
++    _method_rest: $ => choice($._method_body, seq($._endless_start, $._body_expr)),
++
++    _endless_start: $ => seq(
++      optional(field('parameters', alias($.parameters, $.method_parameters))),
++      '=',
 +    ),
 +
++    _command_method: $ => seq($._method_head, $._endless_start, $._command_body),
++    _command_singleton_method: $ => seq($._singleton_head, $._endless_start, $._command_body),
++
++    _command_body: $ => field('body', choice(
++      $._endless_command,
++      alias($._command_rescue, $.rescue_modifier),
++    )),
++
++    _endless_command: $ => choice(
++      alias($.command_call, $.call),
++      alias($.yield_command, $.yield),
++      alias($.return_command, $.return),
++      alias($._negated_command, $.unary),
++    ),
++
++    _negated_command: $ => seq(field('operator', 'not'), field('operand', $._endless_command)),
++
++    _command_rescue: $ => prec(PREC.RESCUE, seq(
++      field('body', $._endless_command),
++      'rescue',
++      field('handler', $._arg),
++    )),
++
 +    _method_body: $ => seq(
-+      choice(
+       choice(
+-        $._body_expr,
          seq(
            field('parameters', alias($.parameters, $.method_parameters)),
 -          choice(
@@ -74,7 +147,29 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
      ),
  
      rescue_modifier_arg: $ => prec(PREC.RESCUE,
-@@ -644,6 +651,11 @@
+@@ -195,16 +231,12 @@
+       ),
+     ),
+ 
+-    _body_expr: $ =>
+-      seq(
+-        '=',
+-        field('body',
+-          choice(
+-            $._arg,
+-            alias($.rescue_modifier_arg, $.rescue_modifier),
+-          )),
+-      ),
++    _body_expr: $ => field('body', choice($._arg_rhs, alias($._negated_arg, $.unary))),
+ 
++    _negated_arg: $ => seq(
++      field('operator', 'not'),
++      field('operand', choice($._arg, alias($._negated_arg, $.unary))),
++    ),
+ 
+     parameters: $ => seq(
+       '(',
+@@ -644,12 +676,17 @@
      // This naming convention is based on Ruby's standard grammar.
      _expression: $ => choice(
        alias($.command_binary, $.binary),
@@ -86,7 +181,79 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
        alias($.command_unary, $.unary),
        alias($.command_assignment, $.assignment),
        alias($.command_operator_assignment, $.operator_assignment),
-@@ -819,7 +831,7 @@
+       alias($.command_call, $.call),
+       alias($.command_call_with_block, $.call),
+-      prec.left(alias($._chained_command_call, $.call)),
++      prec.left(alias($.chained_command_call, $.call)),
+       alias($.return_command, $.return),
+       alias($.yield_command, $.yield),
+       alias($.break_command, $.break),
+@@ -744,7 +781,7 @@
+     command_call: $ => seq(
+       choice(
+         $._call,
+-        $._chained_command_call,
++        $._command_chain_head,
+         field('method', choice(
+           $._variable,
+           $._function_identifier,
+@@ -767,11 +804,17 @@
+       );
+     },
+ 
+-    _chained_command_call: $ => seq(
+-      field('receiver', alias($.command_call_with_block, $.call)),
++    chained_command_call: $ => prec.left(seq(
++      $._command_chain_head,
++      optional(field('arguments', $.argument_list)),
++      optional(field('block', choice($.block, $.do_block))),
++    )),
++
++    _command_chain_head: $ => prec(PREC.CALL, seq(
++      field('receiver', choice(alias($.command_call_with_block, $.call), alias($.chained_command_call, $.call))),
+       field('operator', $._call_operator),
+       field('method', choice($.identifier, $._function_identifier, $.operator, $.constant)),
+-    ),
++    )),
+ 
+     call: $ => {
+       const receiver = choice(
+@@ -782,17 +825,14 @@
+       );
+ 
+       const args = field('arguments', $.argument_list);
+-      const receiverArguments =
+-        seq(
+-          choice(
+-            receiver,
+-            prec.left(PREC.CALL, seq(
+-              field('receiver', $._primary),
+-              field('operator', $._call_operator),
+-            )),
+-          ),
+-          args,
+-        );
++      const receiverArguments = choice(
++        seq(receiver, args),
++        prec.left(PREC.CALL, seq(
++          field('receiver', $._primary),
++          field('operator', $._call_operator),
++          field('arguments', alias($._implicit_arguments, $.argument_list)),
++        )),
++      );
+ 
+       const block = field('block', $.block);
+       const doBlock = field('block', $.do_block);
+@@ -805,6 +845,8 @@
+       );
+     },
+ 
++    _implicit_arguments: $ => seq('(', optional($._argument_list_with_trailing_comma), ')'),
++
+     command_argument_list: $ => prec.right(commaSep1($._argument)),
+ 
+     argument_list: $ => prec.right(seq(
+@@ -819,7 +861,7 @@
      )),
  
      _argument: $ => prec.left(choice(
@@ -95,7 +262,16 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
        $.splat_argument,
        $.hash_splat_argument,
        $.forward_argument,
-@@ -936,7 +948,6 @@
+@@ -904,8 +946,6 @@
+ 
+     binary: $ => {
+       const operators = [
+-        [prec.left, PREC.AND, 'and'],
+-        [prec.left, PREC.OR, 'or'],
+         [prec.left, PREC.BOOLEAN_OR, '||'],
+         [prec.left, PREC.BOOLEAN_AND, '&&'],
+         [prec.left, PREC.SHIFT, choice('<<', '>>')],
+@@ -936,7 +976,6 @@
      unary: $ => {
        const operators = [
          [prec, PREC.DEFINED, 'defined?'],
@@ -103,7 +279,7 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
          [prec.right, PREC.UNARY_MINUS, choice(alias($._unary_minus, '-'), alias($._binary_minus, '-'), '+')],
          [prec.right, PREC.COMPLEMENT, choice('!', '~')],
        ];
-@@ -948,10 +959,14 @@
+@@ -948,10 +987,14 @@
        ))));
      },
  
@@ -119,15 +295,43 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
          [prec.right, PREC.UNARY_MINUS, choice(alias($._unary_minus, '-'), '+')],
          [prec.right, PREC.COMPLEMENT, choice('!', '~')],
        ];
-@@ -1039,6 +1054,15 @@
+@@ -1019,26 +1062,37 @@
+       $.self,
+       $.super,
+       $._nonlocal_variable,
+-      $.identifier,
++      reserved('variables', $.identifier),
+       $.constant,
+     )),
+ 
+-    operator: _ => choice(
++    operator: $ => choice($._nonsetter_operator, '[]='),
++
++    _nonsetter_operator: _ => choice(
+       '..', '|', '^', '&', '<=>', '==', '===', '=~', '>', '>=', '<', '<=', '+', '!=',
+-      '-', '*', '/', '%', '!', '!~', '**', '<<', '>>', '~', '+@', '-@', '~@', '[]', '[]=', '`',
++      '-', '*', '/', '%', '!', '!~', '**', '<<', '>>', '~', '+@', '-@', '~@', '[]', '`',
+     ),
+ 
+-    _method_name: $ => choice(
++    _setter_name: $ => choice($.setter, alias('[]=', $.operator)),
++    _method_name: $ => choice($._method_basename, $._setter_name),
++
++    _method_basename: $ => choice(
+       $.identifier,
+       $._function_identifier,
+       $.constant,
+-      $.setter,
+       $.simple_symbol,
+       $.delimited_symbol,
+-      $.operator,
++      alias($._nonsetter_operator, $.operator),
        $._nonlocal_variable,
      ),
  
-+    // `self` and `super` are keywords. After `def` the keyword wins over
-+    // `identifier`, because `def self.name` is also valid, so a method
-+    // named `self` or `super` needs its own alternative. Every other
-+    // reserved word already lexes as `identifier` here.
 +    _keyword_method_name: $ => choice(
++      alias('and', $.identifier),
++      alias('or', $.identifier),
 +      alias($.self, $.identifier),
 +      alias($.super, $.identifier),
 +    ),
@@ -135,7 +339,7 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
      _nonlocal_variable: $ => choice(
        $.instance_variable,
        $.class_variable,
-@@ -1047,6 +1071,8 @@
+@@ -1047,6 +1101,8 @@
  
      setter: $ => seq(field('name', $.identifier), token.immediate('=')),
  
@@ -144,7 +348,7 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
      undef: $ => seq('undef', commaSep1($._method_name)),
      alias: $ => seq(
        'alias',
-@@ -1054,19 +1080,12 @@
+@@ -1054,20 +1110,13 @@
        field('alias', $._method_name),
      ),
  
@@ -162,14 +366,15 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
 -      ),
 -    ))),
 +    comment: _ => token(prec(PREC.COMMENT, seq('#', /.*/))),
-+
+ 
 +    // A `=begin ... =end` comment. The external scanner reads it: both
 +    // markers must start a line and end at a Ruby word boundary. An extra
 +    // rule cannot be an alias, so a hidden rule gives the token its name.
 +    _block_comment_extra: $ => alias($._block_comment, $.comment),
- 
++
      integer: _ => /0[bB][01](_?[01])*|0[oO]?[0-7](_?[0-7])*|(0[dD])?\d(_?\d)*|0[xX][0-9a-fA-F](_?[0-9a-fA-F])*/,
      _int_or_float: $ => choice($.integer, $.float),
+     float: _ => /\d(_?\d)*(\.\d)?(_?\d)*([eE][\+-]?\d(_?\d)*)?/,
 --- a/src/scanner.c
 +++ b/src/scanner.c
 @@ -40,6 +40,8 @@
@@ -181,6 +386,15 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
  
      NONE
  } TokenType;
+@@ -58,7 +60,7 @@
+     String word;
+     bool end_word_indentation_allowed;
+     bool allows_interpolation;
+-    bool started;
++    enum { HEREDOC_QUEUED, HEREDOC_ACTIVE, HEREDOC_AT_END_WORD } state;
+ } Heredoc;
+ 
+ typedef struct {
 @@ -107,13 +109,14 @@
      buffer[size++] = (char)scanner->open_heredocs.size;
      for (uint32_t i = 0; i < scanner->open_heredocs.size; i++) {
@@ -191,15 +405,20 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
          }
          buffer[size++] = (char)heredoc->end_word_indentation_allowed;
          buffer[size++] = (char)heredoc->allows_interpolation;
-         buffer[size++] = (char)heredoc->started;
+-        buffer[size++] = (char)heredoc->started;
 -        buffer[size++] = (char)heredoc->word.size;
++        buffer[size++] = (char)heredoc->state;
 +        memcpy(&buffer[size], &heredoc->word.size, sizeof(uint32_t));
 +        size += sizeof(uint32_t);
          memcpy(&buffer[size], heredoc->word.contents, heredoc->word.size);
          size += heredoc->word.size;
      }
-@@ -149,7 +152,9 @@
-         heredoc.started = buffer[size++];
+@@ -146,10 +149,12 @@
+         Heredoc heredoc = {0};
+         heredoc.end_word_indentation_allowed = buffer[size++];
+         heredoc.allows_interpolation = buffer[size++];
+-        heredoc.started = buffer[size++];
++        heredoc.state = (unsigned char)buffer[size++];
  
          heredoc.word = (String)array_new();
 -        uint8_t word_length = buffer[size++];
@@ -209,16 +428,27 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
          array_reserve(&heredoc.word, word_length);
          memcpy(heredoc.word.contents, &buffer[size], word_length);
          heredoc.word.size = word_length;
-@@ -160,7 +165,7 @@
+@@ -160,8 +165,17 @@
      assert(size == length);
  }
  
 -static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
+-    bool heredoc_body_start_is_valid = scanner->open_heredocs.size > 0 && !scanner->open_heredocs.contents[0].started &&
++static inline uint32_t active_heredoc_index(const Scanner *scanner) {
++    for (uint32_t i = 0; i < scanner->open_heredocs.size; i++) {
++        if (scanner->open_heredocs.contents[i].state != HEREDOC_QUEUED) {
++            return i;
++        }
++    }
++    return scanner->open_heredocs.size;
++}
++
 +static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols, bool *continued) {
-     bool heredoc_body_start_is_valid = scanner->open_heredocs.size > 0 && !scanner->open_heredocs.contents[0].started &&
++    bool heredoc_body_start_is_valid = scanner->open_heredocs.size > 0 && scanner->open_heredocs.contents[0].state == HEREDOC_QUEUED &&
                                         valid_symbols[HEREDOC_BODY_START];
      bool crossed_newline = false;
-@@ -175,6 +180,8 @@
+ 
+@@ -175,12 +189,14 @@
          switch (lexer->lookahead) {
              case ' ':
              case '\t':
@@ -227,7 +457,23 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
                  skip(scanner, lexer);
                  break;
              case '\r':
-@@ -204,6 +211,7 @@
+                 if (heredoc_body_start_is_valid) {
+                     lexer->result_symbol = HEREDOC_BODY_START;
+-                    scanner->open_heredocs.contents[0].started = true;
++                    scanner->open_heredocs.contents[0].state = HEREDOC_ACTIVE;
+                     return true;
+                 } else {
+                     skip(scanner, lexer);
+@@ -189,7 +205,7 @@
+             case '\n':
+                 if (heredoc_body_start_is_valid) {
+                     lexer->result_symbol = HEREDOC_BODY_START;
+-                    scanner->open_heredocs.contents[0].started = true;
++                    scanner->open_heredocs.contents[0].state = HEREDOC_ACTIVE;
+                     return true;
+                 } else if (!valid_symbols[NO_LINE_BREAK] && valid_symbols[LINE_BREAK] && !crossed_newline) {
+                     lexer->mark_end(lexer);
+@@ -204,6 +220,7 @@
                  if (lexer->lookahead == '\r') {
                      skip(scanner, lexer);
                  }
@@ -235,7 +481,130 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
                  if (iswspace(lexer->lookahead)) {
                      skip(scanner, lexer);
                  } else {
-@@ -834,6 +842,53 @@
+@@ -333,8 +350,8 @@
+     }
+ }
+ 
+-static inline bool is_iden_char(char c) {
+-    return memchr(&NON_IDENTIFIER_CHARS, c, sizeof(NON_IDENTIFIER_CHARS)) == NULL;
++static inline bool is_iden_char(int32_t c) {
++    return c > 127 || memchr(&NON_IDENTIFIER_CHARS, c, sizeof(NON_IDENTIFIER_CHARS)) == NULL;
+ }
+ 
+ static inline bool scan_symbol_identifier(TSLexer *lexer) {
+@@ -345,15 +362,19 @@
+         }
+     } else if (lexer->lookahead == '$') {
+         advance(lexer);
++        if (lexer->lookahead > 0 && lexer->lookahead <= 127 && strchr("!@~/?:$\\<>+=*,;\"`&.'", (char)lexer->lookahead)) {
++            advance(lexer);
++            return true;
++        }
+     }
+ 
+-    if (is_iden_char((char)lexer->lookahead)) {
++    if (is_iden_char(lexer->lookahead)) {
+         advance(lexer);
+     } else if (!scan_operator(lexer)) {
+         return false;
+     }
+ 
+-    while (is_iden_char((char)lexer->lookahead)) {
++    while (is_iden_char(lexer->lookahead)) {
+         advance(lexer);
+     }
+ 
+@@ -653,7 +674,7 @@
+             if (lexer->lookahead == '@') {
+                 advance(lexer);
+             }
+-            is_short_interpolation = is_iden_char((char)lexer->lookahead) && !iswdigit(lexer->lookahead);
++            is_short_interpolation = is_iden_char(lexer->lookahead) && !iswdigit(lexer->lookahead);
+         }
+ 
+         if (is_short_interpolation) {
+@@ -664,10 +685,12 @@
+     return false;
+ }
+ 
+-static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer) {
+-    Heredoc *heredoc = array_get(&scanner->open_heredocs, 0);
++static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer, uint32_t heredoc_index) {
++    Heredoc *heredoc = array_get(&scanner->open_heredocs, heredoc_index);
++    bool has_pending_heredoc = heredoc_index > 0;
+     size_t position_in_word = 0;
+-    bool look_for_heredoc_end = true;
++    bool look_for_heredoc_end = !has_pending_heredoc && (heredoc->state == HEREDOC_AT_END_WORD || lexer->get_column(lexer) == 0);
++    heredoc->state = HEREDOC_ACTIVE;
+     bool has_content = false;
+ 
+     for (;;) {
+@@ -675,39 +698,32 @@
+             if (!has_content) {
+                 lexer->mark_end(lexer);
+             }
+-            while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+-                advance(lexer);
+-            }
+-            if (lexer->lookahead == '\n' || lexer->lookahead == '\r') {
++            if (lexer->lookahead == '\n' || lexer->lookahead == '\r' || lexer->eof(lexer)) {
+                 if (has_content) {
++                    heredoc->state = HEREDOC_AT_END_WORD;
+                     lexer->result_symbol = HEREDOC_CONTENT;
+                 } else {
+                     array_delete(&heredoc->word);
+-                    array_erase(&scanner->open_heredocs, 0);
++                    array_erase(&scanner->open_heredocs, heredoc_index);
+                     lexer->result_symbol = HEREDOC_BODY_END;
+                 }
+                 return true;
+             }
+-            has_content = true;
+-            position_in_word = 0;
++            look_for_heredoc_end = false;
+         }
+ 
+         if (lexer->eof(lexer)) {
+-            lexer->mark_end(lexer);
+-            if (has_content) {
+-                lexer->result_symbol = HEREDOC_CONTENT;
+-            } else {
+-                array_delete(&heredoc->word);
+-                array_erase(&scanner->open_heredocs, 0);
+-                lexer->result_symbol = HEREDOC_BODY_END;
+-            }
+-            return true;
++            return false;
+         }
+ 
+-        if (lexer->lookahead == *array_get(&heredoc->word, position_in_word) && look_for_heredoc_end) {
++        if (look_for_heredoc_end && lexer->lookahead == *array_get(&heredoc->word, position_in_word)) {
+             advance(lexer);
+             position_in_word++;
+         } else {
++            if (position_in_word != 0) {
++                lexer->mark_end(lexer);
++                has_content = true;
++            }
+             position_in_word = 0;
+             look_for_heredoc_end = false;
+ 
+@@ -733,6 +749,14 @@
+                     return true;
+                 }
+             } else if (lexer->lookahead == '\r' || lexer->lookahead == '\n') {
++                if (has_pending_heredoc) {
++                    if (!has_content) {
++                        return false;
++                    }
++                    lexer->mark_end(lexer);
++                    lexer->result_symbol = HEREDOC_CONTENT;
++                    return true;
++                }
+                 if (lexer->lookahead == '\r') {
+                     advance(lexer);
+                     if (lexer->lookahead == '\n') {
+@@ -834,6 +858,53 @@
      }
  }
  
@@ -289,7 +658,18 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
  static inline bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
      scanner->has_leading_whitespace = false;
  
-@@ -848,14 +903,37 @@
+@@ -843,19 +914,47 @@
+             return scan_literal_content(scanner, lexer);
+         }
+         if ((valid_symbols[HEREDOC_CONTENT] || valid_symbols[HEREDOC_BODY_END]) && scanner->open_heredocs.size > 0) {
+-            return scan_heredoc_content(scanner, lexer);
++            uint32_t heredoc_index = active_heredoc_index(scanner);
++            if (heredoc_index < scanner->open_heredocs.size &&
++                !(heredoc_index > 0 && valid_symbols[HEREDOC_BODY_START] &&
++                  (lexer->lookahead == '\n' || lexer->lookahead == '\r'))) {
++                return scan_heredoc_content(scanner, lexer, heredoc_index);
++            }
+         }
      }
  
      // Whitespace
@@ -328,3 +708,13 @@ Keyword setters: metaphoric-dev/tree-sitter-ruby@519deceaf5bcd37fcedd78f1da9408a
      switch (lexer->lookahead) {
          case '&':
              if (valid_symbols[BLOCK_AMPERSAND]) {
+@@ -1060,7 +1159,8 @@
+                 array_delete(&heredoc.word);
+                 return false;
+             }
+-            array_push(&scanner->open_heredocs, heredoc);
++            uint32_t insert_index = active_heredoc_index(scanner);
++            array_insert(&scanner->open_heredocs, insert_index, heredoc);
+             lexer->result_symbol = HEREDOC_START;
+             return true;
+         }

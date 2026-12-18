@@ -474,3 +474,42 @@ fn a_literal_module_name_passed_by_keyword_stays_silent() {
     let source = "import importlib\n\n\ndef load():\n    return importlib.import_module(name='json', package=None)\n";
     assert_eq!(dynamics(source), Vec::<String>::new());
 }
+
+#[test]
+fn local_names_and_captured_parameters_are_not_builtin_lookups() {
+    for source in [
+        "def getattr(obj, name): return obj[name]\ndef read(obj, name): return getattr(obj, name)\n",
+        "def make(getattr):\n    def read(obj, name): return getattr(obj, name)\n    return read\n",
+        "def make(hasattr): return lambda obj, name: hasattr(obj, name)\n",
+        "def lookup(obj, name, methods):\n    other, getattr = methods\n    return getattr(obj, name)\n",
+        "from fields import lookup as getattr\nresult = getattr(obj, name)\n",
+        "from builtins import len as getattr\nresult = getattr(obj, name)\n",
+        "def lookup(globals, key): return globals()[key]\n",
+        "def run(o, n, handler):\n    seen = [(getattr := handler) for _ in (1,)]\n    return getattr(o, n)\n",
+        "def read(o, key):\n    match o:\n        case getattr: pass\n    return getattr(o, key)\n",
+        "def outer(fn):\n    global getattr\n    getattr = fn\n    def read(o, key): return getattr(o, key)\n    return read\n",
+        "class Names:\n    getattr = custom\n    vals = [k for k in getattr(obj, key)]\n",
+        "def read(obj, names): return [getattr(obj, key) for getattr in names]\n",
+    ] {
+        assert!(dynamics(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn builtin_lookups_survive_unrelated_bindings_and_definition_time_defaults() {
+    for source in [
+        "def unrelated(getattr): return getattr\ndef read(obj, name): return getattr(obj, name)\n",
+        "class Names:\n    def getattr(self, key): return self[key]\n    def read(self, key): return getattr(self, key)\n",
+        "def read(obj, key, getattr=getattr(obj, name)): return getattr(obj, key)\n",
+        "def make(getattr):\n    def read(obj, key):\n        global getattr\n        return getattr(obj, key)\n    return read\n",
+        "class Names:\n    getattr = custom\n    vals = [getattr(obj, k) for k in keys]\n",
+        "def read(o, key):\n    match o:\n        case Record(getattr=value): pass\n    return getattr(o, key)\n",
+        "def read(o, key): return [getattr for getattr in getattr(o, key)]\n",
+        "from builtins import getattr\nresult = getattr(obj, key)\n",
+        "obj.getattr = fn\nresult = getattr(obj, key)\n",
+        "result = getattr(obj, key)\ngetattr = fn\n",
+        "import builtins\ndef read(getattr, obj, key): return builtins.getattr(obj, key)\n",
+    ] {
+        assert_eq!(dynamics(source).len(), 1, "{source}");
+    }
+}

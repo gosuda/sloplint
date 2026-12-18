@@ -1,0 +1,11 @@
+tests/wait.lean:2 info agent/no-sleep-in-tests
+tests/wait.lean:5 info agent/no-sleep-in-tests
+tests/wait.lean:8 info agent/no-sleep-in-tests
+tests/wait.lean:9 info agent/no-sleep-in-tests
+tests/wait.lean:10 info agent/no-sleep-in-tests
+tests/wait.lean:11 info agent/no-sleep-in-tests
+tests/wait.lean:17 info agent/no-sleep-in-tests
+tests/wait.lean:22 info agent/no-sleep-in-tests
+tests/wait.lean:27 info agent/no-sleep-in-tests
+tests/wait.lean:31 info agent/no-sleep-in-tests
+tests/wait.lean:32 info agent/no-sleep-in-tests

@@ -24,13 +24,27 @@ The published crate extended tree-sitter-javascript 0.23.1.
   That is the sibling directory `vendor/tree-sitter-javascript`.
   The npm package `tree-sitter-javascript/grammar` is no longer used.
   No `node_modules` directory is needed.
-- `src/` is regenerated for typescript and tsx. `scanner.c` and `common/scanner.h` are unchanged.
+- `src/` is regenerated for `typescript` and `tsx`.
+  `typescript/src/scanner.c` and `tsx/src/scanner.c` are unchanged.
+  `common/scanner.h` handles JSX entities in text and attributes and line
+  breaks before generic call signatures.
 - `test/corpus/` holds the upstream corpus and the `sloplint_*.txt` guard files.
-  `tsx/test/corpus/` also runs the shared super type-query guards in the TSX parser.
-- `sloplint-grammar.patch` is the unified diff of the three grammar files against the tag.
+  `tsx/test/corpus/` also runs the shared super type-query and generic
+  call signature guards in the TSX parser.
+- `sloplint-grammar.patch` is the unified diff of the three grammar files,
+  `common/scanner.h`, and the revised `test/corpus/declarations.txt`
+  interface-method fixture against the tag.
 
 ## Grammar changes
 
+- A deferred import binds a namespace: `import defer * as lazy from "./work.js";`. A dynamic `import.defer(path, options)` accepts an optional second argument. The name `defer` still works in ordinary default and named imports, including `import { defer as runLater } from "./work.js";`.
+- Template literal types accept escaped backticks and dollar signs. Only an unescaped interpolation opens a type expression.
+- A line break before `<` can start another call signature in an object
+  type or interface. The scanner emits a member separator only after a
+  completed signature or a typed property. A bare name still takes its
+  own type parameters, as in `method` followed by `<T>(): T` on the next
+  line. A line break inside a block comment counts. The ordinary
+  expression scanner still treats `<` as a continuation.
 - `using` and `await using`: the hack `optional('using')` in `assignment_expression` is removed.
   Declarations now come from JS 0.25.0: `using_declaration` (field `kind`),
   `for (using r of xs)` and `for (await using r of xs)` (`for_in_statement`, field `kind`),
@@ -42,6 +56,9 @@ The published crate extended tree-sitter-javascript 0.23.1.
   The state after `?.` then lost the "properties" reserved set, and `a?.delete(b)` failed.
   The three literal `'?.'` (call_expression and two type-query rules) are now
   `alias($.optional_chain, '?.')`. The tree is the same: an anonymous `?.` node.
+- Callback parameters can be named `string`, `unknown`, `never` or `undefined`.
+  Both dialects distinguish `(string) => void` from a parenthesized `(string)`
+  type. Neither `void` nor `unique symbol` can be used as a parameter name.
 - Variable named `of`: the TypeScript `variable_declarator` override lacked the JS
   `alias('of', $.identifier)`, so `for (var of;;) {}` failed. It is added back.
 - [Withdrawn upstream PR #387](https://github.com/tree-sitter/tree-sitter-typescript/pull/387)
@@ -90,7 +107,9 @@ The published crate extended tree-sitter-javascript 0.23.1.
   accepts the upstream class with this decorator in both dialects under
   `tsc --noCheck --noEmit`. This is the only changed upstream tree.
 - Inherited from the vendored JS grammar: lenient escapes in templates, JSX reserved words,
-  reserved words as export and import names, and the `await` precedence.
+  reserved words as export and import names, the `await` precedence, JSX literal
+  ampersands and extended HTML character references (with the matching
+  `common/scanner.h` scanner rules).
 
 - `export type *` and `export type * as ns`: `export_statement` accepts
   `export type` with `*`, `* as ns`, or a named export clause
@@ -126,9 +145,42 @@ The published crate extended tree-sitter-javascript 0.23.1.
   and `lookup_type(member_expression(call(import)), index)`. The TS adapter
   unwraps `instantiation_expression` when computing a call's callee, so
   `logger.info<T>\`msg\`` still reports `logger.info`.
+- Generic import types: both dialects accept `type C<T> = import('./connect.js').Config<T>;` and `type M<T> = import('m').N.K<T>[];`. `generic_type.name` accepts the in-annotation member alias (`_type_query_member_expression_in_type_annotation` aliased to `member_expression`), so `<T>` is the generic type's `type_arguments`, outside the `import(...)` call. `array_type` accepts a `primary_type` (which includes `generic_type`) or that same member alias, then `[]`; `lookup_type` accepts a `primary_type` or that same member alias, then `[` type `]`. This covers the plain `import("m").T[]` / `Options[K]` forms and the generic `N.K<T>[]` / `Options<T>[K]` forms. `index_type_query` is `keyof` plus a `primary_type`, and `template_type` is `${` plus a `primary_type` or `infer_type` and `}`; `primary_type` includes the in-annotation member alias, so both accept `keyof import('m').T` and `` `${import('m').T}` ``. In both, the only `call_expression` is `import('m')`. An incomplete member (`keyof import('m').;`) and an unterminated substitution still report an error. `type_query` keeps the `typeof import('query').factory<T>` form; its choices include the import-call alias (`_type_query_import_call_expression` aliased to `call_expression`) and the instantiation alias. These import references stay module references: a type argument on one does not become a runtime call in the adapter facts.
+- Asserted assignment targets: both dialects accept `[x as any] = values;`, `[v as any, o.p as string] = values;`, `[x as any = 0] = v;`, `[...x as any] = v;`, `({a: x as any} = obj);` and the loop header `for ([x as any] of rows) {}`. `_asserted_destructuring_pattern` aliases `_asserted_array_assignment_pattern` to `array_pattern` and `_asserted_object_assignment_pattern` to `object_pattern`; it is a choice for `assignment_expression.left`, and `_asserted_assignment_lhs` (an asserted target or a nested asserted pattern) is also added to `_for_header` before `in`/`of`. The target (`_asserted_assignment_target`, aliased to `as_expression`) is an identifier, member expression, or subscript expression followed by `as` and a type. An element may carry a default (`_asserted_assignment_default`, aliased to `assignment_pattern`: asserted lhs, `=`, expression), an array or object list may end in an asserted rest element (`...` plus the same target, aliased to `rest_pattern`), and an object pair's value is the same element rule. Ordinary elements may precede or follow an asserted element. In an asserted array pattern, a rest element must come last, with no trailing comma. Declarations still fail in these positions (`const [x as any] = values;`, `const [x as any = 0] = v;`, `const [...x as any] = v;`, `const {a: x as any} = obj;`, `for (const [x as any] of rows) {}`), because `variable_declarator` uses `_destructuring_pattern`, not these rules. Binary targets and missing parts still fail: `[x + y] = values;`, `[x + y as any] = values;`, `[x + y as any = 0] = v;`, `[...x + y as any] = v;`, `for ([x + y as any] of rows) {}`, `({a: x + y as any} = obj);`, `[...x as] = v;` and `[x as any = ] = v;`. Adapter facts write only the asserted value, not identifiers in its `as` type. Node `stripTypeScriptTypes` accepts the asserted assignment forms.
+- Contextual `abstract`: in an interface or object type, `abstract` followed by
+  an optional `?` and a callable signature stays a property name, as in
+  `abstract?(): void`. In an abstract class, `abstract` before a method name
+  still takes the modifier, as in `abstract foo(): void`
+  (`abstract_method_signature`).
+
+- An auto-accessor can follow field modifiers, as in `static accessor value`
+  or `abstract override accessor value`.
+  A field or method named `accessor` keeps that name. A line break after
+  `static accessor` can start a separate field.
+- Ordinary class fields and methods cannot use commas as separators.
+  Index signatures retain their comma form. Flow-style `declare class`
+  bodies still accept comma-separated member signatures.
+
+- Both dialects accept keyword tuple labels and variance on class, interface and alias parameters. A parameter named `out` still denotes a type name. Functions do not admit variance modifiers.
+- A tuple can contain both a label such as `type: string` and a qualified type such as `type.Inner.Key`. An import type needs a call: `import("pkg").Key`, not `import.Key`. In the predicate `type is string`, `type` is the parameter name; in `type<number>`, it is the generic type name; in `...type.Rest[]`, it is the root namespace qualifier of the qualified spread type.
+- Qualified names parse with a keyword middle segment: `foo.as.T`, `foo.type.T`, `foo.abstract.T`, and `foo.satisfies.T`, including a repeated keyword segment in `foo.as.type.T`. A spread form parses the same way: `...foo.as.T[]`.
+- A direct alias value `type A = intrinsic;` is complete, as is
+  `type A = intrinsic.T;`. Continuing bare `intrinsic` directly, with
+  `<number>`, `[]`, `| t`, `& t`, a conditional `extends`, or
+  `['x']`, is invalid. Qualified or nested uses are valid, including
+  `intrinsic.T<number>`, `(intrinsic[])`, `A<intrinsic<number>>`,
+  `string | intrinsic[]`, `let x: intrinsic<number>;`, and the alias
+  name in `type intrinsic<T> = T;`.
+- An alias named `as` is valid locally in `type as = number;` and in `export declare type as = string;`. The direct form `export type as = string;` is invalid. A property or method can be named `export` (`export: string;`, `export(x: number): string;`), but object types and interfaces cannot contain export statements.
 
 ## Verified fixed
 
+- `type Dual = { (): <A>(self: E<A>) => E<A>` followed on the next line
+  by `<A>(self: E<A>): E<A> }` has two sibling `call_signature` nodes.
+  TypeScript 7.0.2 (`tsc --noCheck --noEmit --noResolve`) accepts all 19
+  affected Effect files. All 19 failed to parse before the change and
+  now parse cleanly in both dialects. Both parsers reject same-line
+  overloads without a separator and a new `<A>` without a parameter list.
 - `using x = f();`, `await using x = f();`, `using a = 1, b = 2;`, typed `using`.
 - `for (using r of xs)`, `for (await using r of xs)`, `for await (await using r of xs)`.
 - `for (using d1 = open(), d2 = null;;)`.
@@ -160,10 +212,11 @@ The published crate extended tree-sitter-javascript 0.23.1.
 
 ## Upstream `tree-sitter test` corpus
 
-- `tree-sitter test` passes 145 of 145 cases at the root (112 upstream,
-  33 local) and 19 of 19 in `tsx/`. The applicable shared cases pass
-  144 of 144 under each parser. Fifteen type-query guards fail on
-  sloplint `f4437817` or the previous branch tip in each dialect.
+- `tree-sitter test` passes 150 of 150 cases at the root (112 upstream,
+  38 local) and 24 of 24 in `tsx/`. Three of the five generic call
+  signature cases fail with the previous parser in both dialects.
+  Fifteen type-query guards fail on sloplint `f4437817` or the previous
+  branch tip in each dialect.
 - Comparing all 112 upstream `75b3874` inputs separately in each dialect,
   111 parse without errors. Of these, 110 have identical ranged trees.
   The only difference is the decorator keyword correction above. The

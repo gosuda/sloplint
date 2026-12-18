@@ -341,6 +341,78 @@ fn prefix_inclusive_range_parses() {
     );
 }
 
+#[test]
+fn indexed_array_range_half_open_endpoint_parses() {
+    for (path, source, function) in [
+        (
+            "indexed_array_range_for.rs",
+            "pub fn count(i: usize) -> usize { let mut n = 0; for _ in 0..[1, 2, 5][i] { n += 1; } n }",
+            "count",
+        ),
+        (
+            "indexed_array_range_expr.rs",
+            "pub fn count(i: usize) -> usize { (0..[1, 2, 5][i]).count() }",
+            "count",
+        ),
+        (
+            "indexed_array_range_inclusive.rs",
+            "pub fn count(i: usize) -> usize { (0..=[1, 2, 5][i]).count() }",
+            "count",
+        ),
+        (
+            "indexed_array_range_parenthesized.rs",
+            "pub fn count(i: usize) -> usize { let mut n = 0; for _ in 0..([1, 2, 5][i]) { n += 1; } n }",
+            "count",
+        ),
+        (
+            "indexed_array_range_prefix.rs",
+            "pub fn count(i: usize) -> std::ops::RangeTo<u32> { ..[2, 3][i] }",
+            "count",
+        ),
+        (
+            "suffix_slice.rs",
+            "pub fn take(a: &[u8], i: usize) -> &[u8] { &a[i..] }",
+            "take",
+        ),
+    ] {
+        let analysis = run_clean(path, source);
+        assert!(!analysis.timed_out, "{path} must not time out");
+        assert!(
+            function_names(&analysis).contains(&function),
+            "{path}: function {function} recorded: {:?}",
+            function_names(&analysis)
+        );
+    }
+    for (path, source) in [
+        (
+            "indexed_array_range_incomplete.rs",
+            "pub fn count(i: usize) -> usize { for _ in 0..[1, 2, 5][i { } 0 }",
+        ),
+        (
+            "double_range_unparenthesized.rs",
+            "pub fn range() { let _ = 0..1..3; }",
+        ),
+    ] {
+        let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&language).expect("rust language loads");
+        let tree = parser.parse(source, None).expect("parser returns a tree");
+        let root = tree.root_node();
+        assert!(
+            root.has_error(),
+            "{path}: malformed raw tree must have an error (including missing), sexp: {}",
+            root.to_sexp()
+        );
+        let analysis = run(path, source);
+        assert!(
+            analysis.parse_error.is_some() && !analysis.timed_out,
+            "{path}: malformed source must be a public parse error without timeout, parse_error: {:?}, timed_out: {}",
+            analysis.parse_error,
+            analysis.timed_out
+        );
+    }
+}
+
 // Row 19: empty bounds in a where predicate.
 #[test]
 fn empty_where_bounds_parse() {
@@ -416,6 +488,76 @@ fn turbofish_struct_pattern_parses() {
     );
 }
 
+#[test]
+fn turbofish_in_type_position_parses() {
+    run_clean("turbofish_type_alias.rs", "type A = std::vec::Vec::<u8>;\n");
+    for name in ["raw", "safe", "union"] {
+        let source = format!("struct {name}<T>(T); fn take(_: {name}::<u8>) {{}}");
+        assert_eq!(
+            function_names(&run_clean("contextual.rs", &source)),
+            ["take"]
+        );
+    }
+    let a = run_clean(
+        "turbofish_param.rs",
+        "fn read(_: Option::<Vec::<char>>) {\n    ordinary::<u8>();\n}\n",
+    );
+    assert!(
+        function_names(&a).contains(&"read"),
+        "function read recorded: {:?}",
+        function_names(&a)
+    );
+    assert!(
+        a.facts.calls.iter().any(|c| c.callee == "ordinary::<u8>"),
+        "ordinary::<u8>() must surface as a call: {:?}",
+        a.facts.calls
+    );
+    run_clean(
+        "turbofish_assoc.rs",
+        "fn f() {\n    let _ = Vec::<Option::<u8>>::new();\n}\n",
+    );
+    let b = run("turbofish_malformed.rs", "type A = std::vec::Vec::<u8;\n");
+    assert!(
+        b.parse_error.is_some(),
+        "malformed turbofish in type position must stay an error"
+    );
+    assert!(
+        run("broken_struct.rs", "fn f() { let _ = S::<u8{s:1}; }")
+            .parse_error
+            .is_some()
+    );
+}
+
+#[test]
+fn only_nonempty_closure_parameters_allow_a_trailing_comma() {
+    run_clean(
+        "accepted.rs",
+        "fn run() { let f = |(x,y): (u8,u8),| x+y; let _ = f((1,2)); }",
+    );
+    for args in ["|,|", "|n: u8,,|", "|n: u8,"] {
+        let source = format!("fn run() {{ let _ = {args} 1; }}");
+        let bad = run("rejected.rs", &source);
+        assert!(bad.parse_error.is_some() && !bad.timed_out, "{args}");
+    }
+}
+
+#[test]
+fn numeric_tuple_field_patterns_parse() {
+    for (path, source) in [
+        (
+            "tuple_field_pattern.rs",
+            "fn f() {\n    let S { 0: a, 10: ref mut b, .. } = s;\n}\n",
+        ),
+        (
+            "tuple_field_pattern_attr.rs",
+            "fn f() {\n    let S { #[allow(unused)] 1: a } = s;\n}\n",
+        ),
+    ] {
+        let analysis = run_clean(path, source);
+        assert!(function_names(&analysis).contains(&"f"), "{path}");
+    }
+}
+
 // Constructs rustc rejects must stay parse errors here too.
 #[test]
 fn invalid_code_still_reports_parse_error() {
@@ -440,10 +582,90 @@ fn invalid_code_still_reports_parse_error() {
         c.parse_error.is_some(),
         "`<<` after `as` must stay an error"
     );
-    // A missing expression is invalid in every grammar.
-    let d = run("empty_expr.rs", "fn broken() {\n    let x = ;\n}\n");
+    // Hex, suffixed, underscored, and leading-zero numeric field names.
+    let e = run(
+        "hex_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 0x0: a } = s;\n}\n",
+    );
     assert!(
-        d.parse_error.is_some(),
-        "missing expression must stay an error"
+        e.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let f = run(
+        "suffixed_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 1u8: a } = s;\n}\n",
+    );
+    assert!(
+        f.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let g = run(
+        "underscored_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 0_0: a } = s;\n}\n",
+    );
+    assert!(
+        g.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let h = run(
+        "leading_zero_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 00: a } = s;\n}\n",
+    );
+    assert!(
+        h.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let i = run(
+        "ref_numeric_field.rs",
+        "fn f(s: S) {\n    let S { ref 0: a } = s;\n}\n",
+    );
+    assert!(
+        i.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let j = run(
+        "mut_numeric_field.rs",
+        "fn f(s: S) {\n    let S { mut 0: a } = s;\n}\n",
+    );
+    assert!(
+        j.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let k = run(
+        "ref_field_name.rs",
+        "fn f(s: S) {\n    let S { ref a: b } = s;\n}\n",
+    );
+    assert!(
+        k.parse_error.is_some(),
+        "ref on a renamed field must be an error, as rustc rejects it"
+    );
+    let l = run(
+        "negative_numeric_field.rs",
+        "fn f(s: S) {\n    let S { -0: a } = s;\n}\n",
+    );
+    assert!(
+        l.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let m = run(
+        "float_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 0.0: a } = s;\n}\n",
+    );
+    assert!(
+        m.parse_error.is_some(),
+        "numeric field name must stay an error"
+    );
+    let n = run(
+        "shorthand_numeric_field.rs",
+        "fn f(s: S) {\n    let S { 0 } = s;\n}\n",
+    );
+    assert!(
+        n.parse_error.is_some(),
+        "numeric shorthand field must stay an error"
+    );
+    assert!(
+        run("empty_expr.rs", "fn broken() {\n    let x = ;\n}\n")
+            .parse_error
+            .is_some()
     );
 }

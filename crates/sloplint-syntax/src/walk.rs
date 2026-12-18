@@ -1,3 +1,6 @@
+mod entered;
+mod flow;
+
 use sloplint_core::facts::FileFacts;
 use sloplint_core::finding::line_starts;
 use sloplint_core::lang::Lang;
@@ -50,6 +53,7 @@ impl LangSpec {
             lang: self.lang,
             collect_facts,
             facts: empty_facts(input, self.lang),
+            function_references: Vec::new(),
             comments: Vec::new(),
             fn_stack: Vec::new(),
             marks: Vec::new(),
@@ -81,6 +85,8 @@ pub(crate) fn empty_facts<'s>(input: &crate::FileInput<'s>, lang: Lang) -> FileF
     FileFacts {
         lang,
         path: input.path,
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         source: input.source,
         line_starts: line_starts(input.source),
         role: input.role,
@@ -102,6 +108,7 @@ pub(crate) fn empty_facts<'s>(input: &crate::FileInput<'s>, lang: Lang) -> FileF
         field_copies: Vec::new(),
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
+        type_module: None,
         barrel: None,
         has_inline_tests: false,
     }
@@ -119,6 +126,7 @@ pub(crate) struct WalkState<'s, 'a, 't> {
     pub lang: Lang,
     pub collect_facts: bool,
     pub facts: FileFacts<'s>,
+    pub function_references: Vec<sloplint_core::facts::FunctionReference<'s>>,
     pub comments: Vec<CommentText<'s>>,
     pub fn_stack: Vec<FnFrame<'s>>,
     pub marks: Vec<(usize, Mark)>,
@@ -176,6 +184,14 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         }
         if self.collect_facts {
             self.facts.barrel = self.hooks.barrel(root, &self.make_cx());
+            self.facts.type_module = self.hooks.type_module(root, &self.make_cx());
+            let references = std::mem::take(&mut self.function_references);
+            self.facts.function_symbols = self.hooks.function_symbols(
+                root,
+                &self.make_cx(),
+                &self.facts.functions,
+                references,
+            );
         }
     }
 
@@ -195,22 +211,30 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             self.levels.resize_with(self.depth + 1, Vec::new);
         }
         self.levels[self.depth].push(node);
-        if self.collect_facts
-            && !self.fn_stack.is_empty()
+        if matches!(self.lang, Lang::Python | Lang::Starlark)
+            && matches!(
+                node.kind(),
+                "list_comprehension"
+                    | "dictionary_comprehension"
+                    | "set_comprehension"
+                    | "generator_expression"
+                    | "lambda"
+            )
+        {
+            let mut scopes = std::mem::take(&mut self.facts.closure_scopes);
+            crate::lang::python::expression_scopes(node, &self.make_cx(), &mut scopes);
+            self.facts.closure_scopes = scopes;
+        }
+        if (!self.fn_stack.is_empty() || role == Role::Catch)
             && self.hooks.shadow_decl_kind(node.kind())
         {
-            let mut names = Vec::new();
-            self.hooks.shadow_names(node, &self.make_cx(), &mut names);
-            let parent = self
-                .hooks
-                .decl_scope_parent(self.depth, node, &self.make_cx());
-            if let Some(frame) = self.fn_stack.last_mut() {
-                for name in names {
-                    frame.shadow.register(name, parent);
-                    frame.only.register(name, parent);
-                }
-            }
+            self.enter_shadow_scope(node);
         }
+        let role = if role == Role::Function {
+            self.hooks.function_role(node, &self.make_cx())
+        } else {
+            role
+        };
         match role {
             Role::Function | Role::Closure => self.enter_function_like(role, node),
             Role::If
@@ -227,6 +251,49 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             Role::Return | Role::Yield => self.enter_return(role, node),
             _ => self.enter_other(role, node),
         }
+    }
+
+    fn enter_shadow_scope(&mut self, node: Node<'t>) {
+        let mut names = Vec::new();
+        self.hooks.shadow_names(node, &self.make_cx(), &mut names);
+        if names.is_empty() {
+            return;
+        }
+        let parent = self
+            .hooks
+            .decl_scope_parent(self.depth, node, &self.make_cx());
+        let in_function = !self.fn_stack.is_empty();
+        if let Some(frame) = self.fn_stack.last_mut() {
+            for &name in &names {
+                frame.shadow.register(name, parent);
+                frame.only.register(name, parent);
+            }
+        }
+        if node.kind() == "catch_clause"
+            && matches!(self.lang, Lang::JavaScript | Lang::TypeScript | Lang::Tsx)
+        {
+            self.push_catch_scope(node, names);
+            return;
+        }
+        if in_function {
+            let owner = self.visited_parent();
+            self.hooks
+                .shadow_scopes(node, owner, names, &mut self.facts.closure_scopes);
+        }
+    }
+
+    fn push_catch_scope(&mut self, node: Node<'t>, names: Vec<&'s str>) {
+        let start = match crate::hooks::child_by_field(node, "parameter") {
+            Some(token) => pos_of(token),
+            None => pos_of(node),
+        };
+        let end = sloplint_core::facts::Pos {
+            line: narrow(node.end_position().row) + 1,
+            byte: narrow(node.end_byte()),
+        };
+        self.facts
+            .closure_scopes
+            .push(sloplint_core::facts::ClosureScope { start, end, names });
     }
 
     fn enter_other(&mut self, role: Role, node: Node<'_>) {
@@ -254,66 +321,26 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         }
     }
 
-    fn enter_flow(&mut self, role: Role, node: Node<'_>) {
-        match role {
-            Role::If => self.enter_if(node),
-            Role::ElseIf => {}
-            Role::Loop => self.enter_loop(node),
-            Role::Match | Role::Ternary => self.enter_depth_only(node),
-            Role::With => {}
-            Role::Catch => self.enter_catch(node),
-            _ => {}
-        }
-    }
-
     pub(crate) fn visited_parent(&self) -> Option<Node<'t>> {
         let above = self.depth.checked_sub(1)?;
         self.levels.get(above)?.last().copied()
     }
 
-    fn enter_if(&mut self, node: Node<'_>) {
-        let redundant_else = self.hooks.redundant_else(node, &self.make_cx());
-        self.facts.redundant_elses.extend(redundant_else);
-        if !self.fn_stack.is_empty() {
-            let hooks = self.hooks;
-            if !hooks.is_else_if(node, self.visited_parent()) {
-                let line = pos_of(node).line;
-                self.score_first();
-                self.open_nest(line, node.id());
-            }
-        }
-        self.push_handler(node);
-    }
-
-    fn enter_loop(&mut self, node: Node<'_>) {
-        if self.fn_stack.is_empty() {
-            return;
-        }
-        let line = pos_of(node).line;
-        self.score_first();
-        self.open_nest(line, node.id());
-        self.bump_frames(node.id());
-    }
-
-    fn enter_catch(&mut self, node: Node<'_>) {
-        if !self.fn_stack.is_empty() {
-            let line = pos_of(node).line;
-            self.score_first();
-            self.open_nest(line, node.id());
-        }
-        self.push_handler(node);
-    }
-
-    fn enter_depth_only(&mut self, node: Node<'_>) {
-        let hooks = self.hooks;
-        if self.fn_stack.is_empty() || hooks.is_ternary_alternate(node, self.visited_parent()) {
-            return;
-        }
-        let line = pos_of(node).line;
-        self.open_depth(line, node.id());
-    }
-
     fn enter_call_site(&mut self, node: Node<'_>) {
+        let callable = if self.lang == Lang::Racket {
+            None
+        } else {
+            self.hooks.callable(node, &self.make_cx())
+        };
+        if let Some(callable) = callable {
+            match callable {
+                crate::hooks::Callable::Named(reference) => {
+                    self.function_references.push(reference)
+                }
+                crate::hooks::Callable::Indirect => self.push_dynamic(node),
+            }
+            return;
+        }
         let controls = self.hooks.control_call(node, &self.make_cx());
         if controls {
             self.enter_depth_only(node);
@@ -333,9 +360,21 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         self.push_struct_lit(node);
     }
 
+    fn push_racket_decl_reference(&mut self, node: Node<'_>) {
+        if self.lang != Lang::Racket {
+            return;
+        }
+        let references = {
+            let cx = self.make_cx();
+            crate::lang::racket::decl_references(node, &cx)
+        };
+        self.function_references.extend(references);
+    }
+
     fn enter_binding(&mut self, role: Role, node: Node<'_>) {
         match role {
             Role::Decl => {
+                self.push_racket_decl_reference(node);
                 if self.fn_stack.is_empty() {
                     self.collect_ambient(node);
                 } else {
@@ -390,7 +429,14 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         let end_line = node.end_position().row as u32 + 1;
         if let Some(frame) = self.fn_stack.last_mut() {
             for binding in frame.release(self.depth) {
-                self.facts.bindings[binding].end_line = end_line;
+                let binding = &mut self.facts.bindings[binding];
+                binding.end_line = end_line;
+                let start = match &binding.visibility_bytes {
+                    Some(range) => range.start,
+                    None if self.lang.namespace() == Lang::JavaScript => narrow(node.start_byte()),
+                    None => binding.pos.byte,
+                };
+                binding.visibility_bytes = Some(start..narrow(node.end_byte()));
             }
         }
         while let Some(&(mark_node, mark)) = self.marks.last() {
@@ -411,9 +457,49 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         }
         self.deferred.pop();
         match role {
-            Role::Decl => self.push_decls(node),
-            Role::Bind => self.apply_bind(node),
+            Role::Decl => {
+                let first = self.facts.bindings.len();
+                self.push_decls(node);
+                if self.facts.lang == Lang::Rust && node.kind() == "let_declaration" {
+                    self.publish_rust_let(node, first);
+                }
+            }
+            Role::Bind => {
+                let first = self.facts.bindings.len();
+                self.apply_bind(node);
+                self.hide_from_initializer(node, first);
+            }
             _ => {}
+        }
+    }
+
+    fn hide_from_initializer(&mut self, node: Node<'_>, first: usize) {
+        if matches!(node.kind(), "short_var_declaration" | "var_spec") {
+            let start = narrow(node.end_byte());
+            for binding in &mut self.facts.bindings[first..] {
+                binding.visibility_bytes = Some(start..u32::MAX);
+            }
+        }
+    }
+
+    fn publish_rust_let(&mut self, node: Node<'_>, first: usize) {
+        let start = narrow(node.end_byte());
+        let mutable = crate::hooks::has_child_kind(node, "mutable_specifier");
+        for binding in &mut self.facts.bindings[first..] {
+            binding.visibility_bytes = Some(start..u32::MAX);
+            let byte = binding.pos.byte as usize;
+            let local_mut = node
+                .named_descendant_for_byte_range(byte, byte + binding.name.len())
+                .and_then(|id| id.parent())
+                .is_some_and(|p| crate::hooks::has_child_kind(p, "mutable_specifier"));
+            if let Some(decl) = self
+                .fn_stack
+                .last_mut()
+                .and_then(|frame| frame.decls.get_mut(binding.name))
+                .and_then(|stack| stack.last_mut())
+            {
+                decl.read_only = !mutable && !local_mut;
+            }
         }
     }
 
@@ -427,40 +513,10 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             let cx = self.make_cx();
             self.hooks.decl_names(node, &cx, &mut names);
         }
+        let first = self.facts.bindings.len();
         self.insert_decls(names, scope);
+        self.hide_from_initializer(node, first);
     }
-
-    #[cfg(debug_assertions)]
-    fn open_node(&mut self, node: Node<'_>) {
-        self.entered.push(node.id());
-    }
-
-    #[cfg(not(debug_assertions))]
-    fn open_node(&mut self, _node: Node<'_>) {}
-
-    #[cfg(debug_assertions)]
-    fn close_node(&mut self, id: usize) {
-        debug_assert_eq!(
-            self.entered.pop(),
-            Some(id),
-            "nodes exit innermost first, so each node's marks sit on top of the stack"
-        );
-    }
-
-    #[cfg(not(debug_assertions))]
-    fn close_node(&mut self, _id: usize) {}
-
-    #[cfg(debug_assertions)]
-    pub(crate) fn assert_mark_entered(&self, mark: usize) {
-        debug_assert_eq!(
-            self.entered.last(),
-            Some(&mark),
-            "a mark is keyed to the node being entered, or a later push would bury it"
-        );
-    }
-
-    #[cfg(not(debug_assertions))]
-    pub(crate) fn assert_mark_entered(&self, _mark: usize) {}
 
     fn apply_mark(&mut self, mark: Mark) {
         match mark {
@@ -526,74 +582,5 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         );
         cx.forked_depth = self.forked_in_frame();
         cx
-    }
-
-    fn score_first(&mut self) {
-        let (index, nest, first) = match self.fn_stack.last_mut() {
-            None => return,
-            Some(frame) => {
-                let nest = frame.nest;
-                let first = nest > 0 && !frame.scored.last().copied().unwrap_or(true);
-                if nest > 0
-                    && let Some(slot) = frame.scored.last_mut()
-                {
-                    *slot = true;
-                }
-                (frame.index, nest, first)
-            }
-        };
-        let delta = if nest == 0 {
-            0
-        } else if first {
-            1 + nest
-        } else {
-            1
-        };
-        if delta > 0 {
-            let function = &mut self.facts.functions[index];
-            function.cognitive = function.cognitive.saturating_add(delta);
-        }
-    }
-
-    fn open_nest(&mut self, line: u32, mark: usize) {
-        self.assert_mark_entered(mark);
-        let Some(frame) = self.fn_stack.last_mut() else {
-            return;
-        };
-        frame.nest += 1;
-        frame.scored.push(false);
-        frame.depth += 1;
-        let (index, depth) = (frame.index, frame.depth);
-        self.marks.push((mark, Mark::Nest));
-        self.marks.push((mark, Mark::Depth));
-        self.note_depth(index, depth, line);
-    }
-
-    fn open_depth(&mut self, line: u32, mark: usize) {
-        self.assert_mark_entered(mark);
-        let Some(frame) = self.fn_stack.last_mut() else {
-            return;
-        };
-        frame.depth += 1;
-        let (index, depth) = (frame.index, frame.depth);
-        self.marks.push((mark, Mark::Depth));
-        self.note_depth(index, depth, line);
-    }
-
-    fn note_depth(&mut self, index: usize, depth: u32, line: u32) {
-        let function = &mut self.facts.functions[index];
-        if depth > function.max_depth {
-            function.max_depth = depth;
-            function.deepest_line = line;
-        }
-    }
-
-    fn bump_frames(&mut self, mark: usize) {
-        self.assert_mark_entered(mark);
-        let Some(frame) = self.fn_stack.last_mut() else {
-            return;
-        };
-        frame.frames += 1;
-        self.marks.push((mark, Mark::Frame));
     }
 }

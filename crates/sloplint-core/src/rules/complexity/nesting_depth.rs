@@ -64,9 +64,7 @@ fn build(options: toml::Table, _settings: &Settings) -> Result<Box<dyn FileRule>
 
 impl FileRule for NestingDepth {
     fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
-        // Keep specification branches consistent with cognitive-depth:
-        // their nesting describes modeled behavior, not procedural flow.
-        if matches!(facts.lang, Lang::Quint | Lang::Alloy) {
+        if matches!(facts.lang, Lang::Tlaplus | Lang::Quint | Lang::Alloy) {
             return;
         }
         for function in &facts.functions {
@@ -110,10 +108,10 @@ mod tests {
     use crate::lang::Lang;
     use crate::role::CodeRole;
 
-    fn severities(rule: &dyn FileRule, functions: Vec<Function<'_>>) -> Vec<Severity> {
+    fn severities(rule: &dyn FileRule, lang: Lang, functions: Vec<Function<'_>>) -> Vec<Severity> {
         let source = "fn f() {}\n";
         let facts = FileFacts {
-            lang: Lang::Rust,
+            lang,
             path: "src/lib.rs",
             source,
             line_starts: line_starts(source),
@@ -130,12 +128,15 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         };
@@ -166,6 +167,9 @@ mod tests {
             missing_annotations: Vec::new(),
             cognitive: 0,
             max_depth: 5,
+            body_start_byte: 0,
+            end_byte: u32::MAX,
+            shadow_params: Vec::new(),
             deepest_line: 5,
             end_line: 9,
             has_value_return: false,
@@ -200,7 +204,7 @@ mod tests {
         let rule =
             build(strict_preset.options, &Settings::default()).expect("strict preset builds");
         assert_eq!(
-            severities(rule.as_ref(), vec![nested("router")]),
+            severities(rule.as_ref(), Lang::Rust, vec![nested("router")]),
             vec![Severity::Minor],
             "strict still fires; the ruleset ceiling caps the graded rung to info"
         );
@@ -227,12 +231,15 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         };
@@ -250,5 +257,17 @@ mod tests {
             "empty names print a line label, not empty backticks: {}",
             out[0].message
         );
+    }
+
+    #[test]
+    fn specification_languages_stay_silent() {
+        let rule = build(preset(Strictness::Strict).options, &Settings::default())
+            .expect("strict preset builds");
+        for lang in [Lang::Tlaplus, Lang::Quint, Lang::Alloy] {
+            assert!(
+                severities(rule.as_ref(), lang, vec![nested("router")]).is_empty(),
+                "{lang:?}"
+            );
+        }
     }
 }

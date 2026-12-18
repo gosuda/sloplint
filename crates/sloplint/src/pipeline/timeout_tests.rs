@@ -8,8 +8,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use sloplint_core::lang::Lang;
-use sloplint_core::{CodeRole, Config, Pos, RuleFilter, RuleSet};
-use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
+use sloplint_core::{CodeRole, Config, Pos, RuleFilter, RuleSet, WorldFacts};
+use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, ProjectAnalysis, analyze};
 
 use super::{Analyzed, Pipeline, Probe, file_output, store_if_touched};
 use crate::cache::{self, Loaded};
@@ -61,14 +61,24 @@ fn timed_out(analysis: Analysis<'_>) -> Analysis<'_> {
 }
 
 /// One freshly analyzed file, as `process` hands it to the store.
-fn fresh(pipe: &Pipeline<'_>, rel: &str, source: &str, analysis: &Analysis<'_>) -> Analyzed {
+fn fresh(pipe: &Pipeline<'_>, rel: &str, source: &str, analysis: Analysis<'_>) -> Analyzed {
     let probe = Probe {
         text: source,
         hash: cache::source_hash(source),
     };
     Analyzed {
         rel: rel.to_string(),
-        output: file_output(pipe, rel, &probe, analysis),
+        output: file_output(
+            pipe,
+            rel,
+            &probe,
+            ProjectAnalysis {
+                world: WorldFacts::from_facts(&analysis.facts),
+                analysis,
+                swift_scopes: Box::default(),
+                implementation: None,
+            },
+        ),
         from_cache: false,
         source: None,
     }
@@ -88,8 +98,8 @@ fn a_timed_out_file_stays_out_of_the_cache_so_the_next_run_parses_it() {
         let slow_input = input("slow.lean", BLANK);
         let slow = timed_out(analyze(&mut Parsers::new(), &slow_input, pipe.custom));
         let files = [
-            fresh(pipe, "healthy.lean", HEALTHY, &healthy),
-            fresh(pipe, "slow.lean", BLANK, &slow),
+            fresh(pipe, "healthy.lean", HEALTHY, healthy),
+            fresh(pipe, "slow.lean", BLANK, slow),
         ];
         assert!(
             files[1].output.timed_out,
@@ -118,7 +128,7 @@ fn a_timed_out_file_reports_the_timeout_diagnostic_not_a_syntax_error() {
     with_pipeline(tmp.path(), |pipe| {
         let slow_input = input("slow.lean", BLANK);
         let slow = timed_out(analyze(&mut Parsers::new(), &slow_input, pipe.custom));
-        let output = fresh(pipe, "slow.lean", BLANK, &slow).output;
+        let output = fresh(pipe, "slow.lean", BLANK, slow).output;
         assert!(!output.parsed, "a timed-out file counts as unparsed");
         let [finding] = output.findings.as_slice() else {
             panic!(

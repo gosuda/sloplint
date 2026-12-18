@@ -58,6 +58,15 @@ repro below. Python 3.14.7 rejects three of them: `lazy import`, `{**x for x in 
   and `...`. A starred name, attribute or subscript still parses as `list_splat_pattern`
   as before. An earlier attempt that took any `expression` after `*` made `x = a, *b` a
   `pattern_list`. It was dropped for that reason.
+- Parenthesized starred unpacking target: `_unpacking_pattern` accepts the
+  hidden `_parenthesized_splat_pattern` (`*` plus a `tuple_pattern`,
+  `prec.dynamic(-1)`), aliased to `list_splat_pattern`. It is reachable
+  through `pattern_list` and nested tuple or list patterns, so
+  `*(a), (b) = 1, 2`, `a, *(obj.attr) = vals`, `(head, *(tail)) = vals`
+  and `for *(x), y in xs: pass` parse. Inside the parentheses a pattern
+  or a comma list of unpacking patterns parses, so a starred form can
+  nest there in comma list form, as in `*(*rest,)`. A bare `*(a) = 1`
+  has no comma list and stays an error.
 - Starred subscript operand: `subscript` accepts `list_splat` as a subscript element
   (`data[*(x := y)]`, `data[*[a]]`, `x[a, *(b)]`).
 - PEP 810 `lazy import` (3.15): `import_statement` and `import_from_statement` start with an
@@ -88,6 +97,7 @@ Each was a parse error with the published crate and is valid for CPython 3.15.0.
   `def f[T: int = str, U: (int, str) = int](): ...`
 - `def foo(*args: *(int)): ...`
 - `_ = *[x],` and `_ = a, *[x]` and `_ = *(x), y` and `for a in *[x], y: pass`
+- `*(a), (b) = 1, 2`, `a, *(obj.attr) = vals`, `*(rest), = vals`, `(head, *(tail)) = vals`, `[*(items[index()])] = vals`, `for *(x), y in xs: pass`
 - `data[*(x := y)]`, `data[*[a]]`
 - `async def g():` newline `    *await y,`
 - `lazy import foo`, `lazy from foo import bar`, `lazy from . import x`
@@ -103,7 +113,6 @@ The pinned and vendored parsers still have these gaps:
 - A starred bracket, literal or unary operand that goes on with an operator, a call or a
   subscript: `_ = *(a) + b,`, `_ = *-x + y,`, `_ = *(a)(x),`. The operand is taken as one
   atom. `_ = *[x][0],` and `_ = *[x].a,` still parse, through `list_splat_pattern`.
-- A starred operand in parentheses as an assignment target: `*(a), b = c`.
 - `*f(x)` in a comma list parses without error, but as a `call` whose `function` is a
   `list_splat` of `f`, and not as a `list_splat` of the call. This is unchanged from the
   published grammar. The adapter reads the callee text `*f` for it.
@@ -115,6 +124,13 @@ The pinned and vendored parsers still have these gaps:
   CPython's parser accepts them and its compiler rejects them ("can't use starred
   expression here"). This grammar reports a parse error for them, as the published grammar
   does. With a comma they are a tuple display and parse: `*(a + 1),`, `_ = *[42],`.
+- A parenthesized starred target with no unpacking list, or with an
+  operand that is not a pattern or a comma list of unpacking patterns:
+  `*(a) = 1`, `for *(x) in xs: pass`, `a, *(b + c) = vals`,
+  `for *(f()), y in xs: pass`, `head, *(*rest) = values` (without the
+  trailing comma that makes `*(*rest,)` a pattern list). Starred
+  parameters and match captures still take plain names only:
+  `def f(*(a)): pass` and `case [head, *(tail)]: pass` stay errors.
 - `f((a)=1`, `def f(:`, `x =`, `class`.
 - `[**x for x in y]`, `{**x, 1: 2 for x in y}`.
 - Python 2 syntax and the SageMath files `FR.<x> = GFR[]` in the Go module cache.

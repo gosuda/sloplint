@@ -700,3 +700,21 @@ fn default_arg_call_past_same_clause_param_records_the_write() {
         );
     });
 }
+
+#[test]
+fn root_qualified_sleep_bypasses_local_java_shadow() {
+    // `_root_.java.lang.Thread.sleep` resolves from the root package, so the
+    // local `java` parameter does not veto it; the unqualified
+    // `java.lang.Thread.sleep` on the next line is vetoed by that same local.
+    // Zero/negative delays and lookalike receivers/methods record nothing.
+    let source = "def wait(java: Fake): Unit = {\n  _root_.java.lang.Thread.sleep(1L)\n  java.lang.Thread.sleep(1L)\n  _root_.java.lang.Thread.sleep(0L)\n  _root_.java.lang.Thread.sleep(0L, 0L)\n  _root_.java.lang.Thread.sleep(0L, 1L)\n  _root_.java.lang.Thread.sleep(-1L)\n  _root_.java.Thread.sleep(1L)\n  root.java.lang.Thread.sleep(1L)\n  _root_.java.lang.thread.sleep(1L)\n  _root_.java.lang.Thread.Sleep(1L)\n}\n";
+    let sleeps = run_clean(Lang::Scala, "case.scala", source)
+        .facts
+        .blocking_sleeps;
+    let lines: Vec<_> = sleeps.iter().map(|sleep| sleep.line).collect();
+    assert_eq!(
+        lines,
+        [2, 6],
+        "only the root-qualified 1L and 0L,1L sleeps record: {sleeps:?}"
+    );
+}

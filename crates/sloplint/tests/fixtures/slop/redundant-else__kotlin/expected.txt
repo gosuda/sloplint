@@ -1,3 +1,15 @@
-Checks.kt:5 info slop/redundant-else
 Checks.kt:11 info slop/redundant-else
 Checks.kt:18 info slop/redundant-else
+Checks.kt:5 info slop/redundant-else
+src/Checks.kt:13 info slop/redundant-else
+src/Checks.kt:22 info slop/redundant-else
+src/Checks.kt:27 info slop/redundant-else
+src/Checks.kt:34 info slop/redundant-else
+src/Checks.kt:5 info slop/redundant-else
+src/Constructors.kt:13 info slop/redundant-else
+src/Constructors.kt:5 info slop/redundant-else
+tests/LoopTest.kt:11 info slop/redundant-else
+tests/LoopTest.kt:13 info slop/redundant-else
+tests/LoopTest.kt:3 info slop/redundant-else
+tests/LoopTest.kt:4 info slop/redundant-else
+tests/LoopTest.kt:5 info slop/redundant-else

@@ -1,0 +1,2 @@
+# Positive: the wildcard hides triangle, which match would otherwise reject at run time.
+src/shapes.rkt:13 info agent/catch-all-match

@@ -1,1 +1,2 @@
+interop/base.ts:1 minor slop/single-impl-abstraction
 src/types.ts:1 minor slop/single-impl-abstraction

@@ -120,42 +120,50 @@ fn head_visibility(cx: &Cx<'_, '_>, n: Node<'_>, kind: &str) -> (Visibility, boo
     let inner = cx.innermost_container();
     let in_trait = matches!(inner, Some(Container::Trait { .. }));
     let mut visibility = visibility_of(cx, n, kind, in_trait);
-    if let Some(Container::Class {
-        exported: false, ..
-    }) = inner
-    {
+    if matches!(
+        inner,
+        Some(
+            Container::Class {
+                exported: false,
+                ..
+            } | Container::Trait { public: false }
+        )
+    ) {
         visibility = Visibility::Private;
     }
     (visibility, in_trait)
 }
 
-fn accessor_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
-    for anc in cx.ancestors() {
-        if matches!(
+fn accessor_owner<'t>(cx: &Cx<'t, '_>) -> Option<Node<'t>> {
+    cx.ancestors().find(|anc| {
+        matches!(
             anc.kind(),
             "property_declaration"
                 | "indexer_declaration"
                 | "event_declaration"
                 | "event_field_declaration"
-        ) {
-            if let Some(nm) = child_by_field(anc, "name") {
-                return text(cx, nm);
-            }
-            return "";
-        }
-    }
-    child_by_field(n, "name").map(|m| text(cx, m)).unwrap_or("")
+        )
+    })
 }
 
-fn extra_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
+fn extra_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>, member: Node<'_>) -> Option<&'s str> {
     match n.kind() {
-        "accessor_declaration" => Some(accessor_name(cx, n)),
+        "accessor_declaration" => Some(
+            child_by_field(member, "name")
+                .map(|m| text(cx, m))
+                .unwrap_or(""),
+        ),
         "destructor_declaration" => child_by_field(n, "name").map(|m| text(cx, m)),
         _ => Some(""),
     }
 }
 
-fn head_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>, kind: &str) -> Option<(&'s str, Pos)> {
+fn head_name<'s>(
+    cx: &Cx<'_, 's>,
+    n: Node<'_>,
+    kind: &str,
+    member: Node<'_>,
+) -> Option<(&'s str, Pos)> {
     if matches!(
         kind,
         "accessor_declaration"
@@ -163,33 +171,30 @@ fn head_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>, kind: &str) -> Option<(&'s str, P
             | "conversion_operator_declaration"
             | "destructor_declaration"
     ) {
-        return extra_name(cx, n).map(|nm| (nm, pos_of(n)));
+        return extra_name(cx, n, member).map(|nm| (nm, pos_of(n)));
     }
     child_by_field(n, "name").map(|m| (text(cx, m), pos_of(m)))
 }
 
-fn accessor_visibility(cx: &Cx<'_, '_>, current: Visibility, in_trait: bool) -> Visibility {
+fn accessor_visibility(
+    cx: &Cx<'_, '_>,
+    owner: Option<Node<'_>>,
+    current: Visibility,
+    in_trait: bool,
+) -> Visibility {
     if current != Visibility::Private || in_trait {
         return current;
     }
-    for anc in cx.ancestors() {
-        if matches!(
-            anc.kind(),
-            "property_declaration"
-                | "indexer_declaration"
-                | "event_declaration"
-                | "event_field_declaration"
-        ) {
-            if has_mod(cx, anc, "public") || has_mod(cx, anc, "protected") {
-                return Visibility::Exported;
-            }
-            if has_mod(cx, anc, "internal") {
-                return Visibility::Restricted;
-            }
-            return Visibility::Private;
-        }
+    let Some(owner) = owner else {
+        return current;
+    };
+    if has_mod(cx, owner, "public") || has_mod(cx, owner, "protected") {
+        Visibility::Exported
+    } else if has_mod(cx, owner, "internal") {
+        Visibility::Restricted
+    } else {
+        Visibility::Private
     }
-    current
 }
 
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
@@ -208,18 +213,28 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
     {
         return None;
     }
-    let sole_call = match child_by_field(n, "body") {
+    let body = child_by_field(n, "body");
+    let sole_call = match body {
         Some(b) if b.kind() == "block" || b.kind() == "arrow_expression_clause" => sole_call_of(b),
         Some(_) => return None,
         None => None,
     };
-    let (name, name_pos) = head_name(cx, n, kind)?;
+    let owner = if kind == "accessor_declaration" {
+        accessor_owner(cx)
+    } else {
+        None
+    };
+    let member = owner.unwrap_or(n);
+    let (name, name_pos) = head_name(cx, n, kind, member)?;
     let (visibility, in_trait) = head_visibility(cx, n, kind);
-    let visibility = if kind == "accessor_declaration" {
-        accessor_visibility(cx, visibility, in_trait)
+    let visibility = if any_named_child(member, |c| c.kind() == "explicit_interface_specifier") {
+        Visibility::Private
+    } else if kind == "accessor_declaration" {
+        accessor_visibility(cx, owner, visibility, in_trait)
     } else {
         visibility
     };
+    let partial_implementation = body.is_some() && has_mod(cx, member, "partial");
     let tested = cx.inside_test_module() || attr_hit(cx, n, TEST_ATTRS);
     let mut params = Vec::new();
     if let Some(pl) = child_by_field(n, "parameters") {
@@ -241,7 +256,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         name,
         name_pos,
         visibility,
-        signature_forced: has_mod(cx, n, "override"),
+        signature_forced: has_mod(cx, member, "override") || partial_implementation,
         entry_point: kind == "method_declaration" && name == "Main",
         in_test: tested,
         is_overload: false,

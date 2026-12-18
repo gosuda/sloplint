@@ -195,6 +195,142 @@ namespace My.App { public class C { } }
 }
 
 #[test]
+fn guarded_namespace_alternatives_are_local_and_unrelated_using_is_external() {
+    for head in [
+        "#if FOO\nnamespace Alpha.Beta\n#else\nnamespace Gamma.Delta\n#endif",
+        "namespace\n#if FOO\nAlpha.Beta\n#else\nGamma.Delta\n#endif",
+    ] {
+        let source = format!(
+            "using Newtonsoft.Json;\nusing Alpha.Util;\nusing Gamma.Util;\nusing FOO.Config;\n{head}\n{{ public class C {{ }} }}\n"
+        );
+        with_facts(&source, "case.cs", |facts| {
+            let roots: Vec<_> = facts.imports.iter().map(|i| i.external_root).collect();
+            assert_eq!(
+                roots,
+                [Some("Newtonsoft"), None, None, Some("FOO")],
+                "{head}"
+            );
+            assert!(
+                facts
+                    .types
+                    .iter()
+                    .any(|t| t.name == "C" && t.visibility == Visibility::Exported)
+            );
+        });
+    }
+}
+
+#[test]
+fn guarded_namespace_partial_does_not_inherit_global_access() {
+    let source = r#"public partial class Widget { }
+namespace
+#if FOO
+Alpha
+#else
+Beta
+#endif
+{ partial class Widget { } }
+"#;
+    with_facts(source, "case.cs", |facts| {
+        let access: Vec<_> = facts
+            .types
+            .iter()
+            .filter(|t| t.name == "Widget")
+            .map(|t| t.visibility)
+            .collect();
+        assert_eq!(access, [Visibility::Exported, Visibility::Restricted]);
+    });
+}
+
+#[test]
+fn guarded_namespace_placements_share_only_same_guard_access() {
+    let template = r#"#if X
+namespace Alpha
+#else
+namespace Beta
+#endif
+{ public partial class Widget { } }
+namespace
+#if GUARD
+Alpha
+#else
+Beta
+#endif
+{ partial class Widget { } }
+"#;
+    for (symbol, expected) in [
+        ("X", [Visibility::Exported, Visibility::Exported]),
+        ("DEBUG", [Visibility::Exported, Visibility::Restricted]),
+    ] {
+        with_facts(&template.replace("GUARD", symbol), "case.cs", |facts| {
+            let access: Vec<_> = facts
+                .types
+                .iter()
+                .filter(|t| t.name == "Widget")
+                .map(|t| t.visibility)
+                .collect();
+            assert_eq!(access.as_slice(), &expected[..], "guard {symbol}");
+        });
+    }
+}
+
+#[test]
+fn guarded_branch_parts_share_within_branch_only() {
+    let source = r#"partial class Widget { }
+#if X
+public partial class Widget { }
+partial class Widget { }
+#elif Y
+partial class Widget { }
+#else
+partial class Widget { }
+#endif
+"#;
+    with_facts(source, "case.cs", |facts| {
+        let access: Vec<_> = facts
+            .types
+            .iter()
+            .filter(|t| t.name == "Widget")
+            .map(|t| t.visibility)
+            .collect();
+        assert_eq!(
+            access,
+            [
+                Visibility::Restricted,
+                Visibility::Exported,
+                Visibility::Exported,
+                Visibility::Restricted,
+                Visibility::Restricted,
+            ]
+        );
+    });
+}
+
+#[test]
+fn guarded_file_scoped_namespace_blocks_later_global_access() {
+    for header in [
+        "#if X\nnamespace Alpha;\n#else\nnamespace Beta;\n#endif",
+        "#if X\n#if Y\nnamespace Alpha;\n#endif\n#endif",
+    ] {
+        let source =
+            format!("public partial class Widget {{ }}\n{header}\npartial class Widget {{ }}\n");
+        with_facts(&source, "case.cs", |facts| {
+            let access: Vec<_> = facts
+                .types
+                .iter()
+                .filter(|t| t.name == "Widget")
+                .map(|t| t.visibility)
+                .collect();
+            assert_eq!(
+                access,
+                [Visibility::Exported, Visibility::Restricted],
+                "{header}"
+            );
+        });
+    }
+}
+
+#[test]
 fn awaited_call_in_catch_keeps_its_callee() {
     let source = r#"public class C {
     public async Task M() {

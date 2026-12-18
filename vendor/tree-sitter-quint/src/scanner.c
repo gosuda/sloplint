@@ -18,7 +18,21 @@ enum TokenType {
   CHAIN_BREAK,
   OPERATOR_BREAK,
   ERROR_SENTINEL,
+  INVARIANT,
+  OBSERVATION,
 };
+
+static bool scan_property_qualifier(TSLexer *lexer, enum TokenType symbol) {
+  const char *word = symbol == INVARIANT ? q_invariant : q_observation;
+  for (; *word; word++) {
+    if (lexer->lookahead != *word) return false;
+    lexer->advance(lexer, false);
+  }
+  if (lexer->lookahead < 128 && q_ident((unsigned char)lexer->lookahead)) return false;
+  lexer->mark_end(lexer);
+  lexer->result_symbol = symbol;
+  return true;
+}
 
 static void skip_space(TSLexer *lexer, bool *newline) {
   while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
@@ -210,6 +224,10 @@ bool tree_sitter_quint_external_scanner_scan(
       return true;
     }
     skip_space(lexer, &newline);
+    if (valid_symbols[INVARIANT] && lexer->lookahead == 'i')
+      return scan_property_qualifier(lexer, INVARIANT);
+    if (valid_symbols[OBSERVATION] && lexer->lookahead == 'o')
+      return scan_property_qualifier(lexer, OBSERVATION);
     unsigned doc_prefix = 0;
     if (lexer->lookahead == '/') {
       lexer->mark_end(lexer);

@@ -26,8 +26,21 @@ Date: 2026-11-19.
   (`source_file` and `module_body` repeat `seq($._top_decl, repeat(prec(-1, ';')))`,
   so a leading `;` before any declaration still errors), and decl/spec
   rules ending in `optional(';')` are wrapped in `prec.right` so the `;`
-  binds to the declaration rather than reading as a stray. Apply the patch
-  to upstream `grammar.js` and regenerate to reproduce `src/`.
+  binds to the declaration rather than reading as a stray. Object and array
+  allocations share a type rule so that the dimensions in
+  `new Types.Item[Width()]` stay inside the allocation. Block comments are
+  an external scanner token that follows Dafny 4.11's nested comment
+  scanner: `/*` and `*/` pairs nest, `/** ... **/` and star banners close
+  at the first balancing `*/`, and an unterminated comment stays a parse
+  error. The upstream regex token ended `**/` late and could swallow code
+  up to a later `*/`. `string_literal` is one token, so a `/*` inside a
+  string cannot open a comment. Variable declarations take attributes
+  where Dafny 4.11's parser does: before each later variable
+  (`var lo, {:ghost} hi := Pick();`), before `:|`
+  (`var n {:trigger P(n)} :| P(n);`, also in `var` let expressions) and
+  after `:| assume` (`:| assume {:axiom} e`). Apply the patch to upstream
+  `grammar.js`, `src/scanner.c`, `test/corpus/sloplint_block_comments.txt`
+  and `test/corpus/sloplint_var_attributes.txt`, then regenerate `src/`.
 
 ## Why
 
@@ -37,26 +50,43 @@ the language's declaration, statement, and expression forms, including the
 specification clauses (`requires`, `ensures`, `invariant`, `decreases`) that
 the sloplint adapter deliberately leaves unmapped.
 
+Dafny proof statements can precede an operand. In `a ==> assert b; b`, the
+assertion and the resulting expression belong to the right side of the
+implication. The expression after the semicolon is required.
+
+In `requires` and `assert`, a colon distinguishes a decimal label from the
+first operand of a comparison. A label can also name a loop. Only one
+underscore can separate adjacent digits. Hexadecimal and real literals cannot
+name labels. `ensures` and `invariant` do not take labels. An assertion in an
+initializer must have a result expression.
+
 ## Regenerating src/
 
 - Regenerate with `tree-sitter generate --abi 15` from this directory
   (tree-sitter CLI 0.27.1). The committed `src/parser.c` carries
-  `#define LANGUAGE_VERSION 15` and `EXTERNAL_TOKEN_COUNT 15`; the
+  `#define LANGUAGE_VERSION 15` and `EXTERNAL_TOKEN_COUNT 16`; the
   tree-sitter 0.27 runtime used by sloplint loads ABI 15.
-- `src/parser.c` is 48,006,461 bytes (`STATE_COUNT 21367`), below GitHub's
-  100 MB blob limit, so it is committed plain (no `parser.c.zst` packing,
+- `src/parser.c` is 104,386,106 bytes (`STATE_COUNT 42054`), below GitHub's
+  100 MiB blob limit, so it is committed plain (no `parser.c.zst` packing,
   no `.gitignore`).
 - `src/scanner.c` is upstream's external scanner for context-sensitive
   tokens (generic brackets, `|` cardinality/comprehension families, `>>`
-  split-close); it is kept verbatim.
+  split-close) plus the nested block comment token from
+  `sloplint-grammar.patch`.
 - Upstream `test/` holds only `test/parse-suite.js`, a node runner script,
-  not a tree-sitter corpus, so there is no `test/corpus/` to vendor and
-  `tree-sitter test` runs zero tests here. Grammar coverage is instead
-  pinned by `crates/sloplint-syntax/tests/grammar_gaps/dafny.rs`.
+  not a tree-sitter corpus. `test/corpus/sloplint_block_comments.txt`
+  holds the six local block comment cases and
+  `test/corpus/sloplint_var_attributes.txt` the seven variable attribute
+  cases, so `tree-sitter test` runs those thirteen cases. Adapter-visible
+  shapes are pinned by `crates/sloplint-syntax/tests/grammar_gaps/dafny.rs`.
 
 ## Node kinds the sloplint adapter reads
 
-From `src/node-types.json` (326 entries, 178 named) at the pinned revision.
+Constructor calls accept named arguments such as `new Plan(weight := Scale(factor := 3))`. Array dimensions still require expressions.
+
+From `src/node-types.json` (324 entries, 178 named; the pinned revision
+has 326, and the token `string_literal` drops its anonymous `"` and `""`
+entries).
 Only `call_expression` (`function`, `type_arguments`) and the declaration
 nodes (`method_decl`, `function_decl`, `constructor_decl`, `iterator_decl`,
 `class_decl`, `trait_decl`, `datatype_decl`, `newtype_decl`,
@@ -65,18 +95,24 @@ nodes (`method_decl`, `function_decl`, `constructor_decl`, `iterator_decl`,
 other kind the adapter reads is field-less, so the adapter uses positional
 named-child access throughout.
 
-## Known gaps (upstream, documented in the grammar README)
+## Known gaps
 
 - Float literals `.5` / `42.` (leading/trailing-dot forms).
 - Empty `match` expressions/statements.
 - Backtick frame expressions in `reads`/`modifies` clauses.
 - Digit-leading member names and a few other `Remaining Known Issues`
   entries (~1.5% of the grammar's 1,400-file corpus).
+- Attributes after `else` and after a right-hand side
+  (`var q := p {:myAttr p};`).
+- `@` attributes are accepted wherever `{:...}` attributes are, although
+  Dafny 4.11 rejects them inside statements (`var k @A :| P(k);`).
+- Some long arithmetic or relational chains, such as a six-line `calc`
+  over products, error even though Dafny 4.11 accepts them.
 
 ## Size
 
-- `src/parser.c`: 48,006,461 bytes (`STATE_COUNT 21367`).
-- `src/scanner.c`: 15,013 bytes.
+- `src/parser.c`: 104,386,106 bytes (`STATE_COUNT 42054`).
+- `src/scanner.c`: 11,906 bytes.
 
 ## Compiler warnings
 

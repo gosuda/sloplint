@@ -1,6 +1,6 @@
 # tree-sitter-quint (vendored by sloplint)
 
-Date: 2026-11-19.
+Date: 2026-12-13.
 
 ## Origin
 
@@ -25,12 +25,14 @@ Date: 2026-11-19.
   `docs/`, `editors/`, `scripts/`, `test/{audit,benchmark,fixtures,highlight,query,reference-quint033,scanner}`,
   and the non-Rust bindings (`bindings/{c,go,java,node,python,swift,zig}`).
   None of these is read by the Rust build, the corpus runner, or regeneration.
-- `sloplint-grammar.patch` holds one hunk, the `src/quint_boundaries.h`
-  deviation below. `grammar.js` and `grammar/definition-boundaries.js`
-  are vendored verbatim, so the grammar diff versus the upstream
-  revision is zero; a future grammar fix extends the same patch.
-- `src/quint_boundaries.h` carries one local deviation: `max_align_t
-  data[]` in `QArena` is replaced by a `QAlign` union (`long long`,
+- `sloplint-grammar.patch` records the scanner portability change and
+  local support for the Quint 0.35 property qualifiers. It includes
+  `grammar.js`, `grammar/definition-boundaries.js`, `src/scanner.c`,
+  `src/quint_boundaries.h` and `test/corpus/sloplint_properties.txt`.
+  The pinned grammar targets Quint 0.33.0 and lacks these qualifiers.
+  No upstream patch was used.
+- For MSVC, `src/quint_boundaries.h` replaces `max_align_t
+  data[]` in `QArena` with a `QAlign` union (`long long`,
   `long double`, `void *`, `void (*)(void)`) and `q_allocate` uses
   `sizeof(QAlign)` for the stride. MSVC's C mode has no `max_align_t` even
   under `/std:c11` (`error C2061`), which broke every Windows lane. The
@@ -54,13 +56,14 @@ Date: 2026-11-19.
   Upstream regeneration is `bun run generate` (`tree-sitter generate`) with
   `node scripts/generate-reference-atn.mjs --check` asserting the generated
   tree matches `src/`.
-- sloplint did not regenerate: `grammar.js` is verbatim, so the committed
-  `src/parser.c` (4,529,130 bytes, `LANGUAGE_VERSION 15`, `STATE_COUNT 3886`,
-  `EXTERNAL_TOKEN_COUNT 14`) is the upstream artifact. Verified 2026-11-19:
-  running `tree-sitter generate` with CLI 0.27.1 in a scratch copy of this
-  directory reproduces `src/` byte for byte (only `src/tree_sitter/*.h`
-  are rewritten, identically), so the committed tree is also what the newer
-  CLI emits.
+- Local regeneration: `tree-sitter generate --abi=15` with CLI 0.27.1
+  and Node, followed by `tree-sitter test` in an isolated copy. The
+  manifest records upstream's 0.27.0. Only 0.27.1 was available locally;
+  it first reproduced the unmodified vendored `src/` byte for byte.
+  The patched `src/parser.c` is 4,786,788 bytes (`LANGUAGE_VERSION 15`,
+  `STATE_COUNT 4085`, `EXTERNAL_TOKEN_COUNT 16`). Reversing the previous
+  patch locally, applying the full replacement with zero fuzz and
+  regenerating reproduces the patched `src/` byte for byte.
 - `src/scanner.c` is a C external scanner plus three header files the
   scanner includes (`quint_033_atn.h`, `quint_boundaries.h`,
   `quint_scanner_boundary_state.h`); all four are kept, and
@@ -72,6 +75,22 @@ Date: 2026-11-19.
   routes only the language's standard `.qnt` extension
   (https://quint-lang.org/docs/content/docs/lang).
 
+## Module properties
+
+Quint 0.35.0 accepts `invariant bounded = n >= 0` and
+`observation reaches(k: int): bool = n == k` at module scope. The grammar
+shares operator signatures and body fields with other operators, but keeps
+these qualifiers out of local definitions (`QNT017`). The scanner matches
+whole words at declaration heads only. Names such as `val invariant`
+and calls such as `observation(x)` still use identifiers.
+
+The boundary recognizer uses a distinct token kind for the two words so
+that the token cache cannot confuse them with ordinary identifiers. The
+pinned 0.33 automaton can match that kind as either a lowercase identifier
+or a qualifier with the signature of `temporal`. The grammar determines
+which use is legal. Without these boundaries a unary minus after a local
+initializer can be mistaken for subtraction, leaving a missing body.
+
 ## Construct mapping (Quint to linter concepts)
 
 Quint is a specification language; the mapping below is what the sloplint
@@ -80,7 +99,7 @@ rule and no new concept was added for Quint.
 
 | Quint construct | Linter concept |
 |---|---|
-| `operator_definition` (`def`, `pure def`, `action`, `temporal`, `run`, `nondet` via the `qualifier` field) | Function-like unit (`Function`; module level, nested ones are `Private`) |
+| `operator_definition` (`def`, `pure def`, `action`, `temporal`, `run`, `invariant`, `observation` (module-only), `nondet` via the `qualifier` field) | Function-like unit (`Function`; module level, nested ones are `Private`) |
 | `value_definition` (`val`, `pure val`) | Function-like unit (`Function`; module level, nested ones are `Private`) |
 | `lambda_expression` | Closure (`Closure`) |
 | `parameter`, `annotated_parameter` | Parameter (`Param`, with `int`/`str`/`bool` primitive kinds) |
@@ -112,7 +131,7 @@ that name with consecutive literal arguments, and `grep/contiguous-log-literal`
 otherwise stays silent.
 
 Unmapped (left silent on purpose; a rule that needs one of these never
-fires on Quint): definition qualifiers (`pure`, `action`, `temporal`, `run`
+fires on Quint): definition qualifiers (`pure`, `action`, `temporal`, `run`, `invariant`, `observation`
 carry no call-graph meaning the linter counts); `assumption_declaration`
 (proof obligation, not code); `and_block_expression` /
 `or_block_expression` (pure boolean-operator blocks, no choice); nondet
@@ -127,9 +146,10 @@ dynamic lookup), `slop/zombie-catch` (no catch), `complexity/mutable-span`
 (mutation is module-level state, covered by `agent/ambient-global-state`
 instead of function-scoped spans).
 
-## Corpora (upstream, run from this directory with tree-sitter-cli 0.27.x)
+## Corpora (run from this directory with tree-sitter-cli 0.27.x)
 
-- `test/corpus`: 24 files, all pass under `tree-sitter test`.
+- `test/corpus`: 290 upstream cases and 10 local property and rejection cases
+  pass under `tree-sitter test`.
 - `test/fixtures/benchmark` (not vendored): 348 `.qnt` programs behind
   `bun run test:audit:quick`; the grammar tracks the Quint 0.33.0 compiler
   one to one (`Package versions track Quint compiler releases directly.
@@ -137,6 +157,11 @@ instead of function-scoped spans).
 
 ## Known limits
 
+- This is a property-declaration backport, not a full Quint 0.35 grammar
+  update. The 0.33 type-variable rules remain in force. Built-in name
+  redefinitions are a compiler diagnostic, not a syntax check. A trailing
+  comma after an assignment in a plain action block is still invalid,
+  as are missing property names and missing expressions after `=`.
 - The grammar is expression-oriented: `if` is `if_expression` (no
   statement form, no `else if` node), and there is no `for`/`while`
   statement node; repetition is `all`/`any` blocks and recursion is a

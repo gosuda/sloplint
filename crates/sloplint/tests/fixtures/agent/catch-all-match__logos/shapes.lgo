@@ -1,0 +1,73 @@
+package shapes
+
+type Circle struct{ R float64 }
+type Square struct{ S float64 }
+type Triangle struct{ B, H float64 }
+
+type Shape interface {
+	Circle | Square | Triangle
+}
+
+func Area(s Shape) float64 {
+	switch v := s.(type) {
+	case Circle:
+		return 3 * v.R * v.R
+	case Square:
+		return v.S * v.S
+	default:
+		return 0
+	}
+}
+
+func HasTrianglePartner(first, second Shape) bool {
+	if first != nil {
+		switch second.(type) {
+		case Circle, Square:
+			return false
+		case nil:
+			return false
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+type Token interface {
+	int | string | bool
+}
+
+func TokenKind(t Token, example any) int {
+	if t := example; t == nil {
+		return -1
+	}
+	switch t := t.(type) {
+	case int:
+		return t
+	case string:
+		return len(t)
+	default:
+		return 0
+	}
+}
+
+func Sides(s Shape) int {
+	return switch s.(type) {
+	case Triangle => 3
+	case Square => 4
+	default => 0
+	}
+}
+
+func Measure(input Shape) (s Shape, extent float64) {
+	s = input
+	switch v := s.(type) {
+	case Circle:
+		extent = v.R
+	case Square:
+		extent = v.S
+	default:
+		extent = -1
+	}
+	return
+}

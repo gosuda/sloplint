@@ -1,0 +1,3 @@
+# Near-miss: sleeps in bench, example, and library roles stay silent; zero and
+# negative durations never block; bare `sleep` without a static import is
+# unknown; an imported `mylib.Thread` shadows the standard sleep.

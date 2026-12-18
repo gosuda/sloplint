@@ -1,0 +1,2 @@
+# Positive: five nested if forms reach depth 5.
+src/scale.rkt:2 info complexity/nesting-depth

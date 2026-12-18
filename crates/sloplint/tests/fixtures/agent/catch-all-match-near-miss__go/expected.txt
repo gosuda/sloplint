@@ -1,1 +1,2 @@
 # Wildcard over integer literals is not enum-like.
+# Go is excluded from the rule: expression, type-switch, and select defaults never fire.

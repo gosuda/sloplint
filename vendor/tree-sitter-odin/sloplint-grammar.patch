@@ -223,15 +223,6 @@
            ')',
          ),
        ),
-@@ -286,7 +399,7 @@
-     parameters: $ => seq(
-       '(',
-       optional(seq(
--        commaSep1(choice($.parameter, $.default_parameter)),
-+        commaSep1(choice($.parameter, $.default_parameter, '..')),
-         optional(','),
-       )),
-       ')',
 @@ -298,6 +411,7 @@
      _param_header: $ => seq(
        optional($.tag),
@@ -673,7 +664,7 @@
      return_statement: $ => prec.right(1, seq(
        'return',
        optional($.tag),
-@@ -528,23 +894,38 @@
+@@ -528,23 +894,39 @@
      label_statement: $ => seq(
        $.expression,
        ':',
@@ -704,6 +695,7 @@
 +    tagged_call_expression: $ => seq($.tag, choice($.call_expression, $.selector_call_expression)),
 +
      _expression_no_tag: $ => choice(
++      alias($._value_directive, $.tag),
 +      $.tag,
        $.unary_expression,
        $.binary_expression,
@@ -715,7 +707,7 @@
        $.index_expression,
        $.slice_expression,
        $.range_expression,
-@@ -556,16 +937,19 @@
+@@ -556,16 +938,19 @@
        $.or_continue_expression,
        $.or_break_expression,
        $.identifier,
@@ -737,7 +729,7 @@
        field('argument', $.expression),
      )),
  
-@@ -624,9 +1008,11 @@
+@@ -624,11 +1009,13 @@
      )),
  
      call_expression: $ => prec.left(PREC.CALL, seq(
@@ -748,9 +740,12 @@
 +        // `f(, x)` — an empty first argument (ObjC runtime calls)
 +        optional(','),
          commaSep1(seq(
-           field('argument', choice($.expression, $.array_type, $.struct_type, $.pointer_type, $.procedure)),
+-          field('argument', choice($.expression, $.array_type, $.struct_type, $.pointer_type, $.procedure)),
++          field('argument', choice($.expression, $.array_type, $.bit_set_type, $.struct_type, $.pointer_type, $.procedure)),
            optional(seq('=', choice($.expression))),
-@@ -674,7 +1060,8 @@
+         )),
+         optional(','),
+@@ -674,7 +1061,8 @@
      cast_expression: $ => prec.left(PREC.CAST, seq(
        choice(
          seq('(', choice($.pointer_type, $.array_type, $._procedure_type), ')', optional($.expression)),
@@ -760,7 +755,7 @@
          seq('auto_cast', $.expression),
        ),
      )),
-@@ -699,6 +1086,7 @@
+@@ -699,6 +1087,7 @@
  
      type: $ => prec.right(choice(
        $.identifier,
@@ -768,7 +763,7 @@
        $.pointer_type,
        $.variadic_type,
        $.array_type,
-@@ -718,24 +1106,59 @@
+@@ -718,29 +1107,66 @@
        $.empty_type,
        $.polymorphic_type,
        $.conditional_type,
@@ -829,18 +824,17 @@
 +      '}',
 +    )),
  
++    _bit_set_element: $ => choice($.constant_type, $.expression, $.enum_type),
++
      bit_set_type: $ => seq(
        'bit_set',
-@@ -760,7 +1183,7 @@
-     tuple_type: $ => seq(
-       '(',
-       optional(seq(
--        commaSep1(choice($.type, $.named_type, $.default_type)),
-+        commaSep1(choice($.type, $.named_type, $.default_type, '..')),
-         optional(','),
-       )),
-       ')',
-@@ -769,7 +1192,7 @@
+       '[',
+-      choice($.constant_type, $.expression),
++      $._bit_set_element,
+       optional(seq(';', $.type)),
+       ']',
+     ),
+@@ -769,7 +1195,7 @@
      struct_type: $ => prec(1, seq(
        'struct',
        optional($.polymorphic_parameters),
@@ -849,7 +843,7 @@
        repeat1(seq(
          '{',
          optional($._struct_members),
-@@ -785,9 +1208,12 @@
+@@ -785,9 +1211,12 @@
      struct_member: $ => seq(
        commaSep1(seq(optional('using'), $.identifier)),
        ':',
@@ -863,7 +857,20 @@
  
      ),
  
-@@ -844,7 +1270,24 @@
+@@ -795,8 +1224,10 @@
+       'enum',
+       optional(field('underlying_type', $.type)),
+       '{',
+-      commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
+-      optional(','),
++      optional(seq(
++        commaSep1(seq($.identifier, optional(seq('=', $.expression)))),
++        optional(','),
++      )),
+       '}',
+     ),
+ 
+@@ -844,7 +1275,24 @@
      struct: $ => seq(
        optional(choice(
          seq('[', optional(choice('dynamic', '^', '?', $.expression)), ']', $.type),
@@ -889,7 +896,27 @@
        )),
        // $.type,
        '{',
-@@ -893,12 +1336,94 @@
+@@ -872,14 +1320,17 @@
+     bit_set: $ => seq(
+       'bit_set',
+       '[',
+-      $.expression,
++      $._bit_set_element,
+       optional(seq(
+         ';',
+         field('underlying_type', $.type),
+       )),
+       ']',
+       '{',
+-      commaSep($.expression),
++      optional(seq(
++        commaSep1($.expression),
++        optional(','),
++      )),
+       '}',
+     ),
+ 
+@@ -893,12 +1344,95 @@
        $.type,
        '{',
        optional(seq(
@@ -964,6 +991,7 @@
 +          prec.dynamic(1, $._matrix_key),
 +          $.expression,
 +          $.array_type,
++          $.bit_set_type,
 +          $.struct_type,
 +          $.pointer_type,
 +        ))),
@@ -985,11 +1013,12 @@
      struct_field: $ => prec.right(seq(
        $.expression,
        optional(seq(
-@@ -975,7 +1500,10 @@
+@@ -975,7 +1509,11 @@
  
      uninitialized: _ => '---',
  
 -    tag: _ => token(seq(/#[a-zA-Z_][a-zA-Z0-9_]*/, optional(seq('(', /\w*/, ')')))),
++    _value_directive: _ => token(/#(procedure|file|line|caller_location|caller_expression|directory)/),
 +    // The parenthesized part lives in the grammar rules, not the token, so
 +    // `#assert(...)`/`#config(...)` at declaration scope and `#align (8)` with
 +    // whitespace all reach real argument lists instead of one opaque token.
@@ -997,7 +1026,7 @@
  
      identifier: _ => /[_\p{XID_Start}][_\p{XID_Continue}]*/u,
  
-@@ -1058,3 +1586,45 @@
+@@ -1058,3 +1596,45 @@
  function sep1(rule, sep) {
    return seq(rule, repeat(seq(sep, rule)));
  }

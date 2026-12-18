@@ -1,0 +1,8 @@
+# Positive: a void handler body, log-then-raise of the same exception, and the void procedure as a handler.
+src/settings.rkt:5 info slop/zombie-catch
+src/settings.rkt:9 info slop/zombie-catch
+src/settings.rkt:15 info slop/zombie-catch
+src/settings.rkt:19 info slop/zombie-catch
+src/settings.rkt:23 info slop/zombie-catch
+src/settings.rkt:27 info slop/zombie-catch
+src/settings.rkt:31 info slop/zombie-catch

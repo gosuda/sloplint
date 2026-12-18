@@ -1,4 +1,4 @@
-use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, FieldCopy, Pos};
+use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion, CallKind, FieldCopy};
 use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
@@ -121,6 +121,9 @@ fn ident_prefix_len(s: &str) -> usize {
     }
     n
 }
+fn prefixed(cx: &Cx<'_, '_>, value: Node<'_>) -> bool {
+    text(cx, value).starts_with("$$")
+}
 fn has_short_template(cx: &Cx<'_, '_>, value: Node<'_>) -> bool {
     let mut cursor = value.walk();
     let mut prev_dollar = false;
@@ -143,9 +146,27 @@ fn has_short_template(cx: &Cx<'_, '_>, value: Node<'_>) -> bool {
     false
 }
 fn is_interpolated(cx: &Cx<'_, '_>, value: Node<'_>) -> bool {
-    has_child_kind(value, "interpolation") || has_short_template(cx, value)
+    has_child_kind(value, "interpolation")
+        || (!prefixed(cx, value) && has_short_template(cx, value))
+}
+fn prefixed_static_run(cx: &Cx<'_, '_>, value: Node<'_>) -> u32 {
+    let mut cursor = value.walk();
+    let mut best = 0;
+    let mut run = 0;
+    for child in value.children(&mut cursor) {
+        if child.kind() == "string_content" {
+            run += narrow(text(cx, child).chars().count());
+        } else {
+            best = best.max(run);
+            run = 0;
+        }
+    }
+    best.max(run)
 }
 fn static_run(cx: &Cx<'_, '_>, value: Node<'_>) -> u32 {
+    if prefixed(cx, value) {
+        return prefixed_static_run(cx, value);
+    }
     let mut cursor = value.walk();
     let mut kept: Vec<&str> = Vec::new();
     let mut pending = false;
@@ -223,6 +244,10 @@ fn value_shape<'s>(cx: &Cx<'_, 's>, value: Node<'_>) -> ArgShape<'s> {
         "string_literal" | "multiline_string_literal" => {
             if is_interpolated(cx, value) {
                 ArgShape::Concat {
+                    longest_static: static_run(cx, value),
+                }
+            } else if prefixed(cx, value) {
+                ArgShape::Str {
                     longest_static: static_run(cx, value),
                 }
             } else {
@@ -327,11 +352,6 @@ pub(crate) fn struct_copy<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<
         fields: narrow(named.len()),
         source: if source == Some("this") { None } else { source },
     })
-}
-
-pub(crate) fn blocking_sleep(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
-    let callee = callee_node(n)?;
-    crate::lang::java::sleeps::thread_sleep(cx, n, callee, iter_value_args(n), "import")
 }
 
 pub(crate) fn dynamic_site(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str> {

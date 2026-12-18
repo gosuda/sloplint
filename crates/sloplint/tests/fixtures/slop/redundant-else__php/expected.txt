@@ -1,0 +1,8 @@
+guards.php:9 info slop/redundant-else
+guards.php:18 info slop/redundant-else
+guards.php:27 info slop/redundant-else
+guards.php:36 info slop/redundant-else
+guards.php:46 info slop/redundant-else
+guards.php:57 info slop/redundant-else
+guards.php:67 info slop/redundant-else
+guards.php:77 info slop/redundant-else

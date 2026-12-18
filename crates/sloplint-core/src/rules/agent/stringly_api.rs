@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::Strictness;
-use crate::facts::{FileFacts, Param, PrimitiveKind};
+use crate::facts::{FileFacts, Param, PrimitiveKind, powershell_primitive};
 use crate::finding::{Confidence, Finding, Level, Severity};
 use crate::lang::Lang;
 use crate::role::{RolePolicy, Shift};
@@ -75,7 +75,7 @@ impl FileRule for StringlyApi {
             if !function.actionable_api() || function.is_overload {
                 continue;
             }
-            let Some((start, len)) = longest_run(&function.params) else {
+            let Some((start, len)) = longest_run(facts.lang, &function.params) else {
                 continue;
             };
             let Some(severity) = self
@@ -109,36 +109,33 @@ impl FileRule for StringlyApi {
     }
 }
 
-fn longest_run(params: &[Param<'_>]) -> Option<(usize, usize)> {
+fn longest_run(lang: Lang, params: &[Param<'_>]) -> Option<(usize, usize)> {
     let mut best = (0usize, 0usize);
     let mut start = 0usize;
-    let mut kind = PrimitiveKind::Other;
-    let mut ty: Option<&str> = None;
-    let mut open = false;
+    let mut open = None;
     for (index, param) in params.iter().enumerate() {
-        if open && joins_run(param, kind, ty) {
+        let next = counts(param).then(|| (param.primitive_kind, run_type(lang, param)));
+        if open == next {
             continue;
         }
-        if open {
+        if open.is_some() {
             best = longer(best, (start, index - start));
         }
-        if counts(param) {
-            start = index;
-            kind = param.primitive_kind;
-            ty = param.ty;
-            open = true;
-        } else {
-            open = false;
-        }
+        start = index;
+        open = next;
     }
-    if open {
+    if open.is_some() {
         best = longer(best, (start, params.len() - start));
     }
     (best.1 > 0).then_some(best)
 }
 
-fn joins_run(param: &Param<'_>, kind: PrimitiveKind, ty: Option<&str>) -> bool {
-    counts(param) && param.primitive_kind == kind && param.ty == ty
+fn run_type<'s>(lang: Lang, param: &Param<'s>) -> Option<&'s str> {
+    if lang == Lang::PowerShell {
+        param.ty.map(|ty| powershell_primitive(ty).0)
+    } else {
+        param.ty
+    }
 }
 
 fn longer(current: (usize, usize), candidate: (usize, usize)) -> (usize, usize) {
@@ -224,6 +221,9 @@ mod tests {
             missing_annotations: Vec::new(),
             cognitive: 0,
             max_depth: 0,
+            body_start_byte: 0,
+            end_byte: u32::MAX,
+            shadow_params: Vec::new(),
             deepest_line: 12,
             end_line: 12,
             sole_call: None,
@@ -235,10 +235,10 @@ mod tests {
         build(preset.options, &Settings::default()).expect("strict preset builds")
     }
 
-    fn names(rule: &dyn FileRule, functions: Vec<Function<'_>>) -> Vec<String> {
+    fn names(lang: Lang, rule: &dyn FileRule, functions: Vec<Function<'_>>) -> Vec<String> {
         let source = "fn f() {}\n";
         let facts = FileFacts {
-            lang: Lang::Rust,
+            lang,
             path: "src/lib.rs",
             source,
             line_starts: line_starts(source),
@@ -255,12 +255,15 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         };
@@ -281,6 +284,7 @@ mod tests {
     fn same_kind_triple_flags_while_mixed_and_pairs_stay_silent() {
         let rule = strict();
         let found = names(
+            Lang::Rust,
             rule.as_ref(),
             vec![
                 function(
@@ -309,6 +313,7 @@ mod tests {
     fn bigint_and_rust_widths_break_the_run_while_identical_text_joins() {
         let rule = strict();
         let mixed = names(
+            Lang::Rust,
             rule.as_ref(),
             vec![
                 function(
@@ -331,6 +336,7 @@ mod tests {
         );
         assert!(mixed.is_empty());
         let found = names(
+            Lang::Rust,
             rule.as_ref(),
             vec![function(
                 "same_text",
@@ -346,6 +352,108 @@ mod tests {
     }
 
     #[test]
+    fn only_powershell_joins_mixed_case_aliases_and_qualified_primitives() {
+        let rule = strict();
+        for (kind, first, second, third) in [
+            (
+                PrimitiveKind::Str,
+                "[String]",
+                "[SYSTEM.String]",
+                "[string]",
+            ),
+            (
+                PrimitiveKind::Int,
+                "[System.Int32]",
+                "[INT]",
+                "[system.int32]",
+            ),
+            (PrimitiveKind::Bool, "[BOOL]", "[System.Boolean]", "[bool]"),
+            (PrimitiveKind::Int, "[int]", "[Int32]", "[System.Int32]"),
+            (PrimitiveKind::Int, "[LONG]", "[Int64]", "[System.Int64]"),
+            (PrimitiveKind::Int, "[Int16]", "[short]", "[System.Int16]"),
+            (
+                PrimitiveKind::Bool,
+                "[bool]",
+                "[BOOLEAN]",
+                "[System.Boolean]",
+            ),
+            (
+                PrimitiveKind::Bool,
+                "[switch]",
+                "[SWITCH]",
+                "[System.Management.Automation.SwitchParameter]",
+            ),
+        ] {
+            for ty in [first, second, third] {
+                assert_eq!(powershell_primitive(ty).1, kind, "{ty}");
+            }
+            let signature = || {
+                function(
+                    "Set-Values",
+                    vec![
+                        typed("First", kind, first),
+                        typed("Second", kind, second),
+                        typed("Third", kind, third),
+                    ],
+                )
+            };
+            let found = names(Lang::PowerShell, rule.as_ref(), vec![signature()]);
+            assert!(
+                matches!(found.as_slice(), [message] if message.contains("First, Second, Third")),
+                "{first}, {second}, {third}: {found:?}"
+            );
+            assert!(names(Lang::Rust, rule.as_ref(), vec![signature()]).is_empty());
+        }
+    }
+
+    #[test]
+    fn powershell_switch_and_wider_integers_break_alias_runs() {
+        let rule = strict();
+        let found = names(
+            Lang::PowerShell,
+            rule.as_ref(),
+            vec![
+                function(
+                    "Set-Flags",
+                    vec![
+                        typed("Visible", PrimitiveKind::Bool, "[bool]"),
+                        typed("Force", PrimitiveKind::Bool, "[switch]"),
+                        typed("Enabled", PrimitiveKind::Bool, "[System.Boolean]"),
+                    ],
+                ),
+                function(
+                    "Set-Range",
+                    vec![
+                        typed("Start", PrimitiveKind::Int, "[System.Int32]"),
+                        typed("Offset", PrimitiveKind::Int, "[System.Int64]"),
+                        typed("End", PrimitiveKind::Int, "[int]"),
+                    ],
+                ),
+                function(
+                    "Set-Limits",
+                    vec![
+                        typed("Min", PrimitiveKind::Int, "[Int16]"),
+                        typed("Value", PrimitiveKind::Int, "[int]"),
+                        typed("Max", PrimitiveKind::Int, "[short]"),
+                    ],
+                ),
+            ],
+        );
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn powershell_arrays_are_not_scalar_parameters() {
+        for ty in [
+            "[string[]]",
+            "[Int32[]]",
+            "[System.Boolean[,]]",
+            "[switch[]]",
+        ] {
+            assert_eq!(powershell_primitive(ty), (ty, PrimitiveKind::Other));
+        }
+    }
+    #[test]
     fn defaulted_keyword_and_overload_params_break_the_run() {
         let rule = strict();
         let mut defaulted: Vec<Param<'_>> = vec![plain("prog", PrimitiveKind::Str)];
@@ -357,6 +465,7 @@ mod tests {
         let mut overloaded = function("overloaded", triple());
         overloaded.is_overload = true;
         let found = names(
+            Lang::Rust,
             rule.as_ref(),
             vec![
                 function("defaulted", defaulted),
@@ -394,7 +503,11 @@ mod tests {
             "strict reports at info"
         );
         let rule = strict();
-        let found = names(rule.as_ref(), vec![function("triple", triple())]);
+        let found = names(
+            Lang::Rust,
+            rule.as_ref(),
+            vec![function("triple", triple())],
+        );
         assert_eq!(
             found.len(),
             1,

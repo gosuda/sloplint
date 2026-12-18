@@ -1,3 +1,4 @@
-# Positive: both names are in the fixed generic list.
+# Positive: each name is in the fixed generic list; a private constructor leaves the class public.
 src/names.scala:2 minor grep/generic-name
 src/names.scala:4 minor grep/generic-name
+src/private_ctor.scala:2 minor grep/generic-name

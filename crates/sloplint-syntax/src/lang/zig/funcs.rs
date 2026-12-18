@@ -38,15 +38,24 @@ pub(crate) fn sole_call_id(_cx: &Cx<'_, '_>, body: Node<'_>) -> Option<usize> {
     (node.kind() == "call_expression").then_some(node.id())
 }
 
+fn zig_primitive_kind(ty: Option<&str>) -> PrimitiveKind {
+    match ty.map(str::trim) {
+        Some("bool") => PrimitiveKind::Bool,
+        Some("[]const u8") => PrimitiveKind::Str,
+        Some(
+            "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "isize"
+            | "usize",
+        ) => PrimitiveKind::Int,
+        Some("f16" | "f32" | "f64" | "f80" | "f128") => PrimitiveKind::Float,
+        _ => PrimitiveKind::Other,
+    }
+}
+
 fn zig_param<'s>(cx: &Cx<'_, 's>, child: Node<'_>) -> Option<Param<'s>> {
     match child_by_field(child, "name") {
         Some(decl) => {
             let ty = child_by_field(child, "type").map(|t| text(cx, t));
-            let primitive_kind = if ty == Some("bool") {
-                PrimitiveKind::Bool
-            } else {
-                PrimitiveKind::Other
-            };
+            let primitive_kind = zig_primitive_kind(ty);
             Some(Param {
                 name: text(cx, decl),
                 ty,

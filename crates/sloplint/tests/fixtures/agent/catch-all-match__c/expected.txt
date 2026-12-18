@@ -1,0 +1,8 @@
+# Positive: default arm over an enum-typed scrutinee with at least two identifier cases.
+src/status.c:13 info agent/catch-all-match
+# Positive: labels inside a preprocessor group, behind parentheses, or under a goto label belong to the switch.
+src/labels.c:15 info agent/catch-all-match
+src/labels.c:26 info agent/catch-all-match
+src/labels.c:38 info agent/catch-all-match
+# Positive: a default inside a preprocessor group is still the switch's wildcard arm.
+src/labels.c:46 info agent/catch-all-match

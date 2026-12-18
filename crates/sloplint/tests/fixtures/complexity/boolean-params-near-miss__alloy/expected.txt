@@ -1,0 +1,2 @@
+# Only single-valued util/boolean Bool counts: lone, some, set, seq and relation bounds,
+# a parameter named Bool, this/Bool, and a Bool from another module stay below the strict rung.

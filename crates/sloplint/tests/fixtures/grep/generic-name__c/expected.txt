@@ -1,2 +1,8 @@
 pos.c:1 minor grep/generic-name
 pos.c:4 minor grep/generic-name
+fnptr.c:6 minor grep/generic-name
+fnptr.c:11 minor grep/generic-name
+linkage.c:16 minor grep/generic-name
+linkage.c:21 minor grep/generic-name
+linkage.c:26 minor grep/generic-name
+linkage.c:31 minor grep/generic-name

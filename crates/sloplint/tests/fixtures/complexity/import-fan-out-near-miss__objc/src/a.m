@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+@import Foundation;
 #import "a.h"
 #import "b.h"
 #import "c.h"

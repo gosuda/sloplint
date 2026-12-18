@@ -1,0 +1,2 @@
+# Positive: internal define at line 5 is written by set! at lines 6 and 21 (span 15).
+src/spread.rkt:5 info complexity/mutable-span

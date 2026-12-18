@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasher;
 
@@ -114,11 +115,21 @@ impl WorldRule for HomonymDefinitions {
     }
 }
 
-type Bucket<'a> = Vec<(Lang, &'a str, &'a str, usize)>;
+type NameKey<'a> = (Lang, &'a str, Cow<'a, str>);
+type Bucket<'a> = Vec<(NameKey<'a>, usize)>;
+
+fn key<'a>(lang: Lang, package: &'a str, name: &'a str) -> NameKey<'a> {
+    let symbol = if lang == Lang::PowerShell && name.chars().any(char::is_uppercase) {
+        Cow::Owned(name.to_lowercase())
+    } else {
+        Cow::Borrowed(name)
+    };
+    (lang.namespace(), package, symbol)
+}
 
 fn add_definitions<'a>(
     file: &WorldFile<'a>,
-    reported: &HashSet<(Lang, &'a str, &'a str)>,
+    reported: &'a HashSet<NameKey<'a>>,
     flat: &mut Vec<(Lang, &'a str, SiteRef<'a>)>,
 ) {
     let facts = file.facts;
@@ -128,13 +139,13 @@ fn add_definitions<'a>(
     let package = facts.package.as_str();
     for site in &facts.definitions {
         if INFO.roles.eligible(facts.role, &facts.regions, site.line)
-            && reported.contains(&(facts.lang.namespace(), package, site.name.as_ref()))
+            && let Some((_, _, name)) = reported.get(&key(facts.lang, package, &site.name))
         {
             flat.push((
                 facts.lang.namespace(),
                 package,
                 SiteRef {
-                    name: &site.name,
+                    name,
                     path: file.path,
                     site,
                 },
@@ -144,7 +155,20 @@ fn add_definitions<'a>(
 }
 
 impl HomonymDefinitions {
-    fn reported_names<'a>(&self, files: &[WorldFile<'a>]) -> HashSet<(Lang, &'a str, &'a str)> {
+    fn allowed(&self, lang: Lang, name: &str) -> bool {
+        if lang == Lang::PowerShell {
+            self.allow.iter().any(|allowed| {
+                allowed
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .eq(name.chars().flat_map(char::to_lowercase))
+            })
+        } else {
+            self.allow.contains(name)
+        }
+    }
+
+    fn reported_names<'a>(&self, files: &[WorldFile<'a>]) -> HashSet<NameKey<'a>> {
         const NAME_SHARDS: usize = 64;
         let state = std::hash::RandomState::new();
         let chunk = files
@@ -172,19 +196,15 @@ impl HomonymDefinitions {
                     }
                     let package = facts.package.as_str();
                     for site in &facts.definitions {
-                        if self.allow.contains(site.name.as_ref())
+                        if self.allowed(facts.lang, &site.name)
                             || !INFO.roles.eligible(facts.role, &facts.regions, site.line)
                         {
                             continue;
                         }
-                        let shard =
-                            usize::from(state.hash_one(&*site.name).to_le_bytes()[0]) % NAME_SHARDS;
-                        buckets[shard].push((
-                            facts.lang.namespace(),
-                            package,
-                            &site.name,
-                            chunk_index * chunk + offset,
-                        ));
+                        let entry = key(facts.lang, package, &site.name);
+                        let shard = usize::from(state.hash_one(entry.2.as_ref()).to_le_bytes()[0])
+                            % NAME_SHARDS;
+                        buckets[shard].push((entry, chunk_index * chunk + offset));
                     }
                 }
                 buckets
@@ -193,22 +213,20 @@ impl HomonymDefinitions {
         (0..NAME_SHARDS)
             .into_par_iter()
             .flat_map(|shard| {
-                let mut counts: HashMap<(Lang, &'a str, &'a str), (usize, usize)> = HashMap::new();
+                let mut counts: HashMap<&NameKey<'a>, (usize, usize)> = HashMap::new();
                 for bucket in &buckets {
-                    for &(lang, package, name, index) in &bucket[shard] {
-                        let (count, last) = counts
-                            .entry((lang, package, name))
-                            .or_insert((0, usize::MAX));
-                        if *last != index {
+                    for (entry, index) in &bucket[shard] {
+                        let (count, last) = counts.entry(entry).or_insert((0, usize::MAX));
+                        if *last != *index {
                             *count += 1;
-                            *last = index;
+                            *last = *index;
                         }
                     }
                 }
                 counts
                     .into_iter()
                     .filter(|(_, (count, _))| *count >= self.min_files)
-                    .map(|(key, _)| key)
+                    .map(|(key, _)| key.clone())
                     .collect::<Vec<_>>()
             })
             .collect()
@@ -218,7 +236,7 @@ impl HomonymDefinitions {
         let Some((_, _, first)) = group.first() else {
             return;
         };
-        let name = first.name;
+        let name = &first.site.name;
         let file_count = group.chunk_by(|a, b| a.2.path == b.2.path).count();
         let mut others = Vec::new();
         for entry in group.iter().skip(1).take(5) {

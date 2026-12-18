@@ -12,11 +12,10 @@
 //! operators (`always`/`eventually`/`until`/`since`) and `let` bindings
 //! have no counterpart in the linter concepts and stay unmapped.
 
-use std::borrow::Cow;
+mod boolean;
+mod imports;
 
-use sloplint_core::facts::{
-    Arg, ArgShape, Import, ImportKind, ImportScope, Param, Pos, PrimitiveKind, Visibility,
-};
+use sloplint_core::facts::{Arg, ArgShape, Barrel, Import, Param, Pos, PrimitiveKind, Visibility};
 use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
@@ -50,7 +49,7 @@ pub(crate) static HOOKS: AlloyHooks = AlloyHooks;
 const COMMENT_KINDS: &[&str] = &["line_comment", "block_comment"];
 
 fn has_visibility_marker(n: Node<'_>) -> bool {
-    named_children(n).iter().any(|c| c.kind() == "visibility")
+    first_named_child_matching(n, &["visibility"]).is_some()
 }
 fn is_private(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
     if has_visibility_marker(n) {
@@ -62,10 +61,11 @@ fn is_private(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
         .any(|c| c.kind() == "sig_qualifier" && trimmed(cx, *c) == "private")
 }
 
-fn alloy_primitive(ty: Option<&str>) -> PrimitiveKind {
-    match ty {
-        Some("Int") => PrimitiveKind::Int,
-        Some("String") => PrimitiveKind::Str,
+fn alloy_primitive(cx: &Cx<'_, '_>, bound: Node<'_>, bool_shadowed: bool) -> PrimitiveKind {
+    match trimmed(cx, bound) {
+        "Int" => PrimitiveKind::Int,
+        "String" => PrimitiveKind::Str,
+        _ if boolean::binds_one_bool(cx, bound, bool_shadowed) => PrimitiveKind::Bool,
         _ => PrimitiveKind::Other,
     }
 }
@@ -104,12 +104,13 @@ fn decl_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Param<'s>> {
     let Some(list) = first_named_child_matching(n, &["decl_list"]) else {
         return params;
     };
+    let mut bool_shadowed = false;
     for decl in named_children(list) {
         if decl.kind() != "decl" {
             continue;
         }
         let mut names = Vec::new();
-        let mut ty: Option<&'s str> = None;
+        let mut bound = None;
         for child in named_children(decl) {
             if child.kind() == "name_list" {
                 names.extend(
@@ -118,11 +119,15 @@ fn decl_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Param<'s>> {
                         .filter(|name| name.kind() == "name")
                         .map(|name| decl_name_text(cx, name)),
                 );
-            } else {
-                ty = Some(trimmed(cx, child));
+            } else if !COMMENT_KINDS.contains(&child.kind()) {
+                bound = Some(child);
             }
         }
-        let primitive_kind = alloy_primitive(ty);
+        let ty = bound.map(|bound| trimmed(cx, bound));
+        let primitive_kind = bound.map_or(PrimitiveKind::Other, |bound| {
+            alloy_primitive(cx, bound, bool_shadowed)
+        });
+        bool_shadowed |= names.contains(&"Bool");
         for name in names {
             params.push(Param {
                 name,
@@ -169,10 +174,10 @@ fn alloy_function<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> 
     } else {
         Visibility::Private
     };
-    let receiver = (n.kind() == "pred_decl" || n.kind() == "fun_decl")
+    let receiver_ref = (n.kind() == "pred_decl" || n.kind() == "fun_decl")
         .then(|| first_named_child_matching(n, &["sig_ref"]))
-        .flatten()
-        .map(|sig| trimmed(cx, sig));
+        .flatten();
+    let receiver = receiver_ref.map(|sig| trimmed(cx, sig));
     let return_type = (n.kind() == "fun_decl")
         .then(|| child_by_field(n, "return_type"))
         .flatten()
@@ -181,11 +186,11 @@ fn alloy_function<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> 
     // `S.foo[x]` reads `this` implicitly, so the receiver counts as the
     // first parameter for arity checks (passthrough, boolean-param rules).
     let mut params = Vec::new();
-    if let Some(recv) = receiver {
+    if let Some(sig) = receiver_ref {
         params.push(Param {
             name: "this",
-            ty: Some(recv),
-            primitive_kind: alloy_primitive(Some(recv)),
+            ty: receiver,
+            primitive_kind: alloy_primitive(cx, sig, false),
             has_default: false,
             bool_default: false,
             keyword_only: false,
@@ -349,25 +354,11 @@ impl LangHooks for AlloyHooks {
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
-        if n.kind() != "open_decl" {
-            return;
-        }
-        let Some(module_node) = child_by_field(n, "name") else {
-            return;
-        };
-        let module = trimmed(cx, module_node);
-        let alias = child_by_field(n, "alias").map(|alias| trimmed(cx, alias));
-        out.push(Import {
-            pos: pos_of(n),
-            module: Cow::Borrowed(module),
-            name: last_segment(module),
-            alias,
-            kind: ImportKind::Namespace,
-            scope: ImportScope::Module,
-            in_test: false,
-            is_reexport: false,
-            external_root: None,
-        });
+        imports::imports(cx, n, out);
+    }
+
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        imports::barrel(cx, root)
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {

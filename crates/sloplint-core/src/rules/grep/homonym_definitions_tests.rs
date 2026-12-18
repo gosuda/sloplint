@@ -33,6 +33,7 @@ fn facts_with_role(role: CodeRole, package: &str, defs: Vec<NamedSite>) -> World
         definitions: defs,
         abstractions: Vec::new(),
         impls: Vec::new(),
+        type_module: None,
         barrel: None,
         imports: Vec::new(),
         reexports: Vec::new(),
@@ -80,6 +81,52 @@ fn groups_emit_in_name_order_with_first_site_at_smallest_path() {
         "the second group must be `zeta`: {}",
         out[1].message
     );
+}
+
+#[test]
+fn command_casing_does_not_split_a_powershell_group() {
+    let mut a = facts(vec![site("Get-Row", 3), site("GET-ROW", 5)]);
+    let mut b = facts(vec![site("get-row", 8)]);
+    let mut rule = HomonymDefinitions {
+        allow: HashSet::new(),
+        min_files: 2,
+    };
+    let check = |a: &WorldFacts, b: &WorldFacts, rule: &HomonymDefinitions| {
+        let files = [
+            WorldFile {
+                parsed: true,
+                path: "a",
+                facts: a,
+            },
+            WorldFile {
+                parsed: true,
+                path: "b",
+                facts: b,
+            },
+        ];
+        let mut out = Vec::new();
+        rule.check(&files, &mut out);
+        out
+    };
+    assert!(check(&a, &b, &rule).is_empty());
+    a.lang = Lang::PowerShell;
+    b.lang = Lang::PowerShell;
+    let findings = check(&a, &b, &rule);
+    assert_eq!(findings.len(), 1);
+    assert!(
+        findings[0]
+            .message
+            .contains("`Get-Row` is defined in 2 files")
+    );
+    rule.allow.insert("GET-Row".into());
+    assert!(check(&a, &b, &rule).is_empty());
+    a.definitions = vec![site("Écrire-Row", 2)];
+    b.definitions = vec![site("écrire-row", 5)];
+    let unicode = check(&a, &b, &rule);
+    assert_eq!(unicode.len(), 1);
+    assert!(unicode[0].message.contains("`Écrire-Row`"));
+    rule.allow.insert("ÉCRIRE-ROW".into());
+    assert!(check(&a, &b, &rule).is_empty());
 }
 
 #[test]
@@ -436,6 +483,7 @@ proptest! {
             .filter(|(_, indexes)| indexes.len() >= min_files)
             .map(|((package, name), _)| (Lang::Rust, package, name))
             .collect();
+        let reported: HashSet<_> = reported.iter().map(|(lang, package, name)| (*lang, *package, name.as_ref())).collect();
         assert_eq!(
             reported,
             expected,

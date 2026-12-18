@@ -1,0 +1,1 @@
+# Every public Quint module in pkg/ has a colocated *_test.qnt file.

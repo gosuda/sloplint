@@ -1,0 +1,92 @@
+================================================================================
+generic selector instantiation without a call
+================================================================================
+
+package main
+
+var (
+	_ = S[T1, T2]{}.n[T3, T4]
+	_ = x.y.z[A, B]
+	_ = S[T1, T2].n[T3, T4]
+	_ = x.y.z[[]byte]
+	_ = pkg.F[A, B]
+	_ = x.y.z[i]
+)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause
+    (package_identifier))
+  (var_declaration
+    (var_spec_list
+      (var_spec
+        name: (identifier)
+        value: (expression_list
+          (type_instantiation_expression
+            operand: (selector_expression
+              operand: (composite_literal
+                type: (generic_type
+                  type: (type_identifier)
+                  type_arguments: (type_arguments
+                    (type_elem
+                      (type_identifier))
+                    (type_elem
+                      (type_identifier))))
+                body: (literal_value))
+              field: (field_identifier))
+            (type_identifier)
+            (type_identifier))))
+      (var_spec
+        name: (identifier)
+        value: (expression_list
+          (type_instantiation_expression
+            operand: (selector_expression
+              operand: (selector_expression
+                operand: (identifier)
+                field: (field_identifier))
+              field: (field_identifier))
+            (type_identifier)
+            (type_identifier))))
+      (var_spec
+        name: (identifier)
+        value: (expression_list
+          (type_instantiation_expression
+            operand: (selector_expression
+              operand: (type_instantiation_expression
+                type: (type_identifier)
+                (type_identifier)
+                (type_identifier))
+              field: (field_identifier))
+            (type_identifier)
+            (type_identifier))))
+      (var_spec
+        name: (identifier)
+        value: (expression_list
+          (type_instantiation_expression
+            operand: (selector_expression
+              operand: (selector_expression
+                operand: (identifier)
+                field: (field_identifier))
+              field: (field_identifier))
+            (slice_type
+              element: (type_identifier)))))
+      (var_spec
+        name: (identifier)
+        value: (expression_list
+          (type_instantiation_expression
+            type: (qualified_type
+              package: (package_identifier)
+              name: (type_identifier))
+            (type_identifier)
+            (type_identifier))))
+      (var_spec
+        name: (identifier)
+        value: (expression_list
+          (index_expression
+            operand: (selector_expression
+              operand: (selector_expression
+                operand: (identifier)
+                field: (field_identifier))
+              field: (field_identifier))
+            index: (identifier)))))))

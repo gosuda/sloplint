@@ -1,0 +1,2 @@
+# Near-miss: two consecutive strings stay below strict minor_at 3,
+# and a string next to an int breaks the same-type run.

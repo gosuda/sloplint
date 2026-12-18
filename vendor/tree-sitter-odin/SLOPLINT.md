@@ -17,6 +17,8 @@ The published grammar reports parse errors on valid Odin. On an error, sloplint 
 
 ## Changes (`grammar.js`, see `sloplint-grammar.patch`)
 
+A bit set type or literal can declare an anonymous enum, with or without a storage type. Empty enums are valid. A comma alone is not a member.
+
 The patch changes both the syntax the parser accepts and the trees it builds for syntax that v1.3.0 already accepts.
 
 1. **Statement separators after `do`.** A `;` stays in the statement list unless an `else` clause follows, so `if a do g(); h()` and `when true do g(); h()` keep `h()` as a sibling. The continuation rules distinguish an open conditional from one that already has a final `else`. In `if a do if b do return; else do return; else do return`, the first `else` belongs to the inner `if` and the second to the outer `if`. A newline can replace the first semicolon. The corpus also covers labeled conditionals and nested `for` and `defer` bodies. A semicolon before `else` after a nested block stays an error in `if a do if b {g()}; else do h()`.
@@ -34,9 +36,12 @@ The patch changes both the syntax the parser accepts and the trees it builds for
 13. **`field` vs `struct_member` prefix.** `struct { a, b: T }` shares a prefix with member lists; a declared conflict resolves it.
 14. **Literal directive tokens.** `alias('#partial', $.tag)` etc. accepted any `#word` token, so `#force_inline gl.g()` was swallowed by the `#partial` struct-literal prefix. All `alias('#X', $.tag)` sites are literal `'#X'` tokens now.
 15. **`union` members take `named_type`.** `union { a: int, b: f32 }{a = 1}`: members are `choice($.named_type, $.type)`.
-16. **Directive tags in expressions.** `_expression_no_tag` includes `tag`. This does not guarantee binary grouping: in `f :: proc() { x := #procedure + " expr" }`, both v1.3.0 and the vendored grammar produce a `tag` followed by a `unary_expression` with `+`, not a `binary_expression`.
+16. **Directive tags in expressions.** Value directives such as `#procedure`, `#line`, and `#file` are operands. In `trace(#procedure + " text", name)`, the sum is one argument. Prefix directives such as `#force_inline` keep their separate call syntax.
 17. **`union` tag operands.** Both grammars parse `U :: union #align(16) { u64, f64, }`. In v1.3.0, `#align(16)` is one opaque `tag`. The vendored `union_declaration` accepts repeated tags with optional operands and parses `(16)` separately as a `parenthesized_expression`.
 18. **Inferred declarations.** Only the typed branch allows a directive before the type, so `x: #type = 1` stays an error. The spaced `: =` branch checks the syntax of names and initializers. It rejects `r.x: = 3` and `a, switch: = 1, 2` but allows `true`, `false` and `nil` as names. With multiple names, it accepts a list of two or more expressions or certain single expressions, such as a call, lookup, parenthesized expression or `**v` expansion. The corpus covers `pair() or_break`, `pair() or_continue`, `triple() or_else pair()` and `auto_cast pair()`. It rejects `a, b: = 1` and `x: = ?`. It does not check that the number of values matches the number of names.
+19. **Trailing comma in typed `bit_set` literals.** `bit_set` accepts one optional comma after a nonempty element list, on the same line or across lines: `bit_set[Mode]{.A,}`, `bit_set[Mode; u8]{Mode.A,}`. Empty `bit_set[Mode]{}` stays valid. Comma-only and double-comma forms such as `bit_set[Mode]{,}`, `bit_set[Mode]{.A,, .B}`, and `bit_set[Mode]{.A,,}` stay errors. Elements remain `expression`s, so calls in elements stay ordinary call expressions.
+20. **Typed variadic `..` in procedure fields.** `variadic_type` is `..` followed by a type, so `proc(xs: ..int)` parses. Bare untyped `..` stays an error in `proc(..)`, `proc(x: int, ..)`, and a procedure-typed struct field result such as `cb: proc() -> (int, ..)`.
+21. **Bare `bit_set` type with explicit storage as a call argument.** `call_expression` arguments include `bit_set_type`, so `size_of(bit_set[Mode; u8])` takes the bare type (no `{...}`) as one argument and `measure(bit_set[Mode; u8], 2)` keeps `2` as a second argument. The storage after `;` is a `type`: `size_of(bit_set[Mode;])` stays an error. `_matrix_call`, the call form used for matrix keys, lists `bit_set_type` among its arguments too; a bare `bit_set` type is not itself a `_matrix_operand`.
 
 ## Upstream status
 
@@ -53,6 +58,6 @@ The patch changes both the syntax the parser accepts and the trees it builds for
 
 After a continuation the parser accepts a line break between `else` and `do` (`else` followed by a newline and `do h()`), which Odin rejects. The ordinary conditional rules can still accept a bare block after `else do` in `if a {g()} else do {g()}`. An initializer such as `else if x: = b; x do g()` can still fail. In the general expression grammar, the `if` form of the procedure ternary above labels its first operand as the condition instead of the consequence.
 
-Other reported gaps include `"""` multiline strings (upstream PR #39), nested call-style polymorphic types such as `Maybe(MessageHandler(Box))` (upstream issue #30), and tags in call arguments such as `f(#procedure + s)` and `f(#force_inline gl.g())`. A successful parse does not guarantee the intended grouping, as in change 16.
+Other reported gaps include `"""` multiline strings (upstream PR #39), nested call-style polymorphic types such as `Maybe(MessageHandler(Box))` (upstream issue #30).
 
 The simple forms `map[K]V{x = 1}`, `C :: #soa^Particle` and `f :: proc() -> T where true ---` parse on both sloplint `main` and this grammar. They do not demonstrate gaps in keyed map literals, `#soa` pointers or procedure declarations with `where`.

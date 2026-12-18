@@ -1,2 +1,8 @@
 a.go:2 minor grep/generic-name
 a.go:3 minor grep/generic-name
+# contract.go: an assertion to an external interface (slog.Handler, or a local interface that embeds it) cannot name its methods; a non-member of an asserted local interface, and a function-scoped assertion, force nothing.
+contract.go:35 minor grep/generic-name
+contract.go:36 minor grep/generic-name
+contract.go:38 minor grep/generic-name
+contract.go:40 minor grep/generic-name
+contract.go:42 minor grep/generic-name

@@ -1,0 +1,2 @@
+tests/clock.ml:2 info agent/no-sleep-in-tests
+tests/clock.ml:5 info agent/no-sleep-in-tests

@@ -7,11 +7,12 @@ use sloplint_core::facts::{
 use tree_sitter::Node;
 
 use super::calls::callee_of;
-use super::{code_children, first_code, has_modifier_word, stricter_visibility, type_visibility};
+use super::{code_children, first_code, modifiers_of, stricter_visibility};
 use crate::hooks::{
     Container, Cx, FileSetKind, TypeHead, child_by_field, first_of_kind, has_child_kind,
     last_segment, named_children, pos_of, rfind_named_child, text,
 };
+use crate::lang::jvm::package_root;
 
 pub(crate) fn delegate_ref<'s>(
     cx: &Cx<'_, 's>,
@@ -37,12 +38,13 @@ pub(crate) fn typedef_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<
         "class_declaration" | "object_declaration" => child_by_field(n, "name")?,
         _ => return None,
     };
-    let mut visibility = type_visibility(cx, n);
+    let modifiers = modifiers_of(cx, n);
+    let mut visibility = modifiers.visibility;
     for p in cx.ancestors() {
         match p.kind() {
             "object_literal" => visibility = Visibility::Private,
             "class_declaration" | "object_declaration" => {
-                visibility = stricter_visibility(visibility, type_visibility(cx, p));
+                visibility = stricter_visibility(visibility, modifiers_of(cx, p).visibility);
             }
             _ => {}
         }
@@ -52,7 +54,7 @@ pub(crate) fn typedef_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<
     }
     let is_class = n.kind() == "class_declaration";
     let is_interface = is_class && has_child_kind(n, "interface");
-    let abstraction = is_class && (is_interface || has_modifier_word(cx, n, "abstract"));
+    let abstraction = is_class && (is_interface || modifiers.is_abstract);
     let container = match n.kind() {
         "type_alias" => None,
         _ if is_interface => Some(Container::Trait {
@@ -84,6 +86,22 @@ pub(crate) fn typedef_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<
     })
 }
 
+fn external_root<'s>(cx: &Cx<'_, 's>, module: &'s str) -> Option<&'s str> {
+    let root = package_root(module)?;
+    if root == "kotlin" || module == "kotlinx.cinterop" || module.starts_with("kotlinx.cinterop.") {
+        return None;
+    }
+    let local = cx.file_names(FileSetKind::Module, || {
+        cx.root()
+            .and_then(|file| first_of_kind(file, &["package_header"]))
+            .and_then(|header| first_of_kind(header, &["qualified_identifier"]))
+            .and_then(|name| package_root(text(cx, name)))
+            .into_iter()
+            .collect()
+    });
+    (!local.contains(&root)).then_some(root)
+}
+
 pub(crate) fn import_fact<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Import<'s>> {
     let pos = pos_of(n);
     let qualified = first_of_kind(n, &["qualified_identifier"]);
@@ -101,30 +119,22 @@ pub(crate) fn import_fact<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Import<'s>
             (text(cx, first), identifiers.next().map(|id| text(cx, id)))
         }
     };
-    if has_child_kind(n, "*") {
-        return Some(Import {
-            pos,
-            module: Cow::Borrowed(path),
-            name: "*",
-            alias: None,
-            kind: ImportKind::Wildcard,
-            scope: ImportScope::Module,
-            in_test: false,
-            is_reexport: false,
-            external_root: None,
-        });
-    }
-    let (module, name) = path.rsplit_once('.').unwrap_or(("", path));
+    let (module, name, alias, kind) = if has_child_kind(n, "*") {
+        (path, "*", None, ImportKind::Wildcard)
+    } else {
+        let (module, name) = path.rsplit_once('.').unwrap_or(("", path));
+        (module, name, alias, ImportKind::Named)
+    };
     Some(Import {
         pos,
         module: Cow::Borrowed(module),
         name,
         alias,
-        kind: ImportKind::Named,
+        kind,
         scope: ImportScope::Module,
         in_test: false,
         is_reexport: false,
-        external_root: None,
+        external_root: external_root(cx, module),
     })
 }
 
@@ -291,38 +301,6 @@ pub(crate) fn is_else_if(n: Node<'_>, parent: Option<Node<'_>>) -> bool {
     n.kind() == "if_expression"
         && parent.is_some_and(|parent| parent.kind() == "if_expression")
         && super::previous_code_sibling(n).is_some_and(|sibling| sibling.kind() == "else")
-}
-
-pub(crate) fn redundant_else(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
-    let block = cx.parent().filter(|parent| parent.kind() == "block")?;
-    // An `if` that ends any other block can be the value of that block.
-    if !cx.parent_of(block).is_some_and(|owner| {
-        matches!(
-            owner.kind(),
-            "function_body" | "for_statement" | "while_statement" | "do_while_statement"
-        )
-    }) {
-        return None;
-    }
-    let otherwise = first_of_kind(n, &["else"])?;
-    let [_, consequence, alternative] = code_children(n)[..] else {
-        return None;
-    };
-    let last = match consequence.kind() {
-        "block" => code_children(consequence).pop()?,
-        _ => consequence,
-    };
-    let exits = matches!(last.kind(), "return_expression" | "throw_expression")
-        || matches!(text(cx, last), "break" | "continue");
-    let flat = match alternative.kind() {
-        "if_expression" => false,
-        "block" => {
-            let body = code_children(alternative);
-            !body.is_empty() && !body.iter().any(|s| s.kind().ends_with("_declaration"))
-        }
-        _ => true,
-    };
-    (exits && flat).then(|| pos_of(otherwise))
 }
 
 fn global_scope(cx: &Cx<'_, '_>) -> bool {
