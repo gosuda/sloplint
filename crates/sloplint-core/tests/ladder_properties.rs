@@ -64,6 +64,7 @@ fn file_facts(line_count: u32) -> FileFacts<'static> {
         field_copies: Vec::new(),
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
+        body_comments: Vec::new(),
         type_module: None,
         barrel: None,
         has_inline_tests: false,

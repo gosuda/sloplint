@@ -1,12 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
 use sloplint_core::facts::{
-    Ambient, AmbientKind, Call, ClosureScope, DynamicSymbol, Function, Pos,
+    Ambient, AmbientKind, BodyComment, Call, ClosureScope, DynamicSymbol, Function, Pos,
 };
 use sloplint_core::lang::Lang;
 use sloplint_core::role::{CodeRole, RoleRegion};
 
-use crate::hooks::{Container, FunctionHead, ShadowKind, is_directive_segment, narrow, pos_of};
+use crate::hooks::{
+    Container, FunctionHead, ShadowKind, is_directive_segment, narrow, pos_of, slice,
+};
 use crate::shadow::{FnFrame, Mark, ScopedShadow};
 use crate::spec::Role;
 use crate::walk::WalkState;
@@ -90,7 +92,37 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         node: tree_sitter::Node<'_>,
         head: FunctionHead<'s>,
         body: Option<tree_sitter::Node<'_>>,
+        role: Role,
     ) {
+        let body_start = body
+            .or_else(|| {
+                node.named_children(&mut node.walk()).find(|child| {
+                    matches!(
+                        child.kind(),
+                        "script_block"
+                            | "compound_statement"
+                            | "block_statement"
+                            | "block"
+                            | "block_expression"
+                    )
+                })
+            })
+            .map(
+                |body| match Self::first_named_of_kind(body, "param_block") {
+                    // A PowerShell `param()` block sits inside the script block.
+                    Some(params) => params.end_byte(),
+                    // Python puts a comment above the first statement outside the block.
+                    None => Self::head_end(node, body),
+                },
+            )
+            .or_else(|| {
+                // Kotlin and Swift lambdas have no body node.
+                (role == Role::Closure).then(|| {
+                    node.children(&mut node.walk())
+                        .find(|child| matches!(child.kind(), "->" | "=>" | "in"))
+                        .map_or(node.start_byte(), |arrow| arrow.end_byte())
+                })
+            });
         let untyped_throws = {
             let cx = self.make_cx();
             self.hooks.untyped_throws(node, &cx)
@@ -166,6 +198,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             sole_call: head.sole_call,
             scored: vec![false],
             block_scoped: self.hooks.block_scoped_decls(),
+            body_start,
         });
         self.assert_mark_entered(node.id());
         self.marks.push((node.id(), Mark::Fn));
@@ -351,6 +384,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
     }
 
     pub(crate) fn on_comment(&mut self, node: tree_sitter::Node<'_>) {
+        self.push_body_comment(node);
         let comments = {
             let cx = self.make_cx();
             self.hooks.comment_texts(node, &cx)
@@ -360,6 +394,53 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                 self.comments.push(comment);
             }
         }
+    }
+
+    fn in_nested_signature(&self, body_start: usize) -> bool {
+        self.make_cx()
+            .ancestors()
+            .take_while(|ancestor| ancestor.start_byte() >= body_start)
+            .any(|ancestor| {
+                matches!(
+                    ancestor.kind(),
+                    "formal_parameters"
+                        | "parameters"
+                        | "parameter_list"
+                        | "type_parameters"
+                        | "type_parameter_list"
+                        | "function_value_parameters"
+                        | "lambda_parameters"
+                        | "function_type"
+                        | "function_signature"
+                        | "method_signature"
+                        | "call_signature"
+                        | "construct_signature"
+                )
+            })
+    }
+
+    fn push_body_comment(&mut self, node: tree_sitter::Node<'_>) {
+        let Some(frame) = self.fn_stack.last().filter(|_| self.collect_facts) else {
+            return;
+        };
+        let Some(body_start) = frame.body_start else {
+            return;
+        };
+        let start = node.start_byte();
+        if start < body_start || self.in_nested_signature(body_start) {
+            return;
+        }
+        let line_start = slice(self.src, 0, start).rfind('\n').map_or(0, |i| i + 1);
+        if !slice(self.src, line_start, start).trim().is_empty() {
+            return;
+        }
+        let end = node.end_position();
+        self.facts.body_comments.push(BodyComment {
+            pos: pos_of(node),
+            end_line: narrow(end.row) + u32::from(end.column > 0),
+            text: slice(self.src, start, node.end_byte()),
+            function: narrow(frame.index),
+        });
     }
 
     /// Emits directive comments inside a skipped subtree: `skip_subtree`
@@ -398,7 +479,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             let body = node
                 .child_by_field_name("body")
                 .or_else(|| Self::first_named_of_kind(node, "function_body"));
-            self.push_function(node, head, body);
+            self.push_function(node, head, body, role);
             if let Some(body) = body {
                 let inner = if body.kind() == "function_body" {
                     body.named_child(0)
@@ -451,6 +532,15 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             },
             names,
         });
+    }
+
+    /// `prev_sibling` would rescan from the root on every call.
+    fn head_end(node: tree_sitter::Node<'_>, body: tree_sitter::Node<'_>) -> usize {
+        node.children(&mut node.walk())
+            .take_while(|child| child.id() != body.id())
+            .filter(|child| !child.is_extra())
+            .last()
+            .map_or(body.start_byte(), |prev| prev.end_byte())
     }
 
     fn first_named_of_kind<'n>(

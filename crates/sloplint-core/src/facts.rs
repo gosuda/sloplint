@@ -7,10 +7,12 @@ use crate::finding::source_column;
 use crate::lang::Lang;
 use crate::role::{CodeRole, RoleRegion, role_at};
 
+mod body_comment;
 pub mod implementation;
 pub mod logos;
 mod type_module;
 
+pub use body_comment::BodyComment;
 pub use type_module::{TypeDeclaration, TypeModule, TypeSource, TypeTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -116,6 +118,7 @@ pub struct FileFacts<'s> {
     pub field_copies: Vec<FieldCopy<'s>>,
     pub dynamic_symbols: Vec<DynamicSymbol>,
     pub ambient: Vec<Ambient<'s>>,
+    pub body_comments: Vec<BodyComment<'s>>,
     pub barrel: Option<Barrel>,
     pub type_module: Option<TypeModule>,
     pub has_inline_tests: bool,

@@ -245,6 +245,7 @@ pub static CATALOG: &[RuleInfo] = &[
     slop::passthrough_wrapper::INFO,
     slop::redundant_else::INFO,
     slop::single_impl_abstraction::INFO,
+    slop::step_comment::INFO,
     slop::zombie_catch::INFO,
 ];
 
