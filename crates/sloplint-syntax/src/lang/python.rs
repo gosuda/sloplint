@@ -1,4 +1,6 @@
-use sloplint_core::facts::{Assertion, CallKind, FieldCopy, Handler, Import, Pos, WildcardArm};
+use sloplint_core::facts::{
+    Assertion, CallKind, ClosureScope, FieldCopy, Handler, Import, Pos, WildcardArm,
+};
 use tree_sitter::Node;
 
 use crate::hooks::{
@@ -7,7 +9,9 @@ use crate::hooks::{
 };
 use crate::spec::Role;
 
+pub(super) mod builtins;
 mod dynamic;
+mod expressions;
 mod flow;
 mod imports;
 mod items;
@@ -17,6 +21,7 @@ mod shapes;
 mod sleeps;
 
 use dynamic::{py_call_dynamic, py_subscript_dynamic};
+use expressions::{comprehension_scopes, lambda_scope};
 use imports::push_imports;
 use items::{
     push_ambient, push_assertion, push_barrel, push_handler, push_match_arm, push_struct_lit,
@@ -232,6 +237,19 @@ pub(crate) fn py_callee_text<'s>(cx: &Cx<'_, 's>, func: Node<'_>) -> &'s str {
         _ => "call",
     }
 }
+
+pub(crate) fn expression_scopes<'s>(
+    node: Node<'_>,
+    cx: &Cx<'_, 's>,
+    out: &mut Vec<ClosureScope<'s>>,
+) {
+    if node.kind() == "lambda" {
+        lambda_scope(node, cx, out);
+    } else {
+        comprehension_scopes(node, cx, out);
+    }
+}
+
 pub(crate) fn py_pat_names<'s>(cx: &Cx<'_, 's>, left: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
     let mut stack = vec![left];
     while let Some(cur) = stack.pop() {

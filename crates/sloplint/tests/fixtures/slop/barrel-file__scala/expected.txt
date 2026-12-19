@@ -1,0 +1,9 @@
+Front.scala:1 minor slop/barrel-file
+api/Front.scala:1 minor slop/barrel-file
+api/Summary.scala:1 minor slop/barrel-file
+lexical/Nested.scala:1 minor slop/barrel-file
+lexical/RootedByName.scala:1 minor slop/barrel-file
+shop/Counter.scala:1 minor slop/barrel-file
+shop/Outlet.scala:1 minor slop/barrel-file
+shop/Register.scala:1 minor slop/barrel-file
+shop/Tally.scala:1 minor slop/barrel-file

@@ -298,3 +298,219 @@ fn js_top_callback_param_shadows_the_global() {
 fn ts_top_callback_param_shadows_the_global() {
     top_param_writes_nothing(Lang::TypeScript, "mod.ts");
 }
+
+fn wrapper_reported(lang: Lang, path: &str, source: &str) -> bool {
+    let analysis = run_clean(lang, path, source);
+    let mut config = sloplint_core::Config::default();
+    config.project.strictness = sloplint_core::Strictness::Strict;
+    let rules = sloplint_core::RuleSet::new(&config, &sloplint_core::RuleFilter::default())
+        .expect("strict rules resolve");
+    rules
+        .check_file(&analysis.facts)
+        .iter()
+        .any(|finding| finding.rule.as_ref() == "slop/passthrough-wrapper" && finding.line == 1)
+}
+
+#[test]
+fn web_callbacks_resolve_captures_before_and_after_sibling_scopes() {
+    for (lang, path) in [
+        (Lang::JavaScript, "src/app.js"),
+        (Lang::TypeScript, "src/app.ts"),
+    ] {
+        for (scope, report) in [
+            (
+                "function outer({render}) { return () => consume(render); }",
+                true,
+            ),
+            (
+                "function outer({key: [render]}) { return () => consume(render); }",
+                true,
+            ),
+            (
+                "function outer({render: other}) { return () => consume(render); }",
+                false,
+            ),
+            (
+                "function outer() { const f = () => consume(render); const render = 0; return f; }",
+                true,
+            ),
+            (
+                "function outer() { consume(render); if (ready) { var render = 0; } }",
+                true,
+            ),
+            (
+                "function outer() { { const render = 0; consume(render); } consume(render); }",
+                false,
+            ),
+            (
+                "function outer() { consume(render); { const render = 0; consume(render); } }",
+                false,
+            ),
+            (
+                "function outer() { const f = (render) => consume(render); const g = () => consume(render); }",
+                false,
+            ),
+            (
+                "function outer(render) { const f = (render) => consume(render); const g = () => consume(render); }",
+                true,
+            ),
+            (
+                "function outer() { const f = (render) => consume(render); return render; }",
+                false,
+            ),
+            (
+                "function outer() { const f = (render) => () => consume(render); }",
+                true,
+            ),
+        ] {
+            let source = format!("function render(s) {{ return format(s); }}\n{scope}\n");
+            assert_eq!(
+                wrapper_reported(lang, path, &source),
+                report,
+                "{path}: {source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_arrow_declaration_is_not_a_shadow_of_itself() {
+    for declaration in ["const", "var"] {
+        let source = format!(
+            "function outer() {{ {declaration} render = s => format(s); consume(render); }}\n"
+        );
+        assert!(
+            !wrapper_reported(Lang::JavaScript, "src/app.js", &source),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn local_wrapper_reads_resolve_to_the_innermost_declaration() {
+    for (lang, path) in [
+        (Lang::JavaScript, "src/app.js"),
+        (Lang::TypeScript, "src/app.ts"),
+    ] {
+        for (source, report) in [
+            (
+                "function outer() { { const render = s => format(s);\nconsume(render); }\nconst render = 0;\nreturn render;\n}\n",
+                false,
+            ),
+            (
+                "function outer() { { const render = s => format(s); }\nconst render = 0;\nreturn render;\n}\n",
+                true,
+            ),
+            (
+                "function outer() { { const render = s => format(s); }\nconst render = 0;\nconsume(render);\n}\n",
+                true,
+            ),
+            (
+                "function outer() { { const render = s => format(s); consume(render); } const render = 0; return render; }\n",
+                false,
+            ),
+            (
+                "function outer(render) { { const render = s => format(s); consume(render); } return render; }\n",
+                false,
+            ),
+            (
+                "function outer(render) { { const render = s => format(s); } return consume(render); }\n",
+                true,
+            ),
+            (
+                "function outer() { const render = 0; { const render = s => format(s); { consume(render); } } return render; }\n",
+                false,
+            ),
+            (
+                "function outer() { { const render = s => format(s); const f = () => consume(render); f(); } const render = 0; }\n",
+                false,
+            ),
+            (
+                "function outer() { { const f = () => consume(render); const render = s => format(s); f(); } }\n",
+                false,
+            ),
+            (
+                "function outer() { const render = s => format(s); { const render = 0; consume(render); } }\n",
+                true,
+            ),
+            (
+                "function outer() { { const render = s => format(s); } consume(render); }\n",
+                true,
+            ),
+            (
+                "function outer() { { const render = s => format(s); } const g = () => consume(render); const render = 0; return g; }\n",
+                true,
+            ),
+            (
+                "function outer() { { const render = s => format(s); } }\nfunction other() { consume(render); }\n",
+                true,
+            ),
+        ] {
+            assert_eq!(
+                wrapper_reported(lang, path, source),
+                report,
+                "{path}: {source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn body_var_does_not_shadow_a_callback_in_a_parameter_default() {
+    let source = "function render(s) { return format(s); }\nfunction outer(callback = render) { var render = 0; return callback; }\n";
+    assert!(!wrapper_reported(Lang::JavaScript, "src/app.js", source));
+}
+
+#[test]
+fn rust_capture_stops_at_function_items_and_closure_ends() {
+    for (body, report) in [
+        (
+            "fn outer() { let a = |render: fn(i32) -> i32| sink(render); let b = || sink(render); }",
+            false,
+        ),
+        (
+            "fn outer() { let a = |render: fn(i32) -> i32| sink(render); let b = render; }",
+            false,
+        ),
+        (
+            "fn outer(render: fn(i32) -> i32) { let a = |render: fn(i32) -> i32| sink(render); let b = || sink(render); }",
+            true,
+        ),
+        (
+            "fn outer(render: fn(i32) -> i32) { let a = || { fn free() { sink(render); } }; }",
+            false,
+        ),
+        ("fn outer() { let render = || sink(render); }", false),
+        (
+            "fn outer() { let render = || 0; let held = || sink(render); }",
+            true,
+        ),
+    ] {
+        let source = format!("fn render(s: i32) -> i32 {{ format(s) }}\n{body}\n");
+        assert_eq!(
+            wrapper_reported(Lang::Rust, "src/lib.rs", &source),
+            report,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn block_parameters_shadow_without_counting_an_extra_function() {
+    for (tail, report) in [("", true), ("  display(render)\n", false)] {
+        let source = format!(
+            "def render(s)\n  format(s)\nend\ndef show\n  [1].each do |render|\n    display(render)\n  end\n{tail}end\n"
+        );
+        let analysis = run_clean(Lang::Ruby, "src/app.rb", &source);
+        assert_eq!(
+            analysis.facts.functions.len(),
+            2,
+            "only the two methods define functions"
+        );
+        assert_eq!(
+            wrapper_reported(Lang::Ruby, "src/app.rb", &source),
+            report,
+            "{source}"
+        );
+    }
+}

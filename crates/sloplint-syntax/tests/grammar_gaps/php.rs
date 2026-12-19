@@ -169,3 +169,229 @@ fn cast_word_call_and_subscript_parse() {
         "a parenthesized cast must stay a cast_expression, sexp: {sexp}"
     );
 }
+
+// P9: `<?=` introduces an echo list, not a general comma expression.
+#[test]
+fn short_echo_lists_end_at_the_closing_tag_or_semicolon() {
+    run_clean("short_echo.php", "<h1><?= esc($x), esc($y) ?></h1>");
+    run_clean(
+        "short_echo_semicolon.php",
+        "<?= esc($x), ' ', esc($y); echo $suffix; ?>",
+    );
+    let repeated = run_clean("repeated_echo.php", "<?= 1 ?><?= 2 ?><?= 3, 4 ?>");
+    assert!(repeated.facts.calls.is_empty());
+
+    run_error("short_echo_trailing.php", "<?= esc($x), ?>");
+    run_error("short_echo_empty.php", "<?= esc($x), , esc($y); ?>");
+    run_error("comma_statement.php", "<?php esc($x), esc($y); ?>");
+    run_error("after_echo.php", "<?= $x; esc($x), esc($y); ?>");
+    run_error("curly_offset.php", "<?= $x{0}, $y ?>");
+}
+
+#[test]
+fn short_echo_reentry_keeps_each_call_in_the_function_once() {
+    let analysis = run_clean(
+        "short_echo_reentry.php",
+        "<?php function render() { before(); ?>x<?= first(), second(); after(); }",
+    );
+    let calls = &analysis.facts.calls;
+    assert!(
+        calls
+            .iter()
+            .map(|call| call.callee)
+            .eq(["before", "first", "second", "after"]),
+        "calls across template boundaries: {calls:?}"
+    );
+
+    run_error(
+        "ordinary_reentry.php",
+        "<?php function render() { before(); ?>x<?php first(), second(); after(); }",
+    );
+}
+
+#[test]
+fn short_echo_list_marks_else_redundant_only_for_an_unconditional_throw() {
+    for (tail, exits) in [
+        (r#"throw new RuntimeException("z")"#, true),
+        (r#"new RuntimeException("z")"#, false),
+        (r#"$y ?? throw new RuntimeException("z")"#, false),
+    ] {
+        let source = format!(
+            "<?php if ($x): ?><?= esc(notify($y)), {tail} ?><?php else: ?>ok<?php endif; ?>"
+        );
+        let facts = run_clean("short_echo_flow.php", &source).facts;
+        assert!(
+            facts
+                .calls
+                .iter()
+                .map(|call| call.callee)
+                .eq(["esc", "notify", "RuntimeException"]),
+            "{source}: unexpected calls: {:?}",
+            facts.calls
+        );
+        let expected_else = exits.then(|| source.find("else:").expect("template has an else"));
+        assert!(
+            facts
+                .redundant_elses
+                .iter()
+                .map(|pos| usize::try_from(pos.byte).expect("template offset fits usize"))
+                .eq(expected_else),
+            "{source}: unexpected redundant else positions: {:?}",
+            facts.redundant_elses
+        );
+    }
+}
+
+#[test]
+fn template_else_requires_an_unconditional_exit_and_a_nonempty_alternative() {
+    let source = concat!(
+        "<?php if ($x): ?><?= throw new Exception ?>ok<?php else: ?>ok<?php endif; ?>\n",
+        "<?php if ($x): ?><?= (throw new Exception) ?><?php else: ?>ok<?php endif; ?>\n",
+        "<?php if ($x): ?><?= $x = throw new Exception ?><?php else: ?>ok<?php endif; ?>\n",
+        "<?php if ($x): ?><?php echo throw new Exception; ?><?php else: ?>ok<?php endif; ?>\n",
+        "<?php if ($x): ?><?= $x ?? throw new Exception ?><?php else: ?>ok<?php endif; ?>\n",
+        "<?php if ($x): ?><?= $x && throw new Exception ?><?php else: ?>ok<?php endif; ?>\n",
+        "<?php if ($x): ?><?= throw new Exception ?>ok<?php else: ?><?php endif; ?>\n",
+        "<?php if ($x): ?><?php $f = function () { throw new Exception; }; ?><?php else: ?>ok<?php endif; ?>\n",
+    );
+    let facts = run_clean("template_exits.php", source).facts;
+    assert!(
+        facts
+            .calls
+            .iter()
+            .map(|call| (call.callee, call.pos.line))
+            .eq((1..=8).map(|line| ("Exception", line))),
+        "expected one constructor per template row: {:?}",
+        facts.calls
+    );
+    let expected = source.match_indices("else:").take(4).map(|(byte, _)| byte);
+    assert!(
+        facts
+            .redundant_elses
+            .iter()
+            .map(|pos| usize::try_from(pos.byte).expect("template offset fits usize"))
+            .eq(expected),
+        "only the first four alternatives are redundant: {:?}",
+        facts.redundant_elses
+    );
+}
+
+#[test]
+fn short_echo_reentry_records_sleep_and_assertion_only_in_php() {
+    let source = concat!(
+        "<?php function render($ok) { ?>\n",
+        "<p>sleep(9), assert(false)</p>\n",
+        "<?= sleep(2),\n",
+        "    assert($ok); }",
+    );
+    let facts = run_clean("short_echo_facts.php", source).facts;
+    let [sleep, check] = facts.calls.as_slice() else {
+        panic!("expected only the PHP calls: {:?}", facts.calls);
+    };
+    assert_eq!((sleep.callee, sleep.pos.line), ("sleep", 3));
+    assert_eq!((check.callee, check.pos.line), ("assert", 4));
+    assert_eq!(facts.blocking_sleeps.as_slice(), &[sleep.pos]);
+    let [assertion] = facts.assertions.as_slice() else {
+        panic!("expected only the PHP assertion: {:?}", facts.assertions);
+    };
+    assert_eq!(assertion.pos, check.pos);
+}
+
+#[test]
+fn short_echo_after_html_preserves_tags_and_calls_only_in_template_mode() {
+    let source = "<?php echo $prefix; ?><h1><?= esc($x), esc($y) ?></h1>";
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_php::LANGUAGE_PHP.into())
+        .expect("php language loads");
+    let tree = parser.parse(source, None).expect("parser returns a tree");
+    let root = tree.root_node();
+    assert!(!root.has_error(), "invalid template: {}", root.to_sexp());
+    for (fragment, kind) in [
+        ("<?php", "php_tag"),
+        ("echo $prefix;", "echo_statement"),
+        ("esc($x)", "function_call_expression"),
+        ("esc($y)", "function_call_expression"),
+    ] {
+        let start = source.find(fragment).expect("fragment in template");
+        let node = root
+            .named_descendant_for_byte_range(start, start + fragment.len())
+            .expect("fragment must be part of the tree");
+        assert_eq!(node.kind(), kind, "{fragment}: {}", root.to_sexp());
+    }
+
+    parser
+        .set_language(&tree_sitter_php::LANGUAGE_PHP_ONLY.into())
+        .expect("php-only language loads");
+    for (snippet, valid) in [
+        ("echo esc($x), esc($y);", true),
+        ("esc($x), esc($y);", false),
+        (source, false),
+    ] {
+        let tree = parser.parse(snippet, None).expect("parser returns a tree");
+        assert_eq!(!tree.root_node().has_error(), valid, "PHP-only: {snippet}");
+    }
+}
+
+#[test]
+fn void_discard_cast_parses_only_as_a_statement() {
+    let discarded = run_clean("void_discard_work.php", "<?php (void) work();\n");
+    assert!(
+        discarded
+            .facts
+            .calls
+            .iter()
+            .map(|call| call.callee)
+            .eq(["work"]),
+        "the discarded call must still be recorded: {:?}",
+        discarded.facts.calls
+    );
+    run_clean(
+        "void_discard_consume.php",
+        "<?php function report($x) { (void) consume($x); }\n",
+    );
+    run_clean("void_discard_upper.php", "<?php (VoId) $x->close();\n");
+    run_clean("void_discard_if.php", "<?php if ($x) (VoId) $o->close();\n");
+    run_clean("void_discard_literal.php", "<?php (void) 1;\n");
+    run_clean("void_discard_paren.php", "<?php (void) (work() + 1);\n");
+    run_error("void_assign.php", "<?php $a = (void) consume($x);\n");
+    run_error("void_call_arg.php", "<?php consume((void) work());\n");
+    run_error(
+        "void_return.php",
+        "<?php function f() { return (void) work(); }\n",
+    );
+    run_error("void_no_operand.php", "<?php (void);\n");
+}
+
+#[test]
+fn repeated_declare_directives_parse() {
+    run_clean(
+        "declare_repeated.php",
+        "<?php declare(ticks=1, strict_types = 1); function stop() { return 1; }\n",
+    );
+    run_clean(
+        "declare_block.php",
+        "<?php declare(ticks=1, encoding=\"UTF-8\") { do_it(); }\n",
+    );
+    run_error("declare_incomplete.php", "<?php declare(ticks=1,);\n");
+}
+
+#[test]
+fn readonly_promoted_parameters_parse() {
+    run_clean(
+        "promotion_implicit.php",
+        "<?php class Subject { public function __construct(readonly string $name, readonly int $size) {} }\n",
+    );
+    run_clean(
+        "promotion_readonly_first.php",
+        "<?php class Subject { public function __construct(readonly public string $name) {} }\n",
+    );
+    run_clean(
+        "promotion_mixed.php",
+        "<?php class Subject { public function __construct(public readonly string $name, readonly protected int $size) {} }\n",
+    );
+    run_clean(
+        "promotion_final.php",
+        "<?php class Subject { public function __construct(final public readonly int $size) {} }\n",
+    );
+}

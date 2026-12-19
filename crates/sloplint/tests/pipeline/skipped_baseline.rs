@@ -334,3 +334,40 @@ fn a_scoped_baseline_write_records_out_of_scope_skips() {
         scoped_run.report.skipped_gate
     );
 }
+
+#[test]
+fn a_scoped_baseline_write_records_out_of_scope_findings() {
+    let (_tmp, root) = project();
+    put(&root, "sloplint.toml", "[project]\nfail_on = \"never\"\n");
+    put(&root, "src/a.rs", SAMPLE);
+    put(&root, "other/b.rs", SAMPLE);
+    let mut writing = scoped(&root, vec![root.join("src")]);
+    writing.mode = Some(Mode::Ratchet);
+    writing.write_baseline = true;
+    let written =
+        sloplint::execute(&writing).unwrap_or_else(|e| panic!("baseline write failed: {e}"));
+    assert_eq!(written.report.summary.files, 2);
+    assert!(
+        written
+            .report
+            .findings
+            .iter()
+            .any(|finding| finding.path.ends_with("other/b.rs")),
+        "a scoped baseline write records out-of-scope findings: {:?}",
+        written.report.findings
+    );
+    let mut gated = scoped(&root, vec![]);
+    gated.mode = Some(Mode::Ratchet);
+    let execution = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
+    assert!(
+        execution.report.findings.is_empty(),
+        "a finding recorded by a scoped baseline write is not new: {:?}",
+        execution.report.findings
+    );
+    let mut missing = scoped(&root, vec![root.join("nope")]);
+    missing.write_baseline = true;
+    assert!(
+        sloplint::execute(&missing).is_err(),
+        "paths are still validated"
+    );
+}

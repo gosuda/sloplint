@@ -1,5 +1,5 @@
 use sloplint_core::facts::{
-    AmbientKind, Assertion, CallKind, FieldCopy, Handler, Import, Pos, WildcardArm,
+    AmbientKind, Assertion, CallKind, ClosureScope, FieldCopy, Handler, Import, Pos, WildcardArm,
 };
 use tree_sitter::Node;
 
@@ -8,9 +8,13 @@ use crate::hooks::{
 };
 use crate::spec::Role;
 
+mod barrel;
 mod calls;
+pub(crate) mod contracts;
+mod dispatch;
 mod flow;
 mod funcs;
+mod implements;
 mod imports;
 mod sleeps;
 mod stmts;
@@ -126,6 +130,16 @@ impl LangHooks for GoHooks {
         stmts::go_shadow_names(cx, n, out);
     }
 
+    fn shadow_scopes<'s>(
+        &self,
+        n: Node<'_>,
+        owner: Option<Node<'_>>,
+        names: Vec<&'s str>,
+        out: &mut Vec<ClosureScope<'s>>,
+    ) {
+        stmts::go_shadow_scopes(n, owner, names, out);
+    }
+
     fn write_roots<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         stmts::go_write_roots(cx, n, out);
     }
@@ -148,6 +162,14 @@ impl LangHooks for GoHooks {
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
         imports::go_imports(cx, n, out);
+    }
+
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        barrel::type_module(cx, root)
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {

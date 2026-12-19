@@ -605,3 +605,182 @@ fn f() {
           (field_pattern
             (shorthand_field_identifier)))
         (identifier)))))
+
+================================================================================
+Numeric tuple field names in a struct pattern
+================================================================================
+
+fn f() {
+    let S { 0: a, 10: ref mut b, .. } = s;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_item
+    (identifier)
+    (parameters)
+    (block
+      (let_declaration
+        (struct_pattern
+          (type_identifier)
+          (field_pattern
+            (integer_literal)
+            (identifier))
+          (field_pattern
+            (integer_literal)
+            (ref_pattern
+              (mut_pattern
+                (mutable_specifier)
+                (identifier))))
+          (remaining_field_pattern))
+        (identifier)))))
+
+================================================================================
+Function pointer and Fn casts infer reference targets without changing patterns
+================================================================================
+
+fn check(&_: &u8) {}
+fn cast(add: Box<fn(&u8, &u8) -> u8>) {
+    let _ = add as Box<dyn Fn(&_, &_) -> _>;
+    let _ = check as fn(&_);
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_item
+    (identifier)
+    (parameters
+      (parameter
+        (reference_pattern)
+        (reference_type
+          (primitive_type))))
+    (block))
+  (function_item
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (generic_type
+          (type_identifier)
+          (type_arguments
+            (function_type
+              (parameters
+                (reference_type
+                  (primitive_type))
+                (reference_type
+                  (primitive_type)))
+              (primitive_type))))))
+    (block
+      (let_declaration
+        (type_cast_expression
+          (identifier)
+          (generic_type
+            (type_identifier)
+            (type_arguments
+              (dynamic_type
+                (function_type
+                  (type_identifier)
+                  (parameters
+                    (reference_type
+                      (type_identifier))
+                    (reference_type
+                      (type_identifier)))
+                  (type_identifier)))))))
+      (let_declaration
+        (type_cast_expression
+          (identifier)
+          (function_type
+            (parameters
+              (reference_type
+                (type_identifier)))))))))
+
+================================================================================
+Nested inferred types coexist with named, attributed and variadic parameters
+================================================================================
+
+type Format = unsafe extern "C" fn(#[allow(unused)] format: *const i8, args: ...);
+fn check((_, _): (u8, bool), _: &mut [i32], _: &u32) {}
+fn cast() {
+    let _ = check as fn((_, _), values: &mut [_], _: &_);
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_item
+    (type_identifier)
+    (function_type
+      (function_modifiers
+        (extern_modifier
+          (string_literal
+            (string_content))))
+      (parameters
+        (attribute_item
+          (attribute
+            (identifier)
+            (token_tree
+              (identifier))))
+        (parameter
+          (identifier)
+          (pointer_type
+            (primitive_type)))
+        (variadic_parameter
+          (identifier)))))
+  (function_item
+    (identifier)
+    (parameters
+      (parameter
+        (tuple_pattern)
+        (tuple_type
+          (primitive_type)
+          (primitive_type)))
+      (parameter
+        (reference_type
+          (mutable_specifier)
+          (array_type
+            (primitive_type))))
+      (parameter
+        (reference_type
+          (primitive_type))))
+    (block))
+  (function_item
+    (identifier)
+    (parameters)
+    (block
+      (let_declaration
+        (type_cast_expression
+          (identifier)
+          (function_type
+            (parameters
+              (tuple_type
+                (type_identifier)
+                (type_identifier))
+              (parameter
+                (identifier)
+                (reference_type
+                  (mutable_specifier)
+                  (array_type
+                    (type_identifier))))
+              (parameter
+                (reference_type
+                  (type_identifier))))))))))
+
+================================================================================
+A reference pattern in a function definition still needs a type
+:error
+================================================================================
+
+fn missing(&_) {}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+A reference in a function pointer cast still needs a target
+:error
+================================================================================
+
+fn main() { let _ = f as fn(&); }
+
+--------------------------------------------------------------------------------

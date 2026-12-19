@@ -1,1 +1,6 @@
 src/Worker.cs:2 minor grep/generic-name
+src/DeclarationEdges.cs:5 minor grep/generic-name
+src/DeclarationEdges.cs:10 minor grep/generic-name
+src/DeclarationEdges.cs:11 minor grep/generic-name
+src/PartialAccess.cs:5 minor grep/generic-name
+src/PartialAccess.cs:28 minor grep/generic-name

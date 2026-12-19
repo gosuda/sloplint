@@ -1,0 +1,2 @@
+Config.lean:5 info slop/zombie-catch
+Config.lean:12 info slop/zombie-catch

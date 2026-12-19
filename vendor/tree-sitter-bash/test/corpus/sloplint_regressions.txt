@@ -62,13 +62,30 @@ EOF
     redirect: (heredoc_redirect
       (heredoc_start)
       (heredoc_body)
-      (heredoc_end))
-    (ERROR)
-    redirect: (file_redirect
-      destination: (word)))
-  (command
-    name: (command_name
-      (word))))
+      (heredoc_end))))
+
+================================================================================
+Keep substitutions after a false heredoc delimiter
+================================================================================
+cat <<EOF
+EOF$(make)
+EOF
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    body: (command
+      name: (command_name
+        (word)))
+    redirect: (heredoc_redirect
+      (heredoc_start)
+      (heredoc_body
+        (command_substitution
+          (command
+            name: (command_name
+              (word))))
+        (heredoc_content))
+      (heredoc_end))))
 
 ================================================================================
 Keep a command on the line after a bare base prefix
@@ -93,23 +110,13 @@ $cmd
 
 ================================================================================
 Reject separate quoted words in a case pattern
+:error
 ================================================================================
 case x in *"a" "b") ;; esac
 --------------------------------------------------------------------------------
 
-(program
-  (case_statement
-    value: (word)
-    (case_item
-      value: (extglob_pattern)
-      (ERROR
-        (string
-          (string_content)))
-      value: (string
-        (string_content)))))
-
 ================================================================================
-Report the missing brace after a lone redirected assignment
+Keep the closing brace after a lone redirected assignment
 ================================================================================
 f() {
   Y="a" &&
@@ -127,14 +134,11 @@ f() {
           name: (variable_name)
           value: (string
             (string_content)))
-        (command
-          (variable_assignment
+        (redirected_statement
+          body: (variable_assignment
             name: (variable_name)
             value: (string
               (string_content)))
           redirect: (file_redirect
             descriptor: (file_descriptor)
-            destination: (word))
-          name: (command_name
-            (word))))
-      (MISSING "}"))))
+            destination: (word)))))))

@@ -1,0 +1,93 @@
+================================================================================
+Adjacent equals makes a conditional or group opener an ordinary command word
+================================================================================
+[[=1 true
+{=1 true
+[[=
+{=
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    name: (command_name (word))
+    argument: (word))
+  (command
+    name: (command_name (word))
+    argument: (word))
+  (command
+    name: (command_name (word)))
+  (command
+    name: (command_name (word))))
+
+================================================================================
+Adjacent equals keeps assignment prefixes separate from command names
+================================================================================
+A=1 [[=1 true
+A=1 {=1 true
+if=1 true
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    (variable_assignment name: (variable_name) value: (number))
+    name: (command_name (word))
+    argument: (word))
+  (command
+    (variable_assignment name: (variable_name) value: (number))
+    name: (command_name (word))
+    argument: (word))
+  (command
+    (variable_assignment name: (variable_name) value: (number))
+    name: (command_name (word))))
+
+================================================================================
+Adjacent equals preserves expansions and quotes inside the command name
+================================================================================
+{=$x
+[[="x"
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    name: (command_name
+      (concatenation (word) (simple_expansion (variable_name)))))
+  (command
+    name: (command_name
+      (concatenation (word) (string (string_content))))))
+
+================================================================================
+Adjacent equals does not change standalone conditional and group openers
+================================================================================
+[[ x ]]
+{ :; }
+--------------------------------------------------------------------------------
+
+(program
+  (test_command (word))
+  (compound_statement (command (command_name (word)))))
+
+================================================================================
+Adjacent equals does not excuse a missing redirect target
+================================================================================
+[[=arg >
+--------------------------------------------------------------------------------
+
+(program
+  (command (command_name (word)))
+  (ERROR))
+
+================================================================================
+A space before equals still requires the conditional closer
+:error
+================================================================================
+[[ =
+--------------------------------------------------------------------------------
+
+================================================================================
+A space before equals still requires the group closer
+================================================================================
+{ =
+--------------------------------------------------------------------------------
+
+(program
+  (ERROR (word)))

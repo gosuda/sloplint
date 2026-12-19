@@ -1,0 +1,9 @@
+api/Inventory.kt:1 minor slop/barrel-file
+api/Request.kt:1 minor slop/barrel-file
+front/Container.kt:1 minor slop/barrel-file
+front/Front.kt:1 minor slop/barrel-file
+front/Imported.kt:1 minor slop/barrel-file
+front/Qualified.kt:1 minor slop/barrel-file
+front/Renamed.kt:1 minor slop/barrel-file
+front/Slot.kt:1 minor slop/barrel-file
+front/Stock.kt:1 minor slop/barrel-file

@@ -1,0 +1,5 @@
+# near-miss: `source()` records a side-effect import, never a barrel, so
+# chained sourcing across R files reports nothing.
+# A box module that forwards straight to its definition is one hop. An
+# `@export` tag that `box::export()` overrides, an untagged `box::use`, and a
+# forwarder that also defines a function do not make a chain of barrels.

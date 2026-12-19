@@ -229,7 +229,7 @@ fn specifier_binds(cx: &Cx<'_, '_>, spec: Node<'_>, want: &str) -> bool {
         .is_some_and(|name| name.kind() != "string" && binds_text(cx, name, want))
 }
 
-fn is_func_like(kind: &str) -> bool {
+pub(super) fn is_func_like(kind: &str) -> bool {
     matches!(
         kind,
         "function_declaration"

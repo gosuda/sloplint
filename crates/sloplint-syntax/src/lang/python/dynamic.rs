@@ -2,12 +2,19 @@ use tree_sitter::Node;
 
 use crate::hooks::{Cx, child_by_field, code_children, last_segment, named_children, text};
 
+use super::builtins::shadowed;
 use super::enclosing_function;
 
 pub(crate) fn py_call_dynamic(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
     let func = child_by_field(n, "function")?;
     let callee = text(cx, func);
     let last = last_segment(callee, &["."]);
+    if func.kind() == "identifier"
+        && (is_attr_fallback(last) || matches!(last, "eval" | "exec" | "__import__"))
+        && shadowed(cx, n, last)
+    {
+        return None;
+    }
     if is_attr_fallback(last) {
         return fallback_name(n, cx, last);
     }
@@ -28,12 +35,16 @@ pub(crate) fn py_subscript_dynamic(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'sta
     if v.kind() != "call" {
         return None;
     }
-    let f = child_by_field(v, "function").map_or("", |x| text(cx, x));
+    let func = child_by_field(v, "function")?;
+    let f = text(cx, func);
     let last = last_segment(f, &["."]);
     if last != "globals" && last != "locals" {
         return None;
     }
     let idx = child_by_field(n, "subscript")?;
+    if func.kind() == "identifier" && shadowed(cx, n, last) {
+        return None;
+    }
     subscript_decision(idx, cx)
 }
 

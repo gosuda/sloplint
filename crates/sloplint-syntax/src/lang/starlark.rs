@@ -1,18 +1,20 @@
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use sloplint_core::facts::{
-    AssertShape, Assertion, CallKind, FieldCopy, Import, ImportKind, ImportScope, Param, Pos,
-    PrimitiveKind, Visibility,
+    AmbientKind, AssertShape, Assertion, Barrel, CallKind, FieldCopy, Import, ImportKind,
+    ImportScope, Param, Pos, PrimitiveKind, Visibility,
 };
 use tree_sitter::Node;
 
 use crate::hooks::{
     CallHead, Cx, FunctionHead, LangHooks, child_by_field, count_named_child, find_named_child,
     first_named_child_matching, ident_root, named_children, narrow, pos_of, preceding_comments,
-    text, trimmed,
+    rfind_named_child, text, trimmed,
 };
 use crate::spec::Role;
 
+mod ambient;
 mod shapes;
 
 use shapes::{argument_nodes, call_args, is_static_name, name_from_literal_loop};
@@ -28,6 +30,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("while_statement", Role::Loop),
     ("conditional_expression", Role::Ternary),
     ("call", Role::Call),
+    ("type_alias_statement", Role::Bind),
     ("assignment", Role::Bind),
     ("augmented_assignment", Role::Write),
     ("comment", Role::Comment),
@@ -56,7 +59,7 @@ impl LangHooks for StarlarkHooks {
             shadow_params: Vec::new(),
             name,
             name_pos: pos_of(name_node),
-            visibility: starlark_visibility(name),
+            visibility: starlark_visibility(cx, name),
             signature_forced: false,
             entry_point: false,
             in_test: is_starlark_test_path(cx.path),
@@ -79,10 +82,22 @@ impl LangHooks for StarlarkHooks {
         false
     }
 
+    fn redundant_else(&self, n: Node<'_>, _cx: &Cx<'_, '_>) -> Option<Pos> {
+        starlark_redundant_else(n)
+    }
+
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
-        if let Some(left) = child_by_field(n, "left") {
-            collect_identifiers(cx, left, out);
+        let Some(left) = child_by_field(n, "left") else {
+            return;
+        };
+        if n.kind() == "type_alias_statement" {
+            let head = first_named_child_matching(left, &["generic_type"]).unwrap_or(left);
+            if let Some(name) = first_named_child_matching(head, &["identifier"]) {
+                out.push((text(cx, name), pos_of(name)));
+            }
+            return;
         }
+        collect_identifiers(cx, left, out);
     }
 
     fn write_roots<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
@@ -92,7 +107,8 @@ impl LangHooks for StarlarkHooks {
                     .and_then(|left| ident_root(cx, left, &["object", "value"])),
             ),
             "assignment" => {
-                let targets = child_by_field(n, "left").map_or_else(Vec::new, write_targets);
+                let targets =
+                    child_by_field(n, "left").map_or_else(Vec::new, ambient::write_targets);
                 out.extend(
                     targets
                         .into_iter()
@@ -101,6 +117,20 @@ impl LangHooks for StarlarkHooks {
             }
             _ => {}
         }
+    }
+
+    fn ambient_bind(&self) -> bool {
+        true
+    }
+
+    fn ambient<'s>(
+        &self,
+        n: Node<'_>,
+        cx: &Cx<'_, 's>,
+        in_function: bool,
+        out: &mut Vec<(AmbientKind, &'s str, Pos)>,
+    ) {
+        ambient::emit(cx, n, in_function, out);
     }
 
     fn binds_flow_targets(&self, kind: &str) -> bool {
@@ -120,23 +150,16 @@ impl LangHooks for StarlarkHooks {
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
-        if !is_top_level_load(cx, n) {
+        if !is_top_level_statement(cx) {
             return;
         }
-        let arguments = argument_nodes(n);
-        let Some((first, rest)) = arguments.split_first() else {
+        let Some((module, arguments)) = load_parts(cx, n) else {
             return;
         };
-        if first.kind() != "string" {
-            return;
-        }
-        let module = string_content(cx, *first).unwrap_or("");
         let pos = pos_of(n);
-        let symbols: Vec<Import<'s>> = rest
-            .iter()
-            .filter_map(|argument| symbol_import(cx, module, *argument, pos))
-            .collect();
-        if symbols.is_empty() {
+        let start = out.len();
+        out.extend(arguments.filter_map(|argument| symbol_import(cx, module, argument, pos)));
+        if out.len() == start {
             out.push(Import {
                 pos,
                 module: Cow::Borrowed(module),
@@ -148,9 +171,53 @@ impl LangHooks for StarlarkHooks {
                 is_reexport: false,
                 external_root: starlark_external_root(module),
             });
-        } else {
-            out.extend(symbols);
         }
+    }
+
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        if !cx.path.ends_with(".bzl") {
+            return None;
+        }
+        let mut loaded = HashMap::new();
+        let mut modules = Vec::new();
+        for statement in named_children(root) {
+            if is_comment(statement.kind()) || is_docstring_statement(statement) {
+                continue;
+            }
+            if statement.kind() != "expression_statement" || statement.named_child_count() != 1 {
+                return None;
+            }
+            let expression = statement.named_child(0)?;
+            if let Some((module, arguments)) = load_parts(cx, expression) {
+                for argument in arguments {
+                    let (name, alias) = load_symbol(cx, argument)?;
+                    loaded.insert(alias.unwrap_or(name), module);
+                }
+                continue;
+            }
+            if expression.kind() != "assignment" {
+                return None;
+            }
+            let public = child_by_field(expression, "left").filter(|n| n.kind() == "identifier")?;
+            let private =
+                child_by_field(expression, "right").filter(|n| n.kind() == "identifier")?;
+            let (public, private) = (text(cx, public), text(cx, private));
+            if public.starts_with('_') || !private.starts_with('_') {
+                return None;
+            }
+            let module = *loaded.get(private)?;
+            if !modules.contains(&module) {
+                modules.push(module);
+            }
+        }
+        if modules.is_empty() {
+            return None;
+        }
+        let targets = modules
+            .into_iter()
+            .map(|module| main_repo_path(module).into_iter().collect())
+            .collect();
+        Some(Barrel { targets })
     }
 
     fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
@@ -176,24 +243,17 @@ impl LangHooks for StarlarkHooks {
 
     fn dynamic(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<&'static str> {
         let callee = trimmed(cx, child_by_field(n, "function")?);
-        if !matches!(callee, "getattr" | "hasattr") {
+        if !matches!(callee, "getattr" | "hasattr")
+            || super::python::builtins::shadowed(cx, n, callee)
+        {
             return None;
         }
         let arguments = child_by_field(n, "arguments")?;
-        let mut seen = 0;
         let mut cursor = arguments.walk();
-        let mut second = None;
-        for child in arguments.children(&mut cursor) {
-            if !child.is_named() || is_comment(child.kind()) {
-                continue;
-            }
-            if seen == 1 {
-                second = Some(child);
-                break;
-            }
-            seen += 1;
-        }
-        let second = second?;
+        let second = arguments
+            .named_children(&mut cursor)
+            .filter(|child| !is_comment(child.kind()))
+            .nth(1)?;
         if is_static_name(second) {
             return None;
         }
@@ -242,6 +302,28 @@ fn has_equality_operator(node: Node<'_>) -> bool {
     node.children(&mut cursor)
         .any(|child| matches!(child.kind(), "==" | "!="))
 }
+
+fn starlark_redundant_else(n: Node<'_>) -> Option<Pos> {
+    if n.kind() != "if_statement" {
+        return None;
+    }
+    let alternative = child_by_field(n, "alternative")?;
+    if alternative.kind() != "else_clause" {
+        return None;
+    }
+    let consequence = child_by_field(n, "consequence")?;
+    let last = rfind_named_child(consequence, |c| !is_comment(c.kind()))?;
+    if !matches!(
+        last.kind(),
+        "return_statement" | "break_statement" | "continue_statement"
+    ) {
+        return None;
+    }
+    let body = child_by_field(alternative, "body")?;
+    find_named_child(body, |c| !is_comment(c.kind()))?;
+    Some(pos_of(alternative))
+}
+
 fn is_comment(kind: &str) -> bool {
     kind == "comment"
 }
@@ -294,99 +376,51 @@ fn params<'s>(cx: &Cx<'_, 's>, func: Node<'_>) -> Vec<Param<'s>> {
                 continue;
             }
             if let Some(param) = param_of(cx, parameter, keyword_only) {
-                let star = is_star_variadic(parameter);
+                keyword_only |= param.is_variadic;
                 out.push(param);
-                if star {
-                    keyword_only = true;
-                }
             }
         }
         out
     })
 }
 
-fn is_star_variadic(parameter: Node<'_>) -> bool {
-    if parameter.kind() == "list_splat_pattern" {
-        return true;
-    }
-    if parameter.kind() == "typed_parameter" {
-        return find_named_child(parameter, |c| c.kind() == "list_splat_pattern").is_some();
-    }
-    false
-}
-
 fn param_of<'s>(cx: &Cx<'_, 's>, parameter: Node<'_>, keyword_only: bool) -> Option<Param<'s>> {
-    if parameter.kind() == "identifier" {
-        return Some(Param {
-            name: trimmed(cx, parameter),
-            ty: None,
-            primitive_kind: PrimitiveKind::Other,
-            has_default: false,
-            bool_default: false,
-            keyword_only,
-            is_variadic: false,
-        });
-    }
-    if parameter.kind() == "typed_parameter"
-        && let Some(pat) = find_named_child(parameter, |c| {
-            c.kind() == "list_splat_pattern" || c.kind() == "dictionary_splat_pattern"
-        })
-    {
-        return Some(Param {
-            name: first_identifier(cx, pat).unwrap_or(""),
-            ty: type_text(cx, parameter),
-            primitive_kind: PrimitiveKind::Other,
-            has_default: false,
-            bool_default: false,
-            keyword_only,
-            is_variadic: true,
-        });
-    }
-    let (name, ty, value, is_variadic) = match parameter.kind() {
-        "default_parameter" => (
-            field_text(cx, parameter, "name"),
-            None,
-            child_by_field(parameter, "value"),
-            false,
-        ),
-        "typed_parameter" => (
-            first_identifier(cx, parameter)?,
-            type_text(cx, parameter),
-            None,
-            false,
-        ),
-        "typed_default_parameter" => (
-            field_text(cx, parameter, "name"),
-            type_text(cx, parameter),
-            child_by_field(parameter, "value"),
-            false,
-        ),
-        "list_splat_pattern" | "dictionary_splat_pattern" => {
-            (first_identifier(cx, parameter)?, None, None, true)
-        }
+    let pattern = match parameter.kind() {
+        "identifier" | "list_splat_pattern" | "dictionary_splat_pattern" => parameter,
+        "typed_parameter" => first_named_child_matching(
+            parameter,
+            &[
+                "identifier",
+                "list_splat_pattern",
+                "dictionary_splat_pattern",
+            ],
+        )?,
+        "default_parameter" | "typed_default_parameter" => child_by_field(parameter, "name")?,
         _ => return None,
     };
+    let (name, is_variadic) = match pattern.kind() {
+        "list_splat_pattern" | "dictionary_splat_pattern" => {
+            (first_named_child_matching(pattern, &["identifier"])?, true)
+        }
+        _ => (pattern, false),
+    };
+    let ty = child_by_field(parameter, "type").map(|node| trimmed(cx, node));
+    let value = child_by_field(parameter, "value");
     Some(Param {
-        name,
+        name: text(cx, name),
         ty,
-        primitive_kind: PrimitiveKind::Other,
+        primitive_kind: match ty {
+            Some("str") => PrimitiveKind::Str,
+            Some("bool") => PrimitiveKind::Bool,
+            Some("int") => PrimitiveKind::Int,
+            Some("float") => PrimitiveKind::Float,
+            _ => PrimitiveKind::Other,
+        },
         has_default: value.is_some(),
         bool_default: value.is_some_and(|v| matches!(v.kind(), "true" | "false")),
         keyword_only,
         is_variadic,
     })
-}
-
-fn field_text<'s>(cx: &Cx<'_, 's>, n: Node<'_>, field: &str) -> &'s str {
-    child_by_field(n, field).map_or("", |child| trimmed(cx, child))
-}
-
-fn type_text<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
-    child_by_field(n, "type").map(|ty| trimmed(cx, ty))
-}
-
-fn first_identifier<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
-    first_named_child_matching(n, &["identifier"]).map(|identifier| text(cx, identifier))
 }
 
 fn collect_identifiers<'s>(cx: &Cx<'_, 's>, target: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
@@ -402,47 +436,56 @@ fn collect_identifiers<'s>(cx: &Cx<'_, 's>, target: Node<'_>, out: &mut Vec<(&'s
     }
 }
 
-fn write_targets(left: Node<'_>) -> Vec<Node<'_>> {
-    match left.kind() {
-        "attribute" | "subscript" => vec![left],
-        "pattern_list" | "tuple_pattern" | "list_pattern" => named_children(left)
-            .into_iter()
-            .filter(|c| matches!(c.kind(), "attribute" | "subscript"))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 fn string_content<'s>(cx: &Cx<'_, 's>, string: Node<'_>) -> Option<&'s str> {
     first_named_child_matching(string, &["string_content"]).map(|content| text(cx, content))
 }
 
-fn is_top_level_load(cx: &Cx<'_, '_>, call: Node<'_>) -> bool {
-    child_by_field(call, "function").is_some_and(|function| trimmed(cx, function) == "load")
-        && cx
-            .parent()
-            .filter(|p| p.kind() == "expression_statement")
-            .is_some_and(|statement| {
-                cx.parent_of(statement)
-                    .is_some_and(|module| module.kind() == "module")
-            })
+fn is_top_level_statement(cx: &Cx<'_, '_>) -> bool {
+    cx.parent()
+        .filter(|p| p.kind() == "expression_statement")
+        .is_some_and(|statement| {
+            cx.parent_of(statement)
+                .is_some_and(|module| module.kind() == "module")
+        })
 }
+
+pub(super) fn load_parts<'s, 't>(
+    cx: &Cx<'_, 's>,
+    call: Node<'t>,
+) -> Option<(&'s str, std::vec::IntoIter<Node<'t>>)> {
+    if trimmed(cx, child_by_field(call, "function")?) != "load" {
+        return None;
+    }
+    let mut arguments = argument_nodes(call).into_iter();
+    let label = arguments
+        .next()
+        .filter(|argument| argument.kind() == "string")?;
+    Some((string_content(cx, label).unwrap_or(""), arguments))
+}
+
+pub(super) fn load_symbol<'s>(
+    cx: &Cx<'_, 's>,
+    argument: Node<'_>,
+) -> Option<(&'s str, Option<&'s str>)> {
+    match argument.kind() {
+        "string" => Some((string_content(cx, argument)?, None)),
+        "keyword_argument" => {
+            let label = trimmed(cx, child_by_field(argument, "name")?);
+            let value = child_by_field(argument, "value").filter(|v| v.kind() == "string")?;
+            let original = string_content(cx, value)?;
+            Some((original, (label != original).then_some(label)))
+        }
+        _ => None,
+    }
+}
+
 fn symbol_import<'s>(
     cx: &Cx<'_, 's>,
     module: &'s str,
     argument: Node<'_>,
     pos: Pos,
 ) -> Option<Import<'s>> {
-    let (name, alias) = match argument.kind() {
-        "string" => (string_content(cx, argument)?, None),
-        "keyword_argument" => {
-            let label = trimmed(cx, child_by_field(argument, "name")?);
-            let value = child_by_field(argument, "value").filter(|v| v.kind() == "string")?;
-            let original = string_content(cx, value)?;
-            (original, (label != original).then_some(label))
-        }
-        _ => return None,
-    };
+    let (name, alias) = load_symbol(cx, argument)?;
     Some(Import {
         pos,
         module: Cow::Borrowed(module),
@@ -466,8 +509,8 @@ fn keyword_source<'s>(cx: &Cx<'_, 's>, argument: Node<'_>) -> Option<&'s str> {
     let member = trimmed(cx, child_by_field(value, "attribute")?);
     (member == label).then(|| text(cx, object))
 }
-fn starlark_visibility(name: &str) -> Visibility {
-    if name.starts_with('_') {
+fn starlark_visibility(cx: &Cx<'_, '_>, name: &str) -> Visibility {
+    if name.starts_with('_') || cx.ancestors().any(|a| a.kind() == "function_definition") {
         Visibility::Private
     } else {
         Visibility::Exported
@@ -511,6 +554,22 @@ fn starlark_external_root(module: &str) -> Option<&str> {
     let end = rest.find('/').unwrap_or(rest.len());
     let repo = &rest[..end];
     (!repo.is_empty()).then_some(repo)
+}
+
+fn main_repo_path(label: &str) -> Option<String> {
+    let repo_relative = label
+        .strip_prefix("@@")
+        .or_else(|| label.strip_prefix('@'))
+        .unwrap_or(label);
+    let (package, target) = repo_relative.strip_prefix("//")?.split_once(':')?;
+    let path = if package.is_empty() {
+        target.to_owned()
+    } else {
+        format!("{package}/{target}")
+    };
+    path.split('/')
+        .all(|segment| !matches!(segment, "" | "." | ".."))
+        .then_some(path)
 }
 
 fn is_starlark_test_path(path: &str) -> bool {

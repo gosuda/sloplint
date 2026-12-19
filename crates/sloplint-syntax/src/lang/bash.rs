@@ -1,15 +1,20 @@
+mod barrel;
+mod calls;
+mod decls;
+
 use sloplint_core::facts::{
-    AmbientKind, Arg, ArgShape, CallKind, Pos, ScrutineeKind, Visibility, WildcardArm,
+    AmbientKind, Assertion, Barrel, CallKind, Pos, ScrutineeKind, Visibility, WildcardArm,
 };
-use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
 use crate::hooks::{
     CallHead, Cx, FileSetKind, FunctionHead, LangHooks, ShadowKind, child_by_field,
-    first_named_child, first_named_child_matching, named_children, narrow,
-    only_named_child_matching, pos_of, preceding_comments, string_arg_shape, text, trimmed,
+    first_named_child, named_children, pos_of, preceding_comments, strip_quotes, text, trimmed,
 };
 use crate::spec::Role;
+
+use calls::{SHUNIT_CHECKS, bash_blocking_sleep, bash_call_args, positional_params, sole_command};
+use decls::{decl_keyword, push_let_write};
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_definition", Role::Function),
@@ -23,6 +28,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("command", Role::Call),
     ("declaration_command", Role::Decl),
     ("variable_assignment", Role::Bind),
+    ("array", Role::StructLit),
     ("postfix_expression", Role::Write),
     ("unary_expression", Role::Write),
     ("ternary_expression", Role::Ternary),
@@ -35,169 +41,12 @@ pub(crate) static HOOKS: BashHooks = BashHooks;
 
 pub(crate) struct BashHooks;
 
-fn sole_call_id(body: Node<'_>) -> Option<usize> {
-    if body.kind() != "compound_statement" {
-        return None;
-    }
-    let mut found = None;
-    for child in named_children(body) {
-        if child.kind() == "comment" {
-            continue;
-        }
-        if found.is_some() || child.kind() != "command" {
-            return None;
-        }
-        found = Some(child.id());
-    }
-    found
-}
-
-fn push_assign_name<'s>(cx: &Cx<'_, 's>, name: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
-    if name.kind() == "variable_name" {
-        out.push((text(cx, name), pos_of(name)));
-    } else if name.kind() == "subscript"
-        && let Some(inner) = child_by_field(name, "name")
-    {
-        out.push((text(cx, inner), pos_of(inner)));
-    }
-}
-
-fn push_for_variable<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
-    if cx.in_forked_scope() {
-        return;
-    }
-    let Some(var) = child_by_field(n, "variable") else {
-        return;
-    };
-    if var.kind() == "variable_name" {
-        out.push((text(cx, var), pos_of(var)));
-    }
-}
-
 fn is_bash_ident(s: &str) -> bool {
     let mut chars = s.chars();
     if !chars.next().is_some_and(|c| c == '_' || c.is_alphabetic()) {
         return false;
     }
     chars.all(|c| c == '_' || c.is_alphanumeric())
-}
-
-fn word_target(word: &str) -> Option<&str> {
-    let (head, tail) = word.split_once('=')?;
-    if tail.starts_with('=') {
-        return None;
-    }
-    let head = head.strip_suffix(['+', '-', '*', '/', '%']).unwrap_or(head);
-    is_bash_ident(head).then_some(head)
-}
-
-fn push_decl_command_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
-    for child in named_children(n) {
-        if child.kind() == "variable_assignment" {
-            if let Some(name) = child_by_field(child, "name") {
-                push_assign_name(cx, name, out);
-            }
-        } else if child.kind() == "variable_name" {
-            out.push((text(cx, child), pos_of(child)));
-        }
-    }
-}
-
-fn top_declared<'s>(cx: &Cx<'_, 's>) -> Vec<&'s str> {
-    let Some(root) = cx.root() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut cursor = root.walk();
-    if !cursor.goto_first_child() {
-        return out;
-    }
-    loop {
-        let node = cursor.node();
-        if node.kind() == "function_definition" {
-            if cursor.goto_next_sibling() {
-                continue;
-            }
-        } else {
-            if node.kind() == "declaration_command" {
-                let mut names = Vec::new();
-                push_decl_command_names(cx, node, &mut names);
-                out.extend(names.into_iter().map(|(name, _)| name));
-            }
-            if cursor.goto_first_child() {
-                continue;
-            }
-        }
-        loop {
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            if !cursor.goto_parent() {
-                return out;
-            }
-        }
-    }
-}
-
-fn push_let_write<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(AmbientKind, &'s str, Pos)>) {
-    let Some(name_node) = child_by_field(n, "name") else {
-        return;
-    };
-    if text(cx, name_node) != "let" {
-        return;
-    }
-    let declared = cx.file_names(FileSetKind::Scope, || top_declared(cx));
-    if declared.is_empty() {
-        return;
-    }
-    for child in named_children(n) {
-        if child.id() == name_node.id() {
-            continue;
-        }
-        if let Some(target) = word_target(text(cx, child))
-            && declared.contains(&target)
-        {
-            out.push((AmbientKind::GlobalWrite, target, pos_of(child)));
-        }
-    }
-}
-
-fn bash_ident_name(text: &str) -> &str {
-    let s = text.strip_prefix('$').unwrap_or(text);
-    s.strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-        .unwrap_or(s)
-}
-
-fn concat_operand_len<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> u32 {
-    match bash_arg_shape(cx, n) {
-        ArgShape::Str { longest_static } | ArgShape::Concat { longest_static } => longest_static,
-        ArgShape::Ident(_)
-        | ArgShape::NamedIdent(_)
-        | ArgShape::Collection
-        | ArgShape::CodeBody
-        | ArgShape::Other => 0,
-    }
-}
-
-fn bash_concat_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
-    let mut longest = 0;
-    let mut cursor = n.walk();
-    for child in n.named_children(&mut cursor) {
-        longest = longest.max(concat_operand_len(cx, child));
-    }
-    ArgShape::Concat {
-        longest_static: longest,
-    }
-}
-
-fn bash_string_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
-    if first_named_child_matching(n, &["string_content"]).is_none()
-        && let Some(inner) = only_named_child_matching(n, |c| c.kind() == "simple_expansion")
-    {
-        return ArgShape::Ident(bash_ident_name(text(cx, inner)));
-    }
-    string_arg_shape(cx, n, &["string_content"])
 }
 
 fn is_binding_initializer(cx: &Cx<'_, '_>) -> bool {
@@ -213,76 +62,240 @@ fn is_binding_initializer(cx: &Cx<'_, '_>) -> bool {
         .is_some_and(|parent| parent.kind() == "variable_assignment")
 }
 
-fn decl_keyword<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
-    for i in 0..n.child_count() {
-        if let Some(child) = n.child(i)
-            && !child.is_named()
+fn associative_declaration(cx: &Cx<'_, '_>, decl: Node<'_>) -> bool {
+    decl.kind() == "declaration_command"
+        && matches!(
+            decl_keyword(cx, decl),
+            "declare" | "typeset" | "local" | "readonly"
+        )
+        && decl
+            .named_child(0)
+            .is_some_and(|flag| text(cx, flag) == "-A")
+        && decl
+            .named_child(1)
+            .is_some_and(|arg| matches!(arg.kind(), "variable_name" | "variable_assignment"))
+}
+
+fn associative_source(cx: &Cx<'_, '_>, source: &str) -> bool {
+    let earlier = cx
+        .levels
+        .iter()
+        .rev()
+        .flat_map(|level| level.iter().rev().skip(1));
+    for &decl in earlier {
+        if !matches!(decl.kind(), "declaration_command" | "unset_command") {
+            continue;
+        }
+        let mut cursor = decl.walk();
+        if decl
+            .named_children(&mut cursor)
+            .any(|arg| match arg.kind() {
+                "variable_assignment" => {
+                    child_by_field(arg, "name").is_some_and(|name| text(cx, name) == source)
+                }
+                "variable_name" | "string" | "raw_string" => strip_quotes(text(cx, arg)) == source,
+                _ => false,
+            })
         {
-            let keyword = text(cx, child);
-            if matches!(
-                keyword,
-                "local" | "declare" | "typeset" | "export" | "readonly"
-            ) {
-                return keyword;
+            return associative_declaration(cx, decl);
+        }
+    }
+    false
+}
+
+fn associative_key<'s>(cx: &Cx<'_, 's>, node: Node<'_>) -> Option<&'s str> {
+    let key = match node.kind() {
+        "word" => text(cx, node),
+        "string" | "raw_string" => strip_quotes(text(cx, node)),
+        _ => return None,
+    };
+    is_bash_ident(key).then_some(key)
+}
+
+fn copied_entry<'s>(cx: &Cx<'_, 's>, entry: Node<'_>) -> Option<(&'s str, &'s str)> {
+    if entry.kind() != "concatenation"
+        || entry.child_count() != 5
+        || text(cx, entry.child(0)?) != "["
+        || text(cx, entry.child(2)?) != "]"
+        || text(cx, entry.child(3)?) != "="
+    {
+        return None;
+    }
+    let key = associative_key(cx, entry.child(1)?)?;
+    let value = entry.child(4)?;
+    let expansion = if value.kind() == "string" && value.child_count() == 3 {
+        value.child(1)?
+    } else {
+        value
+    };
+    if expansion.kind() != "expansion" || expansion.child_count() != 3 {
+        return None;
+    }
+    let subscript = expansion.child(1)?;
+    if subscript.kind() != "subscript" {
+        return None;
+    }
+    let name = child_by_field(subscript, "name")?;
+    let index = child_by_field(subscript, "index")?;
+    (associative_key(cx, index)? == key
+        && index.start_byte() == name.end_byte() + 1
+        && index.end_byte() + 1 == subscript.end_byte())
+    .then_some((text(cx, name), key))
+}
+
+const EXIT_COMMANDS: [&str; 4] = ["return", "exit", "break", "continue"];
+
+fn bash_exit_command(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
+    if n.kind() != "command" {
+        return false;
+    }
+    let Some(name) = child_by_field(n, "name") else {
+        return false;
+    };
+    let name = text(cx, name);
+    EXIT_COMMANDS.contains(&name) && !shadowed_command(cx, name)
+}
+
+fn bash_redundant_else(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Pos> {
+    fn collect<'tree>(node: Node<'tree>, out: &mut Vec<Node<'tree>>) {
+        if node.kind() == "comment" {
+            return;
+        }
+        out.push(node);
+    }
+
+    if n.kind() != "if_statement" {
+        return None;
+    }
+    let mut else_clause = None;
+    for child in named_children(n) {
+        match child.kind() {
+            "elif_clause" => return None,
+            "else_clause" => else_clause = Some(child),
+            _ => {}
+        }
+    }
+    let else_clause = else_clause?;
+
+    let mut else_body = Vec::new();
+    for child in named_children(else_clause) {
+        collect(child, &mut else_body);
+    }
+    if else_body.is_empty() {
+        return None;
+    }
+
+    let mut then_body = Vec::new();
+    let mut cursor = n.walk();
+    let condition_ids: Vec<_> = n
+        .children_by_field_name("condition", &mut cursor)
+        .map(|condition| condition.id())
+        .collect();
+    for child in named_children(n) {
+        if matches!(child.kind(), "comment" | "else_clause" | "elif_clause")
+            || condition_ids.contains(&child.id())
+        {
+            continue;
+        }
+        collect(child, &mut then_body);
+    }
+    let last = then_body.last()?;
+    bash_exit_command(cx, *last).then_some(pos_of(else_clause))
+}
+
+fn visit_commands(cx: &Cx<'_, '_>, mut visit: impl FnMut(Node<'_>)) {
+    let Some(root) = cx.root() else {
+        return;
+    };
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if matches!(node.kind(), "function_definition" | "command") {
+            visit(node);
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return;
             }
         }
     }
-    ""
 }
 
-fn decl_is_local_form<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
-    if !matches!(decl_keyword(cx, n), "local" | "declare" | "typeset") {
-        return false;
-    }
-    let mut words = named_children(n)
-        .into_iter()
-        .filter(|child| child.kind() == "word");
-    !words.any(|word| {
-        let flag = text(cx, word);
-        flag.starts_with('-') && flag.contains('g')
-    })
-}
-
-fn push_decl_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
-    if cx.ancestors().any(|a| a.kind() == "function_definition") && !decl_is_local_form(cx, n) {
-        return;
-    }
-    push_decl_command_names(cx, n, out);
-}
-
-fn bash_arg_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
-    match n.kind() {
-        "word" => ArgShape::Str {
-            longest_static: longest_static_chunk(&[text(cx, n)]),
-        },
-        "string" => bash_string_shape(cx, n),
-        "raw_string" => ArgShape::Str {
-            longest_static: narrow(text(cx, n).chars().count().saturating_sub(2)),
-        },
-        "ansi_c_string" => ArgShape::Str {
-            longest_static: narrow(text(cx, n).chars().count().saturating_sub(3)),
-        },
-        "translated_string" => match first_named_child_matching(n, &["string"]) {
-            Some(inner) => string_arg_shape(cx, inner, &["string_content"]),
-            None => ArgShape::Other,
-        },
-        "concatenation" => bash_concat_shape(cx, n),
-        "simple_expansion" | "variable_name" => ArgShape::Ident(bash_ident_name(text(cx, n))),
-        _ => ArgShape::Other,
+fn literal_word<'s>(cx: &Cx<'_, 's>, literal: Node<'_>) -> &'s str {
+    let raw = text(cx, literal);
+    match literal.kind() {
+        "string" | "raw_string" => strip_quotes(raw),
+        _ => raw.strip_prefix('\\').unwrap_or(raw),
     }
 }
 
-fn bash_call_args<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Arg<'s>> {
-    let mut out = Vec::new();
-    let mut cursor = n.walk();
-    for arg in n.children_by_field_name("argument", &mut cursor) {
-        out.push(Arg {
-            shape: bash_arg_shape(cx, arg),
-            start_line: narrow(arg.start_position().row) + 1,
-            end_line: narrow(arg.end_position().row) + 1,
+fn command_word<'s>(cx: &Cx<'_, 's>, command: Node<'_>) -> Option<&'s str> {
+    let name = first_named_child(child_by_field(command, "name")?)?;
+    Some(literal_word(cx, name))
+}
+
+fn dispatched_command<'s>(cx: &Cx<'_, 's>, command: Node<'_>) -> Option<&'s str> {
+    let mut word = command_word(cx, command)?;
+    let mut cursor = command.walk();
+    let mut args = command.children_by_field_name("argument", &mut cursor);
+    while matches!(word, "builtin" | "command") {
+        word = args
+            .by_ref()
+            .map(|arg| literal_word(cx, arg))
+            .find(|arg| !arg.starts_with('-'))?;
+    }
+    Some(word)
+}
+
+fn rebinds_checks(cx: &Cx<'_, '_>, command: Node<'_>) -> bool {
+    match dispatched_command(cx, command) {
+        Some("alias" | "eval") => true,
+        Some("." | "source") => std::iter::successors(command.parent(), Node::parent)
+            .any(|scope| scope.kind() == "function_definition"),
+        _ => false,
+    }
+}
+
+fn shadowed_command(cx: &Cx<'_, '_>, command: &str) -> bool {
+    let declared = cx.file_names(FileSetKind::Module, || {
+        let mut names = Vec::new();
+        let mut dynamic_bindings = false;
+        visit_commands(cx, |node| {
+            if node.kind() == "command" {
+                dynamic_bindings = dynamic_bindings || rebinds_checks(cx, node);
+                return;
+            }
+            if let Some(name) = child_by_field(node, "name").map(|n| text(cx, n))
+                && (matches!(name, "sleep" | "." | "source")
+                    || EXIT_COMMANDS.contains(&name)
+                    || SHUNIT_CHECKS.contains(&name))
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
         });
-    }
-    out
+        if dynamic_bindings {
+            names.extend(SHUNIT_CHECKS);
+        }
+        names
+    });
+    declared.contains(&command)
+}
+
+fn visible_function_shadow(cx: &Cx<'_, '_>, command: &str) -> bool {
+    let named = |scope: Node<'_>| {
+        scope.kind() == "function_definition"
+            && child_by_field(scope, "name").is_some_and(|name| text(cx, name) == command)
+    };
+    let mut earlier = cx
+        .levels
+        .iter()
+        .rev()
+        .flat_map(|level| level.iter().rev().skip(1));
+    cx.ancestors().any(named) || earlier.any(|&previous| named(previous))
 }
 
 impl LangHooks for BashHooks {
@@ -315,11 +328,15 @@ impl LangHooks for BashHooks {
             return None;
         }
         let name_node = child_by_field(n, "name")?;
-        let body = child_by_field(n, "body")?;
+        let name = text(cx, name_node);
+        let redirected = cx
+            .parent()
+            .is_some_and(|parent| parent.kind() == "redirected_statement");
+        let command = sole_command(n).filter(|_| !redirected);
         let (doc, doc_pos) = preceding_comments(cx, n, &["comment"], &[]);
         Some(FunctionHead {
             shadow_params: Vec::new(),
-            name: text(cx, name_node),
+            name,
             name_pos: pos_of(name_node),
             visibility: Visibility::Exported,
             signature_forced: false,
@@ -331,12 +348,14 @@ impl LangHooks for BashHooks {
             is_trait_item: false,
             region: None,
             receiver: None,
-            params: Vec::new(),
+            params: command
+                .and_then(|call| positional_params(cx, name, call))
+                .unwrap_or_default(),
             return_type: None,
             missing_annotations: Vec::new(),
             doc,
             doc_pos,
-            sole_call: sole_call_id(body),
+            sole_call: command.map(|call| call.id()),
         })
     }
 
@@ -344,34 +363,28 @@ impl LangHooks for BashHooks {
         false
     }
 
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        bash_redundant_else(cx, n)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        bash_blocking_sleep(cx, n)
+    }
+
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        barrel::barrel(cx, root)
+    }
+
+    fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
+        calls::shunit_assertion(n, cx)
+    }
+
     fn binds_flow_targets(&self, kind: &str) -> bool {
         kind == "for_statement"
     }
 
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
-        if n.kind() == "for_statement" {
-            push_for_variable(cx, n, out);
-            return;
-        }
-        if n.kind() == "variable_assignment" {
-            if let Some(parent) = cx.parent() {
-                let kind = parent.kind();
-                if kind == "declaration_command" || kind == "command" {
-                    return;
-                }
-            }
-            if cx.in_forked_scope() {
-                return;
-            }
-            if let Some(name) = child_by_field(n, "name") {
-                push_assign_name(cx, name, out);
-            }
-            return;
-        }
-        if n.kind() != "declaration_command" {
-            return;
-        }
-        push_decl_names(cx, n, out);
+        decls::decl_names(cx, n, out);
     }
 
     fn write_roots<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
@@ -427,6 +440,50 @@ impl LangHooks for BashHooks {
         })
     }
 
+    fn struct_lit<'s>(
+        &self,
+        n: Node<'_>,
+        cx: &Cx<'_, 's>,
+    ) -> Option<sloplint_core::facts::FieldCopy<'s>> {
+        if n.kind() != "array" {
+            return None;
+        }
+        let mut parents = cx.ancestors();
+        let assignment = parents.next()?;
+        if assignment.kind() != "variable_assignment"
+            || assignment.child(1)?.kind() != "="
+            || !associative_declaration(cx, parents.next()?)
+        {
+            return None;
+        }
+        let target = child_by_field(assignment, "name")?;
+        if target.kind() != "variable_name" {
+            return None;
+        }
+        let mut source = None;
+        let mut keys = std::collections::HashSet::new();
+        let mut cursor = n.walk();
+        for entry in n.named_children(&mut cursor) {
+            if entry.kind() == "comment" {
+                continue;
+            }
+            let (name, key) = copied_entry(cx, entry)?;
+            if source.is_some_and(|previous| previous != name) || !keys.insert(key) {
+                return None;
+            }
+            source = Some(name);
+        }
+        let source = source?;
+        if source == text(cx, target) || !associative_source(cx, source) {
+            return None;
+        }
+        Some(sloplint_core::facts::FieldCopy {
+            pos: pos_of(n),
+            fields: crate::hooks::narrow(keys.len()),
+            source: Some(source),
+        })
+    }
+
     fn match_arm(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<WildcardArm> {
         if n.kind() != "case_item" {
             return None;
@@ -475,12 +532,29 @@ impl LangHooks for BashHooks {
             return None;
         }
         let name = child_by_field(n, "name").map(|m| text(cx, m)).unwrap_or("");
-        if name == "eval" {
-            return Some("eval");
-        }
         if name.contains('$') {
             return Some("computed command name");
         }
-        None
+        if dispatched_command(cx, n) != Some("eval") {
+            return None;
+        }
+        let word = command_word(cx, n);
+        if word == Some("eval") && visible_function_shadow(cx, "eval") {
+            return None;
+        }
+        if word == Some("command") {
+            let mut cursor = n.walk();
+            let informational = n
+                .children_by_field_name("argument", &mut cursor)
+                .map(|arg| literal_word(cx, arg))
+                .take_while(|arg| arg.starts_with('-'))
+                .any(|arg| {
+                    arg.len() > 1 && !arg.starts_with("--") && arg[1..].contains(['v', 'V'])
+                });
+            if informational {
+                return None;
+            }
+        }
+        Some("eval")
     }
 }

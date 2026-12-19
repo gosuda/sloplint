@@ -1,1 +1,3 @@
-# near-miss: 5 distinct modules < strict minor_at 10.
+# Hub.java: java.* imports are platform packages.
+# Static.java: static and wildcard java.* imports stay silent (stdlib roots are None).
+# Sync.java: 14 external roots plus repeated organizations, app.* and JDK imports.

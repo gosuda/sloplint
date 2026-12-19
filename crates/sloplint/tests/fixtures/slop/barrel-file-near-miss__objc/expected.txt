@@ -1,0 +1,5 @@
+# An implementation file only imports, so Consumer.m re-exports nothing; Direct/Kit.h forwards straight to a definition.
+# A C header (CLeaf, Mixed), a missing import (Missing) or a header of forward declarations (Forward) is no concrete Objective-C leaf.
+# A declaration (Impure), a condition (Conditional) or an angle-bracket import (Framework) leaves no local umbrella chain.
+# Umbrellas that only import each other (Cycle) or themselves (Recursive) reach no definition.
+# Plain/Kit.h and Plain/Core.h parse as C, so the Objective-C adapter never reads them.

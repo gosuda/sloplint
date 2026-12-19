@@ -1,7 +1,140 @@
+diff --git a/grammar.js b/grammar.js
+--- a/grammar.js
++++ b/grammar.js
+@@ -252,7 +252,7 @@
+ }
+ 
+ // Share parameter lists and return annotations across definition qualifiers.
+-function operatorDefinitionHead($) {
++function nonemptyParameterTail($) {
+   const parameters = parameter => seq(
+     "(",
+     field("parameter", parameter),
+@@ -260,29 +260,38 @@
+     optional(","),
+     ")",
+   );
+-  const nonemptyTail = choice(
++  return choice(
+     seq(parameters($.annotated_parameter), ":", field("return_type", $._type)),
+     seq(parameters($.parameter), optional($._return_type_annotation)),
+   );
++}
++
++function operatorSignature($) {
++  return seq(
++    field("name", $._normal_call_name),
++    optional(choice(
++      nonemptyParameterTail($),
++      seq("(", ")", optional($._return_type_annotation)),
++      $._return_type_annotation,
++    )),
++  );
++}
++
++function operatorDefinitionHead($) {
+   return prec.right(PREC.DEFINITION_HEAD, choice(
+     // A nonempty parameter list makes a val an operator; val() remains a value.
+     seq(
+       optional(field("qualifier", "pure")),
+       "val",
+       field("name", $._normal_call_name),
+-      nonemptyTail,
++      nonemptyParameterTail($),
+     ),
+     seq(
+       choice(
+         seq(optional(field("qualifier", "pure")), "def"),
+         field("qualifier", choice("action", "nondet", "temporal", "run")),
+       ),
+-      field("name", $._normal_call_name),
+-      optional(choice(
+-        nonemptyTail,
+-        seq("(", ")", optional($._return_type_annotation)),
+-        $._return_type_annotation,
+-      )),
++      operatorSignature($),
+     ),
+   ));
+ }
+@@ -314,6 +323,8 @@
+     $.chain_break,
+     $.operator_break,
+     $._error_sentinel,
++    $._invariant,
++    $._observation,
+   ],
+ 
+   extras: $ => [
+@@ -359,6 +370,7 @@
+       $.value_definition,
+       $.operator_definition,
+       alias($._operator_header_declaration, $.operator_definition),
++      alias($._property_declaration, $.operator_definition),
+       $.assumption_declaration,
+       $.instance_declaration,
+       $.anonymous_instance_declaration,
+@@ -423,6 +435,16 @@
+       optional(";"),
+     ),
+ 
++    _property_declaration: $ => seq(
++      field("qualifier", choice(
++        alias($._invariant, "invariant"),
++        alias($._observation, "observation"),
++      )),
++      operatorSignature($),
++      optional(seq("=", field("body", $._expression))),
++      optional(";"),
++    ),
++
+     _operator_definition_head: $ => operatorDefinitionHead($),
+ 
+     _normal_call_name: $ => choice(
+diff --git a/grammar/definition-boundaries.js b/grammar/definition-boundaries.js
+--- a/grammar/definition-boundaries.js
++++ b/grammar/definition-boundaries.js
+@@ -4,6 +4,7 @@
+   "identifier", "integer_literal", "boolean_literal", "string_literal", "hole",
+   "comment", "documentation_comment", "hashbang", "reserved_operator",
+   "type_variable", "primitive_type", "invalid_identifier",
++  "_invariant", "_observation",
+   "chain_break", "operator_break", "_division", "_nul_string_literal", "_nul_comment", "_nul_documentation_comment", "_nul_hashbang",
+ ]);
+ export const recoverySymbols = $ => new Proxy($, {
 diff --git a/src/quint_boundaries.h b/src/quint_boundaries.h
 --- a/src/quint_boundaries.h
 +++ b/src/quint_boundaries.h
-@@ -128,10 +128,18 @@
+@@ -12,6 +12,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++enum { Q_TEMPORAL = 19, Q_LOW_ID = 65, Q_PROPERTY = 72 };
++static const char q_invariant[] = "invariant";
++static const char q_observation[] = "observation";
+ typedef struct { uint32_t start, end; int16_t kind; } QToken;
+ typedef struct { uint32_t start, end; uint8_t kind; } QBoundary;
+ typedef struct {
+@@ -83,7 +86,7 @@
+       }
+     } else if (q_letter(c) || (c == '_' && i + 1 < length && q_ident((unsigned char)source[i + 1]))) {
+       for (i++; i < length && q_ident((unsigned char)source[i]); i++) {}
+-      kind = c >= 'A' && c <= 'Z' ? 66 : 65;
++      kind = c >= 'A' && c <= 'Z' ? 66 : Q_LOW_ID;
+       for (size_t j = 0; j < sizeof(q_literals) / sizeof(q_literals[0]); j++) {
+         if (strlen(q_literals[j].text) == i - start && !memcmp(source + start, q_literals[j].text, i - start)) {
+           kind = q_literals[j].kind; break;
+@@ -91,6 +94,9 @@
+       }
+       if ((i - start == 4 && !memcmp(source + start, "true", 4)) ||
+           (i - start == 5 && !memcmp(source + start, "false", 5))) kind = 37;
++      if ((i - start == sizeof(q_invariant) - 1 && !memcmp(source + start, q_invariant, i - start)) ||
++          (i - start == sizeof(q_observation) - 1 && !memcmp(source + start, q_observation, i - start)))
++        kind = Q_PROPERTY;
+     } else {
+       size_t longest = 0;
+       for (size_t j = 0; j < sizeof(q_literals) / sizeof(q_literals[0]); j++) {
+@@ -128,10 +134,18 @@
    QMemo *memo, *inner;
    size_t transition, inner_index;
  } QFrame;
@@ -21,7 +154,7 @@ diff --git a/src/quint_boundaries.h b/src/quint_boundaries.h
  } QArena;
  typedef struct {
    QDocument *doc;
-@@ -146,7 +154,7 @@
+@@ -146,7 +160,7 @@
  // Recognition owns all memo/trace/result lifetimes. Bump allocation keeps
  // their addresses stable and releases them together after collecting boundaries.
  static void *q_allocate(QRecognizer *r, size_t size) {
@@ -30,3 +163,255 @@ diff --git a/src/quint_boundaries.h b/src/quint_boundaries.h
    if (size > SIZE_MAX - (alignment - 1)) { r->failed = true; return NULL; }
    size = (size + alignment - 1) / alignment * alignment;
    QArena *arena = r->arena;
+@@ -221,6 +235,7 @@
+   return true;
+ }
+ static bool q_matches(const QTransition *t, int token) {
++  if (token == Q_PROPERTY) return q_matches(t, Q_TEMPORAL) || q_matches(t, Q_LOW_ID);
+   if (token < -1 || token > 71) return false;
+   unsigned bit = (unsigned)(token + 1);
+   return bit < 64 ? ((t->low >> bit) & 1) : ((t->high >> (bit - 64)) & 1);
+diff --git a/src/scanner.c b/src/scanner.c
+--- a/src/scanner.c
++++ b/src/scanner.c
+@@ -18,8 +18,22 @@
+   CHAIN_BREAK,
+   OPERATOR_BREAK,
+   ERROR_SENTINEL,
++  INVARIANT,
++  OBSERVATION,
+ };
+ 
++static bool scan_property_qualifier(TSLexer *lexer, enum TokenType symbol) {
++  const char *word = symbol == INVARIANT ? q_invariant : q_observation;
++  for (; *word; word++) {
++    if (lexer->lookahead != *word) return false;
++    lexer->advance(lexer, false);
++  }
++  if (lexer->lookahead < 128 && q_ident((unsigned char)lexer->lookahead)) return false;
++  lexer->mark_end(lexer);
++  lexer->result_symbol = symbol;
++  return true;
++}
++
+ static void skip_space(TSLexer *lexer, bool *newline) {
+   while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
+          lexer->lookahead == '\r' || lexer->lookahead == '\n') {
+@@ -210,6 +224,10 @@
+       return true;
+     }
+     skip_space(lexer, &newline);
++    if (valid_symbols[INVARIANT] && lexer->lookahead == 'i')
++      return scan_property_qualifier(lexer, INVARIANT);
++    if (valid_symbols[OBSERVATION] && lexer->lookahead == 'o')
++      return scan_property_qualifier(lexer, OBSERVATION);
+     unsigned doc_prefix = 0;
+     if (lexer->lookahead == '/') {
+       lexer->mark_end(lexer);
+diff --git a/test/corpus/sloplint_properties.txt b/test/corpus/sloplint_properties.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/sloplint_properties.txt
+@@ -0,0 +1,202 @@
++========================================
++An invariant and a typed observation follow an action
++========================================
++
++module Properties {
++  var n: int
++  action step = n' = n + 1
++  invariant bounded = n >= 0
++  observation reaches(k: int): bool = n == k
++}
++
++---
++
++(source_file
++  (module_definition
++    name: (identifier)
++    (variable_declaration
++      name: (identifier)
++      type: (primitive_type))
++    (operator_definition
++      name: (identifier)
++      body: (assignment_expression
++        target: (primed_identifier
++          name: (identifier))
++        value: (binary_expression
++          left: (name_reference
++            name: (identifier))
++          right: (integer_literal))))
++    (operator_definition
++      name: (identifier)
++      body: (binary_expression
++        left: (name_reference
++          name: (identifier))
++        right: (integer_literal)))
++    (operator_definition
++      name: (identifier)
++      parameter: (annotated_parameter
++        name: (identifier)
++        type: (primitive_type))
++      return_type: (primitive_type)
++      body: (binary_expression
++        left: (name_reference
++          name: (identifier))
++        right: (name_reference
++          name: (identifier))))))
++
++========================================
++Property qualifiers remain usable as identifiers
++========================================
++
++module Names {
++  val invariant = true
++  def observation(x) = x
++  invariant ok = observation(invariant)
++  observation seen = ok
++}
++
++---
++
++(source_file
++  (module_definition
++    name: (identifier)
++    (value_definition
++      name: (identifier)
++      value: (boolean_literal))
++    (operator_definition
++      name: (identifier)
++      parameter: (parameter
++        name: (identifier))
++      body: (name_reference
++        name: (identifier)))
++    (operator_definition
++      name: (identifier)
++      body: (call_expression
++        function: (name_reference
++          name: (identifier))
++        argument: (name_reference
++          name: (identifier))))
++    (operator_definition
++      name: (identifier)
++      body: (name_reference
++        name: (identifier)))))
++
++========================================
++Unary minus starts the local body in an invariant
++========================================
++
++module Minus {
++  val n = 2
++  invariant check = { val saved = n
++    -n > 0 }
++}
++
++---
++
++(source_file
++  (module_definition
++    name: (identifier)
++    (value_definition
++      name: (identifier)
++      value: (integer_literal))
++    (operator_definition
++      name: (identifier)
++      body: (block_expression
++        expression: (nested_definition_expression
++          definition: (value_definition
++            name: (identifier)
++            value: (name_reference
++              name: (identifier)))
++          body: (binary_expression
++            left: (unary_expression
++              operand: (name_reference
++                name: (identifier)))
++            right: (integer_literal)))))))
++
++========================================
++Property headers may omit the entire body
++========================================
++
++module Abstract {
++  invariant bounded: bool;
++  observation seen
++}
++
++---
++
++(source_file
++  (module_definition
++    name: (identifier)
++    (operator_definition
++      name: (identifier)
++      return_type: (primitive_type))
++    (operator_definition
++      name: (identifier))))
++
++========================================
++An invariant cannot be a local definition
++:error
++========================================
++
++module Local { val p = { invariant ok = true ok } }
++
++---
++
++(source_file)
++
++========================================
++An observation cannot be a local definition
++:error
++========================================
++
++module Local { val p = { observation seen = true seen } }
++
++---
++
++(source_file)
++
++========================================
++An invariant needs an expression after the equals sign
++:error
++========================================
++
++module Missing { invariant bounded = }
++
++---
++
++(source_file)
++
++========================================
++An observation needs a name
++:error
++========================================
++
++module Missing { observation = false }
++
++---
++
++(source_file)
++
++========================================
++A qualifier cannot split an identifier
++:error
++========================================
++
++module NotAQualifier { invariantly = true }
++
++---
++
++(source_file)
++
++========================================
++An assignment inside a plain action block takes no trailing comma
++:error
++========================================
++
++module Invalid { var n: int action init = {
++  n' = 0,
++} }
++
++---
++
++(source_file)

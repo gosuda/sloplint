@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 
 struct LangIdentity {
     key: &'static str,
@@ -219,6 +221,48 @@ impl Lang {
             .iter()
             .copied()
             .find(|lang| lang.identity().key == key)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Eq)]
+pub struct NimIdent<'a>(pub &'a str);
+
+impl NimIdent<'_> {
+    fn bytes(&self) -> impl Iterator<Item = u8> {
+        let mut bytes = self.0.trim_matches('`').bytes();
+        bytes.next().into_iter().chain(
+            bytes
+                .filter(|&byte| byte != b'_')
+                .map(|byte| byte.to_ascii_lowercase()),
+        )
+    }
+}
+
+impl PartialEq for NimIdent<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes().eq(other.bytes())
+    }
+}
+
+impl PartialOrd for NimIdent<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for NimIdent<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.bytes().cmp(other.bytes())
+    }
+}
+
+impl Hash for NimIdent<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        const UTF8_TERMINATOR: u8 = 0xff;
+        for byte in self.bytes() {
+            state.write_u8(byte);
+        }
+        state.write_u8(UTF8_TERMINATOR);
     }
 }
 

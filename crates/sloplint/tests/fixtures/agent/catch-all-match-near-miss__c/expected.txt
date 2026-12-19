@@ -1,1 +1,6 @@
-# Near-miss: match on integer literals with default is never enum-like.
+# Near-miss: integer-literal cases are never enum-like.
+# Near-miss: a single named case leaves variant_count 1.
+# Near-miss: a non-identifier scrutinee cannot be shown to be an enum.
+# Near-miss: labels of a nested switch stay with it, so each switch names one variant.
+# Near-miss: one label repeated across #ifdef and #else arms is a single variant.
+# Near-miss: parentheses around integer literals do not make them enum-like.

@@ -8,6 +8,10 @@
 //! `all`/`any` blocks are the unbounded-branching constructs where the
 //! linter counts nesting. State is module-level `var` declarations mutated
 //! through `assignment_expression` targets (always `primed_identifier`).
+//! A primed target is a next-state equation, never a write to a local: a
+//! `nondet` binding that shadows a `var` is the target's referent yet immutable.
+
+mod barrel;
 
 use std::borrow::Cow;
 
@@ -19,7 +23,7 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     CallHead, Cx, FunctionHead, LangHooks, TypeHead, child_by_field, ident_root, narrow, pos_of,
-    preceding_comments, text, trimmed,
+    preceding_comments, strip_quotes, text, trimmed,
 };
 use crate::spec::Role;
 
@@ -66,7 +70,13 @@ const OBJECT_FIELDS: &[&str] = &["object", "name"];
 fn plain_name<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
     match n.kind() {
         "identifier" => Some(text(cx, n)),
-        "qualified_identifier" | "name_reference" | "primed_identifier" => {
+        "qualified_identifier" => {
+            let mut cursor = n.walk();
+            n.children_by_field_name("name", &mut cursor)
+                .last()
+                .and_then(|name| plain_name(cx, name))
+        }
+        "name_reference" | "primed_identifier" => {
             child_by_field(n, "name").and_then(|name| plain_name(cx, name))
         }
         _ => None,
@@ -181,7 +191,7 @@ fn arg_shape<'s>(cx: &Cx<'_, 's>, arg: Node<'_>) -> ArgShape<'s> {
                 .strip_suffix('"')
                 .unwrap_or(raw);
             ArgShape::Str {
-                longest_static: narrow(inner.len()),
+                longest_static: narrow(inner.chars().count()),
             }
         }
         "identifier" | "name_reference" => ArgShape::Ident(text(cx, arg)),
@@ -206,33 +216,11 @@ fn field_args<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<Arg<'s>> {
         .collect()
 }
 
-fn module_text<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> &'s str {
-    child_by_field(n, "module").map_or("", |module| trimmed(cx, module))
-}
-
-fn push_import<'s>(
-    n: Node<'_>,
-    module: &'s str,
-    name: &'s str,
-    alias: Option<&'s str>,
-    kind: ImportKind,
-    is_reexport: bool,
-    out: &mut Vec<Import<'s>>,
-) {
-    if module.is_empty() {
-        return;
-    }
-    out.push(Import {
-        pos: pos_of(n),
-        module: Cow::Borrowed(module),
-        name,
-        alias,
-        kind,
-        scope: ImportScope::Module,
-        in_test: false,
-        is_reexport,
-        external_root: Some(module),
-    });
+fn import_target<'s>(cx: &Cx<'_, 's>, n: Node<'_>, module: &'s str) -> Cow<'s, str> {
+    let Some(source) = child_by_field(n, "source") else {
+        return Cow::Borrowed(module);
+    };
+    Cow::Owned(format!("./{}.qnt", strip_quotes(text(cx, source))))
 }
 
 /// The object a record field copies one-to-one: the destination name must
@@ -274,6 +262,13 @@ fn initializes_named_local(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
     }
 }
 
+fn sole_call(mut body: Node<'_>) -> Option<usize> {
+    while body.kind() == "parenthesized_expression" {
+        body = child_by_field(body, "expression")?;
+    }
+    (body.kind() == "call_expression").then(|| body.id())
+}
+
 impl LangHooks for QuintHooks {
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
         let body_field = match n.kind() {
@@ -290,9 +285,23 @@ impl LangHooks for QuintHooks {
         head.name_pos = pos_of(name_node);
         head.params = field_params(cx, n);
         head.return_type = child_by_field(n, "return_type").map(|ty| trimmed(cx, ty));
-        head.sole_call = child_by_field(n, body_field)
-            .filter(|body| body.kind() == "call_expression")
-            .map(|body| body.id());
+        if n.kind() == "operator_definition"
+            && head.visibility == Visibility::Exported
+            && matches!(
+                child_by_field(n, "qualifier").map(|q| text(cx, q)),
+                None | Some("pure")
+            )
+            && crate::hooks::has_child_kind(n, "def")
+        {
+            head.missing_annotations = head
+                .params
+                .iter()
+                .filter(|param| param.ty.is_none() && param.name != "_")
+                .map(|param| param.name)
+                .chain(head.return_type.is_none().then_some("return"))
+                .collect();
+        }
+        head.sole_call = child_by_field(n, body_field).and_then(sole_call);
         Some(head)
     }
 
@@ -307,9 +316,7 @@ impl LangHooks for QuintHooks {
         }
         let mut head = base_head(cx, n, Visibility::Private);
         head.params = lambda_params(cx, n);
-        head.sole_call = child_by_field(n, "body")
-            .filter(|body| body.kind() == "call_expression")
-            .map(|body| body.id());
+        head.sole_call = child_by_field(n, "body").and_then(sole_call);
         Some(head)
     }
 
@@ -328,15 +335,6 @@ impl LangHooks for QuintHooks {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn write_roots<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
-        if n.kind() != "assignment_expression" {
-            return;
-        }
-        if let Some(name) = child_by_field(n, "target").and_then(|target| plain_name(cx, target)) {
-            out.push((name, pos_of(n)));
         }
     }
 
@@ -389,85 +387,51 @@ impl LangHooks for QuintHooks {
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
-        match n.kind() {
-            "module_import_declaration" => {
-                let module = module_text(cx, n);
-                let alias = child_by_field(n, "alias").map(|alias| trimmed(cx, alias));
-                push_import(n, module, module, alias, ImportKind::Named, false, out);
-            }
-            "named_import_declaration" => {
-                let name = child_by_field(n, "name")
-                    .and_then(|name| plain_name(cx, name))
-                    .unwrap_or("");
-                push_import(
-                    n,
-                    module_text(cx, n),
-                    name,
-                    None,
-                    ImportKind::Named,
-                    false,
-                    out,
-                );
-            }
-            "wildcard_import_declaration" => {
-                push_import(
-                    n,
-                    module_text(cx, n),
-                    "*",
-                    None,
-                    ImportKind::Wildcard,
-                    false,
-                    out,
-                );
-            }
-            "instance_declaration" => {
-                let module = module_text(cx, n);
-                let alias = child_by_field(n, "alias").map(|alias| trimmed(cx, alias));
-                push_import(n, module, module, alias, ImportKind::Named, false, out);
-            }
-            "anonymous_instance_declaration" => {
-                push_import(
-                    n,
-                    module_text(cx, n),
-                    "*",
-                    None,
-                    ImportKind::Wildcard,
-                    false,
-                    out,
-                );
-            }
-            "module_export_declaration" => {
-                let module = module_text(cx, n);
-                let alias = child_by_field(n, "alias").map(|alias| trimmed(cx, alias));
-                push_import(n, module, module, alias, ImportKind::Named, true, out);
-            }
-            "named_export_declaration" => {
-                let name = child_by_field(n, "name")
-                    .and_then(|name| plain_name(cx, name))
-                    .unwrap_or("");
-                push_import(
-                    n,
-                    module_text(cx, n),
-                    name,
-                    None,
-                    ImportKind::Named,
-                    true,
-                    out,
-                );
-            }
-            "wildcard_export_declaration" => {
-                push_import(
-                    n,
-                    module_text(cx, n),
-                    "*",
-                    None,
-                    ImportKind::Wildcard,
-                    true,
-                    out,
-                );
-            }
-            _ => {}
-        }
+        let (name, alias, kind) = match n.kind() {
+            "module_import_declaration" | "module_export_declaration" | "instance_declaration" => (
+                None,
+                child_by_field(n, "alias").map(|node| trimmed(cx, node)),
+                ImportKind::Named,
+            ),
+            "named_import_declaration" | "named_export_declaration" => (
+                Some(
+                    child_by_field(n, "name")
+                        .and_then(|node| plain_name(cx, node))
+                        .unwrap_or(""),
+                ),
+                None,
+                ImportKind::Named,
+            ),
+            "wildcard_import_declaration"
+            | "wildcard_export_declaration"
+            | "anonymous_instance_declaration" => (Some("*"), None, ImportKind::Wildcard),
+            _ => return,
+        };
+        let Some(module) = child_by_field(n, "module")
+            .map(|node| trimmed(cx, node))
+            .filter(|module| !module.is_empty())
+        else {
+            return;
+        };
+        out.push(Import {
+            pos: pos_of(n),
+            module: import_target(cx, n, module),
+            name: name.unwrap_or(module),
+            alias,
+            kind,
+            scope: ImportScope::Module,
+            in_test: false,
+            is_reexport: n.kind().ends_with("_export_declaration"),
+            external_root: Some(module),
+        });
+    }
+
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        barrel::type_module(cx, root)
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {

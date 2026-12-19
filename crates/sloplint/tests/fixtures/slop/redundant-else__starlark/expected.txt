@@ -1,0 +1,3 @@
+a.bzl:4 info slop/redundant-else
+a.bzl:12 info slop/redundant-else
+a.bzl:20 info slop/redundant-else

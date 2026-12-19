@@ -1,0 +1,107 @@
+================================================================================
+An ifndef in a class extension contains a qualified pointer property
+================================================================================
+
+@interface X ()
+#ifndef B
+@property(nonatomic,readonly) Y *value;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (property_declaration
+        (property_attributes_declaration
+          (property_attribute (identifier))
+          (property_attribute (identifier)))
+        (struct_declaration
+          (type_identifier)
+          (struct_declarator (pointer_declarator declarator: (identifier))))))))
+
+================================================================================
+Property arms retain generic declarations and alternative fields
+================================================================================
+
+@interface X
+#ifdef A
+enum { e };
+@property int value;
+#elif B
+@property int other;
+#else
+@property int fallback;
+#endif
+@end
+
+---
+
+(translation_unit
+  (class_interface
+    (identifier)
+    (preproc_ifdef
+      name: (identifier)
+      (enum_specifier body: (enumerator_list (enumerator name: (identifier))))
+      (property_declaration
+        (struct_declaration (primitive_type) (struct_declarator (identifier))))
+      alternative: (preproc_elif
+        condition: (identifier)
+        (property_declaration
+          (struct_declaration (primitive_type) (struct_declarator (identifier))))
+        alternative: (preproc_else
+          (property_declaration
+            (struct_declaration (primitive_type) (struct_declarator (identifier)))))))))
+
+================================================================================
+A guarded property still requires its terminating semicolon
+:error
+================================================================================
+
+@interface X
+#ifdef A
+@property int value
+#endif
+@end
+
+---
+
+================================================================================
+A property is not an implementation member under a guard
+:error
+================================================================================
+
+@implementation X
+#ifdef A
+@property(nonatomic) int flag;
+#endif
+@end
+
+---
+
+================================================================================
+A file scope guard does not admit properties
+:error
+================================================================================
+
+#ifdef A
+@property int flag;
+#endif
+
+---
+
+================================================================================
+The property keyword cannot consume a prefix of an identifier
+:error
+================================================================================
+
+@interface X
+#ifdef A
+@propertyint value;
+#endif
+@end
+
+---

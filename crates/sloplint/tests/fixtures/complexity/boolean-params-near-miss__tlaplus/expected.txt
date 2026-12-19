@@ -1,0 +1,1 @@
+# Only one public BOOLEAN domain. PlusCal procedure initial values are not call defaults.

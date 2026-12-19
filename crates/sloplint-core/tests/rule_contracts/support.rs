@@ -24,6 +24,8 @@ pub fn facts_for(lang: Lang, path: &'static str, source: &'static str) -> FileFa
         impls: Vec::new(),
         wildcard_arms: Vec::new(),
         handlers: Vec::new(),
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         redundant_elses: Vec::new(),
         blocking_sleeps: Vec::new(),
         assertions: Vec::new(),
@@ -31,6 +33,7 @@ pub fn facts_for(lang: Lang, path: &'static str, source: &'static str) -> FileFa
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
         body_comments: Vec::new(),
+        type_module: None,
         barrel: None,
         has_inline_tests: false,
     }
@@ -61,6 +64,9 @@ pub fn function(name: &'static str, pos: Pos) -> Function<'static> {
         missing_annotations: Vec::new(),
         cognitive: 0,
         max_depth: 0,
+        body_start_byte: 0,
+        end_byte: u32::MAX,
+        shadow_params: Vec::new(),
         deepest_line: 0,
         sole_call: None,
     }

@@ -1,8 +1,57 @@
 diff --git a/grammar.js b/grammar.js
-index 10a23730..d9906db7 100644
 --- a/grammar.js
 +++ b/grammar.js
-@@ -140,6 +140,9 @@ module.exports = grammar({
+@@ -5,6 +5,17 @@
+   STRING: 3
+ }
+ 
++const IDENTIFIER = /([0-9_]*[A-Za-z][A-Za-z0-9_]*)/
++
++function pcalVarDecls(declaration) {
++  return seq(
++    choice('variable', 'variables'),
++    declaration,
++    repeat(seq(choice(';', ','), declaration)),
++    optional(choice(';', ','))
++  )
++}
++
+ // A sequence of one or more comma-separated strings matching the rule
+ function commaList1(rule) {
+   return seq(rule, repeat(seq(',', rule)))
+@@ -71,6 +82,10 @@
+     };
+ }
+ 
++function immediate($, pattern) {
++  return choice(token.immediate(pattern), $._immediate_sentinel)
++}
++
+ module.exports = grammar({
+   name: 'tlaplus',
+ 
+@@ -92,6 +107,12 @@
+     $._notify_pcal_algorithm_start,
+     $._notify_pcal_algorithm_end,
+     $._double_excl,
++    $._pcal_before_else,
++    $._pcal_before_or,
++    $._layout_space,
++    $._string_tab,
++    $._comment_border,
++    $._immediate_sentinel,
+     $._error_sentinel
+   ],
+ 
+@@ -108,6 +129,7 @@
+   ],
+ 
+   extras: $ => [
++    $._layout_space,
+     /\s|\r?\n/,
+     $.comment,
+     $.block_comment,
+@@ -140,6 +162,9 @@
      // Lookahead to disambiguate identifier '(' identifier •  ',' …
      // Could be op(a, b) or could be lbl(a, b) ::
      [$._expr, $.label],
@@ -12,7 +61,7 @@ index 10a23730..d9906db7 100644
      // Lookahead to disambiguate '['  identifier  •  '\in'  …
      // Matches both step_expr_or_stutter and function_literal
      [$._expr, $.quantifier_bound],
-@@ -175,6 +178,8 @@ module.exports = grammar({
+@@ -175,6 +200,8 @@
      // * a source file containing multiple modules (ambiguously valid but used by the tools)
      // * a TLA⁺ snippet without an encapsulating module
      // * a PlusCal algorithm without an encapsulating module
@@ -21,7 +70,7 @@ index 10a23730..d9906db7 100644
      source_file: $ => choice(
        seq(
          optional(alias($.leading_extramodular_text, $.extramodular_text)),
-@@ -182,7 +187,7 @@ module.exports = grammar({
+@@ -182,7 +209,7 @@
        ),
        seq(
          optional($.extends),
@@ -30,7 +79,135 @@ index 10a23730..d9906db7 100644
        ),
        $.pcal_algorithm
      ),
-@@ -1233,7 +1238,7 @@ module.exports = grammar({
+@@ -205,11 +232,12 @@
+     block_comment_text: $ =>
+       prec.right(repeat1(
+         choice(
++          $._comment_border,
+           token(prec(PREC.BLOCK_COMMENT, regexOr(
+             '[^*()]', // any symbol except reserved
+             '[^*][)]', // closing parenthesis, which is not a comment end
+-            '[(][^(*]', // opening parenthesis, which is not a comment start
+-            '[*][)][ \t]*(\r\n|\n)?[ \t]*[(][*]' // contiguous block comment border
++            '[(][^(*\t\r\n]', // opening parenthesis, which is not a comment start
++            '[*][)] *[(][*]' // contiguous block comment border without layout changes
+           ))),
+           token(prec(PREC.BLOCK_COMMENT, /\*/)),
+           token(prec(PREC.BLOCK_COMMENT, /\(/)),
+@@ -228,10 +256,10 @@
+     ),
+ 
+     // Line of ---------- of length at least 4
+-    single_line: $ => seq('----', token.immediate(/-*/)),
++    single_line: $ => seq('----', immediate($, /-*/)),
+ 
+     // Line of =========== of length at least 4
+-    double_line: $ => seq('====', token.immediate(/=*/)),
++    double_line: $ => seq('====', immediate($, /=*/)),
+ 
+     // Various syntactic elements and their unicode equivalents
+     def_eq:             $ => choice('==', '≜'),
+@@ -280,7 +308,7 @@
+     // Can contain letters, numbers, and underscores
+     // Must contain at least one alphabetic character (not number or _)
+     // Cannot start with WF_ or SF_
+-    identifier: $ => /([0-9_]*[A-Za-z][A-Za-z0-9_]*)/,
++    identifier: $ => IDENTIFIER,
+ 
+     // EXTENDS Naturals, FiniteSets, Sequences
+     extends: $ => seq(
+@@ -397,7 +425,11 @@
+     ),
+ 
+     // Either an operator (op, +, *, LAMBDA, etc.) or an expression
+-    _op_or_expr: $ => choice($._op, $._expr),
++    _op_or_expr: $ => choice(
++      $._op,
++      $._expr,
++      alias($._prefixed_op_symbol, $.prefixed_op)
++    ),
+ 
+     _op: $ => choice(
+       $.prefix_op_symbol,
+@@ -406,6 +438,17 @@
+       $.lambda,
+     ),
+ 
++    // M!\oplus, A!B!^+: an instance-prefixed operator passed as an
++    // argument, substituted, or listed after DEF.
++    _prefixed_op_symbol: $ => seq(
++      field('prefix', $.subexpr_prefix),
++      field('op', choice(
++        $.prefix_op_symbol,
++        $.infix_op_symbol,
++        $.postfix_op_symbol
++      ))
++    ),
++
+     // foo!bar!baz!
+     subexpr_prefix: $ => seq(
+       choice($.subexpr_component, $.proof_step_ref), '!',
+@@ -556,19 +599,19 @@
+     // \B01010101
+     binary_number: $ => seq(
+       alias(choice('\\b', '\\B'), $.format),
+-      alias(token.immediate(/[0-1]+/), $.value)
++      alias(immediate($, /[0-1]+/), $.value)
+     ),
+ 
+     // \O01234567
+     octal_number: $ => seq(
+       alias(choice('\\o', '\\O'), $.format),
+-      alias(token.immediate(/[0-7]+/), $.value)
++      alias(immediate($, /[0-7]+/), $.value)
+     ),
+ 
+     // \HDEADC0DE
+     hex_number: $ => seq(
+       alias(choice('\\h', '\\H'), $.format),
+-      alias(token.immediate(/[0-9a-fA-F]+/), $.value)
++      alias(immediate($, /[0-9a-fA-F]+/), $.value)
+     ),
+ 
+     // "foobar", "", etc.
+@@ -577,7 +620,8 @@
+       repeat(choice(
+         // Proper lexical precedence allows to parse strings like "(*",
+         // winning over block comment lexemes
+-        token.immediate(prec(PREC.STRING, /[^"\n]/)),
++        token.immediate(prec(PREC.STRING, /[^"\n\t]/)),
++        $._string_tab,
+         $.escape_char
+       )),
+       token.immediate('"')
+@@ -1199,19 +1243,19 @@
+     // proof_step_id: $ => /<(\d+|\+|\*)>[\w|\d]*\.*/,
+     proof_step_id: $ => seq(
+       '<',
+-      alias(token.immediate(/\d+|\+|\*/), $.level),
+-      token.immediate('>'),
+-      alias(token.immediate(/[\w|\d]*/), $.name),
+-      token.immediate(/\.*/)
++      alias(immediate($, /\d+|\+|\*/), $.level),
++      immediate($, '>'),
++      alias(immediate($, /[\w|\d]*/), $.name),
++      immediate($, /\.*/)
+     ),
+ 
+     // Used when referring to a prior proof step
+     // proof_step_ref: $ => /<(\d+|\*)>[\w|\d]+/,
+     proof_step_ref: $ => seq(
+       '<',
+-      alias(token.immediate(/\d+|\*/), $.level),
+-      token.immediate('>'),
+-      alias(token.immediate(/[\w|\d]+/), $.name),
++      alias(immediate($, /\d+|\*/), $.level),
++      immediate($, '>'),
++      alias(immediate($, /[\w|\d]+/), $.name),
+     ),
+ 
+     /**************************************************************************/
+@@ -1233,7 +1277,7 @@
      _pcal_p_algorithm: $ => seq(
        $.pcal_algorithm_start,
        field('name', $.identifier),
@@ -39,7 +216,7 @@ index 10a23730..d9906db7 100644
        optional(alias($.pcal_p_definitions, $.pcal_definitions)),
        repeat(alias($.pcal_p_macro, $.pcal_macro)),
        repeat(alias($.pcal_p_procedure, $.pcal_procedure)),
-@@ -1249,7 +1254,7 @@ module.exports = grammar({
+@@ -1249,7 +1293,7 @@
        $.pcal_algorithm_start,
        field('name', $.identifier),
        '{',
@@ -48,7 +225,7 @@ index 10a23730..d9906db7 100644
        optional(alias($.pcal_c_definitions, $.pcal_definitions)),
        repeat(alias($.pcal_c_macro, $.pcal_macro)),
        repeat(alias($.pcal_c_procedure, $.pcal_procedure)),
-@@ -1277,13 +1282,13 @@ module.exports = grammar({
+@@ -1277,13 +1321,13 @@
      // end define ;
      pcal_p_definitions: $ => seq(
        'define',
@@ -64,10 +241,51 @@ index 10a23730..d9906db7 100644
        '}', optional(';')
      ),
  
-@@ -1375,10 +1380,29 @@ module.exports = grammar({
+@@ -1324,19 +1368,26 @@
+     ),
+ 
+     pcal_c_procedure: $ => seq(
+-      $.pcal_proc_decl,
++      alias($.pcal_c_proc_decl, $.pcal_proc_decl),
+       alias($.pcal_c_algorithm_body, $.pcal_algorithm_body),
        optional(';')
      ),
  
+-    pcal_proc_decl: $ => seq(
++    _pcal_proc_signature: $ => seq(
+       'procedure', field('name', $.identifier),
+-      '(',
+-      optional(seq($.pcal_proc_var_decl, repeat(seq(',', $.pcal_proc_var_decl)))),
+-      ')',
+-      optional($.pcal_proc_var_decls),
++      '(', commaList($.pcal_proc_var_decl), ')'
+     ),
+ 
++    pcal_proc_decl: $ => seq(
++      $._pcal_proc_signature,
++      optional($.pcal_proc_var_decls)
++    ),
++
++    pcal_c_proc_decl: $ => seq(
++      $._pcal_proc_signature,
++      optional(alias($.pcal_c_proc_var_decls, $.pcal_proc_var_decls))
++    ),
++
+     // fair+ process bar in 1..10
+     // variables i = 0;
+     // begin
+@@ -1365,12 +1416,16 @@
+     ),
+ 
+     // variables x = 0; y = [a |-> "a", b |-> {}];
+-    pcal_var_decls: $ => seq(
+-      choice('variable', 'variables'),
+-      $.pcal_var_decl,
+-      repeat(seq(
+-        choice(';', ','),
+-        $.pcal_var_decl
++    pcal_var_decls: $ => pcalVarDecls($.pcal_var_decl),
++
 +    // fifos ch1, ch2;       (PlusCal2 FIFO channel declarations)
 +    // fifos ch[Agents];     (per-process indexed channel domains)
 +    // channels ch;          (multicast channel declarations)
@@ -76,10 +294,10 @@ index 10a23730..d9906db7 100644
 +      commaList1(seq(
 +        $.identifier,
 +        optional(seq('[', $._expr, ']'))
-+      )),
-+      optional(';')
-+    ),
-+
+       )),
+       optional(';')
+     ),
+@@ -1378,17 +1433,32 @@
      // x \in 1..10
      // x = "x"
      pcal_var_decl: $ => seq(
@@ -95,8 +313,60 @@ index 10a23730..d9906db7 100644
        optional(seq(choice('=', $.set_in), $._expr)),
      ),
  
+     // Procedure local variables:
+     // variables x=1..10, y=1;
+-    pcal_proc_var_decls: $ => seq(
++    pcal_proc_var_decls: $ => pcalVarDecls($.pcal_proc_var_decl),
++
++    pcal_c_proc_var_decls: $ => seq(
+       choice('variable', 'variables'),
+-      repeat1(seq($.pcal_proc_var_decl, choice(';', ',')))
++      repeat(seq($.pcal_proc_var_decl, choice(';', ','))),
++      choice(
++        seq($.pcal_proc_var_decl, choice(';', ',')),
++        alias($.pcal_c_bare_local, $.pcal_proc_var_decl)
++      )
+     ),
+ 
++    pcal_c_bare_local: $ => $.identifier,
++
+     // Procedure variable or parameter, maybe with a default value:
+     // procedure foo(a, b=1)
+     //               🠑   🠑
+@@ -1515,7 +1585,7 @@
+     pcal_c_if: $ => prec.right(seq(
+       'if', '(', $._expr, ')',
+       $._pcal_c_stmt,
+-      optional(seq('else', $._pcal_c_stmt))
++      optional(seq(optional(alias($._pcal_before_else, ';')), 'else', $._pcal_c_stmt))
+     )),
+ 
+     // while i <= 10 do
+@@ -1547,7 +1617,7 @@
+ 
+     pcal_c_either: $ => prec.right(seq(
+       'either', $._pcal_c_stmt,
+-      repeat1(seq('or', $._pcal_c_stmt))
++      repeat1(seq(optional(alias($._pcal_before_or, ';')), 'or', $._pcal_c_stmt))
+     )),
+ 
+     // with id \in S do body end with
+@@ -1607,7 +1677,13 @@
+     //   B:
+     //     goto A;
+     // end process
+-    pcal_goto: $ => seq('goto', field('statement', $.identifier)),
++    pcal_goto: $ => seq(
++      'goto',
++      choice(
++        field('statement', $.identifier),
++        seq('"', field('statement', alias(immediate($, IDENTIFIER), $.identifier)), immediate($, '"'))
++      )
++    ),
+ 
+     // Procedure call:
+     // call my_proc(param1, param2)
 diff --git a/src/grammar.json b/src/grammar.json
-index 0349dca2..a0070701 100644
 --- a/src/grammar.json
 +++ b/src/grammar.json
 @@ -77,7 +77,7 @@
@@ -108,7 +378,401 @@ index 0349dca2..a0070701 100644
                "content": {
                  "type": "SYMBOL",
                  "name": "_unit"
-@@ -7423,16 +7423,20 @@
+@@ -154,13 +154,17 @@
+           "type": "CHOICE",
+           "members": [
+             {
++              "type": "SYMBOL",
++              "name": "_comment_border"
++            },
++            {
+               "type": "TOKEN",
+               "content": {
+                 "type": "PREC",
+                 "value": 1,
+                 "content": {
+                   "type": "PATTERN",
+-                  "value": "[^*()]|[^*][)]|[(][^(*]|[*][)][ \t]*(\r\n|\n)?[ \t]*[(][*]"
++                  "value": "[^*()]|[^*][)]|[(][^(*\t\r\n]|[*][)] *[(][*]"
+                 }
+               }
+             },
+@@ -267,11 +271,20 @@
+           "value": "----"
+         },
+         {
+-          "type": "IMMEDIATE_TOKEN",
+-          "content": {
+-            "type": "PATTERN",
+-            "value": "-*"
+-          }
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "IMMEDIATE_TOKEN",
++              "content": {
++                "type": "PATTERN",
++                "value": "-*"
++              }
++            },
++            {
++              "type": "SYMBOL",
++              "name": "_immediate_sentinel"
++            }
++          ]
+         }
+       ]
+     },
+@@ -283,11 +296,20 @@
+           "value": "===="
+         },
+         {
+-          "type": "IMMEDIATE_TOKEN",
+-          "content": {
+-            "type": "PATTERN",
+-            "value": "=*"
+-          }
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "IMMEDIATE_TOKEN",
++              "content": {
++                "type": "PATTERN",
++                "value": "=*"
++              }
++            },
++            {
++              "type": "SYMBOL",
++              "name": "_immediate_sentinel"
++            }
++          ]
+         }
+       ]
+     },
+@@ -1474,6 +1496,15 @@
+         {
+           "type": "SYMBOL",
+           "name": "_expr"
++        },
++        {
++          "type": "ALIAS",
++          "content": {
++            "type": "SYMBOL",
++            "name": "_prefixed_op_symbol"
++          },
++          "named": true,
++          "value": "prefixed_op"
+         }
+       ]
+     },
+@@ -1498,6 +1529,40 @@
+         }
+       ]
+     },
++    "_prefixed_op_symbol": {
++      "type": "SEQ",
++      "members": [
++        {
++          "type": "FIELD",
++          "name": "prefix",
++          "content": {
++            "type": "SYMBOL",
++            "name": "subexpr_prefix"
++          }
++        },
++        {
++          "type": "FIELD",
++          "name": "op",
++          "content": {
++            "type": "CHOICE",
++            "members": [
++              {
++                "type": "SYMBOL",
++                "name": "prefix_op_symbol"
++              },
++              {
++                "type": "SYMBOL",
++                "name": "infix_op_symbol"
++              },
++              {
++                "type": "SYMBOL",
++                "name": "postfix_op_symbol"
++              }
++            ]
++          }
++        }
++      ]
++    },
+     "subexpr_prefix": {
+       "type": "SEQ",
+       "members": [
+@@ -2261,11 +2326,20 @@
+         {
+           "type": "ALIAS",
+           "content": {
+-            "type": "IMMEDIATE_TOKEN",
+-            "content": {
+-              "type": "PATTERN",
+-              "value": "[0-1]+"
+-            }
++            "type": "CHOICE",
++            "members": [
++              {
++                "type": "IMMEDIATE_TOKEN",
++                "content": {
++                  "type": "PATTERN",
++                  "value": "[0-1]+"
++                }
++              },
++              {
++                "type": "SYMBOL",
++                "name": "_immediate_sentinel"
++              }
++            ]
+           },
+           "named": true,
+           "value": "value"
+@@ -2296,11 +2370,20 @@
+         {
+           "type": "ALIAS",
+           "content": {
+-            "type": "IMMEDIATE_TOKEN",
+-            "content": {
+-              "type": "PATTERN",
+-              "value": "[0-7]+"
+-            }
++            "type": "CHOICE",
++            "members": [
++              {
++                "type": "IMMEDIATE_TOKEN",
++                "content": {
++                  "type": "PATTERN",
++                  "value": "[0-7]+"
++                }
++              },
++              {
++                "type": "SYMBOL",
++                "name": "_immediate_sentinel"
++              }
++            ]
+           },
+           "named": true,
+           "value": "value"
+@@ -2331,11 +2414,20 @@
+         {
+           "type": "ALIAS",
+           "content": {
+-            "type": "IMMEDIATE_TOKEN",
+-            "content": {
+-              "type": "PATTERN",
+-              "value": "[0-9a-fA-F]+"
+-            }
++            "type": "CHOICE",
++            "members": [
++              {
++                "type": "IMMEDIATE_TOKEN",
++                "content": {
++                  "type": "PATTERN",
++                  "value": "[0-9a-fA-F]+"
++                }
++              },
++              {
++                "type": "SYMBOL",
++                "name": "_immediate_sentinel"
++              }
++            ]
+           },
+           "named": true,
+           "value": "value"
+@@ -2361,12 +2453,16 @@
+                   "value": 3,
+                   "content": {
+                     "type": "PATTERN",
+-                    "value": "[^\"\\n]"
++                    "value": "[^\"\\n\\t]"
+                   }
+                 }
+               },
+               {
+                 "type": "SYMBOL",
++                "name": "_string_tab"
++              },
++              {
++                "type": "SYMBOL",
+                 "name": "escape_char"
+               }
+             ]
+@@ -7317,40 +7413,76 @@
+         {
+           "type": "ALIAS",
+           "content": {
+-            "type": "IMMEDIATE_TOKEN",
+-            "content": {
+-              "type": "PATTERN",
+-              "value": "\\d+|\\+|\\*"
+-            }
++            "type": "CHOICE",
++            "members": [
++              {
++                "type": "IMMEDIATE_TOKEN",
++                "content": {
++                  "type": "PATTERN",
++                  "value": "\\d+|\\+|\\*"
++                }
++              },
++              {
++                "type": "SYMBOL",
++                "name": "_immediate_sentinel"
++              }
++            ]
+           },
+           "named": true,
+           "value": "level"
+         },
+         {
+-          "type": "IMMEDIATE_TOKEN",
+-          "content": {
+-            "type": "STRING",
+-            "value": ">"
+-          }
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "IMMEDIATE_TOKEN",
++              "content": {
++                "type": "STRING",
++                "value": ">"
++              }
++            },
++            {
++              "type": "SYMBOL",
++              "name": "_immediate_sentinel"
++            }
++          ]
+         },
+         {
+           "type": "ALIAS",
+           "content": {
+-            "type": "IMMEDIATE_TOKEN",
+-            "content": {
+-              "type": "PATTERN",
+-              "value": "[\\w|\\d]*"
+-            }
++            "type": "CHOICE",
++            "members": [
++              {
++                "type": "IMMEDIATE_TOKEN",
++                "content": {
++                  "type": "PATTERN",
++                  "value": "[\\w|\\d]*"
++                }
++              },
++              {
++                "type": "SYMBOL",
++                "name": "_immediate_sentinel"
++              }
++            ]
+           },
+           "named": true,
+           "value": "name"
+         },
+         {
+-          "type": "IMMEDIATE_TOKEN",
+-          "content": {
+-            "type": "PATTERN",
+-            "value": "\\.*"
+-          }
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "IMMEDIATE_TOKEN",
++              "content": {
++                "type": "PATTERN",
++                "value": "\\.*"
++              }
++            },
++            {
++              "type": "SYMBOL",
++              "name": "_immediate_sentinel"
++            }
++          ]
+         }
+       ]
+     },
+@@ -7364,30 +7496,57 @@
+         {
+           "type": "ALIAS",
+           "content": {
+-            "type": "IMMEDIATE_TOKEN",
+-            "content": {
+-              "type": "PATTERN",
+-              "value": "\\d+|\\*"
+-            }
++            "type": "CHOICE",
++            "members": [
++              {
++                "type": "IMMEDIATE_TOKEN",
++                "content": {
++                  "type": "PATTERN",
++                  "value": "\\d+|\\*"
++                }
++              },
++              {
++                "type": "SYMBOL",
++                "name": "_immediate_sentinel"
++              }
++            ]
+           },
+           "named": true,
+           "value": "level"
+         },
+         {
+-          "type": "IMMEDIATE_TOKEN",
+-          "content": {
+-            "type": "STRING",
+-            "value": ">"
+-          }
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "IMMEDIATE_TOKEN",
++              "content": {
++                "type": "STRING",
++                "value": ">"
++              }
++            },
++            {
++              "type": "SYMBOL",
++              "name": "_immediate_sentinel"
++            }
++          ]
+         },
+         {
+           "type": "ALIAS",
+           "content": {
+-            "type": "IMMEDIATE_TOKEN",
+-            "content": {
+-              "type": "PATTERN",
+-              "value": "[\\w|\\d]+"
+-            }
++            "type": "CHOICE",
++            "members": [
++              {
++                "type": "IMMEDIATE_TOKEN",
++                "content": {
++                  "type": "PATTERN",
++                  "value": "[\\w|\\d]+"
++                }
++              },
++              {
++                "type": "SYMBOL",
++                "name": "_immediate_sentinel"
++              }
++            ]
+           },
+           "named": true,
+           "value": "name"
+@@ -7423,16 +7582,20 @@
            }
          },
          {
@@ -139,7 +803,7 @@ index 0349dca2..a0070701 100644
          },
          {
            "type": "CHOICE",
-@@ -7547,16 +7551,20 @@
+@@ -7547,16 +7710,20 @@
            "value": "{"
          },
          {
@@ -170,7 +834,7 @@ index 0349dca2..a0070701 100644
          },
          {
            "type": "CHOICE",
-@@ -7694,8 +7702,17 @@
+@@ -7694,8 +7861,17 @@
          {
            "type": "REPEAT1",
            "content": {
@@ -190,7 +854,7 @@ index 0349dca2..a0070701 100644
            }
          },
          {
-@@ -7734,8 +7751,17 @@
+@@ -7734,8 +7910,17 @@
          {
            "type": "REPEAT1",
            "content": {
@@ -210,10 +874,103 @@ index 0349dca2..a0070701 100644
            }
          },
          {
-@@ -8295,12 +8321,166 @@
+@@ -7932,8 +8117,13 @@
+       "type": "SEQ",
+       "members": [
+         {
+-          "type": "SYMBOL",
+-          "name": "pcal_proc_decl"
++          "type": "ALIAS",
++          "content": {
++            "type": "SYMBOL",
++            "name": "pcal_c_proc_decl"
++          },
++          "named": true,
++          "value": "pcal_proc_decl"
+         },
+         {
+           "type": "ALIAS",
+@@ -7958,7 +8148,7 @@
          }
        ]
      },
+-    "pcal_proc_decl": {
++    "_pcal_proc_signature": {
+       "type": "SEQ",
+       "members": [
+         {
+@@ -8013,6 +8203,15 @@
+         {
+           "type": "STRING",
+           "value": ")"
++        }
++      ]
++    },
++    "pcal_proc_decl": {
++      "type": "SEQ",
++      "members": [
++        {
++          "type": "SYMBOL",
++          "name": "_pcal_proc_signature"
+         },
+         {
+           "type": "CHOICE",
+@@ -8028,6 +8227,32 @@
+         }
+       ]
+     },
++    "pcal_c_proc_decl": {
++      "type": "SEQ",
++      "members": [
++        {
++          "type": "SYMBOL",
++          "name": "_pcal_proc_signature"
++        },
++        {
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "ALIAS",
++              "content": {
++                "type": "SYMBOL",
++                "name": "pcal_c_proc_var_decls"
++              },
++              "named": true,
++              "value": "pcal_proc_var_decls"
++            },
++            {
++              "type": "BLANK"
++            }
++          ]
++        }
++      ]
++    },
+     "pcal_p_process": {
+       "type": "SEQ",
+       "members": [
+@@ -8285,7 +8510,139 @@
+           "type": "CHOICE",
+           "members": [
+             {
++              "type": "CHOICE",
++              "members": [
++                {
++                  "type": "STRING",
++                  "value": ";"
++                },
++                {
++                  "type": "STRING",
++                  "value": ","
++                }
++              ]
++            },
++            {
++              "type": "BLANK"
++            }
++          ]
++        }
++      ]
++    },
 +    "pcal_fifo_decls": {
 +      "type": "SEQ",
 +      "members": [
@@ -221,7 +978,7 @@ index 0349dca2..a0070701 100644
 +          "type": "CHOICE",
 +          "members": [
 +            {
-+              "type": "STRING",
+               "type": "STRING",
 +              "value": "fifos"
 +            },
 +            {
@@ -328,16 +1085,10 @@ index 0349dca2..a0070701 100644
 +          "members": [
 +            {
 +              "type": "STRING",
-+              "value": ";"
-+            },
-+            {
-+              "type": "BLANK"
-+            }
-+          ]
-+        }
-+      ]
-+    },
-     "pcal_var_decl": {
+               "value": ";"
+             },
+             {
+@@ -8299,8 +8656,39 @@
        "type": "SEQ",
        "members": [
          {
@@ -379,31 +1130,327 @@ index 0349dca2..a0070701 100644
          },
          {
            "type": "CHOICE",
-@@ -9501,6 +9681,9 @@
-       "_expr",
+@@ -8351,13 +8739,81 @@
+           ]
+         },
+         {
+-          "type": "REPEAT1",
++          "type": "SYMBOL",
++          "name": "pcal_proc_var_decl"
++        },
++        {
++          "type": "REPEAT",
+           "content": {
+             "type": "SEQ",
+             "members": [
+               {
++                "type": "CHOICE",
++                "members": [
++                  {
++                    "type": "STRING",
++                    "value": ";"
++                  },
++                  {
++                    "type": "STRING",
++                    "value": ","
++                  }
++                ]
++              },
++              {
+                 "type": "SYMBOL",
+                 "name": "pcal_proc_var_decl"
++              }
++            ]
++          }
++        },
++        {
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "CHOICE",
++              "members": [
++                {
++                  "type": "STRING",
++                  "value": ";"
++                },
++                {
++                  "type": "STRING",
++                  "value": ","
++                }
++              ]
++            },
++            {
++              "type": "BLANK"
++            }
++          ]
++        }
++      ]
++    },
++    "pcal_c_proc_var_decls": {
++      "type": "SEQ",
++      "members": [
++        {
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "STRING",
++              "value": "variable"
++            },
++            {
++              "type": "STRING",
++              "value": "variables"
++            }
++          ]
++        },
++        {
++          "type": "REPEAT",
++          "content": {
++            "type": "SEQ",
++            "members": [
++              {
++                "type": "SYMBOL",
++                "name": "pcal_proc_var_decl"
+               },
+               {
+                 "type": "CHOICE",
+@@ -8374,9 +8830,49 @@
+               }
+             ]
+           }
++        },
++        {
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "SEQ",
++              "members": [
++                {
++                  "type": "SYMBOL",
++                  "name": "pcal_proc_var_decl"
++                },
++                {
++                  "type": "CHOICE",
++                  "members": [
++                    {
++                      "type": "STRING",
++                      "value": ";"
++                    },
++                    {
++                      "type": "STRING",
++                      "value": ","
++                    }
++                  ]
++                }
++              ]
++            },
++            {
++              "type": "ALIAS",
++              "content": {
++                "type": "SYMBOL",
++                "name": "pcal_c_bare_local"
++              },
++              "named": true,
++              "value": "pcal_proc_var_decl"
++            }
++          ]
+         }
+       ]
+     },
++    "pcal_c_bare_local": {
++      "type": "SYMBOL",
++      "name": "identifier"
++    },
+     "pcal_proc_var_decl": {
+       "type": "SEQ",
+       "members": [
+@@ -8981,6 +9477,23 @@
+                 "type": "SEQ",
+                 "members": [
+                   {
++                    "type": "CHOICE",
++                    "members": [
++                      {
++                        "type": "ALIAS",
++                        "content": {
++                          "type": "SYMBOL",
++                          "name": "_pcal_before_else"
++                        },
++                        "named": false,
++                        "value": ";"
++                      },
++                      {
++                        "type": "BLANK"
++                      }
++                    ]
++                  },
++                  {
+                     "type": "STRING",
+                     "value": "else"
+                   },
+@@ -9119,6 +9632,23 @@
+               "type": "SEQ",
+               "members": [
+                 {
++                  "type": "CHOICE",
++                  "members": [
++                    {
++                      "type": "ALIAS",
++                      "content": {
++                        "type": "SYMBOL",
++                        "name": "_pcal_before_or"
++                      },
++                      "named": false,
++                      "value": ";"
++                    },
++                    {
++                      "type": "BLANK"
++                    }
++                  ]
++                },
++                {
+                   "type": "STRING",
+                   "value": "or"
+                 },
+@@ -9344,12 +9874,67 @@
+           "value": "goto"
+         },
+         {
+-          "type": "FIELD",
+-          "name": "statement",
+-          "content": {
+-            "type": "SYMBOL",
+-            "name": "identifier"
+-          }
++          "type": "CHOICE",
++          "members": [
++            {
++              "type": "FIELD",
++              "name": "statement",
++              "content": {
++                "type": "SYMBOL",
++                "name": "identifier"
++              }
++            },
++            {
++              "type": "SEQ",
++              "members": [
++                {
++                  "type": "STRING",
++                  "value": "\""
++                },
++                {
++                  "type": "FIELD",
++                  "name": "statement",
++                  "content": {
++                    "type": "ALIAS",
++                    "content": {
++                      "type": "CHOICE",
++                      "members": [
++                        {
++                          "type": "IMMEDIATE_TOKEN",
++                          "content": {
++                            "type": "PATTERN",
++                            "value": "([0-9_]*[A-Za-z][A-Za-z0-9_]*)"
++                          }
++                        },
++                        {
++                          "type": "SYMBOL",
++                          "name": "_immediate_sentinel"
++                        }
++                      ]
++                    },
++                    "named": true,
++                    "value": "identifier"
++                  }
++                },
++                {
++                  "type": "CHOICE",
++                  "members": [
++                    {
++                      "type": "IMMEDIATE_TOKEN",
++                      "content": {
++                        "type": "STRING",
++                        "value": "\""
++                      }
++                    },
++                    {
++                      "type": "SYMBOL",
++                      "name": "_immediate_sentinel"
++                    }
++                  ]
++                }
++              ]
++            }
++          ]
+         }
+       ]
+     },
+@@ -9468,6 +10053,10 @@
+   },
+   "extras": [
+     {
++      "type": "SYMBOL",
++      "name": "_layout_space"
++    },
++    {
+       "type": "PATTERN",
+       "value": "\\s|\\r?\\n"
+     },
+@@ -9502,6 +10091,9 @@
        "label"
      ],
-+    [
+     [
 +      "pcal_var_decls"
 +    ],
-     [
++    [
        "_expr",
        "quantifier_bound"
+     ],
+@@ -9685,6 +10277,30 @@
+     },
+     {
+       "type": "SYMBOL",
++      "name": "_pcal_before_else"
++    },
++    {
++      "type": "SYMBOL",
++      "name": "_pcal_before_or"
++    },
++    {
++      "type": "SYMBOL",
++      "name": "_layout_space"
++    },
++    {
++      "type": "SYMBOL",
++      "name": "_string_tab"
++    },
++    {
++      "type": "SYMBOL",
++      "name": "_comment_border"
++    },
++    {
++      "type": "SYMBOL",
++      "name": "_immediate_sentinel"
++    },
++    {
++      "type": "SYMBOL",
+       "name": "_error_sentinel"
+     }
+   ],
 diff --git a/src/node-types.json b/src/node-types.json
-index b1032deb..65c32911 100644
 --- a/src/node-types.json
 +++ b/src/node-types.json
-@@ -2813,6 +2813,10 @@
-           "type": "pcal_definitions",
+@@ -2814,6 +2814,10 @@
            "named": true
          },
-+        {
+         {
 +          "type": "pcal_fifo_decls",
 +          "named": true
 +        },
-         {
++        {
            "type": "pcal_macro",
            "named": true
+         },
 @@ -3009,6 +3013,10 @@
          {
            "type": "operator_definition",
@@ -415,11 +1462,10 @@ index b1032deb..65c32911 100644
          }
        ]
      }
-@@ -3099,6 +3107,25 @@
-       ]
+@@ -3100,6 +3108,25 @@
      }
    },
-+  {
+   {
 +    "type": "pcal_fifo_decls",
 +    "named": true,
 +    "fields": {},
@@ -438,10 +1484,30 @@ index b1032deb..65c32911 100644
 +      ]
 +    }
 +  },
-   {
++  {
      "type": "pcal_goto",
      "named": true,
-@@ -4212,7 +4239,7 @@
+     "fields": {
+@@ -3827,6 +3854,18 @@
+           {
+             "type": "identifier_ref",
+             "named": true
++          },
++          {
++            "type": "infix_op_symbol",
++            "named": true
++          },
++          {
++            "type": "postfix_op_symbol",
++            "named": true
++          },
++          {
++            "type": "prefix_op_symbol",
++            "named": true
+           }
+         ]
+       },
+@@ -4212,7 +4251,7 @@
      "fields": {},
      "children": {
        "multiple": true,
@@ -450,11 +1516,10 @@ index b1032deb..65c32911 100644
        "types": [
          {
            "type": "_unit",
-@@ -5531,6 +5558,14 @@
-     "type": "call",
+@@ -5532,6 +5571,14 @@
      "named": false
    },
-+  {
+   {
 +    "type": "channel",
 +    "named": false
 +  },
@@ -462,14 +1527,14 @@ index b1032deb..65c32911 100644
 +    "type": "channels",
 +    "named": false
 +  },
-   {
++  {
      "type": "comment",
      "named": true
-@@ -5591,6 +5626,14 @@
-     "type": "fair",
+   },
+@@ -5592,6 +5639,14 @@
      "named": false
    },
-+  {
+   {
 +    "type": "fifo",
 +    "named": false
 +  },
@@ -477,45 +1542,325 @@ index b1032deb..65c32911 100644
 +    "type": "fifos",
 +    "named": false
 +  },
-   {
++  {
      "type": "format",
      "named": true
+   },
 diff --git a/src/scanner.c b/src/scanner.c
-index 051cafe9..8ef4ca6b 100644
 --- a/src/scanner.c
 +++ b/src/scanner.c
-@@ -1838,44 +1838,54 @@
+@@ -67,6 +67,12 @@
+     PCAL_START,         // Notifies scanner of start of PlusCal block.
+     PCAL_END,           // Notifies scanner of end of PlusCal block.
+     DOUBLE_EXCL,        // The !! infix op; lexical conflict with subexpr!
++    PCAL_BEFORE_ELSE,
++    PCAL_BEFORE_OR,
++    LAYOUT_SPACE,
++    STRING_TAB,
++    COMMENT_BORDER,
++    IMMEDIATE_SENTINEL,
+     ERROR_SENTINEL      // Only valid if in error recovery mode.
+   };
+ 
+@@ -74,7 +80,7 @@
+   typedef int16_t nest_address;
+ 
+   // Datatype used to record column index of jlists.
+-  typedef int16_t column_index;
++  typedef int64_t column_index;
+ 
+   // Datatype used to record proof levels.
+   typedef int32_t proof_level;
+@@ -165,6 +171,15 @@
+     return true;
+   }
+ 
++  static void advance_layout(TSLexer* const lexer, unsigned* const tab_offset) {
++    if (lexer->lookahead == '\n') {
++      *tab_offset = 0;
++    } else if (lexer->lookahead == '\t') {
++      *tab_offset += 7 - ((lexer->get_column(lexer) + *tab_offset) % 8);
++    }
++    advance(lexer);
++  }
++
+   // Possible states for the extramodular text lexer to enter.
+   enum EMTLexState {
+     EMTLexState_CONSUME,
+@@ -192,7 +207,11 @@
+    * @param valid_symbols Tokens possibly expected in this spot.
+    * @return Whether any extramodular text was detected.
+    */
+-  static bool scan_extramodular_text(TSLexer* const lexer, const bool* const valid_symbols) {
++  static bool scan_extramodular_text(
++    TSLexer* const lexer,
++    unsigned* const tab_offset,
++    const bool* const valid_symbols
++  ) {
+     bool has_consumed_any = false;
+     enum EMTLexState state = EMTLexState_CONSUME;
+     START_LEXER();
+@@ -200,8 +219,10 @@
+     switch (state) {
+       case EMTLexState_CONSUME:
+         if (eof) ADVANCE(EMTLexState_END_OF_FILE);
+-        if (iswspace(lookahead) && !has_consumed_any) SKIP(EMTLexState_CONSUME);
+-        if (iswspace(lookahead) && has_consumed_any) ADVANCE(EMTLexState_CONSUME);
++        if (iswspace(lookahead)) {
++          advance_layout(lexer, tab_offset);
++          GO_TO_STATE(EMTLexState_CONSUME);
++        }
+         lexer->mark_end(lexer);
+         if ('-' == lookahead) ADVANCE(EMTLexState_DASH);
+         has_consumed_any = true;
+@@ -341,7 +362,7 @@
+ 
+   // Possible states for the lexer to enter.
+   enum LexState {
+-    LexState_CONSUME_LEADING_SPACE,
++    LexState_START,
+     LexState_FORWARD_SLASH,
+     LexState_BACKWARD_SLASH,
+     LexState_LT,
+@@ -392,28 +413,22 @@
+   };
+ 
+   /**
+-   * Looks ahead to identify the next lexeme. Consumes all leading
+-   * whitespace. Out parameters include column of first non-whitespace
+-   * codepoint and the level of the proof step ID lexeme if encountered.
++   * Identifies the next lexeme and records the level of a proof step ID.
+    *
+    * @param lexer The tree-sitter lexing control structure.
+-   * @param lexeme_start_col The starting column of the first lexeme.
+    * @param proof_step_id_level The level of the proof step ID.
+    * @return The lexeme encountered.
+    */
+   static enum Lexeme lex_lookahead(
+     TSLexer* const lexer,
+-    column_index* lexeme_start_col,
+     CharArray* proof_step_id_level
+   ) {
+-    enum LexState state = LexState_CONSUME_LEADING_SPACE;
++    enum LexState state = LexState_START;
+     enum Lexeme result_lexeme = Lexeme_OTHER;
+     START_LEXER();
+     eof = !has_next(lexer);
+     switch (state) {
+-      case LexState_CONSUME_LEADING_SPACE:
+-        if (iswspace(lookahead)) SKIP(LexState_CONSUME_LEADING_SPACE);
+-        *lexeme_start_col = lexer->get_column(lexer);
++      case LexState_START:
+         lexer->mark_end(lexer);
+         if (eof) ADVANCE(LexState_END_OF_FILE);
+         if ('/' == lookahead) ADVANCE(LexState_FORWARD_SLASH);
+@@ -889,36 +904,28 @@
+     }
+ 
+     static unsigned jlist_serialize(struct JunctList* this, char* const buffer, bool const is_dry_run) {
++      uint64_t value = (uint64_t)this->alignment_column * 2 + this->type;
+       unsigned offset = 0;
+-      unsigned copied = 0;
+-
+-      // Serialize junction type
+-      copied = sizeof(uint8_t);
+-      if (!is_dry_run) { buffer[offset] = (uint8_t)(this->type); }
+-      offset += copied;
+-
+-      // Serialize alignment column
+-      copied = sizeof(column_index);
+-      if (!is_dry_run) { memcpy(&buffer[offset], &this->alignment_column, copied); }
+-      offset += copied;
+-
++      do {
++        uint8_t byte = value & 0x7f;
++        value >>= 7;
++        if (!is_dry_run) buffer[offset] = (char)(byte | (value ? 0x80 : 0));
++        ++offset;
++      } while (value);
+       return offset;
+     }
+ 
+     static unsigned jlist_deserialize(struct JunctList* this, const char* const buffer) {
++      uint64_t value = 0;
+       unsigned offset = 0;
+-      unsigned copied = 0;
+-
+-      // Deserialize junction type
+-      copied = sizeof(uint8_t);
+-      this->type = (enum JunctType)buffer[offset];
+-      offset += copied;
+-
+-      // Deserialize alignment column
+-      copied = sizeof(column_index);
+-      memcpy(&this->alignment_column, &buffer[offset], copied);
+-      offset += copied;
+-
++      uint8_t byte;
++      do {
++        byte = (uint8_t)buffer[offset];
++        value |= (uint64_t)(byte & 0x7f) << (7 * offset);
++        ++offset;
++      } while (byte & 0x80);
++      this->type = (enum JunctType)(value & 1);
++      this->alignment_column = (column_index)(value >> 1);
+       return offset;
+     }
+ 
+@@ -1742,6 +1749,71 @@
+       }
+     }
+ 
++    static bool skip_pcal_block_comment(TSLexer* const lexer) {
++      advance(lexer);
++      if (lexer->lookahead != '*') return false;
++      advance(lexer);
++      unsigned depth = 1;
++      while (depth && has_next(lexer)) {
++        int32_t const ch = lexer->lookahead;
++        advance(lexer);
++        if (ch == '(' && lexer->lookahead == '*') {
++          advance(lexer);
++          ++depth;
++        } else if (ch == '*' && lexer->lookahead == ')') {
++          advance(lexer);
++          --depth;
++        }
++      }
++      return depth == 0;
++    }
++
++    static bool scan_pcal_separator(TSLexer* const lexer, const bool* const valid_symbols) {
++      lexer->mark_end(lexer);
++      for (;;) {
++        while (iswspace(lexer->lookahead)) advance(lexer);
++        if (lexer->lookahead == '(') {
++          if (!skip_pcal_block_comment(lexer)) return false;
++        } else if (lexer->lookahead == '\\') {
++          advance(lexer);
++          if (lexer->lookahead != '*') return false;
++          while (has_next(lexer) && lexer->lookahead != '\n') advance(lexer);
++        } else {
++          break;
++        }
++      }
++      const bool before_else = lexer->lookahead == 'e';
++      const enum TokenType separator = before_else ? PCAL_BEFORE_ELSE : PCAL_BEFORE_OR;
++      if (!valid_symbols[separator] || !is_next_codepoint_sequence(lexer, before_else ? "else" : "or")) {
++        return false;
++      }
++      advance(lexer);
++      if (is_identifier_char(lexer->lookahead)) return false;
++      lexer->result_symbol = separator;
++      return true;
++    }
++
++    static bool scan_comment_border(TSLexer* const lexer, unsigned* const tab_offset) {
++      advance(lexer);
++      if (lexer->lookahead != ')') return false;
++      advance(lexer);
++      while (lexer->lookahead == ' ' || lexer->lookahead == '\t') advance_layout(lexer, tab_offset);
++      if (lexer->lookahead == '\r') {
++        advance(lexer);
++        if (lexer->lookahead != '\n') return false;
++      }
++      if (lexer->lookahead == '\n') {
++        advance_layout(lexer, tab_offset);
++        while (lexer->lookahead == ' ' || lexer->lookahead == '\t') advance_layout(lexer, tab_offset);
++      }
++      if (lexer->lookahead != '(') return false;
++      advance(lexer);
++      if (lexer->lookahead != '*') return false;
++      advance(lexer);
++      lexer->result_symbol = COMMENT_BORDER;
++      return true;
++    }
++
+     /**
+      * Scans for various possible external tokens.
+      *
+@@ -1753,28 +1825,50 @@
+     static bool scan(
+       struct Scanner* const this,
+       TSLexer* const lexer,
++      unsigned* const tab_offset,
+       const bool* const valid_symbols
+     ) {
+-      // All symbols are marked as valid during error recovery.
+-      // We can check for this by looking at the validity of the final
+-      // (unused) external symbol, ERROR_SENTINEL.
+-      const bool is_error_recovery = valid_symbols[ERROR_SENTINEL];
++      if (valid_symbols[IMMEDIATE_SENTINEL]) return false;
++      if (valid_symbols[STRING_TAB]) {
++        if (lexer->lookahead != '\t') return false;
++        advance_layout(lexer, tab_offset);
++        lexer->result_symbol = STRING_TAB;
++        return true;
++      }
+ 
+-      // TODO: actually function during error recovery
+-      // https://github.com/tlaplus-community/tree-sitter-tlaplus/issues/19
+-      if (is_error_recovery) {
+-        return false;
++      while (iswspace(lexer->lookahead)) {
++        if (lexer->lookahead == '\t' || (lexer->lookahead == '\n' && *tab_offset)) {
++          do {
++            advance_layout(lexer, tab_offset);
++          } while (iswspace(lexer->lookahead));
++          lexer->result_symbol = LAYOUT_SPACE;
++          lexer->mark_end(lexer);
++          return true;
++        }
++        lexer->advance(lexer, true);
+       }
+ 
+-      if(valid_symbols[LEADING_EXTRAMODULAR_TEXT] || valid_symbols[TRAILING_EXTRAMODULAR_TEXT]) {
+-        return scan_extramodular_text(lexer, valid_symbols);
++      if (valid_symbols[COMMENT_BORDER] && lexer->lookahead == '*') {
++        return scan_comment_border(lexer, tab_offset);
++      }
++
++      unsigned symbol = 0;
++      while (symbol < LAYOUT_SPACE && !valid_symbols[symbol]) ++symbol;
++      if (symbol == LAYOUT_SPACE) return false;
++
++      if (valid_symbols[LEADING_EXTRAMODULAR_TEXT] || valid_symbols[TRAILING_EXTRAMODULAR_TEXT]) {
++        return scan_extramodular_text(lexer, tab_offset, valid_symbols);
+       } else {
+-        column_index col = -1;
++        const column_index col = (column_index)lexer->get_column(lexer) + *tab_offset;
+         CharArray proof_step_id_level = array_new();
+-        enum Token token = tokenize_lexeme(lex_lookahead(lexer, &col, &proof_step_id_level));
++        enum Lexeme const lexeme = lex_lookahead(lexer, &proof_step_id_level);
+         struct ProofStepId proof_step_id_token = parse_proof_step_id(&proof_step_id_level);
+         array_delete(&proof_step_id_level);
+-        switch (token) {
++        if (lexeme == Lexeme_SEMICOLON && !is_in_jlist(this) &&
++            (valid_symbols[PCAL_BEFORE_ELSE] || valid_symbols[PCAL_BEFORE_OR])) {
++          return scan_pcal_separator(lexer, valid_symbols);
++        }
++        switch (tokenize_lexeme(lexeme)) {
+           case Token_LAND:
+             return handle_junct_token(this, lexer, valid_symbols, JunctType_CONJUNCTION, col);
+           case Token_LOR:
+@@ -1824,6 +1918,7 @@
+ 
+     // The currently-active context.
+     struct Scanner current_context;
++    unsigned tab_offset;
+ 
+   };
+ 
+@@ -1838,44 +1933,52 @@
        const struct NestedScanner* const this,
        char* const buffer
      ) {
 -      unsigned offset = 0;
 -      unsigned copied = 0;
--
--      // First write number of enclosing contexts (guaranteed to be >= 1)
--      nest_address const context_depth = this->enclosing_contexts.size + 1;
--      copied = sizeof(nest_address);
--      if (copied > 0) memcpy(&buffer[offset], &context_depth, copied);
--      offset += copied;
--
--      // Then write size of N-1 enclosing contexts
--      for (int i = 0; i < context_depth - 1; i++) {
--        unsigned const context_size = array_get(&this->enclosing_contexts, i)->size;
--        copied = sizeof(unsigned);
--        if (copied > 0) memcpy(&buffer[offset], &context_size, copied);
--        offset += copied;
--      }
--
--      // Reserve space for current context size
--      unsigned const current_context_size_offset = offset;
--      copied = sizeof(unsigned);
--      offset += copied;
--
--      // Serialize N-1 enclosing contexts
--      for (unsigned i = 0; i < this->enclosing_contexts.size; i++) {
 +      // The buffer is fixed at TREE_SITTER_SERIALIZATION_BUFFER_SIZE bytes;
-+      // deep PlusCal nesting could overflow it. The wire layout is
-+      // unchanged: the depth count, one size slot per context (0 when that
-+      // context's contents do not fit), then the contents. Every context
++      // deep PlusCal nesting could overflow it. The final size slot holds
++      // the line's tab offset; the current context takes the remaining
++      // bytes. Each enclosing context (0 when its contents do not fit)
 +      // keeps its slot, so a dropped context still restores as an empty
 +      // context at the right nesting depth, and the deserializer never
 +      // reads past `length`. Only an absurdly deep context stack (more
@@ -528,14 +1873,33 @@ index 051cafe9..8ef4ca6b 100644
 +      const unsigned depth =
 +        enclosing + 1 <= max_depth ? enclosing + 1 : max_depth;
 +      const unsigned first = enclosing + 1 - depth;
-+
+ 
+-      // First write number of enclosing contexts (guaranteed to be >= 1)
+-      nest_address const context_depth = this->enclosing_contexts.size + 1;
+-      copied = sizeof(nest_address);
+-      if (copied > 0) memcpy(&buffer[offset], &context_depth, copied);
+-      offset += copied;
 +      nest_address const context_depth = (nest_address)depth;
 +      memcpy(&buffer[0], &context_depth, sizeof(nest_address));
-+
+ 
+-      // Then write size of N-1 enclosing contexts
+-      for (int i = 0; i < context_depth - 1; i++) {
+-        unsigned const context_size = array_get(&this->enclosing_contexts, i)->size;
+-        copied = sizeof(unsigned);
+-        if (copied > 0) memcpy(&buffer[offset], &context_size, copied);
+-        offset += copied;
+-      }
 +      unsigned sizes_offset = sizeof(nest_address);
 +      unsigned content_offset = sizes_offset + depth * sizeof(unsigned);
 +      unsigned remaining = capacity - content_offset;
-+
+ 
+-      // Reserve space for current context size
+-      unsigned const current_context_size_offset = offset;
+-      copied = sizeof(unsigned);
+-      offset += copied;
+-
+-      // Serialize N-1 enclosing contexts
+-      for (unsigned i = 0; i < this->enclosing_contexts.size; i++) {
 +      for (unsigned i = first; i < enclosing; i++) {
          CharArray* context = array_get(&this->enclosing_contexts, i);
 -        copied = context->size;
@@ -555,28 +1919,89 @@ index 051cafe9..8ef4ca6b 100644
 -      // Serialize current context
 -      copied = scanner_serialize(&this->current_context, &buffer[offset]);
 -      offset += copied;
--
--      // Write current context size to reserved position
--      memcpy(&buffer[current_context_size_offset], &copied, sizeof(unsigned));
 +      const unsigned current_size =
 +        scanner_serialized_size(&this->current_context);
-+      const unsigned stored_current =
-+        current_size <= remaining ? current_size : 0;
-+      memcpy(&buffer[sizes_offset], &stored_current, sizeof(unsigned));
-+      if (stored_current > 0) {
++      memcpy(&buffer[sizes_offset], &this->tab_offset, sizeof(unsigned));
++      if (current_size <= remaining) {
 +        content_offset +=
 +          scanner_serialize(&this->current_context, &buffer[content_offset]);
 +      }
  
+-      // Write current context size to reserved position
+-      memcpy(&buffer[current_context_size_offset], &copied, sizeof(unsigned));
+-
 -      return offset;
 +      return content_offset;
      }
  
      /**
+@@ -1895,6 +1998,7 @@
+       }
+       array_delete(&this->enclosing_contexts);
+       scanner_deserialize(&this->current_context, NULL, 0);
++      this->tab_offset = 0;
+ 
+       if (length > 0) {
+         unsigned offset = 0;
+@@ -1908,28 +2012,21 @@
+         array_grow_by(&this->enclosing_contexts, context_depth - 1);
+         offset += copied;
+ 
+-        // Next N items: size of all contexts
+-        Array(unsigned) context_sizes = array_new();
+-        array_grow_by(&context_sizes, context_depth);
+-        copied = context_depth * sizeof(unsigned);
+-        if (copied > 0 && context_sizes.contents != NULL) memcpy(context_sizes.contents, &buffer[offset], copied);
+-        offset += copied;
++        unsigned slot = offset;
++        offset += context_depth * sizeof(unsigned);
+ 
+         // Deserialize N-1 contexts as enclosing contexts
+         for (int i = 0; i < context_depth - 1; i++) {
+-          copied = *array_get(&context_sizes, i);
++          memcpy(&copied, &buffer[slot], sizeof(unsigned));
++          slot += sizeof(unsigned);
+           array_grow_by(array_get(&this->enclosing_contexts, i), copied);
+           if (copied > 0) memcpy(array_get(&this->enclosing_contexts, i)->contents, &buffer[offset], copied);
+           offset += copied;
+         }
+ 
+-        // Final context is deserialized as current context
+-        copied = *array_back(&context_sizes);
+-        scanner_deserialize(&this->current_context, &buffer[offset], copied);
+-        offset += copied;
+-
+-        array_delete(&context_sizes);
+-        assert(offset == length);
++        memcpy(&this->tab_offset, &buffer[slot], sizeof(unsigned));
++        assert(offset <= length);
++        scanner_deserialize(&this->current_context, &buffer[offset], length - offset);
+       }
+     }
+ 
+@@ -1940,6 +2037,7 @@
+      */
+     static void nested_scanner_init(struct NestedScanner* const this) {
+       array_init(&this->enclosing_contexts);
++      this->tab_offset = 0;
+       this->current_context = scanner_create();
+     }
+ 
+@@ -1986,7 +2084,7 @@
+         lexer->result_symbol = PCAL_END;
+         return true;
+       } else {
+-        return scan(&this->current_context, lexer, valid_symbols);
++        return scan(&this->current_context, lexer, &this->tab_offset, valid_symbols);
+       }
+     }
+ 
 diff --git a/test/corpus/modules.txt b/test/corpus/modules.txt
 --- a/test/corpus/modules.txt
 +++ b/test/corpus/modules.txt
-@@ -111,8 +111,10 @@
+@@ -109,11 +109,13 @@
+ )
+ 
  =============|||
 -Blank File Parse Error
 -:error
@@ -589,6 +2014,7 @@ diff --git a/test/corpus/modules.txt b/test/corpus/modules.txt
 +
  =============|||
  Missing Module Terminator
+ :error
 diff --git a/test/corpus/pluscal/sloplint_fifo_decls.txt b/test/corpus/pluscal/sloplint_fifo_decls.txt
 new file mode 100644
 --- /dev/null
@@ -831,3 +2257,656 @@ new file mode 100644
 +          (pcal_skip))))
 +    (double_line)))
 +
+diff --git a/test/corpus/pluscal/sloplint_boundaries.txt b/test/corpus/pluscal/sloplint_boundaries.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/pluscal/sloplint_boundaries.txt
+@@ -0,0 +1,274 @@
++==================|||
++PlusCal C global initialization with a final comma
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo {
++  variables x = 0,
++  { A: x := 1; }
++} *)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (block_comment
++      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
++        (pcal_var_decls (pcal_var_decl (identifier) (nat_number)))
++        (pcal_algorithm_body label: (identifier)
++          (pcal_assign (pcal_lhs (identifier_ref)) (assign) (nat_number)))))
++    (double_line)))
++
++==================|||
++PlusCal P process variables with a final comma
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo
++process P = 1
++  variables x,
++  begin A: x := 1; end process
++end algorithm *)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (block_comment
++      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
++        (pcal_process name: (identifier) (nat_number)
++          (pcal_var_decls (pcal_var_decl (identifier)))
++          (pcal_algorithm_body label: (identifier)
++            (pcal_assign (pcal_lhs (identifier_ref)) (assign) (nat_number))))))
++    (double_line)))
++
++==================|||
++PlusCal C bare last procedure local before the body
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo {
++  procedure f(x = 1) variables a, b
++  { R: return }
++  { A: call f(1) }
++} *)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (block_comment
++      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
++        (pcal_procedure
++          (pcal_proc_decl name: (identifier)
++            (pcal_proc_var_decl (identifier) (nat_number))
++            (pcal_proc_var_decls
++              (pcal_proc_var_decl (identifier))
++              (pcal_proc_var_decl (identifier))))
++          (pcal_algorithm_body label: (identifier) (pcal_return)))
++        (pcal_algorithm_body label: (identifier)
++          (pcal_proc_call name: (identifier) (nat_number)))))
++    (double_line)))
++
++==================|||
++PlusCal P local declarations end at begin
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo
++procedure f(a) variables x = a; y = x
++begin R: return end procedure
++procedure g() variable x
++begin S: return end procedure
++begin A: call f(1) end algorithm *)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (block_comment
++      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
++        (pcal_procedure
++          (pcal_proc_decl name: (identifier)
++            (pcal_proc_var_decl (identifier))
++            (pcal_proc_var_decls
++              (pcal_proc_var_decl (identifier) (identifier_ref))
++              (pcal_proc_var_decl (identifier) (identifier_ref))))
++          (pcal_algorithm_body label: (identifier) (pcal_return)))
++        (pcal_procedure
++          (pcal_proc_decl name: (identifier)
++            (pcal_proc_var_decls (pcal_proc_var_decl (identifier))))
++          (pcal_algorithm_body label: (identifier) (pcal_return)))
++        (pcal_algorithm_body label: (identifier)
++          (pcal_proc_call name: (identifier) (nat_number)))))
++    (double_line)))
++
++==================|||
++PlusCal C clause semicolons preserve nested and line comments
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo {
++  { A: either if (TRUE) skip; (* outer (* nested *) *) else skip; \* clause
++       or { B: skip; };
++    order: skip; }
++} *)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (block_comment
++      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
++        (pcal_algorithm_body label: (identifier)
++          (pcal_either
++            (pcal_if (boolean) (pcal_skip)
++              (block_comment (block_comment_text) (block_comment (block_comment_text)))
++              (pcal_skip))
++            (comment)
++            (pcal_algorithm_body label: (identifier) (pcal_skip)))
++          label: (identifier) (pcal_skip))))
++    (double_line)))
++
++==================|||
++PlusCal C else binds to the nearest if and not an identifier prefix
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo {
++  { A: if (TRUE) if (FALSE) skip; else skip;
++    elsewhere: skip; }
++} *)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (block_comment
++      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
++        (pcal_algorithm_body label: (identifier)
++          (pcal_if (boolean) (pcal_if (boolean) (pcal_skip) (pcal_skip)))
++          label: (identifier) (pcal_skip))))
++    (double_line)))
++
++==================|||
++PlusCal C alternatives and labeled blocks with separators
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo {
++  { A: either { skip; }; or { B: skip; };
++    C: if (TRUE) { skip; }; else { goto "Done"; }; }
++} *)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (block_comment
++      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
++        (pcal_algorithm_body label: (identifier)
++          (pcal_either
++            (pcal_algorithm_body (pcal_skip))
++            (pcal_algorithm_body label: (identifier) (pcal_skip)))
++          label: (identifier)
++          (pcal_if (boolean)
++            (pcal_algorithm_body (pcal_skip))
++            (pcal_algorithm_body (pcal_goto statement: (identifier)))))))
++    (double_line)))
++
++==================|||
++PlusCal P quoted goto label and terminal label
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo
++begin A: goto "B"; B: goto "Done" end algorithm *)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (block_comment
++      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
++        (pcal_algorithm_body label: (identifier) (pcal_goto statement: (identifier))
++          label: (identifier) (pcal_goto statement: (identifier)))))
++    (double_line)))
++
++==================|||
++PlusCal variable initializer cannot be empty
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo { variables x = , { A: skip; } } *)
++====
++-------------|||
++
++==================|||
++PlusCal C initialized local needs a delimiter before the brace
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo {
++  procedure f(a) variable x = a { R: return }
++  { A: call f(1) }
++} *)
++====
++-------------|||
++
++==================|||
++PlusCal P procedure locals need separators between names
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo
++procedure f(a) variables x y begin R: return end procedure
++begin A: call f(1) end algorithm *)
++====
++-------------|||
++
++==================|||
++PlusCal C clause cannot have two semicolons
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo { { A: if (TRUE) skip;; else skip; } } *)
++====
++-------------|||
++
++==================|||
++PlusCal C unbraced inner either takes the or arms
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo { { A: either either skip; or skip; or skip; } } *)
++====
++-------------|||
++
++==================|||
++PlusCal C or still requires a statement
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo { { A: either skip; or } } *)
++====
++-------------|||
++
++==================|||
++PlusCal C else still requires a statement
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo { { A: if (TRUE) skip; else } } *)
++====
++-------------|||
++
++==================|||
++PlusCal P goto needs a closing quote
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo begin A: goto "Done; end algorithm *)
++====
++-------------|||
++
++==================|||
++PlusCal P double colon is not a statement label
++:error
++==================|||
++---- MODULE Test ----
++(* --algorithm Demo begin A:: skip; end algorithm *)
++====
++-------------|||
+diff --git a/test/corpus/jlist_tabs.txt b/test/corpus/jlist_tabs.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/jlist_tabs.txt
+@@ -0,0 +1,280 @@
++=============|||
++Jlist continuation beyond a tab stop
++=============|||
++
++---- MODULE TabJlistValid ----
++Op ==
++        /\ IF TRUE THEN TRUE ELSE
++    		TRUE
++====
++
++-------------|||
++
++(source_file (module (header_line) (identifier) (header_line)
++  (operator_definition (identifier) (def_eq)
++    (conj_list
++      (conj_item (bullet_conj) (if_then_else (boolean) (boolean) (boolean)))
++    )
++  )
++(double_line)))
++
++=============|||
++Jlist continuation cannot align with the bullet
++:error
++=============|||
++
++---- MODULE TabJlistInvalid ----
++Op ==
++        /\ IF TRUE THEN TRUE ELSE
++    	TRUE
++====
++
++-------------|||
++
++=============|||
++Jlist nested on the same tabbed line with space-aligned sibling
++=============|||
++
++---- MODULE Nested ----
++Op ==
++	/\ /\ TRUE
++           /\ FALSE
++====
++
++-------------|||
++
++(source_file (module (header_line) (identifier) (header_line)
++  (operator_definition (identifier) (def_eq)
++    (conj_list
++      (conj_item (bullet_conj)
++        (conj_list
++          (conj_item (bullet_conj) (boolean))
++          (conj_item (bullet_conj) (boolean))
++        )
++      )
++    )
++  )
++(double_line)))
++
++=============|||
++Jlist repeated bullets with tabs and a blank line
++=============|||
++
++---- MODULE Repeat ----
++Op ==
++	/\ /\ TRUE
++	   /\ FALSE
++
++        /\ \/ TRUE
++	   \/ FALSE
++	/\ TRUE
++====
++
++-------------|||
++
++(source_file (module (header_line) (identifier) (header_line)
++  (operator_definition (identifier) (def_eq)
++    (conj_list
++      (conj_item (bullet_conj)
++        (conj_list
++          (conj_item (bullet_conj) (boolean))
++          (conj_item (bullet_conj) (boolean))
++        )
++      )
++      (conj_item (bullet_conj)
++        (disj_list
++          (disj_item (bullet_disj) (boolean))
++          (disj_item (bullet_disj) (boolean))
++        )
++      )
++      (conj_item (bullet_conj) (boolean))
++    )
++  )
++(double_line)))
++
++=============|||
++Jlist tabs between definition and nested bullets
++=============|||
++
++---- MODULE Midline ----
++Op ==	/\	\/ TRUE
++                \/ FALSE
++	/\ TRUE
++====
++
++-------------|||
++
++(source_file (module (header_line) (identifier) (header_line)
++  (operator_definition (identifier) (def_eq)
++    (conj_list
++      (conj_item (bullet_conj)
++        (disj_list
++          (disj_item (bullet_disj) (boolean))
++          (disj_item (bullet_disj) (boolean))
++        )
++      )
++      (conj_item (bullet_conj) (boolean))
++    )
++  )
++(double_line)))
++
++=============|||
++Jlist nested dedent after a tab
++:error
++=============|||
++
++---- MODULE Dedent ----
++Op ==
++	/\ /\ IF TRUE THEN TRUE ELSE
++	  TRUE
++====
++
++-------------|||
++
++=============|||
++Jlist spaces cannot continue at the inner tab-expanded column
++:error
++=============|||
++
++---- MODULE InvalidNested ----
++Op ==
++	/\ /\ IF TRUE THEN TRUE ELSE
++           TRUE
++====
++
++-------------|||
++
++=============|||
++Jlist ELSE infix remains inside a tabbed continuation
++=============|||
++
++---- MODULE Gap ----
++Op ==
++        /\ IF TRUE THEN TRUE ELSE
++		TRUE /\ FALSE
++====
++
++-------------|||
++
++(source_file (module (header_line) name: (identifier) (header_line)
++  (operator_definition name: (identifier) (def_eq)
++    definition: (conj_list
++      (conj_item (bullet_conj)
++        (if_then_else if: (boolean) then: (boolean)
++          else: (bound_infix_op lhs: (boolean) symbol: (land) rhs: (boolean))))))
++  (double_line)))
++
++=============|||
++Jlist tabbed continuation preserves nested IF
++=============|||
++
++---- MODULE Short ----
++Op ==
++        /\ IF TRUE THEN TRUE ELSE
++		IF TRUE THEN FALSE ELSE TRUE
++====
++
++-------------|||
++
++(source_file (module (header_line) name: (identifier) (header_line)
++  (operator_definition name: (identifier) (def_eq)
++    definition: (conj_list
++      (conj_item (bullet_conj)
++        (if_then_else if: (boolean) then: (boolean)
++          else: (if_then_else if: (boolean) then: (boolean) else: (boolean))))))
++  (double_line)))
++
++=============|||
++Jlist tab before the definition symbol
++=============|||
++
++---- MODULE Head ----
++Op	== /\ TRUE
++           /\ FALSE
++====
++
++-------------|||
++
++(source_file (module (header_line) (identifier) (header_line)
++  (operator_definition (identifier) (def_eq)
++    (conj_list
++      (conj_item (bullet_conj) (boolean))
++      (conj_item (bullet_conj) (boolean))))
++  (double_line)))
++
++=============|||
++Jlist alignment after a tab in a string
++=============|||
++
++---- MODULE StringAligned ----
++Op == IF "a	b" = "v" THEN /\ TRUE
++                              /\ FALSE
++      ELSE FALSE
++====
++
++-------------|||
++
++(source_file (module (header_line) (identifier) (header_line)
++  (operator_definition (identifier) (def_eq)
++    (if_then_else
++      (bound_infix_op (string) (eq) (string))
++      (conj_list
++        (conj_item (bullet_conj) (boolean))
++        (conj_item (bullet_conj) (boolean)))
++      (boolean)))
++  (double_line)))
++
++=============|||
++Jlist alignment after a contiguous block comment border
++=============|||
++
++---- MODULE BorderNL ----
++Op ==
++	(*a*)
++	(*b*) /\ TRUE
++              /\ FALSE
++====
++
++-------------|||
++
++(source_file (module (header_line) (identifier) (header_line)
++  (operator_definition (identifier) (def_eq)
++    (block_comment (block_comment_text))
++    (conj_list
++      (conj_item (bullet_conj) (boolean))
++      (conj_item (bullet_conj) (boolean))))
++  (double_line)))
++
++=============|||
++Jlist layout cannot split a radix literal
++:error
++=============|||
++
++---- MODULE BadRadix ----
++Op == \B	100
++====
++
++-------------|||
++
++=============|||
++Jlist layout cannot introduce a newline inside a string
++:error
++=============|||
++
++---- MODULE BadString ----
++Op == "a	
++b"
++====
++
++-------------|||
++
++=============|||
++Jlist layout cannot split a quoted PlusCal label
++:error
++=============|||
++
++---- MODULE BadGoto ----
++(* --algorithm A begin L: goto "	Hi"; end algorithm; *)
++====
++
++-------------|||
+diff --git a/test/corpus/sloplint_prefixed_op_args.txt b/test/corpus/sloplint_prefixed_op_args.txt
+new file mode 100644
+--- /dev/null
++++ b/test/corpus/sloplint_prefixed_op_args.txt
+@@ -0,0 +1,84 @@
++==================|||
++Instance-prefixed operators as arguments
++==================|||
++---- MODULE Test ----
++UseInfix(x) == Apply(I!\oplus, x)
++UsePost(x) == Post(A!B!^+, x)
++UsePre == Neg(I!-.)
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (operator_definition name: (identifier) parameter: (identifier) (def_eq)
++      definition: (bound_op name: (identifier_ref)
++        parameter: (prefixed_op
++          prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
++          op: (infix_op_symbol (oplus)))
++        parameter: (identifier_ref)))
++    (operator_definition name: (identifier) parameter: (identifier) (def_eq)
++      definition: (bound_op name: (identifier_ref)
++        parameter: (prefixed_op
++          prefix: (subexpr_prefix
++            (subexpr_component (identifier_ref))
++            (subexpr_component (identifier_ref)))
++          op: (postfix_op_symbol (sup_plus)))
++        parameter: (identifier_ref)))
++    (operator_definition name: (identifier) (def_eq)
++      definition: (bound_op name: (identifier_ref)
++        parameter: (prefixed_op
++          prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
++          op: (prefix_op_symbol (negative)))))
++    (double_line)))
++
++==================|||
++Instance-prefixed operators in substitutions and DEF lists
++==================|||
++---- MODULE Test ----
++J == INSTANCE Holder WITH Plus <- I!\oplus
++USE DEF I!\oplus, Op
++HIDE DEFS A!B!^+, I!-.
++====
++-------------|||
++
++(source_file
++  (module (header_line) name: (identifier) (header_line)
++    (module_definition name: (identifier) (def_eq)
++      definition: (instance (identifier_ref)
++        (substitution (identifier_ref) (gets)
++          (prefixed_op
++            prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
++            op: (infix_op_symbol (oplus))))))
++    (use_or_hide (use_body (use_body_def
++      (prefixed_op
++        prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
++        op: (infix_op_symbol (oplus)))
++      (identifier_ref))))
++    (use_or_hide (use_body (use_body_def
++      (prefixed_op
++        prefix: (subexpr_prefix
++          (subexpr_component (identifier_ref))
++          (subexpr_component (identifier_ref)))
++        op: (postfix_op_symbol (sup_plus)))
++      (prefixed_op
++        prefix: (subexpr_prefix (subexpr_component (identifier_ref)))
++        op: (prefix_op_symbol (negative))))))
++    (double_line)))
++
++==================|||
++Instance prefix argument needs an operator
++:error
++==================|||
++---- MODULE Test ----
++UseInfix(x) == Apply(I!, x)
++====
++-------------|||
++
++==================|||
++Instance prefix in a DEF list needs an operator
++:error
++==================|||
++---- MODULE Test ----
++USE DEF I!
++====
++-------------|||

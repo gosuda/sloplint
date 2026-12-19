@@ -1,0 +1,4 @@
+# Near-miss: trailing `if` feeds the body value, so the `else` stays (`tail`);
+# `else if` chains keep every branch (`chained`); `sys.error` is a call, not a
+# syntax-proven exit (`unproven`); value-position `if` is not a statement
+# (`valued`); an empty `else` holds no body to dedent (`empty`).

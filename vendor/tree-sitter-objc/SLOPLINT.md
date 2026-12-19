@@ -1,6 +1,6 @@
 # tree-sitter-objc, vendored for sloplint
 
-Original import: 2026-10-20. Guard repair: 2026-12-13.
+Original import: 2026-10-20. Guard repairs: 2026-12-13 and 2026-12-14.
 
 ## Origin
 
@@ -8,9 +8,11 @@ Original import: 2026-10-20. Guard repair: 2026-12-13.
 - Upstream tag: v3.0.2 (`18802acf31d0b5c1c1d50bdbc9eb0e1636cab9ed`, matches the
   crate `.cargo_vcs_info.json` sha1).
 - Published crate: tree-sitter-objc 3.0.2 (crates.io). Name and version are unchanged.
-- This directory is the published crate plus the patch below. `Cargo.toml`,
-  `Cargo.toml.orig`, `README.md`, `queries/`, `bindings/rust/` and `src/` are
-  the published files (the crate ships no `LICENSE` file; the tag's is used).
+- This directory is the published crate plus the patch below. Local crate
+  metadata and the Rust build script package the generated parser in `src/`,
+  while the original `Cargo.toml.orig` records the upstream metadata.
+  `README.md` and `queries/` are the published files (the crate ships no
+  `LICENSE` file; the tag's is used).
 - Added from the upstream tag (the crate does not ship them): `LICENSE`,
   `grammar.js`, `tree-sitter.json`, `test/corpus/` (the upstream C regression
   suite, the only corpus upstream ships). The inputs under `test/corpus/c/`
@@ -20,9 +22,10 @@ Original import: 2026-10-20. Guard repair: 2026-12-13.
   `test/corpus/c/crlf.txt` to `-text`, so the CRLF fixture keeps its carriage
   returns on machines with `core.autocrlf=input` (without the pin, `git add`
   normalizes them away and the CRLF case stops testing CRLF handling).
-- `sloplint-grammar.patch` is the diff of `grammar.js` against the upstream
-  tag. It applies with `git apply` in a clone of tag v3.0.2 (verified) and
-  reproduces this `grammar.js` byte for byte.
+- `sloplint-grammar.patch` covers `grammar.js` and `src/scanner.c`.
+  Reversing the previous patch locally, then applying this one with
+  zero fuzz, reproduces both inputs byte for byte. This offline check
+  does not verify the upstream tag.
 - Upstream `master` is byte-identical to v3.0.2 in `grammar.js`; none of these
   fixes exist upstream.
 
@@ -49,6 +52,10 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
 - Commands, run in this directory:
   `NODE_PATH=<repo>/vendor tree-sitter generate`, then
   `NODE_PATH=<repo>/vendor tree-sitter test`.
+- Pack the generated source with `zstd -19 --long=27 -c src/parser.c >
+  src/parser.c.zst`. Cargo unpacks this file into `OUT_DIR`. Run the Rust
+  tests after repacking. The uncompressed parser exceeds the GitHub file
+  limit and is not part of the crate.
 - It rewrites `src/parser.c`, `src/grammar.json`, `src/node-types.json` and
   `src/tree_sitter/*.h`. `src/scanner.c` is hand-written and not generated.
 - 2026-11-26 refresh: regenerated against the current patched C base after
@@ -60,11 +67,12 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   109/109 before and after; `grammars.sh verify tree-sitter-objc` passes.
 - Regenerating the unpatched grammar with 0.27.1 moves the parser from ABI 14
   to ABI 15 with no rule and no node-kind change (454 kinds before and after).
-- `test/corpus/sloplint_*.txt` holds 70 cases alongside the 75 upstream
-  inputs. The 34 cases in `sloplint_guarded_members.txt` use the v3.0.2
-  grammar as their oracle. The include cases pair an unguarded directive
-  with a guarded one so the corpus checks both node kinds. The Rust tests
-  check argument ranges separately.
+- `test/corpus/sloplint_*.txt` holds 81 cases alongside the 75 upstream
+  inputs. In `sloplint_guarded_members.txt`, the protocol property and the
+  method after `@synthesize` now have their unguarded shapes.
+  The include cases pair an unguarded directive with a guarded one so the
+  corpus checks both node kinds. The Rust tests check argument ranges
+  separately.
 - A note on harnesses: the `tree-sitter` CLI caches compiled parsers by
   language name, so every CLI number below was measured with a private
   `XDG_CACHE_HOME`. Cargo-harness numbers use the vendored crate through the
@@ -74,6 +82,19 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
 
 ## Changes to grammar.js
 
+A selector fragment such as `copy:` occupies one macro argument. The analyzer requires an earlier function-like macro definition in the file and checks its arity. It recognizes definitions in function bodies. A call after a conditional group must have a valid argument count in every possible arm. The analyzer ignores directives in inactive arms of literal `#if 0` and `#if 1` groups. An `#undef` cancels that definition. Ordinary calls cannot take bare selector fragments.
+
+The C grammar supplies the statement boundary for a macro with a balanced `(;)` argument. In a `do` loop, the macro statement ends before `while`. The inherited C parent also lets a run of statement macros with nested arguments end at a closing brace or before runtime control flow, without consuming the next statement.
+
+- Conditional directives can enclose an ivar block, select individual
+  fields or choose dictionary entries. A guarded last entry can omit
+  its comma. `NS_NOESCAPE` can qualify a block pointer or follow a
+  parameter without becoming its name.
+  A storage guard on a C prototype also controls the linkage of the
+  definition that follows it.
+- Objective-C inherits storage-qualified macro declarations and file-scope
+  macro initializers from C. In a record, a field macro requires an argument
+  list and a semicolon.
 - Fixed-underlying-type enum typedefs: `type_definition` gains a
   `typedef NS_ENUM(UIntegerType, Name) { ... };` alternative, also accepting
   `NS_OPTIONS`, `NS_ERROR_ENUM`, `CF_ENUM`, `CF_OPTIONS` and `NS_CLOSED_ENUM`.
@@ -133,6 +154,13 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   `availability_attribute_specifier` names; its string plus
   platform-version-group arguments already fit the argument shapes
   (`API_TO_BE_DEPRECATED` is an identifier inside a version group).
+- `NS_EXTENSION_UNAVAILABLE("...")` can follow `FOUNDATION_STATIC_INLINE`
+  before a function definition.
+  Apple availability attributes can also follow the declarator before a function body.
+  The availability annotation is not a call.
+- A stack of availability attributes may precede a typedef. Both function
+  pointers and Apple enum aliases keep their ordinary declarators. An
+  ordinary declaration with the same prefix is still a declaration.
 - Stacked trailing attributes: `declaration` and `struct_declaration` take
   `repeat` instead of one `optional` declaration modifier, so
   `... API_UNAVAILABLE(ios, tvos, watchos) API_DEPRECATED("...", ...)` parses
@@ -141,12 +169,22 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   between the name and the `= value`
   (`Foo API_DEPRECATED("...", ...) = 1 << 18,`). One conflict is declared:
   `[$.enumerator]`.
-- Member guards: `#ifdef` and `#ifndef` blocks in `interface_declaration`
-  (shared with protocols) and `implementation_definition` use the generic
-  `preproc_ifdef`, as in v3.0.2. Its override and the `preproc_elifdef`
-  override take the same items as `preprocIf('')`: block items, attribute
-  specifiers and `@synthesize`/`@dynamic` lines. They add only the keyword
-  macro names and a chained `#elifdef`. The scoped alternatives proposed
+- Numeric availability attributes may precede a class interface.
+- Conditional compilation may switch message arguments, message
+  prefixes, method signatures or conditions before a shared body.
+  Each message prefix owns its receiver and the common trailing
+  arguments. Wrapped messages retain each branch’s outer call. A shared
+  method body contributes one function. If the signatures differ, rules
+  that require an unambiguous API skip that method.
+- Member guards: `#ifdef` and `#ifndef` keep the generic `preprocItem`
+  alternatives. The opening, `#elif` and `#else` arms also accept method
+  definitions in implementations and `@property` in interfaces and
+  protocols. The guarded property rule shares the ordinary declaration
+  body but starts with `@` and immediate `property`. Reusing the existing
+  `@` lookahead kept that revision's generated parser below 100 MiB. Adding
+  `property_declaration` directly grew it to 113,292,972 bytes. Nested
+  `#ifdef` blocks and `#elifdef` arms still lack the property rule.
+  The scoped alternatives proposed
   in [withdrawn upstream PR #30](https://github.com/tree-sitter-grammars/tree-sitter-objc/pull/30)
   rejected valid enums, unions, empty declarations, forward declarations
   and protocol requirements. In this grammar they also turned calls into
@@ -158,6 +196,7 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
   `NAME(args)` line between members parses as a declaration macro
   (`AAPropSetFuncImplementation(AAOptions, NSString *, name)` in AAChartKit,
   `QMUISynthesizeBOOLProperty(isOn, setOn)` in QMUI_iOS).
+- A method can have `#pragma` and `#define` lines between its selector and body. A declaration after a directive cannot replace the method body.
 - Trailing method attributes: `method_definition` and `method_declaration`
   take `repeat(choice($._declaration_modifiers, $.macro_qualifier))`, so
   identifier-shaped attribute macros after the selector parse
@@ -178,6 +217,12 @@ headers (`NSObjCRuntime.h`, `NSAvailability.h`), not the preprocessor output.
 - The `preprocIf('')` arm set and C-base rules ride the vendored C
   grammar via `node_modules/tree-sitter-c`; regenerating pulls in the
   latest C fixes (bare `NAME` arms, `__ASM`, declaration-specifier arms).
+- Inside `@implementation`, a C function definition can end with one or more
+  semicolons after its closing brace, even with an intervening comment.
+  `crates/sloplint-syntax/tests/grammar_gaps/objc.rs` checks that the following
+  method and its call to the helper survive both plain and guarded definitions.
+  With the patched C grammar, tree-sitter-cli 0.27.1 and ABI 15, all 156
+  vendored cases passed.
 
 ## Adapter impact
 
@@ -223,6 +268,25 @@ MISSING scan); each is clean now.
   post-declarator `macro_attribute`/`macro_qualifier`/`ms_call_modifier`
   repeat (the ObjC override had dropped it)
 
+## Guarded method definitions (2026-12-14)
+
+In an `@implementation` guard, `_method_definition_sign` reduces `+` or
+`-` before the inherited C unary expression can shift the return type.
+The rest of the method uses the same rule as an unguarded definition.
+A semicolon after the closing brace stays with the method instead of
+becoming an empty statement. Guards inside method bodies still parse
+`-x;` as a unary expression. Nested `#ifdef` and `#elifdef` arms still
+use the generic rules.
+
+`sloplint_guarded_methods.txt` covers both signs, a multi-part selector,
+alternative arms, invalid definitions and a guarded unary expression.
+Clang 23.1.7 accepted the active valid arms and rejected the negative
+controls with `-x objective-c -std=gnu23 -fobjc-runtime=macosx-13.0
+-fsyntax-only`. CLI 0.27.1 with ABI 15 and `NODE_PATH=<repo>/vendor`
+generated a 103,367,248-byte `src/parser.c`. All 156 corpus cases passed.
+Of 81 listed Objective-C failure inputs, 14 now parse cleanly and
+`RKMappingTest.m` still fails on an interface declaration.
+
 ## Member guards and corpus comparison (2026-12-13)
 
 Regenerated with CLI 0.27.1, ABI 15 and `NODE_PATH=<repo>/vendor`.
@@ -231,34 +295,24 @@ produce byte-identical trees, including fields and ranges. Before the
 repair 12 had errors or missing nodes, three static assertions became
 declaration macros and seven includes had shifted argument ranges.
 
-These valid members need preprocessing again, as in v3.0.2. Sloplint
-f4437817 parsed them with the withdrawn scoped rules. Each item names
-its input and the test that pins it:
+`sloplint_preproc.txt` and `sloplint_guarded_members.txt` now check
+`property_declaration` nodes in guarded interfaces and protocols.
+`sloplint_guarded_properties.txt` covers class extensions, mixed enum
+and property arms, keyword boundaries, missing semicolons and invalid
+property positions. Clang 23.1.7 accepted the active arms with
+`-x objective-c -std=gnu23 -fobjc-runtime=macosx-13.0 -fsyntax-only`.
 
-- A property under `#ifdef` or `#ifndef`, or in an `#elif` arm, in an
-  `@interface` gives an `ERROR` or a missing node. Input:
-  `#ifdef __MAC_OS_X_VERSION_MIN_REQUIRED` around
-  `@property (nonatomic, strong) NSImage *profileImage;`. Tests:
-  `sloplint_preproc.txt` "An ifdef around an interface property still
-  needs preprocessing" and grammar_gaps
-  `ifdef_around_property_in_interface_needs_preprocessing`.
-- The same property forms in an `@protocol`. Input: `#ifdef A` around
-  `@property int p;`. Test: `sloplint_guarded_members.txt` "@protocol: a
-  property under ifdef still needs preprocessing".
+The `DEBUG` property in FirebaseCore's `FIRApp.m` now parses without
+errors or missing nodes. A property inside a nested `#ifdef` or an
+`#elifdef` arm still needs preprocessing.
+
+These method declaration forms still differ from sloplint f4437817:
+
 - A method declaration with several selector parts under `#ifdef` or
   `#ifndef` in an `@interface` or `@protocol` gives an `ERROR`. Input:
   `#ifdef A` around `- (void)m:(int)a b:(int)c;`. Test:
   `sloplint_guarded_members.txt` "@interface: a multi-part method
   declaration under ifdef still needs preprocessing".
-- A method definition under `#ifdef` or `#ifndef` in an `@implementation`
-  gives a missing semicolon and no method fact. Input: `#ifdef FOO`
-  around `- (void)bar {}`. Tests: `sloplint_preproc.txt` "An ifdef
-  around a method definition still needs preprocessing" and grammar_gaps
-  `ifdef_around_method_definition_needs_preprocessing`.
-- The same after `@synthesize p;` in the guard. Input: `#ifdef A` around
-  `@synthesize p;` and `- (void)m {}`. Test:
-  `sloplint_guarded_members.txt` "@implementation: a method definition
-  after @synthesize under ifdef still needs preprocessing".
 - `- (void)m;` or `+ (int)n;` under `#ifdef`, `#ifndef` or `#else` in an
   `@interface` or `@protocol` parses without error, but as an
   `expression_statement` instead of the `method_declaration` that
@@ -272,12 +326,12 @@ its input and the test that pins it:
   trees; sloplint f4437817 gave an `ERROR` for them, so they are not
   losses.
 
-`#if defined(...)` parses every class above with property, method
-declaration and method definition nodes. grammar_gaps checks this for
-the first and fourth items.
+`#if defined(...)` parses these forms with method declaration
+and method definition nodes.
 
 Generated `src/parser.c` sizes: 28,242,603 bytes at the v3.0.2 pin,
-96,545,932 at sloplint main (f4437817 and 54acc9ff) and 97,836,070 here.
+96,545,932 at sloplint main (f4437817 and 54acc9ff) and
+98,599,850 with guarded properties.
 
 Known over-acceptance: `F(x)` without a semicolon inside `#ifdef A`
 in `@implementation X` parses as a statement macro inherited from the
@@ -285,7 +339,8 @@ vendored C grammar. Without a macro definition, Clang 23.1.7 with
 `-std=gnu23 -DA` rejects it: unknown type `F` and missing semicolon.
 The member-guard revert does not change that separate fallback. Other
 guarded members that Clang rejects, such as `int v;` or `@class Y;` in
-an interface and `- (void)m;` in an implementation, parse as in v3.0.2.
+an interface, parse as in v3.0.2. A guarded `- (void)m;` without a body
+in an implementation now gives a parse error.
 
 Known differences in directive lines:
 

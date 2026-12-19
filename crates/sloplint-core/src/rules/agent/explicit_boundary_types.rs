@@ -13,6 +13,14 @@ const APPLICABLE: &[Lang] = &[
     Lang::Kotlin,
     Lang::Scala,
     Lang::Dart,
+    Lang::Nim,
+    Lang::ObjC,
+    Lang::Ocaml,
+    Lang::Ruby,
+    Lang::Php,
+    Lang::PowerShell,
+    Lang::Quint,
+    Lang::Racket,
 ];
 
 const FIX: &str = "annotate every parameter and the return type";
@@ -57,15 +65,31 @@ impl FileRule for ExplicitBoundaryTypes {
         if !APPLICABLE.contains(&facts.lang) {
             return;
         }
+        if facts.lang == Lang::PowerShell
+            && !facts
+                .path
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("psm1"))
+        {
+            return;
+        }
         for function in &facts.functions {
-            if !function.actionable_api() {
+            if !function.actionable_api() || (facts.lang == Lang::PowerShell && function.is_method)
+            {
                 continue;
             }
             let missing: Vec<&str> = function
                 .missing_annotations
                 .iter()
                 .copied()
-                .filter(|annotation| *annotation != "return" || function.has_value_return)
+                .filter(|annotation| {
+                    *annotation != "return"
+                        || function.has_value_return
+                        || matches!(
+                            facts.lang,
+                            Lang::Quint | Lang::Racket | Lang::Ocaml | Lang::Ruby
+                        )
+                })
                 .collect();
             if missing.is_empty() {
                 continue;
@@ -81,7 +105,13 @@ impl FileRule for ExplicitBoundaryTypes {
                 INFO.id,
                 Severity::Minor,
                 message,
-                FIX.to_string(),
+                if facts.lang == Lang::Ruby {
+                    "add a Sorbet signature for this public method".to_string()
+                } else if matches!(facts.lang, Lang::Nim | Lang::PowerShell) {
+                    "annotate the exported parameter types".to_string()
+                } else {
+                    FIX.to_string()
+                },
             ));
         }
     }
@@ -112,6 +142,8 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
@@ -119,6 +151,7 @@ mod tests {
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
             body_comments: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         }
@@ -155,6 +188,9 @@ mod tests {
             has_value_return,
             cognitive: 0,
             max_depth: 0,
+            body_start_byte: 0,
+            end_byte: u32::MAX,
+            shadow_params: Vec::new(),
             deepest_line: 3,
             end_line: 3,
             sole_call: None,

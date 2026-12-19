@@ -1,1 +1,3 @@
 src/status.py:12 info agent/catch-all-match
+src/status.py:20 info agent/catch-all-match
+src/status.py:28 info agent/catch-all-match

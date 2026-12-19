@@ -1,0 +1,8 @@
+allPrices.qnt:1 minor slop/barrel-file
+front.qnt:1 minor slop/barrel-file
+namespace.qnt:1 minor slop/barrel-file
+nested.qnt:1 minor slop/barrel-file
+nestedTop.qnt:1 minor slop/barrel-file
+qualified.qnt:1 minor slop/barrel-file
+selected.qnt:1 minor slop/barrel-file
+whole.qnt:1 minor slop/barrel-file

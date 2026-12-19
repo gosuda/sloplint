@@ -1,0 +1,70 @@
+================================================================================
+A pointer to a conditional type ends before the next parameter
+================================================================================
+
+fn wait(comptime use_c: bool, status: *if (use_c) c_int else u32, flags: u32) void {
+    _ = status;
+    _ = flags;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    name: (identifier)
+    (parameters
+      (parameter name: (identifier) type: (builtin_type))
+      (parameter
+        name: (identifier)
+        type: (pointer_type
+          (if_type_expression
+            condition: (identifier)
+            (builtin_type)
+            (builtin_type))))
+      (parameter name: (identifier) type: (builtin_type)))
+    type: (builtin_type)
+    body: (block
+      (variable_declaration (identifier) (identifier))
+      (variable_declaration (identifier) (identifier)))))
+
+================================================================================
+Prefix operators take a conditional element type
+================================================================================
+
+const P = *const if (true) u8 else u32;
+const Q = []if (false) u8 else u32;
+const R = [3]if (true) u8 else u32;
+const S = [*]if (false) u8 else u32;
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (variable_declaration
+    (identifier)
+    (pointer_type
+      (if_type_expression condition: (boolean) (builtin_type) (builtin_type))))
+  (variable_declaration
+    (identifier)
+    (slice_type
+      (if_type_expression condition: (boolean) (builtin_type) (builtin_type))))
+  (variable_declaration
+    (identifier)
+    (array_type
+      (integer)
+      (if_type_expression condition: (boolean) (builtin_type) (builtin_type))))
+  (variable_declaration
+    (identifier)
+    (pointer_type
+      (if_type_expression condition: (boolean) (builtin_type) (builtin_type)))))
+
+================================================================================
+An else in a conditional pointer type requires a type
+:error
+================================================================================
+
+fn wait(status: *if (true) c_int else, flags: u32) void {
+    _ = status;
+    _ = flags;
+}
+
+--------------------------------------------------------------------------------

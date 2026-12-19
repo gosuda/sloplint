@@ -1,0 +1,1 @@
+# Near miss: the first clause does not exit, the cond value is the escape body result, and an ordinary procedure never proves an exit.

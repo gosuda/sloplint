@@ -1,0 +1,5 @@
+src/store.cpp:2 info agent/ambient-global-state
+src/store.cpp:8 info agent/ambient-global-state
+src/store.cpp:13 info agent/ambient-global-state
+src/store.cpp:14 info agent/ambient-global-state
+src/store.cpp:15 info agent/ambient-global-state

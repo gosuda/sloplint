@@ -570,3 +570,195 @@ fn function_local_glob_stays_wildcard() {
         "function-local scope is recorded"
     );
 }
+
+fn assert_error_boundaries(source: &str, expected: &[(u32, bool)]) {
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let input = FileInput {
+        lang: Lang::Rust,
+        path: "src/lib.rs",
+        source,
+        role: CodeRole::Library,
+    };
+    let analysis = analyze(&mut Parsers::new(), &input, &custom);
+    assert!(analysis.parse_error.is_none(), "rust parses: {source}");
+    let functions = &analysis.facts.functions;
+    assert_eq!(functions.len(), expected.len(), "{source}");
+    for (function, &boundary) in functions.iter().zip(expected) {
+        assert_eq!(
+            (function.pos.line, function.untyped_throws),
+            boundary,
+            "error boundary of `{}`",
+            function.name
+        );
+    }
+}
+
+#[test]
+fn only_the_result_error_slot_can_erase_a_typed_boundary() {
+    assert_error_boundaries(
+        "\
+use anyhow::Result as Fallible;
+use std::result::Result as StdResult;
+pub fn list() -> Result<Vec<Box<dyn std::error::Error>>, ApplyError> { unreachable!() }
+pub fn pair() -> ::core::result::Result<(anyhow::Error, usize), ApplyError,> { unreachable!() }
+pub fn apply() -> anyhow::Result<Config, ApplyError> { unreachable!() }
+pub fn callback() -> eyre::Result<fn(u8, u8) -> (), ApplyError> { unreachable!() }
+pub fn map() -> self::Fallible<Map<fn(u8, u8) -> u8, Box<dyn Error>>, ApplyError> { unreachable!() }
+pub fn report() -> StdResult<eyre::Report, ApplyError> { unreachable!() }
+pub fn read() -> std::io::Result<Box<dyn Error>> { unreachable!() }
+",
+        &[
+            (3, false),
+            (4, false),
+            (5, false),
+            (6, false),
+            (7, false),
+            (8, false),
+            (9, false),
+        ],
+    );
+}
+
+#[test]
+fn explicit_and_default_erased_errors_survive_nested_payloads_and_aliases() {
+    assert_error_boundaries(
+        "\
+use eyre::Result as Fallible;
+use anyhow as errors;
+pub fn pair() -> std::result::Result<(u8, u8), Box<dyn core::error::Error + Send + Sync>> { unreachable!() }
+pub fn callback() -> Result<fn(u8, u8) -> Vec<u8>, anyhow::Error> { unreachable!() }
+pub fn boxed() -> anyhow::Result<Config, Box<dyn Error>> { unreachable!() }
+pub fn report() -> Fallible<Config, eyre::Report> { unreachable!() }
+pub fn map() -> Fallible<Map<fn(u8, u8) -> u8, Config>,> { unreachable!() }
+pub fn load() -> errors::Result<Config> { unreachable!() }
+pub fn save() -> ::eyre::Result<()> { unreachable!() }
+",
+        &[
+            (3, true),
+            (4, true),
+            (5, true),
+            (6, true),
+            (7, true),
+            (8, true),
+            (9, true),
+        ],
+    );
+}
+
+#[test]
+fn imported_result_defaults_apply_to_self_but_not_other_modules_or_explicit_errors() {
+    assert_error_boundaries(
+        "\
+use anyhow::Result;
+pub fn save() -> Result<()> { unreachable!() }
+pub fn run() -> self::Result<()> { unreachable!() }
+pub fn parse() -> Result<(String, usize)> { unreachable!() }
+pub fn load() -> Result<Config, ApplyError> { unreachable!() }
+pub fn boxed() -> Result<Config, Box<dyn std::error::Error>> { unreachable!() }
+pub fn domain() -> domain::Result<Config> { unreachable!() }
+pub fn walk() -> self::sub::Result<()> { unreachable!() }
+pub fn read() -> std::io::Result<String> { unreachable!() }
+pub fn direct() -> anyhow::Result<()> { unreachable!() }
+",
+        &[
+            (2, true),
+            (3, true),
+            (4, true),
+            (5, false),
+            (6, true),
+            (7, false),
+            (8, false),
+            (9, false),
+            (10, true),
+        ],
+    );
+}
+
+#[test]
+fn renamed_and_wildcard_imports_resolve_their_own_result_heads() {
+    assert_error_boundaries(
+        "\
+use anyhow::Result as AnyhowResult;
+pub fn load() -> AnyhowResult<Config> { unreachable!() }
+pub fn apply() -> Result<Config, ApplyError> { unreachable!() }
+",
+        &[(2, true), (3, false)],
+    );
+    assert_error_boundaries(
+        "\
+use anyhow::*;
+pub fn load() -> Result<Config> { unreachable!() }
+pub fn apply() -> Result<Config, ApplyError> { unreachable!() }
+",
+        &[(2, true), (3, false)],
+    );
+}
+
+#[test]
+fn imported_errors_and_boxed_error_traits_are_not_substring_matches() {
+    assert_error_boundaries(
+        "\
+use anyhow::Error as AnyError;
+pub fn get() -> Result<(), AnyError> { unreachable!() }
+pub fn nested() -> Result<(), Box<dyn ::std::error::Error + Send + Sync>> { unreachable!() }
+pub fn collection() -> Vec<Box<dyn std::error::Error>> { vec![] }
+pub fn named() -> Result<u32, Box<dyn ErrorKind>> { unreachable!() }
+pub fn wrapped() -> Result<u32, NotBox<dyn Error>> { unreachable!() }
+",
+        &[(2, true), (3, true), (4, false), (5, false), (6, false)],
+    );
+}
+
+#[test]
+fn local_result_aliases_take_the_error_from_the_alias_not_its_payload() {
+    assert_error_boundaries(
+        "\
+type Fallible<T> = anyhow::Result<T>;
+pub fn load() -> Fallible<()> { unreachable!() }
+pub enum LoadError { Missing }
+type Typed<T> = std::result::Result<T, LoadError>;
+pub fn read() -> Typed<Box<dyn std::error::Error>> { unreachable!() }
+",
+        &[(2, true), (5, false)],
+    );
+}
+
+#[test]
+fn sibling_result_bindings_stay_local_and_public_reexports_resolve() {
+    assert_error_boundaries(
+        "\
+pub mod a { use anyhow::Result; pub fn sound() -> Result<()> { unreachable!() } }
+pub mod b { pub enum LoadError { Missing } pub type Result<T> = std::result::Result<T, LoadError>; pub fn load() -> Result<()> { unreachable!() } }
+pub mod prelude { pub use anyhow::Result; }
+pub fn other() -> prelude::Result<()> { unreachable!() }
+",
+        &[(1, true), (2, false), (4, true)],
+    );
+}
+
+#[test]
+fn cyclic_aliases_do_not_invent_errors_or_stop_analysis_of_later_functions() {
+    assert_error_boundaries(
+        "\
+type First<T> = Second<T>;
+type Second<T> = First<T>;
+pub fn cycle() -> First<()> { unreachable!() }
+pub fn error() -> Result<(), Second<()>> { unreachable!() }
+pub fn later() -> anyhow::Result<()> { unreachable!() }
+",
+        &[(3, false), (4, false), (5, true)],
+    );
+}
+
+#[test]
+fn visibility_and_test_regions_do_not_erase_the_syntax_fact() {
+    assert_error_boundaries(
+        "\
+use anyhow::Result;
+pub(crate) fn quiet() -> Result<()> { unreachable!() }
+#[cfg(test)]
+pub fn load() -> Result<Config, Box<dyn std::error::Error>> { unreachable!() }
+",
+        &[(2, true), (4, true)],
+    );
+}

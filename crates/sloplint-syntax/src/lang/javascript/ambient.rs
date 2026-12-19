@@ -12,9 +12,9 @@ use tree_sitter::Node;
 const ENV_OBJECT: &str = "process.env";
 const GLOBAL_HOSTS: &[&str] = &["globalThis", "window", "self", "global"];
 
-enum PatternFrame<'t> {
-    Pattern(Node<'t>),
-    Member(Node<'t>),
+enum PatternUse {
+    Binding,
+    Write,
 }
 
 pub(crate) fn declared_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
@@ -29,66 +29,33 @@ pub(crate) fn declared_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'
 }
 
 fn collect_pattern<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
-    let mut pending = vec![PatternFrame::Pattern(n)];
-    while let Some(frame) = pending.pop() {
-        match frame {
-            PatternFrame::Pattern(node) => expand_pattern(cx, node, out, &mut pending),
-            PatternFrame::Member(node) => expand_member(cx, node, out, &mut pending),
-        }
-    }
+    collect_roots(cx, n, PatternUse::Binding, out);
 }
 
-fn expand_pattern<'s, 't>(
+fn collect_roots<'s>(
     cx: &Cx<'_, 's>,
-    n: Node<'t>,
+    n: Node<'_>,
+    usage: PatternUse,
     out: &mut Vec<(&'s str, Pos)>,
-    pending: &mut Vec<PatternFrame<'t>>,
 ) {
-    match n.kind() {
-        "identifier" | "shorthand_property_identifier_pattern" => {
-            out.push((text(cx, n), pos_of(n)));
+    let mut pending = Vec::new();
+    let mut next = Some(n);
+    while let Some(node) = next.take().or_else(|| pending.pop()) {
+        match node.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => {
+                out.push((text(cx, node), pos_of(node)));
+            }
+            "object_pattern" | "array_pattern" => {
+                pending.extend(named_children(node).into_iter().rev());
+            }
+            "pair_pattern" => next = child_by_field(node, "value"),
+            "assignment_pattern" | "object_assignment_pattern" => {
+                next = child_by_field(node, "left");
+            }
+            "rest_pattern" | "parenthesized_expression" => next = first_code(node),
+            _ if matches!(usage, PatternUse::Write) => out.extend(write_root(cx, node)),
+            _ => {}
         }
-        "object_pattern" => {
-            pending.extend(
-                named_children(n)
-                    .into_iter()
-                    .rev()
-                    .map(PatternFrame::Member),
-            );
-        }
-        "array_pattern" => {
-            pending.extend(
-                named_children(n)
-                    .into_iter()
-                    .rev()
-                    .map(PatternFrame::Pattern),
-            );
-        }
-        "rest_pattern" => pending.extend(first_code(n).map(PatternFrame::Pattern)),
-        "assignment_pattern" => {
-            pending.extend(child_by_field(n, "left").map(PatternFrame::Pattern));
-        }
-        "parenthesized_expression" => {
-            pending.extend(first_code(n).map(PatternFrame::Pattern));
-        }
-        _ => {}
-    }
-}
-
-fn expand_member<'s, 't>(
-    cx: &Cx<'_, 's>,
-    n: Node<'t>,
-    out: &mut Vec<(&'s str, Pos)>,
-    pending: &mut Vec<PatternFrame<'t>>,
-) {
-    match n.kind() {
-        "shorthand_property_identifier_pattern" => out.push((text(cx, n), pos_of(n))),
-        "pair_pattern" => pending.extend(child_by_field(n, "value").map(PatternFrame::Pattern)),
-        "object_assignment_pattern" => {
-            pending.extend(child_by_field(n, "left").map(PatternFrame::Pattern));
-        }
-        "rest_pattern" => pending.extend(first_code(n).map(PatternFrame::Pattern)),
-        _ => {}
     }
 }
 
@@ -108,12 +75,12 @@ pub(crate) fn decl_names_for<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'
     match n.kind() {
         "lexical_declaration" => {
             if child_by_field(n, "kind")
-                .is_some_and(|kind| matches!(text(cx, kind), "let" | "const"))
+                .is_some_and(|kind| matches!(text(cx, kind), "let" | "const" | "using"))
             {
                 declared_names(cx, n, out);
             }
         }
-        "variable_declaration" => declared_names(cx, n, out),
+        "variable_declaration" | "using_declaration" => declared_names(cx, n, out),
         "for_in_statement" => for_in_var_names(cx, n, out),
         _ => {}
     }
@@ -135,7 +102,10 @@ pub(crate) fn pattern_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s 
 }
 
 pub(crate) fn shadow_kind_for(kind: &str) -> bool {
-    kind == "lexical_declaration" || kind == "for_in_statement" || kind == "catch_clause"
+    matches!(
+        kind,
+        "lexical_declaration" | "using_declaration" | "for_in_statement" | "catch_clause"
+    )
 }
 
 pub(crate) fn function_body_depth(depth: usize, cx: &Cx<'_, '_>) -> usize {
@@ -167,7 +137,10 @@ pub(crate) fn shadow_names_for<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&
         }
         return;
     }
-    if !child_by_field(n, "kind").is_some_and(|kind| text(cx, kind) == "const") {
+    if n.kind() != "using_declaration"
+        && !child_by_field(n, "kind")
+            .is_some_and(|kind| matches!(text(cx, kind), "const" | "using"))
+    {
         return;
     }
     let mut found = Vec::new();
@@ -176,10 +149,7 @@ pub(crate) fn shadow_names_for<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&
 }
 
 fn shadow_for_in_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
-    if !child_by_field(n, "kind").is_some_and(|kind| {
-        let keyword = text(cx, kind);
-        keyword == "let" || keyword == "const"
-    }) {
+    if child_by_field(n, "kind").is_none_or(|kind| text(cx, kind) == "var") {
         return;
     }
     if let Some(left) = child_by_field(n, "left") {
@@ -187,34 +157,29 @@ fn shadow_for_in_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>)
     }
 }
 
-pub(crate) fn write_roots_for<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
-    let target = match n.kind() {
+fn write_target(n: Node<'_>) -> Option<Node<'_>> {
+    match n.kind() {
         "assignment_expression" | "augmented_assignment_expression" => child_by_field(n, "left"),
+        "for_in_statement" if child_by_field(n, "kind").is_none() => child_by_field(n, "left"),
         "update_expression" => child_by_field(n, "argument"),
         _ => None,
-    };
-    let Some(target) = target else {
-        return;
-    };
-    let mut names = Vec::new();
-    collect_pattern(cx, target, &mut names);
-    if names.is_empty() {
-        names.extend(write_root(cx, target));
     }
-    out.extend(names);
+}
+
+pub(crate) fn write_roots_for<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
+    if let Some(target) = write_target(n) {
+        collect_roots(cx, target, PatternUse::Write, out);
+    }
 }
 
 fn is_write_target(parent: Node<'_>, child: usize) -> bool {
-    let field = match parent.kind() {
-        "assignment_expression" | "augmented_assignment_expression" | "assignment_pattern" => {
-            "left"
-        }
-        "update_expression" => "argument",
-        "pair_pattern" => "value",
+    let target = match parent.kind() {
+        "assignment_pattern" | "object_assignment_pattern" => child_by_field(parent, "left"),
+        "pair_pattern" => child_by_field(parent, "value"),
         "array_pattern" | "rest_pattern" => return true,
-        _ => return false,
+        _ => write_target(parent),
     };
-    child_by_field(parent, field).is_some_and(|target| target.id() == child)
+    target.is_some_and(|target| target.id() == child)
 }
 
 fn wraps(parent: Node<'_>, target: usize) -> bool {
@@ -414,19 +379,8 @@ fn push_global_write<'s>(
     if !in_function {
         return;
     }
-    let target = match n.kind() {
-        "assignment_expression" | "augmented_assignment_expression" => child_by_field(n, "left"),
-        "update_expression" => child_by_field(n, "argument"),
-        _ => None,
-    };
-    let Some(target) = target else {
-        return;
-    };
     let mut names = Vec::new();
-    collect_pattern(cx, target, &mut names);
-    if names.is_empty() {
-        names.extend(write_root(cx, target));
-    }
+    write_roots_for(n, cx, &mut names);
     for (name, pos) in names {
         if is_file_mutable(cx, name) {
             out.push((AmbientKind::GlobalWrite, name, pos));
@@ -468,7 +422,10 @@ pub(crate) fn ambient_sites<'s>(
             push_declaration_global(cx, n, in_function, out);
         }
         "member_expression" | "subscript_expression" => push_env_or_store(cx, n, out),
-        "assignment_expression" | "augmented_assignment_expression" | "update_expression" => {
+        "assignment_expression"
+        | "augmented_assignment_expression"
+        | "update_expression"
+        | "for_in_statement" => {
             push_global_write(cx, n, in_function, out);
         }
         _ => {}

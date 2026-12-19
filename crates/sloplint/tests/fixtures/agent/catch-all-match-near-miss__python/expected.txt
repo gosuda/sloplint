@@ -1,1 +1,1 @@
-# near-miss: wildcard over integer literals is not enum-like.
+# near-miss: literal, nullable and sequence matches are not enum-like.

@@ -187,3 +187,126 @@ fn applicable_languages_still_report_beside_non_applicable_ones() {
     .collect();
     assert_eq!(flagged, expected);
 }
+
+#[test]
+fn dafny_trait_names_belong_to_their_own_modules() {
+    let source = concat!(
+        "module Left { export provides Box trait Hidden {} class Box extends Hidden {} }\n",
+        "module Right { export provides Box trait Hidden {} class Box extends Hidden {} }\n",
+        "module Visible { export provides Hidden trait Hidden {} class Other extends Hidden {} }\n",
+    );
+    let findings = reported(&[("scope.dfy", source)]);
+    assert_eq!(
+        findings,
+        [
+            (
+                "scope.dfy".into(),
+                1,
+                "`Left.Hidden` has exactly one implementation (scope.dfy:1)".into()
+            ),
+            (
+                "scope.dfy".into(),
+                2,
+                "`Right.Hidden` has exactly one implementation (scope.dfy:2)".into()
+            ),
+        ]
+    );
+    let config = "[rules.\"slop/single-impl-abstraction\"]\nallow = [\"Left.Hidden\"]\n";
+    let limited = reported(&[("scope.dfy", source), ("sloplint.toml", config)]);
+    assert_eq!(limited, findings[1..]);
+    let all = "[rules.\"slop/single-impl-abstraction\"]\nallow = [\"Hidden\"]\n";
+    assert!(reported(&[("scope.dfy", source), ("sloplint.toml", all)]).is_empty());
+}
+
+#[test]
+fn dafny_extra_adopters_and_unknown_implementations_block_singletons() {
+    for other in [
+        "trait Sub extends Hidden {} class Other extends Sub {}",
+        "class Other<T> extends Hidden {}",
+        "class Other extends Hidden {}",
+    ] {
+        let source = format!(
+            "module M {{ export provides Box trait Hidden {{}} class Box extends Hidden {{}} {other} }}\n"
+        );
+        assert!(reported(&[("source.dfy", &source)]).is_empty(), "{other}");
+    }
+    let source = "module M { export provides Box trait Hidden { method Read() } class Box extends Hidden {} }";
+    assert!(reported(&[("source.dfy", source)]).is_empty());
+}
+
+#[test]
+fn logos_adopters_belong_to_their_declaring_package() {
+    let contract = (
+        "box/property.lgo",
+        "package boxes\ntype sized interface { const Size int }\n",
+    );
+    let implementation = (
+        "box/box.lgo",
+        "package boxes\ntype Box struct : sized { Value int }\n",
+    );
+    let accessor = (
+        "box/size.lgo",
+        "package boxes\nfunc (b Box) Size() int { return b.Value }\n",
+    );
+    let other = (
+        "other/bin.lgo",
+        "package boxes\ntype sized interface { const Size int }\ntype Bin struct { Size int }\n",
+    );
+    let files = [contract, implementation, accessor, other];
+    assert_eq!(
+        reported(&files),
+        [(
+            "box/property.lgo".into(),
+            2,
+            "`sized` has exactly one implementation (box/box.lgo:2)".into()
+        )]
+    );
+    assert!(reported(&[contract, implementation, other]).is_empty());
+    for source in [
+        "type same = sized\ntype Bin struct : same { Size int }",
+        "type Bin[T any] struct : sized { Size int; Value T }",
+        "type Group struct { sized }",
+        "type Same = sized\ntype Group struct { Same }",
+        "type Other interface { sized }\ntype Group struct { Other }",
+    ] {
+        let extra = format!("package boxes\n{source}\n");
+        let mut extended = files.to_vec();
+        extended.push(("box/more.lgo", &extra));
+        assert!(reported(&extended).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn logos_writable_properties_need_both_accessors() {
+    let body = concat!(
+        "package counts\n",
+        "type counter interface { Count int }\n",
+        "type Total struct : counter { value int }\n",
+        "func (t Total) Count() int { return t.value }\n",
+    );
+    let update = "package counts\nfunc (t *Total) SetCount(count int) { t.value = count }\n";
+    let source = ("counts.lgo", body);
+    assert!(reported(&[source]).is_empty());
+    assert_eq!(reported(&[source, ("write.lgo", update)]).len(), 1);
+    let mismatch = update.replace("count int", "count string");
+    assert!(reported(&[source, ("write.lgo", &mismatch)]).is_empty());
+}
+
+#[test]
+fn logos_counts_structs_instead_of_aliases_and_subinterfaces() {
+    let source = concat!(
+        "package shapes\n",
+        "type sized interface { const Size int }\n",
+        "type bound = sized\n",
+        "type detail interface { sized; const Color string }\n",
+        "type Parcel struct : sized, bound { Size int }\n",
+    );
+    assert_eq!(
+        reported(&[("shapes.lgo", source)]),
+        [(
+            "shapes.lgo".into(),
+            2,
+            "`sized` has exactly one implementation (shapes.lgo:5)".into()
+        )]
+    );
+}

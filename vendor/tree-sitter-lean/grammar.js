@@ -33,6 +33,19 @@ const PREC = {
 const sep1 = (rule, sep) => seq(rule, repeat(seq(sep, rule)));
 const sep0 = (rule, sep) => optional(sep1(rule, sep));
 
+const blockBody = ($, ...extraStatements) => {
+  const item = choice(...extraStatements, prec.dynamic(1, $.calc_step), $._term);
+  return choice(
+    prec.right(sep1(field('inline', item), ';')),
+    seq(
+      $._indent,
+      sep1(field('stmt', choice($.block_assign, item)),
+           repeat1(choice(';', $._newline))),
+      $._dedent,
+    ),
+  );
+};
+
 export default grammar({
   name: 'lean',
 
@@ -80,6 +93,8 @@ export default grammar({
        can be a binary `=` term or the head of a `calc_step`; the `:=`
        after the rhs decides, which LR(1) cannot see. */
     [$._block_body, $.calc_step],
+    [$._do_block_body, $.calc_step],
+    [$._binder_ident, $._do_let_fallback],
     /* `Foo a.b` — custom_command arg atom vs an `_op_term` that can
        continue into a projection after the atom. decl_doc_cmd's
        atom-repeat shares the generated repeat node with
@@ -1040,12 +1055,12 @@ export default grammar({
      *   `_lead_term`    — terms that begin with a keyword and consume
      *                     everything to their right at low precedence
      *                     (fun/let/have/show/if/match/forall/exists/
-     *                     by/do). Not allowed as binary-op operands.
+     *                     by/do). Full conditionals can be right operands.
      *   `_op_term`      — terms that participate in operator chains:
      *                     atoms, application, projection, binary ops,
      *                     unary ops.
      *
-     * Restricting binary-op operands to `_op_term` rather than `_term`
+     * Restricting binary-op left operands to `_op_term` rather than `_term`
      * stops every operator state from forking through every lead-term
      * alternative. Lead terms can still wrap an op-term (`fun x => x + 1`)
      * because the `_term` rule under fun's body covers both.
@@ -1524,19 +1539,19 @@ export default grammar({
       prec.right(PREC.append, seq(
         field('lhs', $._op_term),
         field('op', choice('::', '::ᵣ', '::ₘ')),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
       /* `<;>` — tactic-combinator (run-on-all-goals); appears in
          tactic-block bodies. */
       prec.left(PREC.pipe, seq(
         field('lhs', $._op_term),
         field('op', '<;>'),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
       prec.right(PREC.append, seq(
         field('lhs', $._op_term),
         field('op', '++'),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
       prec.left(PREC.add, seq(
         field('lhs', $._op_term),
@@ -1549,7 +1564,7 @@ export default grammar({
           /* Mathlib torsor & substitution operators. */
           '-ᵥ', '+ᵥ', '▸',
         )),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
       prec.left(PREC.mul, seq(
         field('lhs', $._op_term),
@@ -1571,12 +1586,12 @@ export default grammar({
              box product. */
           '⊗ₖ', '⬝ᵥ', '⊙', '◫',
         )),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
       prec.right(PREC.pow, seq(
         field('lhs', $._op_term),
         field('op', '^'),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
       prec.right(PREC.comp, seq(
         field('lhs', $._op_term),
@@ -1592,7 +1607,7 @@ export default grammar({
           /* Linear-map composition. */
           '∘ₗ',
         )),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
       prec.left(PREC.pipe, seq(
         field('lhs', $._op_term),
@@ -1605,7 +1620,7 @@ export default grammar({
       prec.right(PREC.arrow, seq(
         field('lhs', $._op_term),
         field('op', '$'),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
       /* Monad/applicative and parser-combinator operators. Grouped
          together at "append" precedence since their actual notation
@@ -1618,7 +1633,7 @@ export default grammar({
           '<$>', '<*>', '<|>', '<&>', '<&&>', '<||>',
           '&&&', '|||', '^^^',
         )),
-        field('rhs', $._op_term),
+        field('rhs', choice($._op_term, $.if_then_else)),
       )),
     ),
 
@@ -1736,7 +1751,7 @@ export default grammar({
       choice('have', 'haveI'),
       /* Destructuring `have ⟨a, b⟩ := …` is common in Mathlib;
          anonymous `have : T` binds `this`. */
-      optional(field('name', choice($._binder_ident, $.anon_ctor_binder))),
+      optional(seq(field('name', choice($._binder_ident, $.anon_ctor_binder)), optional(alias(repeat1($._bracketed_binder), $.binders)))),
       optional($._type_spec),
       /* Tactic `have h : T` (goal without a proof term) leaves the
          `:=` off; `have h : T from e` is the older spelling. */
@@ -1793,63 +1808,74 @@ export default grammar({
       )),
     )),
 
-    /* `if h : cond then a else b` — named hypothesis form. An
-       optional `else` (for do-block `if cond then stmt`) was tried
-       and abandoned twice: it splits LR states through the whole
-       term grammar and generate runs for tens of minutes at
-       multi-GB memory. Same for allowing `block_assign` in the
-       branches. Do-block `if … then` without `else` therefore
-       still parses with an error node. */
-    if_then_else: $ => prec.right(seq(
+    _if_head: $ => seq(
       'if',
       optional(seq(field('hyp', $._binder_ident), ':')),
       field('cond', $._term),
       'then',
-      field('then', $._term),
+    ),
+
+    _if_then: $ => seq($._if_head, field('then', $._term)),
+
+    if_then_else: $ => prec.right(seq(
+      choice($._if_then, seq('bif', field('cond', $._term), 'then', field('then', $._term))),
       'else',
       field('else', $._term),
     )),
 
-    /*
-     * `by` and `do` accept either a single inline term or an
-     * indent-delimited block of `;`/newline-separated terms.
-     *
-     * Tactics and do-elements are deliberately *not* given dedicated
-     * rules. Every extra rule pulling on `_term` multiplied the LR
-     * state count; an earlier draft with named tactic forms grew
-     * parser.c to 10MB. Tooling can still recognize specific tactic
-     * vocabulary by inspecting the head identifier of an `app` node.
-     *
-     * The grammar accepts `let mut`, `←`/`<-` (bind), and `for`/`while`
-     * /`return` etc. by virtue of those being valid Lean syntax that
-     * the term-tier rules already cover (via `let`, the `for` keyword
-     * inside ranges, etc.). Coverage is approximate but far cheaper.
-     */
+    _do_open_if: $ => prec.right(choice(
+      $._if_then,
+      seq($._if_head, field('then', alias($._do_open_if, $.if_then_else))),
+      seq($._if_then, 'else', field('else', alias($._do_open_if, $.if_then_else))),
+    )),
+
     by: $ => seq('by', $._block_body),
-    do_block: $ => seq('do', $._block_body),
+    do_block: $ => seq('do', $._do_block_body),
 
-    _block_body: $ => choice(
-      /* Inline `by tac; tac` and `do x; y` — multiple tactics
-         separated by semicolons, all on one line. No `,`: inside
-         `{ f := by t, g := 1 }` the comma ends the field, not the
-         tactic. */
-      /* `calc_step` inline too — `calc 0 = 0 := rfl` outside `by`.
-         The `x = y` prefix also matches a binary `=` term, so GLR
-         must prefer the step when `:=` follows. */
-      prec.right(sep1(field('inline', choice(
-        prec.dynamic(1, $.calc_step), $._term)), ';')),
-      seq(
-        $._indent,
-        /* `repeat1` on the separator lets a `;` begin the line
-           after a NEWLINE (`e1\n    ; e2`): sepByIndentSemicolon
-           writes separators at line-start. `calc_step` covers the
-           `_ = x := h` shape inside `calc` blocks. */
-        sep1(field('stmt', choice(
-            $.block_assign, prec.dynamic(1, $.calc_step), $._term)),
-             repeat1(choice(';', $._newline))),
+    _block_body: $ => blockBody($, $.rcases, $.simpa),
 
-        $._dedent,
+    rcases: $ => prec.right(seq(
+      'rcases',
+      sep1(seq(
+        optional(prec(1, seq(field('equation', choice($.identifier, $.hole)), ':'))),
+        field('target', $._term),
+      ), ','),
+      optional(seq('with', field('pattern', $.rcases_pattern))),
+    )),
+
+    rcases_pattern: $ => prec.right(seq(
+      sep1(choice(
+        $._binder_ident,
+        '-',
+        seq('(', $.rcases_pattern, ')'),
+        seq(optional('@'), '⟨', sep0($.rcases_pattern, ','), '⟩'),
+      ), '|'),
+      optional($._type_spec),
+    )),
+
+    simpa: $ => prec.right(seq(
+      choice('simpa', 'simpa!', 'simpa?', 'simpa?!'),
+      repeat($.paren),
+      optional('only'),
+      optional($.list_lit),
+      optional(seq(choice('using', 'using!'), field('proof', $._term))),
+    )),
+
+    _do_block_body: $ => blockBody($,
+      alias($._do_let_fallback, $.let),
+      alias($._do_open_if, $.if_then_else),
+    ),
+
+    _do_let_fallback: $ => seq(
+      'let',
+      choice(
+        seq(field('constructor', $.identifier), field('name', $._binder_ident)),
+        seq('[', field('name', $._binder_ident), ']'),
       ),
+      choice(':=', '←', '<-'),
+      field('value', $._term),
+      '|',
+      field('fallback', $._term),
     ),
 
     /* `try stmts catch (pat (: T)?)? => term (| pat => term)*
@@ -1858,7 +1884,7 @@ export default grammar({
        position is a `do_block` term with its own layout. */
     do_try: $ => prec.right(seq(
       'try',
-      $._block_body,
+      $._do_block_body,
       optional(seq(
         'catch',
         choice(
@@ -1872,7 +1898,7 @@ export default grammar({
                       choice('=>', '↦'), field('body', $._term))),
         ),
       )),
-      optional(seq('finally', $._block_body)),
+      optional(seq('finally', $._do_block_body)),
     )),
 
     /* `for x in xs do …` / `for h : x in xs, y in ys do …` — do-block
@@ -1894,7 +1920,7 @@ export default grammar({
         field('range', $._term),
       ), ','),
       'do',
-      $._block_body,
+      $._do_block_body,
     )),
 
     /* `x := v` mutation, valid only inside a do-block. */

@@ -1,0 +1,78 @@
+package sample
+
+const traceBuild = true
+
+func Propagates(code int) error {
+	if code < 0 {
+		return reject(code)
+	}
+	if code == 0 {
+		step()?
+	} else {
+		stepTwice()
+	}
+	return nil
+}
+
+func ScopedInitializer(stop bool) {
+	if value := read(); value == 0 {
+		return
+	} else {
+		consume(value)
+	}
+}
+
+func NestedExit(stop, ready bool) {
+	if stop {
+		if ready {
+			return
+		}
+	} else {
+		proceed()
+	}
+}
+
+func Chain(value int) {
+	if value < 0 {
+		return
+	} else if value == 0 {
+		return
+	} else {
+		consume(value)
+	}
+}
+
+func ScopedAlternative(stop bool) {
+	value := "outer"
+	if stop {
+		return
+	} else {
+		value := "inner"
+		consume(value)
+	}
+	consume(value)
+}
+
+func TraceThrough() {
+	const if traceBuild {
+		note("trace")
+	} else {
+		note("quiet")
+	}
+}
+
+func TraceScoped(flag int) {
+	const if flag == 0 {
+		return
+	} else {
+		note := "many"
+		println(note)
+	}
+}
+
+var firstOr func([]int, int) int = xs, fallback => {
+	if len(xs) == 0 {
+		return fallback
+	}
+	return xs[0]
+}

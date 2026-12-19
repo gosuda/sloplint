@@ -5,6 +5,17 @@ const PREC = {
   STRING: 3
 }
 
+const IDENTIFIER = /([0-9_]*[A-Za-z][A-Za-z0-9_]*)/
+
+function pcalVarDecls(declaration) {
+  return seq(
+    choice('variable', 'variables'),
+    declaration,
+    repeat(seq(choice(';', ','), declaration)),
+    optional(choice(';', ','))
+  )
+}
+
 // A sequence of one or more comma-separated strings matching the rule
 function commaList1(rule) {
   return seq(rule, repeat(seq(',', rule)))
@@ -71,6 +82,10 @@ function regexOr(regex) {
     };
 }
 
+function immediate($, pattern) {
+  return choice(token.immediate(pattern), $._immediate_sentinel)
+}
+
 module.exports = grammar({
   name: 'tlaplus',
 
@@ -92,6 +107,12 @@ module.exports = grammar({
     $._notify_pcal_algorithm_start,
     $._notify_pcal_algorithm_end,
     $._double_excl,
+    $._pcal_before_else,
+    $._pcal_before_or,
+    $._layout_space,
+    $._string_tab,
+    $._comment_border,
+    $._immediate_sentinel,
     $._error_sentinel
   ],
 
@@ -108,6 +129,7 @@ module.exports = grammar({
   ],
 
   extras: $ => [
+    $._layout_space,
     /\s|\r?\n/,
     $.comment,
     $.block_comment,
@@ -210,11 +232,12 @@ module.exports = grammar({
     block_comment_text: $ =>
       prec.right(repeat1(
         choice(
+          $._comment_border,
           token(prec(PREC.BLOCK_COMMENT, regexOr(
             '[^*()]', // any symbol except reserved
             '[^*][)]', // closing parenthesis, which is not a comment end
-            '[(][^(*]', // opening parenthesis, which is not a comment start
-            '[*][)][ \t]*(\r\n|\n)?[ \t]*[(][*]' // contiguous block comment border
+            '[(][^(*\t\r\n]', // opening parenthesis, which is not a comment start
+            '[*][)] *[(][*]' // contiguous block comment border without layout changes
           ))),
           token(prec(PREC.BLOCK_COMMENT, /\*/)),
           token(prec(PREC.BLOCK_COMMENT, /\(/)),
@@ -233,10 +256,10 @@ module.exports = grammar({
     ),
 
     // Line of ---------- of length at least 4
-    single_line: $ => seq('----', token.immediate(/-*/)),
+    single_line: $ => seq('----', immediate($, /-*/)),
 
     // Line of =========== of length at least 4
-    double_line: $ => seq('====', token.immediate(/=*/)),
+    double_line: $ => seq('====', immediate($, /=*/)),
 
     // Various syntactic elements and their unicode equivalents
     def_eq:             $ => choice('==', '≜'),
@@ -285,7 +308,7 @@ module.exports = grammar({
     // Can contain letters, numbers, and underscores
     // Must contain at least one alphabetic character (not number or _)
     // Cannot start with WF_ or SF_
-    identifier: $ => /([0-9_]*[A-Za-z][A-Za-z0-9_]*)/,
+    identifier: $ => IDENTIFIER,
 
     // EXTENDS Naturals, FiniteSets, Sequences
     extends: $ => seq(
@@ -402,13 +425,28 @@ module.exports = grammar({
     ),
 
     // Either an operator (op, +, *, LAMBDA, etc.) or an expression
-    _op_or_expr: $ => choice($._op, $._expr),
+    _op_or_expr: $ => choice(
+      $._op,
+      $._expr,
+      alias($._prefixed_op_symbol, $.prefixed_op)
+    ),
 
     _op: $ => choice(
       $.prefix_op_symbol,
       $.infix_op_symbol,
       $.postfix_op_symbol,
       $.lambda,
+    ),
+
+    // M!\oplus, A!B!^+: an instance-prefixed operator passed as an
+    // argument, substituted, or listed after DEF.
+    _prefixed_op_symbol: $ => seq(
+      field('prefix', $.subexpr_prefix),
+      field('op', choice(
+        $.prefix_op_symbol,
+        $.infix_op_symbol,
+        $.postfix_op_symbol
+      ))
     ),
 
     // foo!bar!baz!
@@ -561,19 +599,19 @@ module.exports = grammar({
     // \B01010101
     binary_number: $ => seq(
       alias(choice('\\b', '\\B'), $.format),
-      alias(token.immediate(/[0-1]+/), $.value)
+      alias(immediate($, /[0-1]+/), $.value)
     ),
 
     // \O01234567
     octal_number: $ => seq(
       alias(choice('\\o', '\\O'), $.format),
-      alias(token.immediate(/[0-7]+/), $.value)
+      alias(immediate($, /[0-7]+/), $.value)
     ),
 
     // \HDEADC0DE
     hex_number: $ => seq(
       alias(choice('\\h', '\\H'), $.format),
-      alias(token.immediate(/[0-9a-fA-F]+/), $.value)
+      alias(immediate($, /[0-9a-fA-F]+/), $.value)
     ),
 
     // "foobar", "", etc.
@@ -582,7 +620,8 @@ module.exports = grammar({
       repeat(choice(
         // Proper lexical precedence allows to parse strings like "(*",
         // winning over block comment lexemes
-        token.immediate(prec(PREC.STRING, /[^"\n]/)),
+        token.immediate(prec(PREC.STRING, /[^"\n\t]/)),
+        $._string_tab,
         $.escape_char
       )),
       token.immediate('"')
@@ -1204,19 +1243,19 @@ module.exports = grammar({
     // proof_step_id: $ => /<(\d+|\+|\*)>[\w|\d]*\.*/,
     proof_step_id: $ => seq(
       '<',
-      alias(token.immediate(/\d+|\+|\*/), $.level),
-      token.immediate('>'),
-      alias(token.immediate(/[\w|\d]*/), $.name),
-      token.immediate(/\.*/)
+      alias(immediate($, /\d+|\+|\*/), $.level),
+      immediate($, '>'),
+      alias(immediate($, /[\w|\d]*/), $.name),
+      immediate($, /\.*/)
     ),
 
     // Used when referring to a prior proof step
     // proof_step_ref: $ => /<(\d+|\*)>[\w|\d]+/,
     proof_step_ref: $ => seq(
       '<',
-      alias(token.immediate(/\d+|\*/), $.level),
-      token.immediate('>'),
-      alias(token.immediate(/[\w|\d]+/), $.name),
+      alias(immediate($, /\d+|\*/), $.level),
+      immediate($, '>'),
+      alias(immediate($, /[\w|\d]+/), $.name),
     ),
 
     /**************************************************************************/
@@ -1329,17 +1368,24 @@ module.exports = grammar({
     ),
 
     pcal_c_procedure: $ => seq(
-      $.pcal_proc_decl,
+      alias($.pcal_c_proc_decl, $.pcal_proc_decl),
       alias($.pcal_c_algorithm_body, $.pcal_algorithm_body),
       optional(';')
     ),
 
-    pcal_proc_decl: $ => seq(
+    _pcal_proc_signature: $ => seq(
       'procedure', field('name', $.identifier),
-      '(',
-      optional(seq($.pcal_proc_var_decl, repeat(seq(',', $.pcal_proc_var_decl)))),
-      ')',
-      optional($.pcal_proc_var_decls),
+      '(', commaList($.pcal_proc_var_decl), ')'
+    ),
+
+    pcal_proc_decl: $ => seq(
+      $._pcal_proc_signature,
+      optional($.pcal_proc_var_decls)
+    ),
+
+    pcal_c_proc_decl: $ => seq(
+      $._pcal_proc_signature,
+      optional(alias($.pcal_c_proc_var_decls, $.pcal_proc_var_decls))
     ),
 
     // fair+ process bar in 1..10
@@ -1370,15 +1416,7 @@ module.exports = grammar({
     ),
 
     // variables x = 0; y = [a |-> "a", b |-> {}];
-    pcal_var_decls: $ => seq(
-      choice('variable', 'variables'),
-      $.pcal_var_decl,
-      repeat(seq(
-        choice(';', ','),
-        $.pcal_var_decl
-      )),
-      optional(';')
-    ),
+    pcal_var_decls: $ => pcalVarDecls($.pcal_var_decl),
 
     // fifos ch1, ch2;       (PlusCal2 FIFO channel declarations)
     // fifos ch[Agents];     (per-process indexed channel domains)
@@ -1408,10 +1446,18 @@ module.exports = grammar({
 
     // Procedure local variables:
     // variables x=1..10, y=1;
-    pcal_proc_var_decls: $ => seq(
+    pcal_proc_var_decls: $ => pcalVarDecls($.pcal_proc_var_decl),
+
+    pcal_c_proc_var_decls: $ => seq(
       choice('variable', 'variables'),
-      repeat1(seq($.pcal_proc_var_decl, choice(';', ',')))
+      repeat(seq($.pcal_proc_var_decl, choice(';', ','))),
+      choice(
+        seq($.pcal_proc_var_decl, choice(';', ',')),
+        alias($.pcal_c_bare_local, $.pcal_proc_var_decl)
+      )
     ),
+
+    pcal_c_bare_local: $ => $.identifier,
 
     // Procedure variable or parameter, maybe with a default value:
     // procedure foo(a, b=1)
@@ -1539,7 +1585,7 @@ module.exports = grammar({
     pcal_c_if: $ => prec.right(seq(
       'if', '(', $._expr, ')',
       $._pcal_c_stmt,
-      optional(seq('else', $._pcal_c_stmt))
+      optional(seq(optional(alias($._pcal_before_else, ';')), 'else', $._pcal_c_stmt))
     )),
 
     // while i <= 10 do
@@ -1571,7 +1617,7 @@ module.exports = grammar({
 
     pcal_c_either: $ => prec.right(seq(
       'either', $._pcal_c_stmt,
-      repeat1(seq('or', $._pcal_c_stmt))
+      repeat1(seq(optional(alias($._pcal_before_or, ';')), 'or', $._pcal_c_stmt))
     )),
 
     // with id \in S do body end with
@@ -1631,7 +1677,13 @@ module.exports = grammar({
     //   B:
     //     goto A;
     // end process
-    pcal_goto: $ => seq('goto', field('statement', $.identifier)),
+    pcal_goto: $ => seq(
+      'goto',
+      choice(
+        field('statement', $.identifier),
+        seq('"', field('statement', alias(immediate($, IDENTIFIER), $.identifier)), immediate($, '"'))
+      )
+    ),
 
     // Procedure call:
     // call my_proc(param1, param2)

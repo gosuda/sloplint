@@ -4,9 +4,9 @@ use sloplint_core::facts::{Arg, ArgShape, Pos};
 use tree_sitter::Node;
 
 use crate::hooks::{
-    Cx, binary_concat, child_by_field, code_children, find_named_child, first_named_child,
-    named_children, narrow, only_named_child_matching, pos_of, sole_call_id, spine_has_call,
-    string_arg_shape, text,
+    Cx, binary_concat, binary_operands, child_by_field, code_children, find_named_child,
+    named_children, narrow, only_named_child_matching, pos_of, rfind_named_child, sole_call_id,
+    spine_has_call, string_arg_shape, text,
 };
 
 pub(crate) fn ts_call_stmt(n: Node<'_>) -> Option<usize> {
@@ -37,28 +37,59 @@ pub(crate) fn ts_sole_call(body: Node<'_>) -> Option<usize> {
     )
 }
 
+fn wrapped_target(n: Node<'_>) -> Option<Node<'_>> {
+    match n.kind() {
+        "parenthesized_expression"
+        | "non_null_expression"
+        | "as_expression"
+        | "satisfies_expression" => find_named_child(n, |child| child.kind() != "comment"),
+        "type_assertion" => rfind_named_child(n, |child| child.kind() != "comment"),
+        _ => None,
+    }
+}
+
+enum PatternRole {
+    Binding,
+    Write,
+}
+
 pub(crate) fn ts_pat<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
-    let mut stack = vec![n];
-    while let Some(cur) = stack.pop() {
-        match cur.kind() {
+    collect_pattern(cx, n, out, PatternRole::Binding);
+}
+
+pub(super) fn ts_write_targets<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
+    collect_pattern(cx, n, out, PatternRole::Write);
+}
+
+fn collect_pattern<'s>(
+    cx: &Cx<'_, 's>,
+    n: Node<'_>,
+    out: &mut Vec<(&'s str, Pos)>,
+    role: PatternRole,
+) {
+    let mut stack = Vec::new();
+    let mut next = Some(n);
+    while let Some(cur) = next {
+        next = match cur.kind() {
             "identifier" | "shorthand_property_identifier_pattern" => {
                 out.push((text(cx, cur), pos_of(cur)));
+                None
+            }
+            "member_expression" | "subscript_expression" | "this"
+                if matches!(role, PatternRole::Write) =>
+            {
+                out.extend(ts_root(cx, cur));
+                None
             }
             "object_pattern" | "array_pattern" | "rest_pattern" => {
                 stack.extend(named_children(cur));
+                None
             }
-            "pair_pattern" => {
-                if let Some(v) = child_by_field(cur, "value") {
-                    stack.push(v);
-                }
-            }
-            "assignment_pattern" | "object_assignment_pattern" => {
-                if let Some(l) = child_by_field(cur, "left") {
-                    stack.push(l);
-                }
-            }
-            _ => {}
+            "pair_pattern" => child_by_field(cur, "value"),
+            "assignment_pattern" | "object_assignment_pattern" => child_by_field(cur, "left"),
+            _ => wrapped_target(cur),
         }
+        .or_else(|| stack.pop());
     }
 }
 
@@ -80,10 +111,8 @@ pub(crate) fn ts_root<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, Pos)
     loop {
         match cur.kind() {
             "identifier" | "this" => return Some((text(cx, cur), pos_of(cur))),
-            "member_expression" => cur = child_by_field(cur, "object")?,
-            "subscript_expression" => cur = child_by_field(cur, "object")?,
-            "parenthesized_expression" => cur = first_named_child(cur)?,
-            _ => return None,
+            "member_expression" | "subscript_expression" => cur = child_by_field(cur, "object")?,
+            _ => cur = wrapped_target(cur)?,
         }
     }
 }
@@ -148,8 +177,8 @@ fn concat_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
     while let Some(cur) = stack.pop() {
         match cur.kind() {
             "binary_expression" => {
-                if cur.child(1).is_some_and(|op| text(cx, op) == "+") {
-                    stack.extend([cur.child(0), cur.child(2)].into_iter().flatten());
+                if let Some(operands) = binary_operands(cx, cur, "+") {
+                    stack.extend(operands);
                 }
             }
             "parenthesized_expression" => {

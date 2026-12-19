@@ -1,0 +1,1 @@
+# Each operator argument spans 14 lines. The 15-line PlusCal call initializes a variable.

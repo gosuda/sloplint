@@ -10,3 +10,11 @@ int RunAll(int data) {
     });
     return Twice(r);
 }
+
+int Short(void) {
+    return Choose(@[
+        @1,
+        @2,
+        @3
+    ], 0);
+}

@@ -1,0 +1,203 @@
+================================================================================
+Double-star block comment closes at the native delimiter
+================================================================================
+
+/**
+ * Remove odd numbers from an array of numbers
+ **/
+
+predicate IsEven(n: int)
+{
+  n % 2 == 0
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (block_comment)
+  (function_decl
+    name: (identifier)
+    (formals
+      (formal
+        name: (identifier)
+        (int_type)))
+    (function_body
+      (equiv_expression
+        (implies_explies_expression
+          (logical_expression
+            (relational_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (name_segment
+                              (identifier)))))
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (literal_expression
+                              (integer_literal)))))))))
+              (rel_op)
+              (shift_term
+                (term
+                  (factor
+                    (bitvector_factor
+                      (as_expression
+                        (unary_expression
+                          (literal_expression
+                            (integer_literal)))))))))))))))
+
+================================================================================
+Block comments nest and keep commented-out code hidden
+================================================================================
+
+/*
+/**
+ * class ListNode {
+ *     next: ListNode | null
+ * }
+ */
+
+function hasCycle(head: ListNode | null): boolean {
+  return false;
+};
+*/
+
+method test() {
+  var cycle := 1;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (block_comment)
+  (method_decl
+    name: (identifier)
+    (formals)
+    (block_statement
+      (var_decl_statement
+        (local_var_decl
+          name: (identifier))
+        (rhs
+          (equiv_expression
+            (implies_explies_expression
+              (logical_expression
+                (relational_expression
+                  (shift_term
+                    (term
+                      (factor
+                        (bitvector_factor
+                          (as_expression
+                            (unary_expression
+                              (literal_expression
+                                (integer_literal)))))))))))))))))
+
+================================================================================
+Star banner comment before a module
+================================================================================
+
+/**********************************************************************
+AUTOMAN LOG
+
+[Action] LAcceptorInit
+Check passed
+**********************************************************************/
+
+module Impl_LiveRSL__Acceptor_i
+{
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (block_comment)
+  (module_definition
+    name: (qualified_name
+      (identifier))
+    (module_body)))
+
+================================================================================
+Comment delimiters inside strings and comments between operands
+================================================================================
+
+method M()
+{
+  print "/*", @"*/";
+  var half := 8 / /* divisor */ 2;
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (method_decl
+    name: (identifier)
+    (formals)
+    (block_statement
+      (print_statement
+        (equiv_expression
+          (implies_explies_expression
+            (logical_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (literal_expression
+                              (string_literal))))))))))))
+        (equiv_expression
+          (implies_explies_expression
+            (logical_expression
+              (relational_expression
+                (shift_term
+                  (term
+                    (factor
+                      (bitvector_factor
+                        (as_expression
+                          (unary_expression
+                            (literal_expression
+                              (string_literal)))))))))))))
+      (var_decl_statement
+        (local_var_decl
+          name: (identifier))
+        (rhs
+          (equiv_expression
+            (implies_explies_expression
+              (logical_expression
+                (relational_expression
+                  (shift_term
+                    (term
+                      (factor
+                        (bitvector_factor
+                          (as_expression
+                            (unary_expression
+                              (literal_expression
+                                (integer_literal)))))
+                        (block_comment)
+                        (bitvector_factor
+                          (as_expression
+                            (unary_expression
+                              (literal_expression
+                                (integer_literal)))))))))))))))))
+
+================================================================================
+Close delimiter after a closed double-star comment is an error
+:error
+================================================================================
+
+/* Comment **/ method M() {} */
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Code after a closed double-star comment is parsed, not swallowed
+:error
+================================================================================
+
+/* x **/ method M( { } /* y */ method N() {}
+
+--------------------------------------------------------------------------------

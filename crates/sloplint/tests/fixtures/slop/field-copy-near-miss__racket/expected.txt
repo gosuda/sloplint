@@ -1,0 +1,1 @@
+# Near miss: email comes from contact, so the fields do not copy one object.

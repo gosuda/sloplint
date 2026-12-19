@@ -1,0 +1,7 @@
+# Positive: module variables written by set! inside functions, and an environment read in a function that writes a global.
+src/hits.rkt:4 info agent/ambient-global-state
+src/hits.rkt:10 info agent/ambient-global-state
+src/hits.rkt:13 info agent/ambient-global-state
+src/hits.rkt:18 info agent/ambient-global-state
+src/hits.rkt:19 info agent/ambient-global-state
+src/hits.rkt:20 info agent/ambient-global-state

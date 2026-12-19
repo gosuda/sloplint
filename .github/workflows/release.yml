@@ -91,6 +91,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Pin archive timestamps to the release commit
+        run: printf 'SOURCE_DATE_EPOCH=%s\n' "$(git log -1 --format=%ct "$GITHUB_SHA")" >> "$GITHUB_ENV"
       - name: Require Rosetta for macOS x64 execution
         if: matrix.target == 'x86_64-apple-darwin'
         run: arch -x86_64 /usr/bin/true
@@ -113,14 +115,15 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           name="sloplint-$RELEASE_TAG-${{ matrix.target }}"
-          tar -czf "$name.tar.gz" -C "target/${{ matrix.target }}/release" sloplint -C "$GITHUB_WORKSPACE" LICENSE
+          python3 scripts/archive-release.py --mtime "$SOURCE_DATE_EPOCH" "$name.tar.gz" \
+            "LICENSE=LICENSE" "sloplint=target/${{ matrix.target }}/release/sloplint"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
       - name: Archive Windows
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $name = "sloplint-$env:RELEASE_TAG-${{ matrix.target }}"
-          Compress-Archive -Path "target/${{ matrix.target }}/release/sloplint.exe", "LICENSE" -DestinationPath "$name.zip"
+          python scripts/archive-release.py --mtime $env:SOURCE_DATE_EPOCH "$name.zip" "LICENSE=LICENSE" "sloplint.exe=target/${{ matrix.target }}/release/sloplint.exe"
           $hash = (Get-FileHash "$name.zip").Hash.ToLower()
           "$hash  $name.zip" | Out-File -FilePath "$name.zip.sha256" -Encoding ascii -NoNewline
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

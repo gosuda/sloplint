@@ -48,6 +48,10 @@
         {
           "type": "logical_argument_expression",
           "named": true
+        },
+        {
+          "type": "ternary_expression",
+          "named": true
         }
       ]
     }
@@ -112,6 +116,10 @@
           "named": true
         },
         {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
           "type": "parenthesized_expression",
           "named": true
         },
@@ -150,10 +158,6 @@
         "multiple": true,
         "required": true,
         "types": [
-          {
-            "type": "attribute",
-            "named": true
-          },
           {
             "type": "background_operator",
             "named": true
@@ -344,6 +348,25 @@
     }
   },
   {
+    "type": "attributed_variable",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "attribute",
+          "named": true
+        },
+        {
+          "type": "variable",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "background_operator",
     "named": true,
     "fields": {}
@@ -399,6 +422,10 @@
       "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "attributed_variable",
+          "named": true
+        },
         {
           "type": "type_literal",
           "named": true
@@ -460,11 +487,6 @@
     }
   },
   {
-    "type": "class_attribute",
-    "named": true,
-    "fields": {}
-  },
-  {
     "type": "class_method_definition",
     "named": true,
     "fields": {},
@@ -511,6 +533,10 @@
       "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "script_parameter_default",
+          "named": true
+        },
         {
           "type": "type_literal",
           "named": true
@@ -595,6 +621,10 @@
         {
           "type": "simple_name",
           "named": true
+        },
+        {
+          "type": "type_spec",
+          "named": true
         }
       ]
     }
@@ -657,6 +687,10 @@
           "named": true
         },
         {
+          "type": "array_expression",
+          "named": true
+        },
+        {
           "type": "array_literal_expression",
           "named": true
         },
@@ -669,7 +703,27 @@
           "named": true
         },
         {
+          "type": "element_access",
+          "named": true
+        },
+        {
           "type": "generic_token",
+          "named": true
+        },
+        {
+          "type": "hash_literal_expression",
+          "named": true
+        },
+        {
+          "type": "integer_literal",
+          "named": true
+        },
+        {
+          "type": "invokation_expression",
+          "named": true
+        },
+        {
+          "type": "member_access",
           "named": true
         },
         {
@@ -678,6 +732,18 @@
         },
         {
           "type": "parenthesized_expression",
+          "named": true
+        },
+        {
+          "type": "post_decrement_expression",
+          "named": true
+        },
+        {
+          "type": "post_increment_expression",
+          "named": true
+        },
+        {
+          "type": "real_literal",
           "named": true
         },
         {
@@ -690,6 +756,22 @@
         },
         {
           "type": "stop_parsing",
+          "named": true
+        },
+        {
+          "type": "string_literal",
+          "named": true
+        },
+        {
+          "type": "sub_expression",
+          "named": true
+        },
+        {
+          "type": "type_literal",
+          "named": true
+        },
+        {
+          "type": "variable",
           "named": true
         }
       ]
@@ -708,6 +790,10 @@
       "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "path_command_name_token",
+          "named": true
+        },
         {
           "type": "sub_expression",
           "named": true
@@ -801,7 +887,21 @@
   {
     "type": "command_parameter",
     "named": true,
-    "fields": {}
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "array_literal_expression",
+          "named": true
+        },
+        {
+          "type": "generic_token",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "comparison_argument_expression",
@@ -821,6 +921,10 @@
         },
         {
           "type": "comparison_operator",
+          "named": true
+        },
+        {
+          "type": "null_coalescing_argument_expression",
           "named": true
         }
       ]
@@ -844,6 +948,10 @@
         },
         {
           "type": "comparison_operator",
+          "named": true
+        },
+        {
+          "type": "null_coalescing_expression",
           "named": true
         }
       ]
@@ -985,6 +1093,10 @@
           "named": true
         },
         {
+          "type": "generic_token",
+          "named": true
+        },
+        {
           "type": "hash_literal_expression",
           "named": true
         },
@@ -1117,11 +1229,15 @@
       "required": true,
       "types": [
         {
-          "type": "integer_literal",
+          "type": "logical_expression",
           "named": true
         },
         {
           "type": "simple_name",
+          "named": true
+        },
+        {
+          "type": "ternary_expression",
           "named": true
         }
       ]
@@ -1140,11 +1256,19 @@
           "named": true
         },
         {
+          "type": "dimension",
+          "named": true
+        },
+        {
           "type": "enum_member",
           "named": true
         },
         {
           "type": "simple_name",
+          "named": true
+        },
+        {
+          "type": "type_spec",
           "named": true
         }
       ]
@@ -1429,11 +1553,6 @@
     "fields": {}
   },
   {
-    "type": "function_name",
-    "named": true,
-    "fields": {}
-  },
-  {
     "type": "function_parameter_declaration",
     "named": true,
     "fields": {},
@@ -1532,10 +1651,6 @@
       "multiple": true,
       "required": true,
       "types": [
-        {
-          "type": "attribute",
-          "named": true
-        },
         {
           "type": "background_operator",
           "named": true
@@ -1751,6 +1866,14 @@
         },
         {
           "type": "element_access",
+          "named": true
+        },
+        {
+          "type": "generic_token",
+          "named": true
+        },
+        {
+          "type": "generic_type_arguments",
           "named": true
         },
         {
@@ -2003,6 +2126,10 @@
           "named": true
         },
         {
+          "type": "generic_token",
+          "named": true
+        },
+        {
           "type": "hash_literal_expression",
           "named": true
         },
@@ -2198,6 +2325,44 @@
     }
   },
   {
+    "type": "null_coalescing_argument_expression",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "additive_argument_expression",
+          "named": true
+        },
+        {
+          "type": "null_coalescing_argument_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "null_coalescing_expression",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "additive_expression",
+          "named": true
+        },
+        {
+          "type": "null_coalescing_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "parallel_statement",
     "named": true,
     "fields": {},
@@ -2251,9 +2416,13 @@
     "named": true,
     "fields": {},
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "background_operator",
+          "named": true
+        },
         {
           "type": "pipeline",
           "named": true
@@ -2530,6 +2699,10 @@
         },
         {
           "type": "statement_list",
+          "named": true
+        },
+        {
+          "type": "using_statement",
           "named": true
         }
       ]
@@ -2847,10 +3020,6 @@
       "required": true,
       "types": [
         {
-          "type": "attribute",
-          "named": true
-        },
-        {
           "type": "background_operator",
           "named": true
         },
@@ -2939,7 +3108,7 @@
     "fields": {},
     "children": {
       "multiple": false,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "expandable_here_string_literal",
@@ -3238,6 +3407,10 @@
       "required": true,
       "types": [
         {
+          "type": "logical_argument_expression",
+          "named": true
+        },
+        {
           "type": "logical_expression",
           "named": true
         },
@@ -3368,6 +3541,10 @@
           "named": true
         },
         {
+          "type": "attributed_variable",
+          "named": true
+        },
+        {
           "type": "element_access",
           "named": true
         },
@@ -3425,6 +3602,68 @@
         },
         {
           "type": "variable",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "using_statement",
+    "named": true,
+    "fields": {
+      "assembly": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string_literal",
+            "named": true
+          },
+          {
+            "type": "using_path",
+            "named": true
+          }
+        ]
+      },
+      "module": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "hash_literal_expression",
+            "named": true
+          },
+          {
+            "type": "string_literal",
+            "named": true
+          },
+          {
+            "type": "using_path",
+            "named": true
+          }
+        ]
+      },
+      "namespace": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "string_literal",
+            "named": true
+          },
+          {
+            "type": "using_namespace",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "comment",
           "named": true
         }
       ]
@@ -3505,10 +3744,6 @@
   },
   {
     "type": "!=",
-    "named": false
-  },
-  {
-    "type": "\"",
     "named": false
   },
   {
@@ -3920,7 +4155,15 @@
     "named": false
   },
   {
+    "type": "1>",
+    "named": false
+  },
+  {
     "type": "1>&2",
+    "named": false
+  },
+  {
+    "type": "1>>",
     "named": false
   },
   {
@@ -4032,6 +4275,22 @@
     "named": false
   },
   {
+    "type": "?.",
+    "named": false
+  },
+  {
+    "type": "??",
+    "named": false
+  },
+  {
+    "type": "??=",
+    "named": false
+  },
+  {
+    "type": "?[",
+    "named": false
+  },
+  {
     "type": "@(",
     "named": false
   },
@@ -4052,6 +4311,10 @@
     "named": false
   },
   {
+    "type": "assembly",
+    "named": false
+  },
+  {
     "type": "base",
     "named": false
   },
@@ -4069,6 +4332,14 @@
   },
   {
     "type": "catch",
+    "named": false
+  },
+  {
+    "type": "class_attribute",
+    "named": true
+  },
+  {
+    "type": "class_property_terminator",
     "named": false
   },
   {
@@ -4133,6 +4404,10 @@
     "named": false
   },
   {
+    "type": "function_name",
+    "named": true
+  },
+  {
     "type": "hexadecimal_integer_literal",
     "named": true
   },
@@ -4151,6 +4426,14 @@
   {
     "type": "label",
     "named": true
+  },
+  {
+    "type": "module",
+    "named": false
+  },
+  {
+    "type": "namespace",
+    "named": false
   },
   {
     "type": "parallel",
@@ -4215,6 +4498,18 @@
   {
     "type": "until",
     "named": false
+  },
+  {
+    "type": "using",
+    "named": false
+  },
+  {
+    "type": "using_namespace",
+    "named": true
+  },
+  {
+    "type": "using_path",
+    "named": true
   },
   {
     "type": "verbatim_here_string_characters",

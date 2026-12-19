@@ -1,0 +1,2 @@
+# Near-miss: the same send in a library-role file stays silent; the rule
+# only keeps test and support roles.

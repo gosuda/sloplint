@@ -60,7 +60,7 @@ typedef struct {
     String word;
     bool end_word_indentation_allowed;
     bool allows_interpolation;
-    bool started;
+    enum { HEREDOC_QUEUED, HEREDOC_ACTIVE, HEREDOC_AT_END_WORD } state;
 } Heredoc;
 
 typedef struct {
@@ -114,7 +114,7 @@ static inline unsigned serialize(Scanner *scanner, char *buffer) {
         }
         buffer[size++] = (char)heredoc->end_word_indentation_allowed;
         buffer[size++] = (char)heredoc->allows_interpolation;
-        buffer[size++] = (char)heredoc->started;
+        buffer[size++] = (char)heredoc->state;
         memcpy(&buffer[size], &heredoc->word.size, sizeof(uint32_t));
         size += sizeof(uint32_t);
         memcpy(&buffer[size], heredoc->word.contents, heredoc->word.size);
@@ -149,7 +149,7 @@ static inline void deserialize(Scanner *scanner, const char *buffer, unsigned le
         Heredoc heredoc = {0};
         heredoc.end_word_indentation_allowed = buffer[size++];
         heredoc.allows_interpolation = buffer[size++];
-        heredoc.started = buffer[size++];
+        heredoc.state = (unsigned char)buffer[size++];
 
         heredoc.word = (String)array_new();
         uint32_t word_length;
@@ -165,8 +165,17 @@ static inline void deserialize(Scanner *scanner, const char *buffer, unsigned le
     assert(size == length);
 }
 
+static inline uint32_t active_heredoc_index(const Scanner *scanner) {
+    for (uint32_t i = 0; i < scanner->open_heredocs.size; i++) {
+        if (scanner->open_heredocs.contents[i].state != HEREDOC_QUEUED) {
+            return i;
+        }
+    }
+    return scanner->open_heredocs.size;
+}
+
 static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols, bool *continued) {
-    bool heredoc_body_start_is_valid = scanner->open_heredocs.size > 0 && !scanner->open_heredocs.contents[0].started &&
+    bool heredoc_body_start_is_valid = scanner->open_heredocs.size > 0 && scanner->open_heredocs.contents[0].state == HEREDOC_QUEUED &&
                                        valid_symbols[HEREDOC_BODY_START];
     bool crossed_newline = false;
 
@@ -187,7 +196,7 @@ static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool 
             case '\r':
                 if (heredoc_body_start_is_valid) {
                     lexer->result_symbol = HEREDOC_BODY_START;
-                    scanner->open_heredocs.contents[0].started = true;
+                    scanner->open_heredocs.contents[0].state = HEREDOC_ACTIVE;
                     return true;
                 } else {
                     skip(scanner, lexer);
@@ -196,7 +205,7 @@ static inline bool scan_whitespace(Scanner *scanner, TSLexer *lexer, const bool 
             case '\n':
                 if (heredoc_body_start_is_valid) {
                     lexer->result_symbol = HEREDOC_BODY_START;
-                    scanner->open_heredocs.contents[0].started = true;
+                    scanner->open_heredocs.contents[0].state = HEREDOC_ACTIVE;
                     return true;
                 } else if (!valid_symbols[NO_LINE_BREAK] && valid_symbols[LINE_BREAK] && !crossed_newline) {
                     lexer->mark_end(lexer);
@@ -341,8 +350,8 @@ static inline bool scan_operator(TSLexer *lexer) {
     }
 }
 
-static inline bool is_iden_char(char c) {
-    return memchr(&NON_IDENTIFIER_CHARS, c, sizeof(NON_IDENTIFIER_CHARS)) == NULL;
+static inline bool is_iden_char(int32_t c) {
+    return c > 127 || memchr(&NON_IDENTIFIER_CHARS, c, sizeof(NON_IDENTIFIER_CHARS)) == NULL;
 }
 
 static inline bool scan_symbol_identifier(TSLexer *lexer) {
@@ -353,15 +362,19 @@ static inline bool scan_symbol_identifier(TSLexer *lexer) {
         }
     } else if (lexer->lookahead == '$') {
         advance(lexer);
+        if (lexer->lookahead > 0 && lexer->lookahead <= 127 && strchr("!@~/?:$\\<>+=*,;\"`&.'", (char)lexer->lookahead)) {
+            advance(lexer);
+            return true;
+        }
     }
 
-    if (is_iden_char((char)lexer->lookahead)) {
+    if (is_iden_char(lexer->lookahead)) {
         advance(lexer);
     } else if (!scan_operator(lexer)) {
         return false;
     }
 
-    while (is_iden_char((char)lexer->lookahead)) {
+    while (is_iden_char(lexer->lookahead)) {
         advance(lexer);
     }
 
@@ -661,7 +674,7 @@ static inline bool scan_short_interpolation(TSLexer *lexer, const bool has_conte
             if (lexer->lookahead == '@') {
                 advance(lexer);
             }
-            is_short_interpolation = is_iden_char((char)lexer->lookahead) && !iswdigit(lexer->lookahead);
+            is_short_interpolation = is_iden_char(lexer->lookahead) && !iswdigit(lexer->lookahead);
         }
 
         if (is_short_interpolation) {
@@ -672,10 +685,12 @@ static inline bool scan_short_interpolation(TSLexer *lexer, const bool has_conte
     return false;
 }
 
-static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer) {
-    Heredoc *heredoc = array_get(&scanner->open_heredocs, 0);
+static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer, uint32_t heredoc_index) {
+    Heredoc *heredoc = array_get(&scanner->open_heredocs, heredoc_index);
+    bool has_pending_heredoc = heredoc_index > 0;
     size_t position_in_word = 0;
-    bool look_for_heredoc_end = true;
+    bool look_for_heredoc_end = !has_pending_heredoc && (heredoc->state == HEREDOC_AT_END_WORD || lexer->get_column(lexer) == 0);
+    heredoc->state = HEREDOC_ACTIVE;
     bool has_content = false;
 
     for (;;) {
@@ -683,39 +698,32 @@ static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer) {
             if (!has_content) {
                 lexer->mark_end(lexer);
             }
-            while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
-                advance(lexer);
-            }
-            if (lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+            if (lexer->lookahead == '\n' || lexer->lookahead == '\r' || lexer->eof(lexer)) {
                 if (has_content) {
+                    heredoc->state = HEREDOC_AT_END_WORD;
                     lexer->result_symbol = HEREDOC_CONTENT;
                 } else {
                     array_delete(&heredoc->word);
-                    array_erase(&scanner->open_heredocs, 0);
+                    array_erase(&scanner->open_heredocs, heredoc_index);
                     lexer->result_symbol = HEREDOC_BODY_END;
                 }
                 return true;
             }
-            has_content = true;
-            position_in_word = 0;
+            look_for_heredoc_end = false;
         }
 
         if (lexer->eof(lexer)) {
-            lexer->mark_end(lexer);
-            if (has_content) {
-                lexer->result_symbol = HEREDOC_CONTENT;
-            } else {
-                array_delete(&heredoc->word);
-                array_erase(&scanner->open_heredocs, 0);
-                lexer->result_symbol = HEREDOC_BODY_END;
-            }
-            return true;
+            return false;
         }
 
-        if (lexer->lookahead == *array_get(&heredoc->word, position_in_word) && look_for_heredoc_end) {
+        if (look_for_heredoc_end && lexer->lookahead == *array_get(&heredoc->word, position_in_word)) {
             advance(lexer);
             position_in_word++;
         } else {
+            if (position_in_word != 0) {
+                lexer->mark_end(lexer);
+                has_content = true;
+            }
             position_in_word = 0;
             look_for_heredoc_end = false;
 
@@ -741,6 +749,14 @@ static inline bool scan_heredoc_content(Scanner *scanner, TSLexer *lexer) {
                     return true;
                 }
             } else if (lexer->lookahead == '\r' || lexer->lookahead == '\n') {
+                if (has_pending_heredoc) {
+                    if (!has_content) {
+                        return false;
+                    }
+                    lexer->mark_end(lexer);
+                    lexer->result_symbol = HEREDOC_CONTENT;
+                    return true;
+                }
                 if (lexer->lookahead == '\r') {
                     advance(lexer);
                     if (lexer->lookahead == '\n') {
@@ -898,7 +914,12 @@ static inline bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symb
             return scan_literal_content(scanner, lexer);
         }
         if ((valid_symbols[HEREDOC_CONTENT] || valid_symbols[HEREDOC_BODY_END]) && scanner->open_heredocs.size > 0) {
-            return scan_heredoc_content(scanner, lexer);
+            uint32_t heredoc_index = active_heredoc_index(scanner);
+            if (heredoc_index < scanner->open_heredocs.size &&
+                !(heredoc_index > 0 && valid_symbols[HEREDOC_BODY_START] &&
+                  (lexer->lookahead == '\n' || lexer->lookahead == '\r'))) {
+                return scan_heredoc_content(scanner, lexer, heredoc_index);
+            }
         }
     }
 
@@ -1138,7 +1159,8 @@ static inline bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symb
                 array_delete(&heredoc.word);
                 return false;
             }
-            array_push(&scanner->open_heredocs, heredoc);
+            uint32_t insert_index = active_heredoc_index(scanner);
+            array_insert(&scanner->open_heredocs, insert_index, heredoc);
             lexer->result_symbol = HEREDOC_START;
             return true;
         }

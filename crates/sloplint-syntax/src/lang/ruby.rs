@@ -1,6 +1,6 @@
 use sloplint_core::facts::{
-    AmbientKind, AssertShape, Assertion, CallKind, FieldCopy, Handler, ImplRef, Pos, Stmt, TypeDef,
-    Visibility, WildcardArm,
+    AmbientKind, AssertShape, Assertion, CallKind, FieldCopy, Handler, ImplRef, Import, Pos, Stmt,
+    TypeDef, Visibility, WildcardArm,
 };
 use tree_sitter::Node;
 
@@ -12,10 +12,14 @@ use crate::hooks::{
 use crate::spec::Role;
 use sloplint_core::role::CodeRole;
 
+mod barrel;
 mod blocks;
 mod calls;
+mod flow;
 mod funcs;
+mod imports;
 mod items;
+mod sleeps;
 
 use calls::{
     call_args, canonical_root, ruby_args, ruby_call_kind, ruby_callee, ruby_is_simple_path,
@@ -54,6 +58,9 @@ fn initializes_binding(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
 pub(crate) static TABLE: crate::lang::Table = &[
     ("method", Role::Function),
     ("singleton_method", Role::Function),
+    ("lambda", Role::Closure),
+    ("identifier", Role::Function),
+    ("hash_key_symbol", Role::Function),
     ("block", Role::Closure),
     ("do_block", Role::Closure),
     ("if", Role::If),
@@ -131,6 +138,13 @@ fn collect_mixins<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<ImplRef<'s>>) 
     }
 }
 impl LangHooks for RubyHooks {
+    fn function_role(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Role {
+        match n.kind() {
+            "identifier" | "hash_key_symbol" if text(cx, n) == "sleep" => Role::Call,
+            "identifier" | "hash_key_symbol" => Role::None,
+            _ => Role::Function,
+        }
+    }
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
         let kind = n.kind();
         if kind != "method" && kind != "singleton_method" {
@@ -140,16 +154,24 @@ impl LangHooks for RubyHooks {
         let name = text(cx, name_node);
         let (doc, doc_pos) = preceding_comments(cx, n, &["comment"], &[]);
         let tested = ruby_in_test_class(cx, n);
+        let public = ruby_public(cx, n);
+        let forced = is_protocol_method(name);
+        let params = ruby_params(cx, n);
+        let missing_annotations = if public && !tested && !forced {
+            funcs::sorbet::missing_annotations(cx, n, &params)
+        } else {
+            Vec::new()
+        };
         Some(FunctionHead {
             shadow_params: Vec::new(),
             name,
             name_pos: pos_of(name_node),
-            visibility: if ruby_public(cx, n) {
+            visibility: if public {
                 Visibility::Exported
             } else {
                 Visibility::Private
             },
-            signature_forced: is_protocol_method(name),
+            signature_forced: forced,
             entry_point: false,
             in_test: tested,
             is_overload: false,
@@ -158,9 +180,9 @@ impl LangHooks for RubyHooks {
             is_trait_item: false,
             region: tested.then(|| region_of(n, CodeRole::Test)),
             receiver: None,
-            params: ruby_params(cx, n),
+            params,
             return_type: None,
-            missing_annotations: Vec::new(),
+            missing_annotations,
             doc,
             doc_pos,
             sole_call: ruby_sole_call(n),
@@ -168,6 +190,12 @@ impl LangHooks for RubyHooks {
     }
     fn is_else_if(&self, _n: Node<'_>, _parent: Option<Node<'_>>) -> bool {
         false
+    }
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
     }
     fn binds_flow_targets(&self, kind: &str) -> bool {
         matches!(kind, "for" | "rescue")
@@ -230,6 +258,16 @@ impl LangHooks for RubyHooks {
             initializes_binding: initializes_binding(cx, n),
             args: ruby_args(cx, n),
         })
+    }
+    fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
+        out.extend(imports::require_import(cx, n));
+    }
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        barrel::type_module(cx, root)
     }
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
         let kind = n.kind();
@@ -461,6 +499,21 @@ impl LangHooks for RubyHooks {
             return None;
         }
         match field_text(cx, n, "method").unwrap_or("") {
+            "send"
+            | "public_send"
+            | "__send__"
+            | "define_method"
+            | "define_singleton_method"
+            | "const_get"
+            | "const_set"
+            | "instance_variable_get"
+            | "instance_variable_set"
+            | "class_variable_get"
+            | "class_variable_set"
+                if calls::static_dispatch_name(n) =>
+            {
+                None
+            }
             "send" => Some("send dispatch"),
             "public_send" => Some("public_send dispatch"),
             "__send__" => Some("__send__ dispatch"),

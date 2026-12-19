@@ -15,8 +15,13 @@ fn export_uri<'s>(cx: &Cx<'_, 's>, c: Node<'_>) -> Option<&'s str> {
     } else {
         u
     };
+    uri_literal(cx, inner)
+}
+
+fn uri_literal<'s>(cx: &Cx<'_, 's>, inner: Node<'_>) -> Option<&'s str> {
     let lit = first_named_child_matching(inner, &["string_literal"])?;
-    Some(strip_quotes(text(cx, lit)))
+    let literal = text(cx, lit);
+    Some(strip_quotes(literal.strip_prefix('r').unwrap_or(literal)))
 }
 
 fn has_show(spec: Node<'_>) -> bool {
@@ -25,7 +30,62 @@ fn has_show(spec: Node<'_>) -> bool {
     })
 }
 
-fn join_rel(dir: &str, uri: &str) -> String {
+pub(crate) fn sdk_prefixes<'s>(cx: &Cx<'_, 's>, library: &str, member: &str) -> Vec<&'s str> {
+    let Some(root) = cx.root() else {
+        return Vec::new();
+    };
+    let mut prefixes = Vec::new();
+    let mut competing = Vec::new();
+    let mut implicit_core = library == "dart:core";
+    let mut cursor = root.walk();
+    for directive in root.named_children(&mut cursor) {
+        let Some(import) = first_named_child_matching(directive, &["library_import"]) else {
+            continue;
+        };
+        let Some(spec) = first_named_child_matching(import, &["import_specification"]) else {
+            continue;
+        };
+        let Some(uri) = export_uri(cx, spec) else {
+            continue;
+        };
+        if uri == library {
+            implicit_core = false;
+        }
+        let prefix = child_by_field(spec, "alias").map_or("", |alias| text(cx, alias));
+        if prefix == member {
+            competing.push("");
+        }
+        if prefix == "_" || !exposes(cx, spec, member) {
+            continue;
+        }
+        let conditional =
+            child_by_field(spec, "uri").is_some_and(|u| has_child_kind(u, "configuration_uri"));
+        if uri == library && !conditional {
+            prefixes.push(prefix);
+        } else if conditional || !prefix.is_empty() || has_show(spec) {
+            competing.push(prefix);
+        }
+    }
+    if implicit_core {
+        prefixes.push("");
+    }
+    prefixes.retain(|prefix| !competing.contains(prefix));
+    prefixes
+}
+
+fn exposes(cx: &Cx<'_, '_>, spec: Node<'_>, member: &str) -> bool {
+    !any_named_child(spec, |comb| {
+        if comb.kind() != "combinator" {
+            return false;
+        }
+        let listed = any_named_child(comb, |id| {
+            id.kind() == "identifier" && text(cx, id) == member
+        });
+        has_child_kind(comb, "show") != listed
+    })
+}
+
+fn join_rel(dir: &str, uri: &str) -> Option<String> {
     let mut parts: Vec<&str> = if dir.is_empty() {
         Vec::new()
     } else {
@@ -35,20 +95,14 @@ fn join_rel(dir: &str, uri: &str) -> String {
         if seg == "." || seg.is_empty() {
             continue;
         } else if seg == ".." {
-            parts.pop();
+            parts.pop()?;
         } else {
             parts.push(seg);
         }
     }
-    parts.join("/")
+    Some(parts.join("/"))
 }
 
-fn package_path(rest: &str) -> String {
-    match rest.find('/') {
-        Some(i) => format!("lib/{}", &rest[i + 1..]),
-        None => format!("lib/{rest}"),
-    }
-}
 fn is_barrel_edge(kind: &str) -> bool {
     kind == "library_import"
         || kind == "library_name"
@@ -163,12 +217,33 @@ pub(crate) fn imports<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Import<'s>
     emit.namespace(stem, alias);
 }
 
+fn export_paths(cx: &Cx<'_, '_>, directive: Node<'_>, dir: &str) -> Option<Vec<String>> {
+    let spec = child_by_field(directive, "uri")?;
+    let mut paths = Vec::new();
+    for child in named_children(spec) {
+        let uri = match child.kind() {
+            "uri" => child,
+            "configuration_uri" => first_named_child_matching(child, &["uri"])?,
+            _ => continue,
+        };
+        let name = uri_literal(cx, uri)?;
+        if name.starts_with("package:") {
+            paths.push(name.to_owned());
+        } else if name.contains(':') || name.starts_with('/') {
+            return None;
+        } else {
+            paths.push(join_rel(dir, name)?);
+        }
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
 pub(crate) fn barrel(cx: &Cx<'_, '_>, root: Node<'_>) -> Option<sloplint_core::facts::Barrel> {
     if root.kind() != "source_file" {
         return None;
     }
-    let mut exports = 0u32;
-    let mut uris = Vec::new();
+    let dir = cx.path.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut targets = Vec::new();
     for c in named_children(root) {
         let directive = if c.kind() == "import_or_export" {
             first_named_child_matching(c, &["library_export", "library_import"]).unwrap_or(c)
@@ -176,29 +251,12 @@ pub(crate) fn barrel(cx: &Cx<'_, '_>, root: Node<'_>) -> Option<sloplint_core::f
             c
         };
         if directive.kind() == "library_export" {
-            exports += 1;
-            uris.extend(export_uri(cx, directive));
+            if let Some(paths) = export_paths(cx, directive, dir) {
+                targets.push(paths);
+            }
         } else if !is_barrel_edge(directive.kind()) {
             return None;
         }
     }
-    if exports == 0 {
-        return None;
-    }
-    let dir = match cx.path.rfind('/') {
-        Some(at) => &cx.path[..at],
-        None => "",
-    };
-    let mut targets = Vec::new();
-    for uri in uris {
-        if uri.starts_with("dart:") {
-            continue;
-        }
-        if let Some(rest) = uri.strip_prefix("package:") {
-            targets.push(vec![package_path(rest)]);
-        } else {
-            targets.push(vec![join_rel(dir, uri)]);
-        }
-    }
-    Some(sloplint_core::facts::Barrel { targets })
+    (!targets.is_empty()).then_some(sloplint_core::facts::Barrel { targets })
 }

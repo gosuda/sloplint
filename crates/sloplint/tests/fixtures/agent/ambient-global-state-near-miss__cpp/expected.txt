@@ -1,1 +1,2 @@
-# near-miss: const global is immutable; env read inside main is entry code.
+# near-miss: const/constexpr/extern globals are immutable; env read inside
+# main is entry code; calm.cpp only reads its mutable global, never writes it.

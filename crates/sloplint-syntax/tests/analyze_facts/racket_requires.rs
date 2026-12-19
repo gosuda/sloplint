@@ -1,3 +1,4 @@
+use sloplint_core::facts::ImportKind;
 use sloplint_core::lang::Lang;
 
 use crate::support::run_clean;
@@ -22,16 +23,148 @@ fn modules_of(source: &str) -> Vec<String> {
         .collect()
 }
 
+type Fact = (String, Option<String>, ImportKind);
+
+fn facts_of(path: &str, source: &str) -> Vec<Fact> {
+    run_clean(Lang::Racket, path, source)
+        .facts
+        .imports
+        .iter()
+        .map(|import| {
+            (
+                import.module.to_string(),
+                import.external_root.map(str::to_string),
+                import.kind,
+            )
+        })
+        .collect()
+}
+
+fn fact(module: &str, root: Option<&str>, kind: ImportKind) -> Fact {
+    (module.to_string(), root.map(str::to_string), kind)
+}
+
 #[test]
-fn relative_string_requires_record_and_lib_and_symbols_stay_out() {
-    let modules = modules_of(REQUIRE_SHAPES);
+fn relative_files_and_installed_collections_record_separate_facts() {
     assert_eq!(
-        modules,
+        facts_of("sdsl/ifc/test.rkt", REQUIRE_SHAPES),
         vec![
-            "machine.rkt".to_string(),
-            "../lang/typecheck.rkt".to_string(),
-            "verify.rkt".to_string(),
-            "machine.rkt".to_string(),
+            fact("machine.rkt", None, ImportKind::Wildcard),
+            fact("../lang/typecheck.rkt", None, ImportKind::Wildcard),
+            fact("rackunit", Some("rackunit"), ImportKind::Wildcard),
+            fact("verify.rkt", None, ImportKind::Named),
+            fact("machine.rkt", None, ImportKind::Namespace),
+            fact("racket/match", None, ImportKind::Wildcard),
+        ],
+        "relative strings keep file paths; collections keep their root, except core racket"
+    );
+}
+
+#[test]
+fn lib_specs_normalize_to_collection_paths() {
+    assert_eq!(
+        facts_of(
+            "pkg/lib/net.rkt",
+            concat!(
+                "#lang racket/base\n",
+                "(require (lib \"net/url.rkt\")\n",
+                "         (lib \"url.rkt\" \"net\")\n",
+                "         (lib \"json\")\n",
+                "         (lib \"list.rkt\")\n",
+                "         (lib \"racket/base\")\n",
+                "         (lib \"deep/x.ss\" \"coll\" \"sub\"))\n",
+            ),
+        ),
+        vec![
+            fact("net/url", Some("net"), ImportKind::Wildcard),
+            fact("net/url", Some("net"), ImportKind::Wildcard),
+            fact("json", Some("json"), ImportKind::Wildcard),
+            fact("mzlib/list", Some("mzlib"), ImportKind::Wildcard),
+            fact("racket/base", None, ImportKind::Wildcard),
+            fact("coll/sub/deep/x", Some("coll"), ImportKind::Wildcard),
+        ],
+        "a lib path never resolves as a file beside the importer"
+    );
+}
+
+#[test]
+fn malformed_module_paths_and_the_module_language_record_nothing() {
+    assert_eq!(
+        facts_of(
+            "pkg/lib/bad.rkt",
+            concat!(
+                "#lang racket/base\n",
+                "(require (lib \"bad path\")\n",
+                "         (lib \"notes.txt\")\n",
+                "         (lib)\n",
+                "         (lib 5)\n",
+                "         (lib \"../escape.rkt\")\n",
+                "         (lib \"trailing/\")\n",
+                "         dotted.name\n",
+                "         trailing/)\n",
+            ),
+        ),
+        Vec::<Fact>::new()
+    );
+}
+
+#[test]
+fn selections_record_bound_names_and_aliases() {
+    let analysis = run_clean(
+        Lang::Racket,
+        "pkg/lib/pick.rkt",
+        concat!(
+            "#lang racket/base\n",
+            "(require (rename-in \"util.rkt\" [helper aid])\n",
+            "         (only-in \"util.rkt\" helper [other renamed])\n",
+            "         (only-in \"empty.rkt\")\n",
+            "         (prefix-in u: \"util.rkt\")\n",
+            "         (except-in racket/list first))\n",
+        ),
+    );
+    let rendered: Vec<(&str, ImportKind, &str, Option<&str>)> = analysis
+        .facts
+        .imports
+        .iter()
+        .map(|import| (&*import.module, import.kind, import.name, import.alias))
+        .collect();
+    assert_eq!(
+        rendered,
+        [
+            ("util.rkt", ImportKind::Named, "helper", Some("aid")),
+            ("util.rkt", ImportKind::Named, "helper", None),
+            ("util.rkt", ImportKind::Named, "other", Some("renamed")),
+            ("empty.rkt", ImportKind::SideEffect, "empty.rkt", None),
+            ("util.rkt", ImportKind::Namespace, "util.rkt", None),
+            ("racket/list", ImportKind::Wildcard, "list", None),
+        ]
+    );
+}
+
+#[test]
+fn test_submodule_requires_are_test_imports() {
+    let analysis = run_clean(
+        Lang::Racket,
+        "pkg/lib/api.rkt",
+        concat!(
+            "#lang racket/base\n",
+            "(require \"store.rkt\")\n",
+            "(module+ test\n",
+            "  (require rackunit \"../fixtures/data.rkt\"))\n",
+        ),
+    );
+    let in_test: Vec<(&str, bool)> = analysis
+        .facts
+        .imports
+        .iter()
+        .map(|import| (&*import.module, import.in_test))
+        .collect();
+    assert_eq!(
+        in_test,
+        [
+            ("store.rkt", false),
+            ("rackunit", true),
+            ("../fixtures/data.rkt", true),
         ]
     );
 }

@@ -350,6 +350,39 @@ fn a_relative_rules_root_loads_its_own_configuration() {
     assert!(text.contains("grep/generic-name level=off"), "{text}");
 }
 
+const CUSTOM_RULE: &str = "[[custom_rules]]\nid = \"custom/probe\"\nlanguage = \"rust\"\nseverity = \"minor\"\nmessage = \"probe\"\nwhy = \"rules listing probe\"\nfix = \"none\"\nquery = \"(call_expression) @match\"\n";
+
+#[test]
+fn rules_list_compilable_custom_rules() {
+    let (_temp, base) = project();
+    put(&base, "sloplint.toml", CUSTOM_RULE);
+    let text = render(&RulesRequest {
+        cwd: base,
+        format: Format::Agent,
+        ..RulesRequest::default()
+    })
+    .expect("list a compilable custom rule");
+    assert!(text.contains("custom/probe"), "{text}");
+}
+
+#[test]
+fn rules_reject_an_uncompilable_custom_query() {
+    let (_temp, base) = project();
+    let broken = CUSTOM_RULE.replace("(call_expression) @match", "(broken");
+    put(&base, "sloplint.toml", &broken);
+    for id in [None, Some("custom/probe".to_string())] {
+        let error = render(&RulesRequest {
+            cwd: base.clone(),
+            id,
+            format: Format::Agent,
+            ..RulesRequest::default()
+        })
+        .expect_err("an uncompilable custom query must fail rules");
+        assert_eq!(error.exit_code(), 2);
+        assert!(error.to_string().contains("custom/probe"), "{error:?}");
+    }
+}
+
 #[test]
 fn rules_reject_missing_explicit_roots_as_usage_errors() {
     let (_temp, base) = project();

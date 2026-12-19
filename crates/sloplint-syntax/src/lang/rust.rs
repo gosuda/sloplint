@@ -1,5 +1,6 @@
 use sloplint_core::facts::{
-    AmbientKind, Assertion, Barrel, CallKind, FieldCopy, Handler, Import, Pos, WildcardArm,
+    AmbientKind, Assertion, Barrel, CallKind, FieldCopy, Handler, Import, Pos, TypeModule,
+    WildcardArm,
 };
 use tree_sitter::Node;
 
@@ -13,6 +14,8 @@ mod ambient;
 mod arms;
 mod asserts;
 mod attrs;
+mod barrel;
+pub(crate) mod boundary;
 mod calls;
 mod errors;
 mod flow;
@@ -24,13 +27,20 @@ mod sleeps;
 use ambient::ambient;
 use arms::wildcard_arm;
 use asserts::assertion;
-use calls::{call_args, callee_root, callee_text, initializes_binding, is_simple_path, macro_args};
+use calls::{
+    call_args, callee_root, callee_text, has_paste_syntax, initializes_binding, is_simple_path,
+    macro_args,
+};
 use imports::{push_use, use_facts};
 use items::{
-    barrel, call_marker, closure_head, container, function_head, handler, module_leading,
-    module_region, struct_lit, typedef,
+    call_marker, closure_head, container, function_head, handler, module_leading, module_region,
+    struct_lit, typedef,
 };
 use params::decl_names;
+
+fn identifier(value: &str) -> &str {
+    value.strip_prefix("r#").unwrap_or(value)
+}
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_item", Role::Function),
@@ -82,6 +92,9 @@ impl LangHooks for RustHooks {
 
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
         function_head(cx, n)
+    }
+    fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        boundary::untyped_throws(n, cx)
     }
     fn closure_as_function<'s>(
         &self,
@@ -169,13 +182,23 @@ impl LangHooks for RustHooks {
             return None;
         }
         let last = child_by_field(n, "macro").map_or("", |m| last_segment(text(cx, m), &["::"]));
-        (last == "paste" || last == "concat_idents").then_some("token-pasting macro")
+        if last == "concat_idents" {
+            return Some("token-pasting macro");
+        }
+        if last != "paste" {
+            return None;
+        }
+        let tt = first_named_child_matching(n, &["token_tree"])?;
+        has_paste_syntax(cx, tt).then_some("token-pasting macro")
     }
     fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
         assertion(cx, n)
     }
     fn barrel(&self, root: Node<'_>, _cx: &Cx<'_, '_>) -> Option<Barrel> {
-        barrel(root)
+        barrel::barrel(root)
+    }
+    fn type_module(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<TypeModule> {
+        barrel::type_module(cx, root)
     }
     fn block_scoped_decls(&self) -> bool {
         true

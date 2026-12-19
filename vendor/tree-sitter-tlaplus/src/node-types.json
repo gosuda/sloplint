@@ -3854,6 +3854,18 @@
           {
             "type": "identifier_ref",
             "named": true
+          },
+          {
+            "type": "infix_op_symbol",
+            "named": true
+          },
+          {
+            "type": "postfix_op_symbol",
+            "named": true
+          },
+          {
+            "type": "prefix_op_symbol",
+            "named": true
           }
         ]
       },

@@ -1,0 +1,237 @@
+================================================================================
+Sum type object case without a discriminator
+================================================================================
+
+type
+  Opt[T] = object
+    case
+    of None: discard
+    of Some: val: T
+  Shape = object
+    x, y: float
+    case
+    of Circle: r: float
+    of Rect: w, h: float
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_section
+    (type_declaration
+      (type_symbol_declaration
+        name: (identifier)
+        (generic_parameter_list
+          (parameter_declaration
+            (symbol_declaration_list
+              (symbol_declaration
+                name: (identifier))))))
+      (object_declaration
+        (field_declaration_list
+          (variant_declaration
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (discard_statement)))
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (field_declaration
+                  (symbol_declaration_list
+                    (symbol_declaration
+                      name: (identifier)))
+                  type: (type_expression
+                    (identifier)))))))))
+    (type_declaration
+      (type_symbol_declaration
+        name: (identifier))
+      (object_declaration
+        (field_declaration_list
+          (field_declaration
+            (symbol_declaration_list
+              (symbol_declaration
+                name: (identifier))
+              (symbol_declaration
+                name: (identifier)))
+            type: (type_expression
+              (identifier)))
+          (variant_declaration
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (field_declaration
+                  (symbol_declaration_list
+                    (symbol_declaration
+                      name: (identifier)))
+                  type: (type_expression
+                    (identifier)))))
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (field_declaration
+                  (symbol_declaration_list
+                    (symbol_declaration
+                      name: (identifier))
+                    (symbol_declaration
+                      name: (identifier)))
+                  type: (type_expression
+                    (identifier)))))))))))
+
+================================================================================
+Sum type object case with indented branches
+================================================================================
+
+type
+  Wide = object
+    case
+    of Empty:
+      discard
+    of Pair:
+      left: int
+      right: string
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_section
+    (type_declaration
+      (type_symbol_declaration
+        name: (identifier))
+      (object_declaration
+        (field_declaration_list
+          (variant_declaration
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (discard_statement)))
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (field_declaration
+                  (symbol_declaration_list
+                    (symbol_declaration
+                      name: (identifier)))
+                  type: (type_expression
+                    (identifier)))
+                (field_declaration
+                  (symbol_declaration_list
+                    (symbol_declaration
+                      name: (identifier)))
+                  type: (type_expression
+                    (identifier)))))))))))
+
+================================================================================
+Sum type object case sections with a colon and an else branch
+================================================================================
+
+type
+  Two = object
+    case
+    of A: discard
+    case:
+    of B: discard
+    else: x: int
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_section
+    (type_declaration
+      (type_symbol_declaration
+        name: (identifier))
+      (object_declaration
+        (field_declaration_list
+          (variant_declaration
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (discard_statement))))
+          (variant_declaration
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (discard_statement)))
+            alternative: (else_branch
+              consequence: (field_declaration_list
+                (field_declaration
+                  (symbol_declaration_list
+                    (symbol_declaration
+                      name: (identifier)))
+                  type: (type_expression
+                    (identifier)))))))))))
+
+================================================================================
+Sum type object case nested in a discriminated branch
+================================================================================
+
+type
+  Nest = object
+    case k: bool
+    of true:
+      case
+      of Inner: discard
+    of false: discard
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (type_section
+    (type_declaration
+      (type_symbol_declaration
+        name: (identifier))
+      (object_declaration
+        (field_declaration_list
+          (variant_declaration
+            (variant_discriminator_declaration
+              (symbol_declaration_list
+                (symbol_declaration
+                  name: (identifier)))
+              type: (type_expression
+                (identifier)))
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (variant_declaration
+                  alternative: (of_branch
+                    values: (expression_list
+                      (identifier))
+                    consequence: (field_declaration_list
+                      (discard_statement))))))
+            alternative: (of_branch
+              values: (expression_list
+                (identifier))
+              consequence: (field_declaration_list
+                (discard_statement)))))))))
+
+================================================================================
+Sum type object case without branches
+:error
+================================================================================
+
+type
+  Bare = object
+    case
+  After = object
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Sum type object case with a missing branch value
+:error
+================================================================================
+
+type
+  Opt[T] = object
+    case
+    of None: discard
+    of : val: T
+
+--------------------------------------------------------------------------------

@@ -126,6 +126,51 @@ func TestClock(t *testing.T) {
 }
 
 #[test]
+fn go_synctest_stored_closures_need_a_proven_call_after_the_bubble() {
+    for (inside, after, expected) in [
+        ("", "run()", &[10][..]),
+        ("run()", "run()", &[10][..]),
+        ("", "run(); run = nil", &[10][..]),
+        (
+            "",
+            r#"if run == nil { t.Fatal("missing") }; run()"#,
+            &[10][..],
+        ),
+        ("", "if nil == run { return }; run()", &[10][..]),
+        ("", "return; run()", &[]),
+        ("", "run = nil; run()", &[]),
+        ("", "{ run := func() {}; run() }; run()", &[]),
+        ("", "alias := run; alias(); run()", &[]),
+        ("", "run(); bubble := 1; _ = bubble", &[]),
+        ("", "_ = run", &[]),
+        ("run()", "", &[]),
+        ("", "bubble.Test(t, func(t *testing.T) { run() })", &[]),
+        ("", "run = func() {}; run()", &[]),
+        ("run()", "{ run := func() {}; run() }", &[]),
+        ("", "p := &run; *p = func() {}; run()", &[]),
+    ] {
+        let source = format!(
+            r#"package p
+import tm "time"
+import "testing"
+import bubble "testing/synctest"
+func TestClock(t *testing.T) {{
+    var run func()
+    bubble.Test(t, func(t *testing.T) {{
+        tm.Sleep(1)
+        go func() {{ tm.Sleep(2) }}()
+        run = func() {{ tm.Sleep(3) }}
+        {inside}
+    }})
+    {after}
+}}
+"#
+        );
+        assert_eq!(sleep_lines(Lang::Go, &source), expected, "{source}");
+    }
+}
+
+#[test]
 fn a_lookalike_synctest_package_does_not_hide_real_sleeps() {
     let source = r#"package p
 import "time"

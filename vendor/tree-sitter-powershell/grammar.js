@@ -7,16 +7,24 @@ const PREC = {
   PARAM: 6,
 };
 
+const NUMBER_TYPE = /[lLdDnNsSyY]|[uU][lLsSyY]?/;
+const HERE_HEADER_SPACE = /[ \t\v\f\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]*/;
+
 // sloplint: a command-line word may hold quoted segments that contain spaces,
 // pipes or parentheses: -x="a b", --format='%H||%P'. The segments are matched as
 // a unit inside the word token. A double-quoted segment holds no nested quote,
 // so "$($a.Replace("x","y"))" is not covered. -p:V="$($m.x)" lexes as the
 // parameter -p, a colon, and then the word V="$($m.x)".
-const WORD_SQ = /'[^']*'/.source;
-const WORD_DQ = /"([^"`]|`.)*"/.source;
+const WORD_SQ = /['\u2018-\u201B][^'\u2018-\u201B]*['\u2018-\u201B]/.source;
+const WORD_DQ = /["\u201C-\u201E]([^"`\u201C-\u201E]|`.)*["\u201C-\u201E]/.source;
+const GLOB_CHAR = /[^\[\]\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000$&(){}|;,"'\u2018-\u201E`]/;
+const BRACKET_GLOB = new RegExp('\\[' + GLOB_CHAR.source + '*-' + GLOB_CHAR.source + '*\\]');
 const UNICODE_ESC = /`u\{([0-9a-fA-F]{1,5}|0[0-9a-fA-F]{5}|10[0-9a-fA-F]{4})\}/.source;
+const NAME_ESCAPE = '(' + UNICODE_ESC + '|' + /`[^u]/.source + ')';
+const WORD_BRACED_VAR = new RegExp('\\$\\{(' + NAME_ESCAPE + '|' + /[^}`{]/.source + ')+\\}');
 const WORD_ESC = '(' + UNICODE_ESC + '|' + /`[^\r\n]/.source + ')';
 const ARGUMENT_ESC = '(' + UNICODE_ESC + '|' + /`[^\n]/.source + ')';
+const COMMAND_WORD_TAIL = wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`]/.source);
 const PARAMETER_WORD = /-+/.source +
   '(' + /[a-zA-Z_?\-]/.source + '|' + WORD_ESC + ')' +
   '(' + /[a-zA-Z0-9_?\-]/.source + '|' + WORD_ESC + ')*';
@@ -27,11 +35,93 @@ const PARAMETER_WORD = /-+/.source +
  * @param {string} plain regex source of one plain character
  */
 function wordTail(plain) {
-  return '(' + [plain, WORD_SQ, WORD_DQ, ARGUMENT_ESC].join('|') + ')*';
+  return '(' + [WORD_BRACED_VAR.source, plain, WORD_SQ, WORD_DQ, ARGUMENT_ESC].join('|') + ')*';
+}
+
+function unaryPrefix(operand) {
+  return seq(
+    choice(
+      reservedWord('-not'),
+      '!',
+      reservedWord('-bnot'),
+      '+',
+      '-',
+      reservedWord('-split'),
+      reservedWord('-isplit'),
+      reservedWord('-csplit'),
+      reservedWord('-join'),
+    ),
+    operand,
+  );
+}
+
+function unaryArgument($) {
+  return alias($._comma_free_unary_argument, $.unary_expression);
+}
+
+function argumentUnaryOperator($) {
+  return alias($._argument_unary_operator, $.expression_with_unary_operator);
+}
+
+function primaryExpressions(inArgument) {
+  const primary = inArgument ? '_argument_primary_expression' : '_primary_expression';
+  const name = (kind) => inArgument ? `_argument_${kind}` : kind;
+  const node = ($, kind) => inArgument ? alias($[name(kind)], $[kind]) : $[kind];
+  const memberSelection = ($) =>
+    seq($[primary], choice(token.immediate('.'), token.immediate('?.'), '::'), node($, 'member_name'));
+
+  return {
+    [primary]: ($) =>
+      choice(
+        $._value,
+        node($, 'member_access'),
+        node($, 'element_access'),
+        node($, 'invokation_expression'),
+        node($, 'post_increment_expression'),
+        node($, 'post_decrement_expression'),
+      ),
+
+    [name('post_increment_expression')]: ($) =>
+      prec(PREC.UNARY, seq($[primary], '++')),
+
+    [name('post_decrement_expression')]: ($) =>
+      prec(PREC.UNARY, seq($[primary], '--')),
+
+    [name('member_access')]: memberSelection,
+
+    [name('member_name')]: ($) =>
+      choice(
+        $.simple_name,
+        $.string_literal,
+        inArgument ? argumentUnaryOperator($) : $.expression_with_unary_operator,
+        $._value,
+      ),
+
+    [name('element_access')]: ($) =>
+      prec(PREC.ELEMENT_ACCESS, seq($[primary], choice(token.immediate('?['), '['), $._expression, ']')),
+
+    [name('invokation_expression')]: ($) =>
+      choice(
+        prec.dynamic(
+          1,
+          seq(
+            memberSelection($),
+            optional(seq('[', $.generic_type_arguments, ']')),
+            $.argument_list,
+          ),
+        ),
+        node($, 'invokation_foreach_expression'),
+      ),
+
+    [name('invokation_foreach_expression')]: ($) =>
+      seq($[primary], $._method_block_head, $.script_block_expression),
+  };
 }
 
 export default grammar({
   name: 'powershell',
+  word: ($) => $._command_identifier,
+  reserved: { global: ($) => [$._using_keyword] },
 
   externals: ($) => [
     $._statement_terminator,
@@ -43,6 +133,16 @@ export default grammar({
     $._elseif_branch,
     $._commented_argument,
     $._commented_redirect,
+    $._command_list_gap,
+    $._enter_interpolation,
+    $._leave_interpolation,
+    $._interpolation_quote,
+    $._doubled_interpolation_open,
+    $._doubled_interpolation_close,
+    $._dash_command_name,
+    $._dash_colon_name,
+    $._option_head,
+    $._decimal_point_number,
   ],
 
   extras: ($) => [
@@ -55,16 +155,28 @@ export default grammar({
   ],
 
   conflicts: ($) => [
-    [$._cast_operand, $.invokation_foreach_expression],
+    [$.path_command_name, $._invocation_word],
+    [$._class_base_type_spec, $._class_base_type_prefix],
+    [$._class_base, $._class_base_type_identifier],
+    [$._attached_member, $._attached_field],
+    [$._attached_receiver, $._value],
+    [$._attached_member, $._attached_method],
+    [$.attributed_variable, $.attribute],
+    [$._command_list_from_paren, $._value],
+    [$._unary_without_comma, $.invokation_foreach_expression],
+    [$.member_access, $.invokation_expression],
+    [$._argument_member_access, $._argument_invokation_expression],
     [$._literal, $.member_name],
-    [$.class_property_definition, $.attribute],
-    [$.class_method_definition, $.attribute],
-    [$.expandable_string_literal],
+    [$._literal, $._argument_member_name],
     [$.path_command_name, $._value],
+    [$._command_word_with_optional_pipeline],
+    [$._adjacent_command_arguments, $._unary_without_comma],
+    [$._adjacent_command_arguments, $.member_access, $.invokation_expression],
+    [$._adjacent_command_arguments],
     [$._statement, $.attribute],
     // sloplint: `[T]` after a parameter comma may be the next
     // parameter's attribute or a cast inside the default's array literal.
-    [$._cast_operand, $.member_access, $.invokation_expression],
+    [$._unary_without_comma, $.member_access, $.invokation_expression],
   ],
 
   rules: {
@@ -73,6 +185,7 @@ export default grammar({
     // comment-only or param-only file is a valid script.
     program: ($) =>
       seq(
+        repeat($.using_statement),
         optional($.param_block),
         optional(choice($.statement_list, $.named_block_list)),
       ),
@@ -82,13 +195,13 @@ export default grammar({
       token(
         choice(
           /#[^\r\n]*/,
-          seq('<#', repeat(choice(/[^#`]+/, /#+[^>#]/, /`.{1}|`\r?\n/)), /#+>/),
+          seq('<#', repeat(choice(/[^#]+/, /#+[^>#]/)), /#+>/),
         ),
       ),
 
     // Literal
     _literal: ($) =>
-      choice($.integer_literal, $.string_literal, $.real_literal),
+      choice($.integer_literal, $.string_literal, $.real_literal, alias($._decimal_point_number, $.real_literal)),
 
     // Integer Literals
     integer_literal: ($) =>
@@ -99,8 +212,8 @@ export default grammar({
     decimal_integer_literal: ($) =>
       token(
         seq(
-          /[0-9]+/,
-          optional(/[lLdD]/),
+          choice(/[0-9]+/, /0[bB][01]+/),
+          optional(NUMBER_TYPE),
           optional(/[kmgtpKMGTP][bB]/),
         ),
       ),
@@ -108,9 +221,8 @@ export default grammar({
     hexadecimal_integer_literal: ($) =>
       token(
         seq(
-          /0[xX]/,
-          /[0-9a-fA-F]+/,
-          optional(/[lL]/),
+          /0[xX][0-9a-fA-F]*/,
+          optional(NUMBER_TYPE),
           optional(/[kmgtpKMGTP][bB]/),
         ),
       ),
@@ -122,16 +234,19 @@ export default grammar({
           seq(
             /[0-9]+\.[0-9]+/,
             optional(token(seq(/[eE]/, optional(choice('+', '-')), /[0-9]+/))),
+            optional(NUMBER_TYPE),
             optional(/[kmgtpKMGTP][bB]/),
           ),
           seq(
             /\.[0-9]+/,
             optional(token(seq(/[eE]/, optional(choice('+', '-')), /[0-9]+/))),
+            optional(NUMBER_TYPE),
             optional(/[kmgtpKMGTP][bB]/),
           ),
           seq(
             /[0-9]+/,
             token(seq(/[eE]/, optional(choice('+', '-')), /[0-9]+/)),
+            optional(NUMBER_TYPE),
             optional(/[kmgtpKMGTP][bB]/),
           ),
         ),
@@ -151,58 +266,88 @@ export default grammar({
         // sloplint: lexical precedence keeps a text run that starts at
         // white space or `#` after a variable or an escape ("`n## x",
         // "$a ## y") from being read as a comment extra.
-        token.immediate(prec(1, /[^\$\"`]+/)),
+        token.immediate(prec(1, /[^\$"`\u201C-\u201E]+/)),
         $.variable,
-        $.sub_expression,
+        alias($._interpolated_sub_expression, $.sub_expression),
         token.immediate(/\$(`.{1}|`\r?\n|[\s\\])/),
         token.immediate(/`.{1}|`\r?\n/),
-        token.immediate('""'),
+        token.immediate(/["\u201C-\u201E]{2}/),
         $._loose_dollar,
       ),
 
-    expandable_string_literal: ($) =>
+    _doubled_interpolation_part: ($) =>
+      choice(
+        token.immediate(prec(1, /[^\$"`\u201C-\u201E]+/)),
+        $.variable,
+        alias($._interpolated_sub_expression, $.sub_expression),
+        token.immediate(/\$(`.{1}|`\r?\n|[\s\\])/),
+        token.immediate(/`[^"\r\n]|`\r?\n|`"`"/),
+        token.immediate(/["\u201C-\u201E]{2}/),
+        $._loose_dollar,
+      ),
+
+    _interpolated_sub_expression: ($) =>
       seq(
-        /\"(\s*\#*)*/, // this is a trick to avoid tree-sitter allowing comment between tokens, as string should be tokenize but powershell allow subexpression inside it...
-        repeat($._expandable_string_part),
-        token.immediate(/(\s*\#*)*\"/),
+        '$(', $._enter_interpolation,
+        field('statements', optional($.statement_list)),
+        ')', $._leave_interpolation,
+      ),
+
+    expandable_string_literal: ($) =>
+      choice(
+        seq(
+          choice(/["\u201C-\u201E](\s*\#*)*/, $._interpolation_quote),
+          repeat($._expandable_string_part),
+          choice(token.immediate(/(\s*\#*)*["\u201C-\u201E]/), $._interpolation_quote),
+        ),
+        seq(
+          alias($._doubled_interpolation_open, '""'),
+          repeat($._doubled_interpolation_part),
+          alias($._doubled_interpolation_close, '""'),
+        ),
       ),
 
     expandable_here_string_literal: ($) =>
-      seq(
-        /@\" *\r?\n/,
-        repeat(
-          choice(
-            token.immediate(/[^\$\r\n`]+/),
-            $.variable,
-            $.sub_expression,
-            // sloplint: a line that starts with a backtick must not lose half
-            // of an escape pair to the line-break token: ``````PowerShell.
-            // The break takes the whole pair.
-            token.immediate(/(\r?\n)+[^\"\$\r\n`]/),
-            token.immediate(/(\r?\n)+(`.{1}|`\r?\n)/),
-            token.immediate(/(\r?\n)+\"[^@]/),
-            $._here_string_newline,
-            $._loose_dollar,
-            token.immediate(/`.{1}|`\r?\n/),
+      choice(
+        token(seq(/@["\u201C-\u201E]/, HERE_HEADER_SPACE, /\r?\n["\u201C-\u201E]@/)),
+        seq(
+          token(seq(/@["\u201C-\u201E]/, HERE_HEADER_SPACE, /\r?\n/)),
+          repeat(
+            choice(
+              token.immediate(prec(1, /[^\$\r\n`]+/)),
+              $.variable,
+              $.sub_expression,
+              token.immediate(prec(1, /(\r?\n)+[^"\u201C-\u201E\$\r\n`]/)),
+              token.immediate(prec(1, /(\r?\n)+(`.{1}|`\r?\n)/)),
+              token.immediate(prec(1, /(\r?\n)+["\u201C-\u201E]/)),
+              $._here_string_newline,
+              $._loose_dollar,
+              token.immediate(/`.{1}|`\r?\n/),
+            ),
           ),
+          token.immediate(prec(1, /(\r?\n)+["\u201C-\u201E]@/)),
         ),
-        token.immediate(/(\r?\n)+\"@/),
       ),
 
     verbatim_string_characters: ($) =>
-      token(seq('\'', repeat(choice(/[^']+/, '\'\'')), '\'')),
+      token(seq(/['\u2018-\u201B]/, repeat(choice(/[^'\u2018-\u201B]+/, /['\u2018-\u201B]{2}/)), /['\u2018-\u201B]/)),
 
     verbatim_here_string_characters: ($) =>
       token(
         seq(
-          /@\'\s*\r?\n/,
-          repeat(choice(/[^\r\n]/, /(\r?\n)+[^\'\r\n]/, /\r?\n\'[^@]/)),
-          /(\r?\n)+\'@/,
+          /@['\u2018-\u201B]/,
+          HERE_HEADER_SPACE,
+          repeat(seq(/\r?\n/, optional(choice(
+            /[^'\u2018-\u201B\r\n][^\r\n]*/,
+            /['\u2018-\u201B][^@\r\n][^\r\n]*/,
+            /['\u2018-\u201B]/,
+          )))),
+          /\r?\n['\u2018-\u201B]@/,
         ),
       ),
 
     // Simple names
-    simple_name: ($) => /[a-zA-Z_][a-zA-Z0-9_]*/,
+    simple_name: ($) => new RustRegex(String.raw`[[\p{L}_]&&[\x00-\uFFFF]][[\p{L}\p{Nd}_]&&[\x00-\uFFFF]]*`),
 
     // Type names
     // sloplint: a type name may hold nested-type `+` and generic-arity
@@ -218,41 +363,21 @@ export default grammar({
 
     // Operators and punctuators
     assignement_operator: ($) =>
-      choice('=', '!=', '+=', '*=', '/=', '%=', '-='),
+      choice('=', '!=', '+=', '*=', '/=', '%=', '-=', '??='),
 
     file_redirection_operator: ($) =>
       choice(
-        '>',
-        '>>',
-        '2>',
-        '2>>',
-        '3>',
-        '3>>',
-        '4>',
-        '4>>',
-        '5>',
-        '5>>',
-        '6>',
-        '6>>',
-        '*>',
-        '*>>',
+        ...['', '1', '2', '3', '4', '5', '6', '*'].flatMap((stream) => [
+          token(prec(1, `${stream}>`)),
+          token(prec(1, `${stream}>>`)),
+        ]),
         '<',
       ),
 
     merging_redirection_operator: ($) =>
       choice(
-        '*>&1',
-        '2>&1',
-        '3>&1',
-        '4>&1',
-        '5>&1',
-        '6>&1',
-        '*>&2',
-        '1>&2',
-        '3>&2',
-        '4>&2',
-        '5>&2',
-        '6>&2',
+        ...['*', '2', '3', '4', '5', '6'].map((stream) => token(prec(1, `${stream}>&1`))),
+        ...['*', '1', '3', '4', '5', '6'].map((stream) => token(prec(1, `${stream}>&2`))),
       ),
 
     comparison_operator: ($) =>
@@ -335,12 +460,12 @@ export default grammar({
                   reservedWord('script:'),
                   reservedWord('using:'),
                   reservedWord('workflow:'),
-                  /[a-zA-Z0-9_]+/,
+                  /[a-zA-Z0-9_][a-zA-Z0-9_?]*|\?/,
                 ),
                 ':',
               ),
             ),
-            /[a-zA-Z0-9_]+|\?/,
+            /[a-zA-Z0-9_][a-zA-Z0-9_?]*|\?/,
           ),
         ),
         token(
@@ -355,23 +480,31 @@ export default grammar({
                   reservedWord('script:'),
                   reservedWord('using:'),
                   reservedWord('workflow:'),
-                  /[a-zA-Z0-9_]+/,
+                  /[a-zA-Z0-9_][a-zA-Z0-9_?]*|\?/,
                 ),
                 ':',
               ),
             ),
-            /[a-zA-Z0-9_]+|\?/,
+            /[a-zA-Z0-9_][a-zA-Z0-9_?]*|\?/,
           ),
         ),
         $.braced_variable,
       ),
 
-    braced_variable: ($) => /\$\{[^}]+\}/,
+    braced_variable: ($) => WORD_BRACED_VAR,
 
     // Commands
     generic_token: ($) =>
       choice(
-        $._variable_path_word,
+        token(new RegExp(/-+#/.source + COMMAND_WORD_TAIL)),
+        $._number_word,
+        seq(token(prec(1, /[+!]/)), repeat($._command_word_tail)),
+        token(new RegExp(/-[0-9]+-[0-9]/.source + COMMAND_WORD_TAIL)),
+        token(new RegExp(/-[0-9]+[a-zA-Z_?.\/]/.source + COMMAND_WORD_TAIL)),
+        seq($._option_head, alias($._command_word_sub_expression, $.sub_expression), repeat($._command_word_tail)),
+        token(new RegExp(/--+[a-zA-Z_][a-zA-Z0-9_-]*/.source + '(' + WORD_BRACED_VAR.source + '|' + /\$[a-zA-Z0-9_?]+/.source + ')' + COMMAND_WORD_TAIL)),
+        seq($._loose_dollar, repeat($._command_word_tail)),
+        $._expandable_command_word,
         // A format mark after a dash-only prefix starts a literal word.
         // Prefer this token over attached options so an unescaped comma
         // keeps its native array boundary; protected segments stay inside.
@@ -380,7 +513,7 @@ export default grammar({
             1,
             new RegExp(
               /-+[\u200B\uFEFF\u2060]/.source +
-                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source),
+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`]/.source),
             ),
           ),
         ),
@@ -392,15 +525,12 @@ export default grammar({
             1,
             new RegExp(
               /[\u200B\uFEFF\u2060]+-+/.source +
-                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source),
+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`]/.source),
             ),
           ),
         ),
         token(
           choice(
-            new RegExp(
-              /[^()$"'\-{}@|\[`&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/.source + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source),
-            ),
             // sloplint: option with an attached value, as in -I=dir,
             // --go_out=$dir or -buildmode=c-shared. A bare -Name or -Name:
             // stays a command_parameter. Commas belong to the value, as in
@@ -408,8 +538,8 @@ export default grammar({
             // (about_Parsing, argument mode).
             new RegExp(
               PARAMETER_WORD +
-                /[^a-zA-Z0-9_?\-`\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000:<>&(){}|;,"'$@\[]/.source +
-                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;"'`]/.source),
+                /[^a-zA-Z0-9_?\-`\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000:<>&(){}|;,"'\u2018-\u201E$@\[]/.source +
+                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;"'\u2018-\u201E`]/.source),
             ),
             // sloplint: dash-colon word, as in --:warning: the colon does not
             // delimit a standalone `--` token, so the whole word is one
@@ -419,59 +549,89 @@ export default grammar({
             // segment may follow the colon at once, as in `--:"warning text"`.
             new RegExp(
               /-+:/.source +
-                '(' + /[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source + '|' + WORD_SQ + '|' + WORD_DQ + '|' + ARGUMENT_ESC + ')' +
-                wordTail(/[^&,\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;"'`]/.source),
+                '(' + WORD_BRACED_VAR.source + '|' + /[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`]/.source + '|' + WORD_SQ + '|' + WORD_DQ + '|' + ARGUMENT_ESC + ')' +
+                wordTail(/[^&,\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;"'\u2018-\u201E`]/.source),
             ),
             // sloplint: bare escape sequence used as a word, as in
             // Write-Host `r`n — expandable-string content without quotes.
-            new RegExp(WORD_ESC + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source)),
-            // sloplint: word that interleaves a variable head with quoted or
-            // plain segments, as in $x"cat"$y — a single expandable word.
-            new RegExp(
-              /\$(\{[^\}]+\}|[a-zA-Z0-9_]+(:[a-zA-Z0-9_]+)?|\?)/.source +
-                '(' + WORD_SQ + '|' + WORD_DQ + ')' +
-                wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,]/.source),
-            ),
-            // sloplint: a variable head followed by `..` or by a `.` that
-            // does not open a member name is argument-mode text, as in
-            // `to $EndDate...` or `$v..$w`. `$v.foo` stays member access:
-            // neither alternative takes a single `.` before an identifier
-            // char.
-            new RegExp(
-              /\$(\{[^\}]+\}|[a-zA-Z0-9_]+(:[a-zA-Z0-9_]+)?|\?)/.source +
-                '(' +
-                  /\.{2,}[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]*/.source + '|' +
-                  /\.[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`a-zA-Z0-9_$][^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]*/.source +
-                ')',
-            ),
-            // sloplint: word that starts with a quoted segment and keeps
-            // going as one expandable argument word, as in "a"`n"b" or
-            // 'a'`n'b'. At least one continuation is required, so a bare
-            // "a" still lexes as expandable_string.
-            new RegExp(
-              '(' + WORD_SQ + '|' + WORD_DQ + ')' +
-                '(' +
-                  /[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]/.source + '|' + WORD_SQ + '|' + WORD_DQ + '|' + ARGUMENT_ESC +
-                ')+',
-            ),
+            new RegExp(WORD_ESC + wordTail(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`]/.source)),
           ),
         ),
       ),
 
-    // sloplint: variable-prefixed paths stay one argument, but expandable
-    // quoted segments must parse their variables and subexpressions.
-    _variable_path_word: ($) =>
+    _expandable_command_word: ($) =>
       seq(
-        token(/\$(\{[^\}]+\}|[a-zA-Z0-9_]+(:[a-zA-Z0-9_]+)?|\?)[\\\/]/),
-        repeat(
-          choice(
-            token.immediate(/[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000()}|;,"'`]+/),
-            token.immediate(new RegExp(ARGUMENT_ESC)),
-            token.immediate(new RegExp(WORD_SQ)),
-            seq(token.immediate('"'), $._expandable_string_literal_immediate),
-          ),
+        choice(
+          token(/[^()$"'\u2018-\u201E\-{}@|\[`&,;>\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`]*/),
+          token(prec(1, BRACKET_GLOB)),
+          token(/\[(?:\$[a-zA-Z_][a-zA-Z_0-9]*|[*?]+)\]/),
+          $._variable_command_word,
+        ),
+        repeat($._command_word_tail),
+      ),
+
+    _variable_command_word: ($) =>
+      seq(
+        $.variable,
+        choice(
+          token.immediate(prec(1, /[+\\\/*-]/)),
+          token.immediate(/\.[^&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`a-zA-Z0-9_$]/),
+          token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`\[.+\\\/*-][^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`]*/)),
+          $._command_word_segment,
         ),
       ),
+
+    _command_word_tail: ($) =>
+      choice(
+        token.immediate(prec(1, /[^$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`]+/)),
+        $._command_word_segment,
+      ),
+
+    _adjacent_command_word: ($) =>
+      prec.right(seq(
+        choice(
+          token.immediate(/[^.$&\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000(){}|;,"'\u2018-\u201E`<>:\[\]@\-#0-9]+/),
+          token.immediate(new RegExp(WORD_ESC)),
+          $._variable_command_word,
+        ),
+        repeat($._command_word_tail),
+      )),
+
+    _adjacent_command_arguments: ($) =>
+      prec.dynamic(-1, seq(
+        repeat1($._primary_expression),
+        choice(
+          $._primary_expression,
+          alias($._adjacent_command_word, $.generic_token),
+          alias(token.immediate('.'), $.generic_token),
+          alias($._adjacent_argument_list, $.array_literal_expression),
+        ),
+      )),
+
+    _adjacent_argument_list: ($) =>
+      seq(alias($._adjacent_command_word, $.generic_token), repeat1($._command_list_tail)),
+
+    _command_word_segment: ($) =>
+      choice(
+        alias($._command_word_variable, $.variable),
+        alias($._command_word_sub_expression, $.sub_expression),
+        $._loose_dollar,
+        token.immediate(new RegExp(ARGUMENT_ESC)),
+        token.immediate(new RegExp(WORD_SQ)),
+        seq(token.immediate(/["\u201C-\u201E]/), $._expandable_string_literal_immediate),
+      ),
+
+    _command_word_variable: ($) =>
+      choice(
+        token.immediate(/\$(\$|\^|([a-zA-Z0-9_]+:)?([a-zA-Z0-9_]+|\?))/),
+        alias($._command_word_braced_variable, $.braced_variable),
+      ),
+
+    _command_word_braced_variable: ($) =>
+      token.immediate(WORD_BRACED_VAR),
+
+    _command_word_sub_expression: ($) =>
+      seq(token.immediate('$('), field('statements', optional($.statement_list)), ')'),
 
     _command_token: ($) => token(/[^\(\)\{\}\s;\&]+/),
 
@@ -489,12 +649,18 @@ export default grammar({
     // Parameters
     command_parameter: ($) =>
       choice(
+        token(new RustRegex(String.raw`-[[\p{L}]&&[\x80-\uFFFF]][[\p{L}\p{Nd}_?\-]&&[\x00-\uFFFF]]*`)),
+        token(/-[a-zA-Z_][a-zA-Z0-9_-]*\$[a-zA-Z0-9_?$#\/+\-]*/),
+        seq(
+          token(/-[a-zA-Z_][a-zA-Z0-9_-]*\$[a-zA-Z0-9_?$#\/+\-]*:/),
+          choice($.generic_token, $._command_argument_list),
+        ),
         token(
           choice(
             // `-Name`, `-Name1`, `--long-flag`, `-A5`
             new RegExp(PARAMETER_WORD),
             // `--format=%H`, `--pretty=format:"%B"`: a native option with an attached value
-            /--?[a-zA-Z_][a-zA-Z0-9_\-]*=([^\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000"'`;|&(){}]|"[^"\r\n]*"|'[^'\r\n]*')*/,
+            /--?[a-zA-Z_][a-zA-Z0-9_\-]*=([^\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000"'\u2018-\u201E`;|&(){}]|"[^"\r\n]*"|'[^'\r\n]*')*/,
           ),
         ),
         // A bare `--` or `-` argument (see scanner.c).
@@ -525,6 +691,34 @@ export default grammar({
         ')',
       ),
 
+    using_statement: ($) =>
+      prec.right(seq(
+        alias($._using_keyword, 'using'),
+        $._using_gap,
+        choice(
+          seq(reservedWord('namespace'), $._using_gap, field('namespace', choice($.using_namespace, alias($._using_string, $.string_literal)))),
+          seq(reservedWord('assembly'), $._using_gap, field('assembly', choice($.using_path, alias($._using_string, $.string_literal)))),
+          seq(
+            reservedWord('module'),
+            $._using_gap,
+            field('module', choice($.using_path, alias($._using_string, $.string_literal), alias($._using_module_spec, $.hash_literal_expression))),
+          ),
+        ),
+        $._statement_terminator,
+        repeat(';'),
+      )),
+
+    _using_gap: ($) => seq(
+      $._using_space,
+      repeat(seq($.comment, $._using_space)),
+    ),
+
+    _using_module_spec: ($) => seq(token.immediate('@{'), $.hash_literal_body, '}'),
+    _using_space: () => token.immediate(repeat1(choice(/[ \t]+/, /`\r?\n/))),
+    _using_string: () => token.immediate(choice(/'([^']|'')*'/, /"([^"$\x00-\x1f]|"")*"/)),
+    using_namespace: () => token.immediate(/[a-zA-Z_]\w*(\.[a-zA-Z_]\w*)*/),
+    using_path: () => token.immediate(/[^\s;|&(){}<>"'`#$]+/),
+
     parameter_list: ($) =>
       seq($.script_parameter, repeat(seq(',', $.script_parameter))),
 
@@ -543,7 +737,11 @@ export default grammar({
         field('statement_list', $.statement_list),
       ),
 
-    named_block_list: ($) => repeat1($.named_block),
+    named_block_list: ($) => choice(
+      repeat1($.named_block),
+      seq(repeat($.named_block), alias($._clean_block, $.named_block), repeat($.named_block)),
+    ),
+    _clean_block: ($) => seq(alias(reserved(caseInsensitive('clean')), $.block_name), $.statement_block),
 
     named_block: ($) => seq($.block_name, $.statement_block),
 
@@ -575,13 +773,6 @@ export default grammar({
           $.inlinescript_statement,
           $.parallel_statement,
           $.sequence_statement,
-          // sloplint: attributes may precede any statement (PSSA
-            // suppression is written this way): [Attr('x','')] $x = 1.
-          seq(
-            repeat1(alias($._parenthesized_attribute, $.attribute)),
-            $.pipeline,
-            $._statement_terminator,
-          ),
           seq($.pipeline, $._statement_terminator),
           // `npm run dev &` (PowerShell 7): runs the pipeline as a background job
           seq($.pipeline, $.background_operator),
@@ -783,7 +974,7 @@ export default grammar({
     _param_then_body: ($) =>
       seq($.param_block, field('script_block_body', $.script_block_body)),
 
-    function_name: ($) => $._command_token,
+    function_name: () => token(repeat1(choice(/[^(){}\s;&`]+/, new RegExp(NAME_ESCAPE)))),
 
     function_parameter_declaration: ($) =>
       seq('(', optional($.parameter_list), ')'),
@@ -899,6 +1090,14 @@ export default grammar({
           field('command_elements', optional($.command_elements)),
         ),
         seq(
+          field('command_name', alias($._dash_command_name, $.command_name)),
+          field('command_elements', optional(alias($._dash_elements, $.command_elements))),
+        ),
+        seq(
+          field('command_name', alias($._dash_colon_name, $.command_name)),
+          field('command_elements', optional(alias($._colon_elements, $.command_elements))),
+        ),
+        seq(
           $.command_invokation_operator,
           // optional($.command_module),
           field('command_name', $.command_name_expr),
@@ -914,7 +1113,7 @@ export default grammar({
     _expandable_string_literal_immediate: ($) =>
       seq(
         repeat($._expandable_string_part),
-        token.immediate('"'),
+        token.immediate(/["\u201C-\u201E]/),
       ),
 
     _string_literal_immediate: ($) =>
@@ -923,13 +1122,29 @@ export default grammar({
         '\'',
       ),
 
+    _literal_parens: ($) => seq(
+      repeat(choice(token.immediate(/[^()]+/), seq(token.immediate('('), $._literal_parens))),
+      token.immediate(')'),
+    ),
+
+    _command_identifier: () => /[^0-9\{\}\(\);,\|\&`"'\u2018-\u201E\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\r\n\[\]\+\-\*\/\$@<\!][^\{\}\(\);,\|\&`"'\u2018-\u201E\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\r\n\[\]\+\-\*\/\$@<\!]*/,
+
+    _using_keyword: () => token(prec(PREC.KEYWORD, new RegExp(caseInsensitive('using')))),
+
     command_name: ($) =>
       seq(
         choice(
-          /[^\{\}\(\);,\|\&`"'\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\r\n\[\]\+\-\*\/\$@<\!]+/,
+          '/',
+          /`"/,
+          $._command_identifier,
+          token(new RegExp(/[a-zA-Z_][a-zA-Z_0-9-]*/.source + '(' + WORD_BRACED_VAR.source + '|' + /[+$][a-zA-Z0-9_?.:+-]+/.source + ')')),
+          seq(token(/[a-zA-Z_][a-zA-Z_0-9-]*\$\(/), $._literal_parens),
+          /[+*/%!-]=|\?\?=/,
+          /[0-9]+\.?[a-zA-Z_][a-zA-Z0-9_]*/,
           // tree-sitter does not allow to control lexer
           // each start keyword into _statement rule must be present here
           // https://github.com/airbus-cert/tree-sitter-powershell/issues/24
+          new RegExp(caseInsensitive('using-')),
           new RegExp(caseInsensitive('break-')),
           new RegExp(caseInsensitive('continue-')),
           new RegExp(caseInsensitive('throw-')),
@@ -959,14 +1174,18 @@ export default grammar({
           new RegExp(caseInsensitive('process-')),
           new RegExp(caseInsensitive('end-')),
           new RegExp(caseInsensitive('dynamicparam-')),
+          new RegExp(caseInsensitive('clean-')),
         ),
         repeat(
           choice(
-            token.immediate(/[^\{\}\(\);,\|\&`"'\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\r\n]+/),
+            token.immediate(/[^$\{\}\(\);,\|\&`"'\u2018-\u201E\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\r\n]+/),
+            token.immediate(/\$[a-zA-Z0-9_?.:+-]*/),
+            seq(token.immediate('$('), $._literal_parens),
+            $._command_word_braced_variable,
             // An attached backtick consumes CR inside the command token;
             // the following LF remains a statement boundary.
             token.immediate(new RegExp(ARGUMENT_ESC)),
-            seq(token.immediate('"'), $._expandable_string_literal_immediate),
+            seq(token.immediate(/["\u201C-\u201E]/), $._expandable_string_literal_immediate),
             seq(token.immediate('\''), $._string_literal_immediate),
             token.immediate('""'),
             token.immediate('\'\''),
@@ -975,40 +1194,70 @@ export default grammar({
       ),
 
     // sloplint: `/` is a path separator too: . $PSScriptRoot/x.ps1, ./build.ps1.
-    path_command_name_token: ($) => /[0-9a-zA-Z_?\-\.\\\/]+/,
+    path_command_name_token: ($) => /[0-9a-zA-Z_?\-\\\/][0-9a-zA-Z_?\-.\\\/]*|\.[.\\\/][a-zA-Z_0-9?.\-\\\/]*/,
 
     // Use to parse command path
     path_command_name: ($) =>
-      repeat1(choice($.path_command_name_token, $.variable)),
+      repeat1(choice($.variable, $.path_command_name_token)),
 
     command_name_expr: ($) =>
-      choice($.command_name, $.path_command_name, $._primary_expression),
+      choice(
+        $.path_command_name,
+        $._primary_expression,
+        alias($._invocation_word, $.command_name),
+      ),
+    _invocation_word: ($) => seq(
+      choice($.path_command_name_token, $._command_identifier),
+      repeat($._command_word_tail),
+    ),
 
     command_elements: ($) => prec.right(repeat1($._command_element)),
+    _colon_elements: ($) => prec.right(choice(
+      repeat1($._command_element),
+      seq(choice($.generic_token, $._command_argument_list), repeat($._command_element)),
+    )),
+    _dash_elements: ($) => prec.right(choice(
+      repeat1($._command_element),
+      seq(alias($._dotted_word, $.generic_token), repeat($._command_element)),
+    )),
+    _dotted_word: () => token.immediate(/\.[a-zA-Z_][a-zA-Z0-9_-]*/),
+    _dotted_word_list: ($) => seq(alias($._dotted_word, $.generic_token), repeat1($._command_list_tail)),
 
     _command_element: ($) =>
       prec.right(
         choice(
           $.command_parameter,
+          seq($.command_parameter, alias($._dotted_word, $.generic_token)),
+          seq($.command_parameter, alias($._dotted_word_list, $.array_literal_expression)),
           // Keep the separator and its comment guard in one command argument.
           // Comments remain extras before the existing parameter and word rules.
+          seq($.command_argument_sep, $._commented_argument, $.command_parameter),
           seq(
             $.command_argument_sep,
-            $._commented_argument,
-            choice(
-              $.command_parameter,
-              seq(
-                choice($.generic_token, $._command_argument_list),
-                optional(seq($.argument_list, repeat($._argument_member_tail))),
-              ),
-            ),
+            optional($._commented_argument),
+            $._command_word_with_optional_pipeline,
           ),
+          $._attached_member,
           seq(
-            $._command_argument,
+            choice(
+              seq($.command_argument_sep, $._adjacent_command_arguments),
+              seq($.command_argument_sep, $._list_with_adjacent_argument),
+              seq($.command_argument_sep, $._commented_argument, $._command_argument_list),
+              $._command_argument,
+            ),
             optional(seq($.argument_list, repeat($._argument_member_tail))),
           ),
           $.redirection,
           $.stop_parsing,
+        ),
+      ),
+
+    _command_word_with_optional_pipeline: ($) =>
+      choice(
+        $.generic_token,
+        prec.dynamic(
+          -1,
+          seq($.generic_token, $.parenthesized_expression, repeat($._argument_member_tail)),
         ),
       ),
 
@@ -1017,8 +1266,22 @@ export default grammar({
     // argument, like the first argument_list.
     _argument_member_tail: ($) =>
       prec.right(
-        seq(token.immediate('.'), $.member_name, optional($.argument_list)),
+        seq(choice(token.immediate('.'), token.immediate('?.')), $.member_name, optional($.argument_list)),
       ),
+
+    _attached_receiver: ($) => choice(
+      $.parenthesized_expression,
+      $._attached_member,
+    ),
+    _attached_member: ($) => prec.dynamic(-1, choice(
+      alias($._attached_field, $.member_access),
+      alias($._attached_method, $.invokation_expression),
+      alias($._attached_index, $.element_access),
+      seq($._attached_receiver, alias(token.immediate('.'), $.generic_token)),
+    )),
+    _attached_field: ($) => seq($._attached_receiver, token.immediate('.'), $.member_name),
+    _attached_method: ($) => seq($._attached_field, $.argument_list),
+    _attached_index: ($) => seq($._attached_receiver, token.immediate('['), $._expression, ']'),
 
     // Stop parsing is a token that end the parsing of command line
     stop_parsing: ($) => /--%[^\r\n]*/,
@@ -1051,7 +1314,7 @@ export default grammar({
       prec.right(
         PREC.PARAM,
         choice(
-          seq($.command_argument_sep, optional($.generic_token)),
+          $.command_argument_sep,
           seq($.command_argument_sep, $._command_argument_list),
           alias($._command_list_from_paren, $.array_literal_expression),
           $.parenthesized_expression,
@@ -1068,27 +1331,44 @@ export default grammar({
         alias($._command_list_from_word, $.array_literal_expression),
       ),
 
+    _list_with_adjacent_argument: ($) => seq(
+      alias($._list_with_comma, $.array_literal_expression),
+      choice(
+        alias($._adjacent_numeric_list, $.array_literal_expression),
+        alias($._adjacent_command_word, $.generic_token)
+      )
+    ),
+    _list_with_comma: ($) => prec.left(seq(
+      choice($.generic_token, alias($._unary_without_comma, $.unary_expression)),
+      repeat1($._command_list_tail),
+    )),
+    _adjacent_numeric_list: ($) => seq($.integer_literal, repeat($._command_list_tail)),
+
     _command_list_from_expression: ($) =>
       prec.left(
-        seq($.unary_expression, repeat(seq(',', $._command_list_element))),
+        seq(alias($._unary_without_comma, $.unary_expression), repeat($._command_list_tail)),
       ),
 
     _command_list_from_word: ($) =>
-      prec.left(
-        seq($.generic_token, repeat1(seq(',', $._command_list_element))),
-      ),
+      prec.left(seq($.generic_token, repeat1($._command_list_tail))),
 
     _command_list_from_paren: ($) =>
-      prec.left(
-        seq($.parenthesized_expression, repeat1(seq(',', $._command_list_element))),
+      prec.left(seq($.parenthesized_expression, repeat1($._command_list_tail))),
+
+    _command_list_tail: ($) =>
+      seq(
+        optional($._command_list_gap),
+        ',',
+        choice(
+          $.generic_token,
+          alias($._unary_without_comma, $.unary_expression),
+          alias($._command_list_parameter, $.generic_token),
+        ),
       ),
 
-    _command_list_element: ($) =>
-      choice(
-        $.generic_token,
-        $.unary_expression,
-        alias($._command_list_parameter, $.generic_token),
-      ),
+    _number_word: () => token(prec(1, new RegExp(
+      /[-+]?(?:[0-9]+(?:[.][0-9]+)?|[.][0-9]+)(?:[eE][-+]?[0-9]+)?/.source + '(' + WORD_DQ + '|' + WORD_SQ + ')' + COMMAND_WORD_TAIL,
+    ))),
 
     _command_list_parameter: ($) =>
       token(new RegExp(PARAMETER_WORD)),
@@ -1110,36 +1390,73 @@ export default grammar({
     redirected_file_name: ($) =>
       choice(
         // Attached-option words keep the preceding comment outside the gap.
-        seq($.command_argument_sep, $._commented_redirect, $.generic_token),
+        seq($.command_argument_sep, optional($._commented_redirect), $.generic_token),
         $._command_argument,
         $._primary_expression,
         $.generic_token,
       ),
 
     // Class
-    class_attribute: ($) =>
-      choice(token(reservedWord('hidden')), token(reservedWord('static'))),
+    _class_hidden: ($) => token(reservedWord('hidden')),
+    _class_static: ($) => token(reservedWord('static')),
+
+    // sloplint: a consumed modifier is no longer a lexer candidate. Exclude
+    // the exact spellings even then; at equal precedence the longer name wins.
+    _class_method_name: ($) => {
+      const start = String.raw`[[\p{L}_]&&[\x00-\uFFFF]--[hHsS]]`;
+      const part = String.raw`[[\p{L}\p{Nd}_]&&[\x00-\uFFFF]]`;
+      const except = (word) => {
+        let tail = `${part}+`;
+        for (let i = word.length - 1; i > 0; i--) {
+          const letter = caseInsensitive(word[i]);
+          tail = `(${letter}${tail}|[${part}--${letter}]${part}*)?`;
+        }
+        return caseInsensitive(word[0]) + tail;
+      };
+      return token(prec(PREC.KEYWORD, new RustRegex(
+        `${start}${part}*|${except('hidden')}|${except('static')}`,
+      )));
+    },
+
+    _class_member_prefix: ($) => {
+      const attribute = alias($._parenthesized_attribute, $.attribute);
+      const modifier = (keyword) =>
+        seq(alias(keyword, $.class_attribute), repeat(attribute));
+      const hidden = modifier($._class_hidden);
+      const staticModifier = modifier($._class_static);
+      const type = seq($.type_literal, repeat(attribute));
+      const startingWith = (first, second, third) =>
+        seq(first, optional(choice(
+          seq(second, optional(third)),
+          seq(third, optional(second)),
+        )));
+      return choice(
+        repeat1(attribute),
+        seq(repeat(attribute), choice(
+          startingWith(type, hidden, staticModifier),
+          startingWith(hidden, staticModifier, type),
+          startingWith(staticModifier, type, hidden),
+        )),
+      );
+    },
 
     class_property_definition: ($) =>
       seq(
-        optional($.attribute),
-        repeat($.class_attribute),
-        optional($.type_literal),
+        optional($._class_member_prefix),
         $.variable,
         optional(seq('=', $._expression)),
       ),
 
-    class_method_parameter: ($) => seq(optional($.type_literal), $.variable),
+    class_method_parameter: ($) =>
+      seq(optional($.type_literal), $.variable, optional($.script_parameter_default)),
 
     class_method_parameter_list: ($) =>
       seq($.class_method_parameter, repeat(seq(',', $.class_method_parameter))),
 
     class_method_definition: ($) =>
       seq(
-        optional($.attribute),
-        repeat($.class_attribute),
-        optional($.type_literal),
-        $.simple_name,
+        optional($._class_member_prefix),
+        alias($._class_method_name, $.simple_name),
         '(',
         optional($.class_method_parameter_list),
         ')',
@@ -1156,6 +1473,42 @@ export default grammar({
         '}',
       ),
 
+    // sloplint: pwsh reads each base type with its TypeNameRule, so a base
+    // may be qualified or generic: class C : System.Collections.IEnumerable,
+    // System.IEquatable[Object] {}. A plain base stays a simple_name. A
+    // qualified or generic base takes the type_spec shape of a type literal;
+    // its first segment lexes as the simple_name valid after `:` or `,`.
+    _class_base: ($) =>
+      choice($.simple_name, alias($._class_base_type_spec, $.type_spec)),
+
+    _class_base_type_spec: ($) =>
+      choice(
+        alias($._class_base_type_name, $.type_name),
+        seq(
+          alias($._class_base_generic_type_name, $.generic_type_name),
+          $.generic_type_arguments,
+          ']',
+        ),
+      ),
+
+    _class_base_type_name: ($) =>
+      seq($._class_base_type_prefix, '.', $.type_identifier),
+
+    _class_base_generic_type_name: ($) =>
+      seq($._class_base_type_prefix, '['),
+
+    _class_base_type_prefix: ($) =>
+      alias(
+        choice(
+          $._class_base_type_identifier,
+          $._class_base_type_name,
+        ),
+        $.type_name,
+      ),
+
+    _class_base_type_identifier: ($) =>
+      alias($.simple_name, $.type_identifier),
+
     // sloplint: attributes may precede class and enum definitions:
     // [DscResource()] class R {}, [Flags()] enum E {}. pwsh also reports
     // CustomAttributeTypeNotFound for an unknown attribute type here, which
@@ -1165,13 +1518,13 @@ export default grammar({
         optional($.attribute_list),
         token(reservedWord('class')),
         $.simple_name,
-        optional(seq(':', $.simple_name, repeat(seq(',', $.simple_name)))),
+        optional(seq(':', $._class_base, repeat(seq(',', $._class_base)))),
         '{',
         repeat(
           choice(
             seq(
               $.class_property_definition,
-              $._statement_terminator,
+              alias($._statement_terminator, 'class_property_terminator'),
               repeat(';'),
             ),
             $.class_method_definition,
@@ -1186,17 +1539,16 @@ export default grammar({
         optional($.attribute_list),
         token(reservedWord('enum')),
         $.simple_name,
+        optional(seq(':', $._class_base, repeat($._rank))),
         '{',
         repeat(seq($.enum_member, $._statement_terminator, repeat(';'))),
         '}',
       ),
 
     enum_member: ($) =>
-      seq($.simple_name, optional(seq('=', $.integer_literal))),
+      seq($.simple_name, optional(seq('=', $._expression))),
 
     // Expressions
-    // sloplint: PowerShell 7 ternary: $a ? "x" : "y". The condition is a
-    // binary expression; the branches are expressions or nested ternaries.
     _expression: ($) => choice($.logical_expression, $.ternary_expression),
 
     ternary_expression: ($) =>
@@ -1245,14 +1597,20 @@ export default grammar({
     comparison_expression: ($) =>
       prec.left(
         choice(
-          $.additive_expression,
+          $._comparison_operand,
           seq(
             $.comparison_expression,
             $.comparison_operator,
-            $.additive_expression,
+            $._comparison_operand,
           ),
         ),
       ),
+
+    _comparison_operand: ($) =>
+      choice($.additive_expression, $.null_coalescing_expression),
+
+    null_coalescing_expression: ($) =>
+      seq($._comparison_operand, '??', $.additive_expression),
 
     additive_expression: ($) =>
       prec.left(
@@ -1299,22 +1657,16 @@ export default grammar({
 
     unary_expression: ($) =>
       prec.right(
-        choice($._primary_expression, $.expression_with_unary_operator),
+        choice($._primary_expression, $.expression_with_unary_operator, $.attributed_variable),
       ),
 
     expression_with_unary_operator: ($) =>
       choice(
         seq(',', $.unary_expression),
-        seq(reservedWord('-not'), $.unary_expression),
-        seq('!', $.unary_expression),
-        seq(reservedWord('-bnot'), $.unary_expression),
-        seq('+', $.unary_expression),
-        seq('-', $.unary_expression),
+        unaryPrefix($.unary_expression),
         $.pre_increment_expression,
         $.pre_decrement_expression,
         $.cast_expression,
-        seq(reservedWord('-split'), $.unary_expression),
-        seq(reservedWord('-join'), $.unary_expression),
       ),
 
     pre_increment_expression: ($) => seq('++', $.unary_expression),
@@ -1323,12 +1675,13 @@ export default grammar({
     cast_expression: ($) =>
       prec(
         PREC.CAST,
-        seq($.type_literal, alias($._cast_operand, $.unary_expression)),
+        seq($.type_literal, choice(
+          alias($._unary_without_comma, $.unary_expression), $.attributed_variable,
+        )),
       ),
 
-    // sloplint: a cast operand may not begin with `,` — that comma is a
-    // parameter or array separator, as in param($T = [Exception], $M).
-    _cast_operand: ($) =>
+    // Commas separate parameters after casts and elements in command arguments.
+    _unary_without_comma: ($) =>
       choice(
         $._primary_expression,
         alias(
@@ -1339,29 +1692,17 @@ export default grammar({
 
     _expression_with_unary_operator_no_comma: ($) =>
       choice(
-        seq(reservedWord('-not'), $.unary_expression),
-        seq('!', $.unary_expression),
-        seq(reservedWord('-bnot'), $.unary_expression),
-        seq('+', $.unary_expression),
-        seq('-', $.unary_expression),
+        unaryPrefix($.unary_expression),
         $.pre_increment_expression,
         $.pre_decrement_expression,
         $.cast_expression,
-        seq(reservedWord('-split'), $.unary_expression),
-        seq(reservedWord('-join'), $.unary_expression),
       ),
 
-    attributed_variable: ($) => seq($.type_literal, $.variable),
+    attributed_variable: ($) => seq(
+      alias($._parenthesized_attribute, $.attribute), repeat($.attribute), $.variable,
+    ),
 
-    _primary_expression: ($) =>
-      choice(
-        $._value,
-        $.member_access,
-        $.element_access,
-        $.invokation_expression,
-        $.post_increment_expression,
-        $.post_decrement_expression,
-      ),
+    ...primaryExpressions(false),
 
     _value: ($) =>
       choice(
@@ -1375,7 +1716,7 @@ export default grammar({
         $.variable,
       ),
 
-    parenthesized_expression: ($) => seq('(', $.pipeline, $._statement_terminator, ')'),
+    parenthesized_expression: ($) => seq('(', $.pipeline, optional($.background_operator), $._statement_terminator, ')'),
 
     sub_expression: ($) =>
       seq('$(', field('statements', optional($.statement_list)), ')'),
@@ -1406,60 +1747,6 @@ export default grammar({
 
     key_expression: ($) => choice($.simple_name, $.unary_expression),
 
-    post_increment_expression: ($) =>
-      prec(PREC.UNARY, seq($._primary_expression, '++')),
-
-    post_decrement_expression: ($) =>
-      prec(PREC.UNARY, seq($._primary_expression, '--')),
-
-    member_access: ($) =>
-      prec.left(
-        choice(
-          seq($._primary_expression, token.immediate('.'), $.member_name),
-          seq($._primary_expression, '::', $.member_name),
-        ),
-      ),
-
-    member_name: ($) =>
-      choice(
-        $.simple_name,
-        $.string_literal,
-        $.expression_with_unary_operator,
-        $._value,
-      ),
-
-    element_access: ($) =>
-      prec(
-        PREC.ELEMENT_ACCESS,
-        seq($._primary_expression, '[', $._expression, ']'),
-      ),
-
-    invokation_expression: ($) =>
-      choice(
-        seq(
-          $._primary_expression,
-          token.immediate('.'),
-          $.member_name,
-          $.argument_list,
-        ),
-        seq($._primary_expression, '::', $.member_name, $.argument_list),
-        $.invokation_foreach_expression,
-      ),
-
-    // sloplint: a method name may take a script block with no parentheses
-    // when the brace follows the name at once: $a.Where{ $_ },
-    // $a.ForEach{ $_ }, $a::M{ $_ }. The external scanner lexes `.Name` or
-    // `::Name` as one token only when `{` follows at once, so
-    // `$a.ForEach({ $_ })` and `$a.Name` keep their usual shapes. The node
-    // keeps the kind invokation_foreach_expression and the block keeps the
-    // kind script_block_expression, as the upstream `.foreach` rule did.
-    invokation_foreach_expression: ($) =>
-      seq(
-        $._primary_expression,
-        $._method_block_head,
-        $.script_block_expression,
-      ),
-
     argument_list: ($) =>
       seq(
         '(',
@@ -1472,7 +1759,24 @@ export default grammar({
         seq($.argument_expression, repeat(seq(',', $.argument_expression))),
       ),
 
-    argument_expression: ($) => $.logical_argument_expression,
+    argument_expression: ($) => $._argument_operand,
+
+    _argument_operand: ($) =>
+      choice(
+        $.logical_argument_expression,
+        alias($._ternary_argument_expression, $.ternary_expression),
+      ),
+
+    _ternary_argument_expression: ($) =>
+      prec.right(
+        seq(
+          $.logical_argument_expression,
+          '?',
+          $._argument_operand,
+          ':',
+          $._argument_operand,
+        ),
+      ),
 
     logical_argument_expression: ($) =>
       prec.left(
@@ -1512,14 +1816,20 @@ export default grammar({
     comparison_argument_expression: ($) =>
       prec.left(
         choice(
-          $.additive_argument_expression,
+          $._comparison_argument_operand,
           seq(
             $.comparison_argument_expression,
             $.comparison_operator,
-            $.additive_argument_expression,
+            $._comparison_argument_operand,
           ),
         ),
       ),
+
+    _comparison_argument_operand: ($) =>
+      choice($.additive_argument_expression, $.null_coalescing_argument_expression),
+
+    null_coalescing_argument_expression: ($) =>
+      seq($._comparison_argument_operand, '??', $.additive_argument_expression),
 
     additive_argument_expression: ($) =>
       prec.left(
@@ -1560,12 +1870,39 @@ export default grammar({
     range_argument_expression: ($) =>
       prec.left(
         choice(
-          $.unary_expression,
-          seq($.range_argument_expression, '..', $.unary_expression),
+          unaryArgument($),
+          seq($.range_argument_expression, '..', unaryArgument($)),
         ),
       ),
 
-    type_literal: ($) => seq('[', $.type_spec, ']'),
+    ...primaryExpressions(true),
+
+    _comma_free_unary_argument: ($) =>
+      prec.right(choice($._argument_primary_expression, argumentUnaryOperator($))),
+
+    _argument_unary_operator: ($) =>
+      choice(
+        unaryPrefix(unaryArgument($)),
+        alias($._argument_pre_increment, $.pre_increment_expression),
+        alias($._argument_pre_decrement, $.pre_decrement_expression),
+        alias($._argument_cast, $.cast_expression),
+      ),
+
+    _argument_pre_increment: ($) => seq('++', unaryArgument($)),
+    _argument_pre_decrement: ($) => seq('--', unaryArgument($)),
+
+    _argument_cast: ($) =>
+      prec(PREC.CAST, seq($.type_literal, unaryArgument($))),
+
+    type_literal: ($) => seq('[', $.type_spec, optional($._assembly_qualification), ']'),
+
+    _assembly_qualification: ($) => seq(
+      ',',
+      choice($._assembly_component, seq(',', optional($._assembly_component))),
+      repeat(seq(',', optional($._assembly_component))),
+    ),
+
+    _assembly_component: () => seq(/[a-zA-Z0-9_.+-]+/, optional(seq('=', /[a-zA-Z0-9_.+-]+/))),
 
     // sloplint: array ranks may repeat after an array or generic type
     // (int[][], List[int][]), and a generic argument may be wrapped in its
@@ -1593,7 +1930,7 @@ export default grammar({
       ),
 
     _generic_type_argument: ($) =>
-      choice($.type_spec, seq('[', $.type_spec, ']')),
+      choice($.type_spec, seq('[', $.type_spec, optional($._assembly_qualification), ']')),
 
     // Attributes
     attribute_list: ($) => repeat1($.attribute),

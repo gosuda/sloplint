@@ -354,7 +354,7 @@ fn nests_block_comment(lang: Lang) -> bool {
 /// Callee text with the language's `/* */` and `//` comments removed, or
 /// `None` when the text holds no marker the language owns. String members
 /// stay intact: a marker inside `'...'` or `"..."` is code, not a comment.
-fn strip_comments(callee: &str, lang: Lang) -> Option<String> {
+pub(crate) fn strip_comments(callee: &str, lang: Lang) -> Option<String> {
     let block = strips_block_comment(lang);
     let line = strips_line_comment(lang);
     if (!block || !callee.contains("/*")) && (!line || !callee.contains("//")) {

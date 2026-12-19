@@ -8,3 +8,9 @@ func RenderGreeting(name string, loud bool) string {
 	}
 	return name
 }
+
+func LogLine(name string, loud bool) string {
+	return RenderLogLine(name, loud)
+}
+
+var LogLineHandler = LogLine

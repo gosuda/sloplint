@@ -1,0 +1,188 @@
+================================================================================
+parenthesized make and new accept type operands
+================================================================================
+
+package main
+
+func f() {
+	_ = (new)([]int)
+	_ = (make)([]int, 1)
+	_ = ((make))(map[string]int)
+	_ = ( /* outer */ ( /* inner */ new /* name */ ) ) /* call */ (*[]int)
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause
+    (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (assignment_statement
+          left: (expression_list
+            (identifier))
+          right: (expression_list
+            (call_expression
+              function: (parenthesized_expression
+                (identifier))
+              arguments: (argument_list
+                (slice_type
+                  element: (type_identifier))))))
+        (assignment_statement
+          left: (expression_list
+            (identifier))
+          right: (expression_list
+            (call_expression
+              function: (parenthesized_expression
+                (identifier))
+              arguments: (argument_list
+                (slice_type
+                  element: (type_identifier))
+                (int_literal)))))
+        (assignment_statement
+          left: (expression_list
+            (identifier))
+          right: (expression_list
+            (call_expression
+              function: (parenthesized_expression
+                (parenthesized_expression
+                  (identifier)))
+              arguments: (argument_list
+                (map_type
+                  key: (type_identifier)
+                  value: (type_identifier))))))
+        (assignment_statement
+          left: (expression_list
+            (identifier))
+          right: (expression_list
+            (call_expression
+              function: (parenthesized_expression
+                (comment)
+                (parenthesized_expression
+                  (comment)
+                  (identifier)
+                  (comment)))
+              (comment)
+              arguments: (argument_list
+                (pointer_type
+                  (slice_type
+                    element: (type_identifier)))))))))))
+
+================================================================================
+parenthesized ordinary and shadowed calls keep expression arguments
+================================================================================
+
+package main
+
+func f(new func(int) int, make func(...int) int, x int, xs []int) {
+	_ = (f)(x)
+	_ = (new)(x)
+	_ = ((make))(x, xs...,)
+	_ = (make)([]int{1}...)
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause
+    (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration
+        name: (identifier)
+        type: (function_type
+          parameters: (parameter_list
+            (parameter_declaration
+              type: (type_identifier)))
+          result: (type_identifier)))
+      (parameter_declaration
+        name: (identifier)
+        type: (function_type
+          parameters: (parameter_list
+            (variadic_parameter_declaration
+              type: (type_identifier)))
+          result: (type_identifier)))
+      (parameter_declaration
+        name: (identifier)
+        type: (type_identifier))
+      (parameter_declaration
+        name: (identifier)
+        type: (slice_type
+          element: (type_identifier))))
+    body: (block
+      (statement_list
+        (assignment_statement
+          left: (expression_list
+            (identifier))
+          right: (expression_list
+            (call_expression
+              function: (parenthesized_expression
+                (identifier))
+              arguments: (argument_list
+                (identifier)))))
+        (assignment_statement
+          left: (expression_list
+            (identifier))
+          right: (expression_list
+            (call_expression
+              function: (parenthesized_expression
+                (identifier))
+              arguments: (argument_list
+                (identifier)))))
+        (assignment_statement
+          left: (expression_list
+            (identifier))
+          right: (expression_list
+            (call_expression
+              function: (parenthesized_expression
+                (parenthesized_expression
+                  (identifier)))
+              arguments: (argument_list
+                (identifier)
+                (variadic_argument
+                  (identifier))))))
+        (assignment_statement
+          left: (expression_list
+            (identifier))
+          right: (expression_list
+            (call_expression
+              function: (parenthesized_expression
+                (identifier))
+              arguments: (argument_list
+                (variadic_argument
+                  (composite_literal
+                    type: (slice_type
+                      element: (type_identifier))
+                    body: (literal_value
+                      (literal_element
+                        (int_literal)))))))))))))
+
+================================================================================
+parenthesized make rejects a nonfinal spread after its type
+:error
+================================================================================
+
+package main
+
+func f() {
+	_ = (make)([]int, xs..., 1)
+}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+nested parenthesized new rejects two spread arguments
+:error
+================================================================================
+
+package main
+
+func f() {
+	_ = ((new))(xs..., ys...)
+}
+
+--------------------------------------------------------------------------------

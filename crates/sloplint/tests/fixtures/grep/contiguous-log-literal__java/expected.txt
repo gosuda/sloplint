@@ -1,3 +1,5 @@
-# Positive: dynamic first arg (line 3) and 4-char literal run (line 4); strict min_len=8, level major.
+# Escape spellings are not searchable message text. A run of eight ordinary characters is enough.
 src/Loader.java:3 info grep/contiguous-log-literal
 src/Loader.java:4 info grep/contiguous-log-literal
+src/Loader.java:5 info grep/contiguous-log-literal
+src/Loader.java:6 info grep/contiguous-log-literal

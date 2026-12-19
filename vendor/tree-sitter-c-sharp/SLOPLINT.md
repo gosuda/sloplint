@@ -3,11 +3,14 @@
 Date: 2026-11-23 (re-vendor; first vendored 2026-10-20).
 
 Upstream v0.24.0 absorbs the ref-partial, pointer-deref, methodelem,
-extension, `#:`-directive and dangling-else hunks; the kept patch is the
-11-case self-patch (allows-struct, ref-conditional assignment, U+202F
-trivia, unsafe destructors, async identifier, `#if`-split bodies,
-consts, accessors, ctor initializers, base/argument lists, class/method
-heads) plus the `#line` filename fix cherry-picked from upstream master
+extension, `#:`-directive and dangling-else hunks. Local changes cover
+allows-struct, ref-conditional assignment, U+202F trivia, unsafe
+destructors, async identifiers, `#if`-split bodies and fluent chains, consts, accessors,
+ctor initializers, base/argument/parameter lists, class/method heads,
+guarded while/foreach/fixed heads, a shared if alternative, guarded
+class and method access modifiers, guarded assignment member chains,
+and single positional patterns with a property clause.
+The `#line` filename fix was cherry-picked from upstream master
 (`77145f6`). Node renames versus the old tree: `extension_block` is now
 upstream's `extension_declaration`/`extension_body`/`receiver_parameter`,
 and `preproc_colon` is now upstream's `ignored_directive` (a named extra,
@@ -37,19 +40,18 @@ its position is covered by upstream's scanner-gated `preproc_if_in_else`.
 - Added: `test/corpus/` (vendored from the v0.24.0 tag, including the
   cherry-picked `#line` test), `test/corpus/sloplint_cases.txt` (19 cases,
   expectations follow the renames above),
+  `test/corpus/sloplint_positional_properties.txt` (5 cases),
   `sloplint-grammar.patch`, this file.
 - The crate's `Cargo.lock` is the only intentional omission versus
   crate+tag.
 
 ## How src/ is generated
 
-- Tool: tree-sitter-cli 0.27.1
-  (`/dev/shm/GrammarLaneCsharp/bin/tree-sitter`, copied from the audit
-  lane's pinned CLI; the host default 0.24.7 rejects ABI 15).
-- Command, run in this directory: `tree-sitter generate`
-  (JS runtime: node v26.13.1).
-- Patched: STATE_COUNT 11221. Three generate rounds failed first on
-  unresolved GLR conflicts where the kept hunks meet new upstream rules;
+- Tool: tree-sitter-cli 0.27.1 (ABI 15).
+- Command, run in this directory: `tree-sitter generate --abi 15` (Node v26.15.0).
+- The parameter-list fix changed the state count from 11221 to 11293.
+  The original re-vendor needed three rounds to resolve GLR conflicts
+  where the kept hunks meet new upstream rules;
   each was resolved with the conflict entry the CLI suggested
   (`extension_declaration`/`_reserved_identifier`,
   `type_parameter_constraints_clause`/`_reserved_identifier`, and the
@@ -60,12 +62,15 @@ its position is covered by upstream's scanner-gated `preproc_if_in_else`.
 
 ## Grammar.js changes
 
-`sloplint-grammar.patch` (484 lines, 30 hunks) is the unified diff of
-`grammar.js` against the 0.24.0 crate plus the cherry-picked `#line`
-corpus case (`test/corpus/preprocessor.txt`, upstream master `77145f6`).
-Every fix below was validated with dotnet SDK 10 Roslyn CSC (syntax-only:
-only CS1xxx counts as invalid); constructs with any CS1xxx were left
-failing on purpose (see controls).
+Directives can select a type name, a base list or a lock header. The adapter reads each shared body once. A partial type inherits access only when the names agree. Directives and their conditions do not become base types.
+
+An `#if` group can supply arguments before a shared argument. Each active arm must supply the comma after its last argument. A group after an argument without a comma can still provide its own leading comma. The call and assertion checks count only the argument positions present in every arm. Without an `#else`, a group supplies no guaranteed arguments.
+
+`sloplint-grammar.patch` is the unified diff against the 0.24.0 crate,
+including the cherry-picked `#line` corpus case
+(`test/corpus/preprocessor.txt`, upstream master `77145f6`) and the
+scanner warning fix below. The original fixes were checked with dotnet
+SDK 10 Roslyn CSC (syntax-only: only CS1xxx counts as invalid).
 
 Dropped from the old patch because upstream v0.24.0 carries an equivalent:
 CS-REFPARTIAL (`ref`/`partial` order; upstream spells it
@@ -82,6 +87,15 @@ now uses `prec.right(2, ...)`).
 Kept, rebased onto v0.24.0 (upstream has no equivalent; each still fails on
 the plain upgrade per the 19-input before/after table):
 
+- Guards can select complete namespace heads or the name alone. The body
+  occurs once. Imports from either namespace are local. A conditional head
+  does not share partial-type access with a global type.
+- A guard can introduce a complete `where` clause or a comma-led
+  constraint. Switch guards can select labels or entire sections. A
+  shared statement after a guarded label requires a preceding section or
+  a label in every arm. A default arm counts enum labels from its own
+  branch and enclosing scopes, not sibling alternatives or guard and
+  result expressions.
 - CS-ALLOWS: `type_parameter_constraint` accepts
   `seq('allows', 'ref', 'struct')`, so `where T : allows ref struct` and
   `where T : notnull, allows ref struct` parse. `allows` was added to
@@ -90,8 +104,14 @@ the plain upgrade per the 19-input before/after table):
 - Assignment targets: `assignment_expression.left` also accepts
   `$.invocation_expression` (ref-return calls: `Unsafe.Add(ref x, i) =
   v`), `$.conditional_access_expression` (C# 14 null-conditional
-  assignment: `a?.B = v`, `a?[i] = v`), and `$.parenthesized_expression`
-  (`(c ? ref a : ref b) = v`); the rule carries `prec.right(PREC.ASSIGN)`.
+  assignment: `a?.B = v`, `a?[i] = v`), `$.parenthesized_expression`
+  (`(c ? ref a : ref b) = v`), and
+  `alias($._conditional_member_chain, $.conditional_chain_expression)`
+  for a guarded member target `o #if X .A #else .B #endif = v`. Each
+  branch is one or more `_chain_member` segments (optional `?` plus
+  `.name` member binding) under a required `#else`/`#elif`
+  alternative, with no invocation arguments, so the guarded target
+  invents no calls; the rule carries `prec.right(PREC.ASSIGN)`.
   `a?[i]` reads already parsed.
 - CS-U202F: extras whitespace class gains `\u202F` (Roslyn trivia;
   synthetic case only).
@@ -120,11 +140,58 @@ the plain upgrade per the 19-input before/after table):
 - CS-SPLITPP, base lists and argument lists: restructured so each slot is
   `type + optional(argument_list)` or the preproc arm, for
   `class X : B #if , I #endif {}` and `F(x #if , y #endif)`.
+- CS-SPLITPP, parameter lists: ASP.NET Core route constraints put `)`
+  inside each `#if` branch. Each branch must close the list, including
+  the required `#else`. Serilog also guards comma-terminated parameters
+  before a shared parameter. These branches leave the final parameter
+  and `)` outside the guard. Both forms keep the method body separate
+  and preserve `parameter` nodes inside `preproc_if`. The adapter reads
+  only the unconditional parameters directly under `parameter_list`.
 - CS-SPLITPP, declaration heads: the five type declarations and
   `method_declaration` wrap their initializer as
   `choice($._X_declaration_initializer, alias($.preproc_if_in_class_head /
   _in_method_head, $.preproc_if))` — `#if` arms carry attrs+modifiers+
   keyword+name+partial tail, so `#if`-split class/method heads parse.
+- CS-SPLITPP, guarded statement heads: `while_statement`,
+  `foreach_statement`, and `fixed_statement` accept
+  `preproc_if_in_while_head`/`_in_foreach_head`/`_in_fixed_head`
+  aliased to `preproc_if` in place of the plain head. Each branch
+  carries one complete head (`while (expr)`,
+  `_foreach_statement_initializer`, or `_fixed_head`) under a
+  required `#else`/`#elif` alternative, and one statement after
+  `#endif` is the shared body; branch-head and shared-body calls are
+  kept, e.g. `#if X while (Ready()) #else while (Poll()) #endif {
+  Tick(); }`. An empty or unclosed head and a missing `#endif`
+  still error. Shared alternative: `preproc_if_in_else_head` carries
+  `#if`, an `if (expr)` head, the consequence, and `else` inside the
+  guard, and the statement after `#endif` is the shared
+  `alternative`, e.g. `#if X if (Try()) { Run(); } else #endif {
+  Fallback(); }`, keeping Try/Run/Fallback; that shared alternative
+  statement is required after `#endif`.
+- CS-SPLITPP, guarded access modifiers:
+  `_class_declaration_initializer` and
+  `_method_declaration_initializer` accept one optional
+  `preproc_if_in_access` aliased to `preproc_if` after attributes
+  and before `repeat($.modifier)`. Each branch is a single
+  `_access_modifier` (`public`/`internal`/`private`/`protected`)
+  aliased to `modifier`. A guard can omit `#else` when it controls
+  only access. Each selected arm supplies one modifier. The remaining
+  modifiers and the class or method declaration follow `#endif`. The
+  shared body contributes its calls once. Only the access word is
+  guarded; other modifiers stay in the shared repeat after `#endif`,
+  and other declaration kinds take no access-only slot.
+- CS-SPLITPP, guarded binary fragments: a conditional branch can supply a leading operand and operator or a trailing operator and operand.
+  A missing operand or `#endif` still reports a parse error, and calls in branches remain visible.
+- A conditional attribute argument can include its leading or trailing comma. A guarded initializer must provide a value in each arm or explicitly stop compilation with `#error`.
+- CS-SPLITPP, fluent chains: `conditional_chain_expression` accepts an expression followed by `preproc_if_in_chain` (aliased to `preproc_if`). Each branch repeats an optional `?` plus a `_chain_segment`: a `.name` member binding or a chain-segment invocation aliased to `invocation_expression`. `#else` is optional. This parses with or without a preceding `#define X`, and the same chain with an `#else` branch carrying `.D()` parses too:
+  ```csharp
+  class C { static B M() => A()
+  #if X
+  .B()
+  #endif
+  .C(); }
+  ```
+   Invocations in every branch remain `invocation_expression` nodes and keep their calls. A missing `#endif`, a duplicate `#else`, a branch segment without its leading `.`, and a continuation on the `#endif` line remain errors.
 - CS-ASYNCIDENT: `async` and `extension` join `_reserved_identifier`, so
   `bool async` parameters, `if (async)`, `(async, x)` tuples and
   `x.async` members parse, and `extension` stays usable as an identifier
@@ -136,6 +203,17 @@ the plain upgrade per the 19-input before/after table):
   file names use `_preproc_file_name` (no escape sequences, aliased to
   `$.string_literal` so existing queries keep working), so Razor
   `#line 2 "..\..\.."` paths parse.
+- CS-POSITIONAL: In `x is (K.Get) { Body.Statements: [Return {
+  Expression.RawKind: (int)K.Field }] }`, the braces turn the single
+  parenthesized item into a positional clause. Right associativity on
+  `subpattern` shifted `)`
+  before the parser could reduce that item. A three-way conflict now
+  keeps the positional, grouped and designated readings alive. When
+  both clauses are present, dynamic precedence 2 beats the cast's 1,
+  so `(K.Get) { }` is a recursive pattern rather than a cast of an
+  initializer. Dotted names and list patterns use the existing rules.
+  This local change follows Roslyn's `ParsePatternContinued`; no
+  upstream patch was used.
 - CS-LAMBDA `(out T x) => e`: unresolved upstream limitation — the
   `(`-position merged LR state statically reduces `out float x` to
   `argument` (`argument` is `prec(1)`, beats `parameter`) before `=>`
@@ -147,14 +225,14 @@ the plain upgrade per the 19-input before/after table):
 
 ## Adapter stability
 
-`crates/sloplint-syntax/src/lang/csharp.rs` is unchanged. New node kinds
+New node kinds
 seen by the adapter: `extension_declaration` (a declaration container;
 members inside are ordinary declarations the hooks already walk, exactly
 as the old `extension_block` was),
 `type_parameter_constraint` (the `allows` form; hooks do not read
 constraints), `receiver_parameter`/`extension_body` (walked through
 generically), and `preproc_if` in body/initializer/accessor positions,
-which is skipped by the fact hooks. `ignored_directive` is a named extra
+which is skipped by the fact hooks; chain-position `preproc_if` keeps branch invocations as calls. `ignored_directive` is a named extra
 and stays visible in trees (the directive corpus shows it); the fact
 hooks read no facts from it. One consequence is unchanged: a method whose
 whole body is a `#if` split is not recorded as a function (only
@@ -163,15 +241,33 @@ at all, so partial facts strictly dominate.
 
 ## Corpus results with tree-sitter-cli 0.27.1 `tree-sitter test`
 
-- New tree (this directory): 213/213 pass — 194 upstream corpus tests
+- New tree (this directory): 218/218 pass — 194 upstream corpus tests
   (including the cherry-picked `#line file names with backslashes` test)
   plus 19 sloplint cases with expectations rewritten for the renames
   above (6 cases: ref-partial, extension, preproc-ctor, preproc-elseless,
-  line-path, hash-colon). Zero ERROR/MISSING in any expectation.
+  line-path, hash-colon), plus five positional/property cases. Three
+  assert the tree shape and two require errors for a trailing positional
+  comma and a missing property pattern.
 - No upstream expectation file changed (the `-u` whitespace-only rewrite
   of 6 upstream files was reverted).
 
 ## Differential sweep (raw trees, never analyze-only)
+
+Roslyn 4.8 (C# 12) parsed
+`CSharpSimplifyPropertyAccessorDiagnosticAnalyzer.cs` without
+diagnostics and identified four single positional clauses followed by
+property clauses. The previous parser reported eight error nodes and two
+missing nodes. The new tree has neither, and the root has no error.
+Among 42 Roslyn files selected for nearby pattern syntax, this was the
+only changed tree. The separate ambiguity between a predefined type
+pattern and a cast, as in `x is (string) { P: 1 }`, remains unresolved.
+
+Among 79 distinct paths from public C# parse-error reports, 77 had a
+raw tree error before the parameter-list fix and 58 after it. The 19
+newly clean files comprise 17 ASP.NET Core route constraints,
+`TreeRouteBuilder.cs` and Serilog's `LevelOverrideMap.cs`. Neither of
+the two clean paths regressed. The 12 expanded signatures from the
+regression fixture produced identical trees before and after the fix.
 
 Historical (v0.23.5 era, corpora not in this checkout so not re-run):
 all 2767 runtime-libs `src/**/*.cs` plus all 735 Humanizer `**/*.cs`
@@ -196,15 +292,21 @@ being claimed fixed:
   preview + CS9388), `closed` classes (CS8652 preview), `union`
   declarations (CS1001).
 - CS-SPLITPP, modifier splits (`[Attr] #if public #else internal #endif
-  sealed class`, ~29 files): balanced and real, but tree-sitter LR(1)
-  cannot house the `#if` variant beside the attribute/top-level variants
-  without forking every declaration (four attempted shapes, all of which
-  conflict or mis-resolve: choice-in-repeat, fixed slots, shared rule,
+  sealed class`, ~29 files): the access-only class/method slot above
+  now parses that shape for a class, including an attribute before
+  the guard and shared modifiers after `#endif`; splits carrying
+  other modifiers, after shared modifiers, or an access-only slot on
+  other declaration kinds still have no production. Balanced and
+  real, but tree-sitter LR(1) could not house the general `#if`
+  variant beside the attribute/top-level variants without forking
+  every declaration (four attempted shapes, all of which conflicted
+  or mis-resolved: choice-in-repeat, fixed slots, shared rule,
   modifier-rule membership). Needs a real preprocessor.
 - CS-SPLITPP, declaration splits (`public Lock(...) #else internal
   Lock(...) #endif : this()`, ctor/method declarators across `#if`).
-- CS-SPLITPP, statement/expression-fragment splits (dangling `else`
-  after `#if`, `if` conditions, binary arms, `case`/`return` interiors,
+- CS-SPLITPP, other statement/expression-fragment splits outside the
+  guarded heads and shared alternative above (dangling `else` after
+  `#if`, `if` conditions, binary arms, `case`/`return` interiors,
   `();`-level and collection/attribute-argument interiors, namespace-name
   `namespace X[.Y]` splits, `32;`-style value splits outside const
   fields). Representative: CalendarData.Icu `else`, ByteSize.TryParse
@@ -214,7 +316,7 @@ being claimed fixed:
   upstream added `_in_statement_tail` plus collection/initializer `#if`
   machinery that overlaps this list.
 - CS-SPLITPP, multi-attribute `#if` branches (`#if X [A] [B] [C]
-  #endif`, EnumDehumanizeExtensions): branch-vs-outer repeat ambiguity.
+  #endif`, EnumDehumanizeExtensions): branch-vs-outer repeat ambiguity. A single guarded attribute followed by a shared attribute after `#endif`, before class `C`, still parses.
 - CS-SPLITPP, accessor attribute-only branches (`#if MONO [Intrinsic]
   #endif` before `get`, RuntimeFeature.NonNativeAot).
 - CS-PTRDEREF writes with cast/postfix operands (`*(T*)p = v`,

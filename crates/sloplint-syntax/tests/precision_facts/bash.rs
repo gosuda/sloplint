@@ -218,7 +218,7 @@ fn star_arm_reports_other_scrutinee() {
 fn trap_file_has_no_handler_or_assertion_facts() {
     let (handlers, assertions) = handler_assertion_counts("trap 'cleanup' EXIT\n");
     assert_eq!(handlers, 0, "bash emits no handler facts");
-    assert_eq!(assertions, 0, "bash emits no assertion facts");
+    assert_eq!(assertions, 0, "an EXIT trap is not an assertion");
     let (plain_handlers, plain_assertions) = handler_assertion_counts("[[ -n $x ]] && echo yes\n");
     assert_eq!(plain_handlers, 0, "conditional file still has no handlers");
     assert_eq!(

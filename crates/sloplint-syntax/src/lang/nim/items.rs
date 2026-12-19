@@ -42,7 +42,10 @@ pub(super) fn write_root<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, P
 }
 
 fn increment_target<'t>(cx: &Cx<'_, '_>, n: Node<'t>) -> Option<Node<'t>> {
-    let function = child_by_field(n, "function")?;
+    let mut function = child_by_field(n, "function")?;
+    if function.kind() == "bracket_expression" {
+        function = child_by_field(function, "left")?;
+    }
     let receiver = (function.kind() == "dot_expression")
         .then(|| child_by_field(function, "left"))
         .flatten();

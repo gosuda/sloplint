@@ -1,0 +1,243 @@
+================================================================================
+An escaped command name starts a new statement after a newline
+================================================================================
+shopt -s expand_aliases
+\alias say='echo ready'
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    name: (command_name (word))
+    argument: (word)
+    argument: (word))
+  (command
+    name: (command_name (word))
+    argument: (concatenation (word) (raw_string))))
+
+================================================================================
+Escaped words can start the first command and later commands
+================================================================================
+\alias
+\printf a\ b \; \word
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    name: (command_name (word)))
+  (command
+    name: (command_name (word))
+    argument: (word)
+    argument: (word)
+    argument: (word)))
+
+================================================================================
+An escaped newline keeps the following escaped word in the same command
+================================================================================
+printf \
+\alias \
+  a\ b
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    name: (command_name (word))
+    argument: (word)
+    argument: (word)))
+
+================================================================================
+A newline after a pipe still permits an escaped command name
+================================================================================
+first |
+\second arg
+--------------------------------------------------------------------------------
+
+(program
+  (pipeline
+    (command
+      name: (command_name (word)))
+    (command
+      name: (command_name (word))
+      argument: (word))))
+
+================================================================================
+A quoted heredoc body may start with an escaped word and a redirect operator
+================================================================================
+cat > source <<'XX'
+\_o< COIN
+XX
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    body: (command
+      name: (command_name (word)))
+    redirect: (file_redirect
+      destination: (word))
+    redirect: (heredoc_redirect
+      (heredoc_start)
+      (heredoc_body)
+      (heredoc_end))))
+
+================================================================================
+An unquoted heredoc body may start with an escaped word and a pipe
+================================================================================
+cat <<EOF
+\a | b > c
+EOF
+echo done
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    body: (command
+      name: (command_name (word)))
+    redirect: (heredoc_redirect
+      (heredoc_start)
+      (heredoc_body)
+      (heredoc_end)))
+  (command
+    name: (command_name (word))
+    argument: (word)))
+
+================================================================================
+A backslash-newline inside a word keeps one word
+================================================================================
+printf a\
+b a\
+\alias
+dir=/usr/share/a\
+b
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    name: (command_name
+      (word))
+    argument: (word)
+    argument: (word))
+  (variable_assignment
+    name: (variable_name)
+    value: (word)))
+
+================================================================================
+A backslash-newline inside a function name keeps one name
+================================================================================
+do_\
+work() { :; }
+function get_\
+data { :; }
+--------------------------------------------------------------------------------
+
+(program
+  (function_definition
+    name: (word)
+    body: (compound_statement
+      (command
+        name: (command_name
+          (word)))))
+  (function_definition
+    name: (word)
+    body: (compound_statement
+      (command
+        name: (command_name
+          (word))))))
+
+================================================================================
+A backslash-newline before a blank or an operator separates words
+================================================================================
+printf a\
+  b
+get_data\
+() { :; }
+printf c\
+;
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    name: (command_name
+      (word))
+    argument: (word)
+    argument: (word))
+  (function_definition
+    name: (word)
+    body: (compound_statement
+      (command
+        name: (command_name
+          (word)))))
+  (command
+    name: (command_name
+      (word))
+    argument: (word)))
+
+================================================================================
+An escaped space or tab starts a word
+================================================================================
+\ "x"
+\	'y'
+echo \ a\	b
+--------------------------------------------------------------------------------
+
+(program
+  (command
+    name: (command_name
+      (concatenation
+        (word)
+        (string
+          (string_content)))))
+  (command
+    name: (command_name
+      (concatenation
+        (word)
+        (raw_string))))
+  (command
+    name: (command_name
+      (word))
+    argument: (word)))
+
+================================================================================
+An escaped space value ends before the newline
+================================================================================
+IFS=\ 
+do_work() { :; }
+IFS=\  # one space
+--------------------------------------------------------------------------------
+
+(program
+  (variable_assignment
+    name: (variable_name)
+    value: (word))
+  (function_definition
+    name: (word)
+    body: (compound_statement
+      (command
+        name: (command_name
+          (word)))))
+  (variable_assignment
+    name: (variable_name)
+    value: (word))
+  (comment))
+
+================================================================================
+A continued heredoc argument keeps the body after the logical line
+================================================================================
+cat <<\EOF a\
+b
+\ body
+EOF
+\ next
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    body: (command
+      name: (command_name
+        (word)))
+    redirect: (heredoc_redirect
+      (heredoc_start)
+      argument: (word)
+      (heredoc_body)
+      (heredoc_end)))
+  (command
+    name: (command_name
+      (word))))

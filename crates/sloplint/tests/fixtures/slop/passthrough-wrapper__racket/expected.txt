@@ -1,0 +1,2 @@
+# Positive: greet forwards its parameters unchanged to render-greeting.
+src/wrap.rkt:7 info slop/passthrough-wrapper

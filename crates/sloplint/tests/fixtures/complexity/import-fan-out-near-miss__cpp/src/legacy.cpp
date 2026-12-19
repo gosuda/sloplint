@@ -1,0 +1,16 @@
+using import = unsigned;
+import algebra [[vendor::metadata]];
+import archive;
+import audio;
+import cache;
+import calendar;
+import codec;
+import crypto;
+import database;
+import geometry;
+import image;
+import network;
+import parser;
+import renderer;
+import storage;
+import transport;

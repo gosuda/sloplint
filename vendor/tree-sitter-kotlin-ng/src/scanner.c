@@ -1,4 +1,5 @@
 #include "tree_sitter/parser.h"
+#include "tree_sitter/alloc.h"
 
 #include <string.h>
 #include <wctype.h>
@@ -6,6 +7,7 @@
 enum TokenType {
     SEMI,
     CLASS_MEMBER_SEMI,
+    WHEN_ENTRY_SEMI,
     BLOCK_COMMENT,
     NOT_IS,
     IN,
@@ -18,6 +20,13 @@ enum TokenType {
     ACCESSOR_SEMI,
     FIELD_SEMI,
     DELEGATION_SEMI,
+    WHERE,
+    TEMPLATE_WIDTH,
+    TEMPLATE_TEXT,
+    RAW_TEMPLATE_TEXT,
+    TEMPLATE_DOLLARS,
+    TEMPLATE_END,
+    RAW_TEMPLATE_END,
 };
 
 #define MAX_WORD_SIZE 16
@@ -207,30 +216,31 @@ static bool skip_ws_comments_nl(TSLexer *lexer, bool *newline) {
     }
 }
 
-// Peek after a `;` (already consumed and mark_end'd) for an accessor word.
-// `var x = 1; private set` — a `;` before `get`/`set`/`field` (possibly
-// behind annotations and modifiers) belongs to the property tail, not the
-// member/statement separator. The peeked characters are not marked, so the
-// emitted token's extent stays at the `;`.
-static void accessor_after_semi(TSLexer *lexer, const bool *valid_symbols) {
-    char accessor_word[16] = {0};
-    // Whether an annotation or modifier word preceded the accessor word:
-    // `private set` is a bare accessor, while `get.run()` / `set + 1` are
-    // statements using `get`/`set` as plain identifiers.
-    bool had_prefix = false;
-    // An accessor must start on the same line as the `;` — a newline
-    // (including one inside a comment) ends the property, so
-    // `val x = 1;\nfield = 5` is a new statement, not a backing field.
+static bool scan_semi_before_property_tail(TSLexer *lexer, const bool *valid_symbols) {
+    advance(lexer);
+    lexer->mark_end(lexer);
+    if (!valid_symbols[ACCESSOR_SEMI] && !valid_symbols[FIELD_SEMI]) {
+        return false;
+    }
     bool crossed_newline = false;
     skip_ws_comments_nl(lexer, &crossed_newline);
-    if (crossed_newline) {
+    return !crossed_newline;
+}
+
+static void scan_property_separator(TSLexer *lexer, const bool *valid_symbols) {
+    const bool explicit_semi = lexer->lookahead == ';';
+    if (explicit_semi && !scan_semi_before_property_tail(lexer, valid_symbols)) {
         return;
     }
+    const bool file_newline = !explicit_semi && !valid_symbols[CLASS_MEMBER_SEMI];
+    char accessor_word[16] = {0};
+    bool had_prefix = false;
     for (;;) {
         skip_ws_comments(lexer);
         if (lexer->lookahead == '@') {
             skip(lexer);
-            while (iswalnum(lexer->lookahead) || lexer->lookahead == '_' || lexer->lookahead == '.') {
+            while (iswalnum(lexer->lookahead) || lexer->lookahead == '_' || lexer->lookahead == '.' ||
+                   lexer->lookahead == ':') {
                 skip(lexer);
             }
             skip_ws_comments(lexer);
@@ -238,6 +248,10 @@ static void accessor_after_semi(TSLexer *lexer, const bool *valid_symbols) {
                 unsigned depth = 0;
                 do {
                     wchar_t ch = lexer->lookahead;
+                    if (ch == '/') {
+                        skip_ws_comments(lexer);
+                        continue;
+                    }
                     if (ch == '"' || ch == '\'') {
                         skip_string(lexer, ch);
                         continue;
@@ -364,7 +378,7 @@ static void accessor_after_semi(TSLexer *lexer, const bool *valid_symbols) {
             } else if (lexer->lookahead != '{') {
                 return;
             }
-        } else if (!had_prefix) {
+        } else if (!had_prefix || file_newline) {
             // Kotlin permits bare default accessors (`var x = 1; set`,
             // `var x = 1; get`), the same shape the newline-separated form
             // already accepts. Only expression continuations — `get = 2`,
@@ -504,26 +518,16 @@ static void accessor_after_semi(TSLexer *lexer, const bool *valid_symbols) {
             }
         }
     } else if (accessor_index == 2) {
-        // `field` binds a backing field only before `=` (or `: type =`),
-        // possibly across comments and a line break; a call like `field(x)`,
-        // a comparison (`field == x`), or a callable reference
-        // (`field::class`) is a statement.
-        skip_ws_comments(lexer);
-        if (lexer->lookahead == '=' || lexer->lookahead == ':') {
-            wchar_t op = lexer->lookahead;
-            skip(lexer);
-            if (lexer->lookahead == op) {
-                return;
-            }
-        } else {
+        if (!valid_symbols[FIELD_SEMI]) {
             return;
         }
-        // A backing field can only open the property tail, so it gets a
-        // distinct token: `_field_semi` is only valid at the tail start.
-        // After a completed accessor `; field = n` is a new statement, so
-        // leave the already-marked `_semi` in place when the token is not
-        // valid here.
-        if (!valid_symbols[FIELD_SEMI]) {
+        skip_ws_comments(lexer);
+        wchar_t op = lexer->lookahead;
+        if (op != ':' && (op != '=' || file_newline)) {
+            return;
+        }
+        skip(lexer);
+        if (lexer->lookahead == op) {
             return;
         }
         lexer->result_symbol = FIELD_SEMI;
@@ -535,15 +539,116 @@ static void accessor_after_semi(TSLexer *lexer, const bool *valid_symbols) {
 // Skips whitespace and comments. Returns whether at least one comment was
 // skipped, so callers can tell comment-crossed tokens from adjacent ones.
 
-void *tree_sitter_kotlin_external_scanner_create() { return NULL; }
+struct TemplateStack {
+    unsigned depth;
+    uint32_t literal_dollars;
+    uint32_t widths[TREE_SITTER_SERIALIZATION_BUFFER_SIZE / sizeof(uint32_t) - 1];
+};
 
-void tree_sitter_kotlin_external_scanner_destroy(void *payload) {}
+void *tree_sitter_kotlin_external_scanner_create(void) {
+    return ts_calloc(1, sizeof(struct TemplateStack));
+}
 
-unsigned tree_sitter_kotlin_external_scanner_serialize(void *payload, char *buffer) { return 0; }
+void tree_sitter_kotlin_external_scanner_destroy(void *payload) {
+    ts_free(payload);
+}
 
-void tree_sitter_kotlin_external_scanner_deserialize(void *payload, const char *buffer, unsigned length) {}
+unsigned tree_sitter_kotlin_external_scanner_serialize(void *payload, char *buffer) {
+    const struct TemplateStack *stack = payload;
+    if (!stack || !stack->depth) return 0;
+    unsigned length = stack->depth * sizeof(uint32_t);
+    memcpy(buffer, &stack->literal_dollars, sizeof(uint32_t));
+    memcpy(buffer + sizeof(uint32_t), stack->widths, length);
+    return sizeof(uint32_t) + length;
+}
+
+void tree_sitter_kotlin_external_scanner_deserialize(void *payload, const char *buffer, unsigned length) {
+    struct TemplateStack *stack = payload;
+    if (!stack) return;
+    stack->depth = 0;
+    stack->literal_dollars = 0;
+    if (length < 2 * sizeof(uint32_t) || length > TREE_SITTER_SERIALIZATION_BUFFER_SIZE ||
+        length % sizeof(uint32_t) != 0) return;
+    memcpy(&stack->literal_dollars, buffer, sizeof(uint32_t));
+    length -= sizeof(uint32_t);
+    memcpy(stack->widths, buffer + sizeof(uint32_t), length);
+    stack->depth = length / sizeof(uint32_t);
+}
+
+static bool template_width(struct TemplateStack *stack, TSLexer *lexer) {
+    if (!stack || stack->depth == sizeof(stack->widths) / sizeof(stack->widths[0])) return false;
+    uint32_t width = 1;
+    while (lexer->lookahead == '$' && width < UINT32_MAX) {
+        advance(lexer);
+        ++width;
+    }
+    if (width == 1 || lexer->lookahead != '"') return false;
+    stack->widths[stack->depth++] = width;
+    lexer->result_symbol = TEMPLATE_WIDTH;
+    return true;
+}
+
+static bool template_dollars(struct TemplateStack *stack, TSLexer *lexer) {
+    if (stack->literal_dollars) {
+        while (stack->literal_dollars && lexer->lookahead == '$') {
+            --stack->literal_dollars;
+            advance(lexer);
+        }
+        stack->literal_dollars = 0;
+        return true;
+    }
+    const uint32_t width = stack->widths[stack->depth - 1];
+    advance(lexer);
+    lexer->mark_end(lexer);
+    uint32_t count = 1;
+    while (lexer->lookahead == '$' && count < UINT32_MAX) {
+        advance(lexer);
+        ++count;
+    }
+    int32_t next = lexer->lookahead;
+    bool possible_name = next == '_' || next == '`' || (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || next >= 0x80;
+    if (count >= width && (next == '{' || possible_name)) {
+        if (count > width) {
+            stack->literal_dollars = count - width - 1;
+            return true;
+        }
+        lexer->result_symbol = TEMPLATE_DOLLARS;
+    }
+    lexer->mark_end(lexer);
+    return true;
+}
+
+static bool template_part(struct TemplateStack *stack, TSLexer *lexer, const bool *valid) {
+    if (!stack || !stack->depth) return false;
+    const bool raw = valid[RAW_TEMPLATE_TEXT];
+    lexer->result_symbol = raw ? RAW_TEMPLATE_TEXT : TEMPLATE_TEXT;
+    if (lexer->lookahead == '$') return template_dollars(stack, lexer);
+    if (lexer->lookahead == '"') {
+        advance(lexer);
+        if (raw) {
+            if (lexer->lookahead != '"') return true;
+            advance(lexer);
+            if (lexer->lookahead != '"') return true;
+            while (lexer->lookahead == '"') advance(lexer);
+        }
+        lexer->result_symbol = raw ? RAW_TEMPLATE_END : TEMPLATE_END;
+        --stack->depth;
+        return true;
+    }
+    bool consumed = false;
+    while (!lexer->eof(lexer) && lexer->lookahead != '$' && lexer->lookahead != '"') {
+        if (!raw && (lexer->lookahead == '\\' || lexer->lookahead == '\r' || lexer->lookahead == '\n')) break;
+        advance(lexer);
+        consumed = true;
+    }
+    return consumed;
+}
 
 bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
+    if (valid_symbols[TEMPLATE_WIDTH] && !valid_symbols[TEMPLATE_TEXT])
+        return template_width(payload, lexer);
+    if (valid_symbols[TEMPLATE_TEXT] != valid_symbols[RAW_TEMPLATE_TEXT])
+        return template_part(payload, lexer, valid_symbols);
     if (valid_symbols[MULTILINE_STRING_CONTENT]) {
         bool did_advance = false;
         lexer->result_symbol = MULTILINE_STRING_CONTENT;
@@ -591,11 +696,7 @@ bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, con
             }
 
             if (lexer->lookahead == ';') {
-                advance(lexer);
-                lexer->mark_end(lexer);
-                if (valid_symbols[ACCESSOR_SEMI] || valid_symbols[FIELD_SEMI]) {
-                    accessor_after_semi(lexer, valid_symbols);
-                }
+                scan_property_separator(lexer, valid_symbols);
                 return true;
             }
 
@@ -657,7 +758,6 @@ bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, con
         }
 
         char scanned_word[16] = {0};
-    _switch:
         switch (lexer->lookahead) {
             case ':':
                 advance(lexer);
@@ -678,17 +778,15 @@ bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, con
             // Insert a semicolon before `--` and `++`, but not before binary `+` or `-`.
             // Insert before +/-{float}
             case '+':
-                skip(lexer);
-                if (lexer->lookahead == '+') {
+            case '-': {
+                if (valid_symbols[WHEN_ENTRY_SEMI]) {
+                    lexer->result_symbol = WHEN_ENTRY_SEMI;
                     return true;
                 }
-                return iswdigit(lexer->lookahead);
-            case '-':
+                const int32_t sign = lexer->lookahead;
                 skip(lexer);
-                if (lexer->lookahead == '-') {
-                    return true;
-                }
-                return iswdigit(lexer->lookahead);
+                return lexer->lookahead == sign || iswdigit(lexer->lookahead);
+            }
             // Don't insert a semicolon before `!=`, but do insert one before a unary `!`.
             case '!':
                 skip(lexer);
@@ -771,13 +869,20 @@ bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, con
                     return true;
                 }
 
-                // If `CLASS_MEMBER_SEMI` is valid, we found a secondary constructor and so we want to insert a semi, OR
-                // we found a variable named constructor whose field is being accessed
+                // A `constructor` followed by `.` or `=` is a variable named constructor. Otherwise, at a class
+                // member boundary it starts a secondary constructor and takes the semi, unless the class head is
+                // still open: Kotlin binds `[modifiers] constructor` after a class name to the primary constructor
+                // across the line break (`class B\n    internal constructor(x: Int)` inside a class body). The head
+                // test matches the `(` case: `constructor` is valid and no expression continuation is.
                 if (index == 5) {
                     while (iswspace(lexer->lookahead)) {
                         skip(lexer);
                     }
-                    if (valid_symbols[CLASS_MEMBER_SEMI] || lexer->lookahead == '.' || lexer->lookahead == '=') {
+                    if (lexer->lookahead == '.' || lexer->lookahead == '=') {
+                        return true;
+                    }
+                    if (valid_symbols[CLASS_MEMBER_SEMI] &&
+                        (valid_symbols[Q_DOT] || valid_symbols[NOT_IS] || !valid_symbols[CONSTRUCTOR])) {
                         return true;
                     }
                 }
@@ -827,6 +932,9 @@ bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, con
                 else if (index == 1 && valid_symbols[IN]) {
                     return true;
                 }
+                else if (index == 8) {
+                    return !valid_symbols[WHERE];
+                }
                 // If `field` was found at class member position and a `:` or `=`
                 // follows (comments permitted between), this is a Kotlin 2.x explicit
                 // backing field continuing the property declaration — no semi.
@@ -860,6 +968,10 @@ bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, con
                 lexer->mark_end(lexer);
                 return true;
             case '@':
+                if (valid_symbols[ACCESSOR_SEMI] && valid_symbols[NOT_IS]) {
+                    scan_property_separator(lexer, valid_symbols);
+                    return true;
+                }
                 if (valid_symbols[CONSTRUCTOR]) {
                     // `@A(x) @B private actual constructor` — a secondary
                     // constructor head may be split across lines with any
@@ -945,23 +1057,11 @@ bool tree_sitter_kotlin_external_scanner_scan(void *payload, TSLexer *lexer, con
                     return true;
                 }
                 if (valid_symbols[GET] || valid_symbols[SET]) {
-                    bool saw_paren = false;
-                    while ((saw_paren ? lexer->lookahead != '\n' : !iswspace(lexer->lookahead))) {
-                        skip(lexer);
-                        if (lexer->lookahead == '(') {
-                            saw_paren = true;
-                        }
-                        if (lexer->lookahead == ')') {
-                            saw_paren = false;
-                        }
-                    }
-                    while (iswspace(lexer->lookahead)) {
-                        skip(lexer);
-                    }
-                    if (lexer->lookahead == '/') {
-                        return true;
-                    }
-                    goto _switch;
+                    // A block or typed getter ends with `}` so `NOT_IS` is
+                    // not valid here and the `ACCESSOR_SEMI && NOT_IS`
+                    // probe above does not run.
+                    scan_property_separator(lexer, valid_symbols);
+                    return true;
                 }
                 return true;
 

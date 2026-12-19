@@ -1,7 +1,8 @@
 //! Ruby method visibility follows the nearest preceding marker among a method's siblings.
 //!
-//! Bare `private`, `protected`, and `public` identifiers and parenthesized `private()`
-//! calls set the state; argument-bearing calls and a bare `module_function` do not.
+//! Bare and empty-call `private`, `protected`, `public`, and `module_function` set the
+//! state; `module_function` keeps later methods exported through their public singleton
+//! copy. Argument-bearing calls do not set the state.
 //! Wrapped definitions and singleton methods ignore the state. Every container (class,
 //! singleton class, block, top level) keeps its own sibling list, observed through
 //! `analyze` only.
@@ -83,7 +84,7 @@ end
 }
 
 #[test]
-fn argument_bearing_calls_and_wrapped_definitions_do_not_change_visibility() {
+fn named_visibility_changes_the_target_but_not_the_default() {
     let source = r#"class Gate
   private
 
@@ -115,11 +116,11 @@ end
     assert_eq!(
         publicity(source),
         expected(&[
-            ("helper_one", Visibility::Private),
+            ("helper_one", Visibility::Exported),
             ("closed_after_argument_call", Visibility::Private),
             ("wrapped_private", Visibility::Private),
             ("closed_after_wrapped", Visibility::Private),
-            ("wrapped_module_function", Visibility::Private),
+            ("wrapped_module_function", Visibility::Exported),
             ("wrapped_public", Visibility::Exported),
         ]),
         "argument calls and wrapped definitions leave the marker state unchanged"
@@ -127,26 +128,116 @@ end
 }
 
 #[test]
-fn bare_module_function_is_not_a_marker_but_an_empty_call_is() {
-    let source = r#"module Util
-  module_function
+fn last_named_visibility_wins_in_both_orders() {
+    let source = r#"class Gate
+  private
+  def reopen; end
+  public
+  def seal; end
 
-  def bare_module_function_stays_public
-  end
+  private :reopen
+  public :seal
+  public :reopen
+  private :seal
+end
+"#;
+    assert_eq!(
+        publicity(source),
+        expected(&[
+            ("reopen", Visibility::Exported),
+            ("seal", Visibility::Private),
+        ]),
+    );
+}
 
-  module_function()
+#[test]
+fn later_named_visibility_in_a_nested_class_cannot_change_the_outer_method() {
+    let source = r#"class Outer
+  def reset; end
+  private :reset
 
-  def closed_after_empty_call
+  class Inner
+    def reset; end
+    public :reset
   end
 end
 "#;
     assert_eq!(
         publicity(source),
         expected(&[
-            ("bare_module_function_stays_public", Visibility::Exported),
-            ("closed_after_empty_call", Visibility::Private),
+            ("reset", Visibility::Private),
+            ("reset", Visibility::Exported),
         ]),
-        "bare module_function is not a marker but an empty call closes later siblings"
+    );
+}
+
+#[test]
+fn named_instance_visibility_skips_later_singleton_directives() {
+    let source = r#"class Gate
+  def freeze; end
+  private :freeze
+  public_class_method :freeze
+end
+"#;
+    assert_eq!(
+        publicity(source),
+        expected(&[("freeze", Visibility::Private)]),
+        "exporting the inherited class method must not expose the instance override"
+    );
+}
+
+#[test]
+fn last_named_singleton_visibility_wins_despite_later_instance_directives() {
+    let source = r#"class Gate
+  def self.freeze; end
+  public_class_method :freeze
+  private_class_method :freeze
+  public :freeze
+
+  def self.dup; end
+  private_class_method :dup
+  public_class_method :dup
+  private :dup
+end
+"#;
+    assert_eq!(
+        publicity(source),
+        expected(&[
+            ("freeze", Visibility::Private),
+            ("dup", Visibility::Exported),
+        ]),
+    );
+}
+
+#[test]
+fn module_function_in_either_form_keeps_later_methods_exported() {
+    let source = r#"module Util
+  private
+  module_function
+
+  def open_after_bare_module_function
+  end
+
+  private
+  module_function()
+
+  def open_after_empty_call
+  end
+
+  private
+
+  def closed_after_private
+  end
+end
+"#;
+    assert_eq!(
+        publicity(source),
+        expected(&[
+            ("open_after_bare_module_function", Visibility::Exported),
+            ("open_after_empty_call", Visibility::Exported),
+            ("closed_after_private", Visibility::Private),
+        ]),
+        "module_function leaves a public singleton copy until a later private"
     );
 }
 

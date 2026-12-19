@@ -1,2 +1,9 @@
 src/a.cpp:3 info grep/contiguous-log-literal
 src/a.cpp:4 info grep/contiguous-log-literal
+src/a.cpp:12 info grep/contiguous-log-literal
+src/a.cpp:13 info grep/contiguous-log-literal
+src/a.cpp:14 info grep/contiguous-log-literal
+src/a.cpp:15 info grep/contiguous-log-literal
+src/a.cpp:16 info grep/contiguous-log-literal
+src/a.cpp:17 info grep/contiguous-log-literal
+src/a.cpp:18 info grep/contiguous-log-literal

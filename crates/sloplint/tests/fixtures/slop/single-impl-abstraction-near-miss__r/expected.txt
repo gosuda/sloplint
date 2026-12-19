@@ -1,0 +1,2 @@
+# near-miss: the rule only covers Rust, TypeScript, Python, Kotlin, Scala,
+# Swift, Zig, C++, Java, C#, and Dart; R S3 generics are out of scope.

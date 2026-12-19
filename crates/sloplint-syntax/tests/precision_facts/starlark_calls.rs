@@ -203,3 +203,29 @@ fn canonical_repo_labels_resolve_to_single_root() {
         "main load is first-party and both spellings count one root"
     );
 }
+
+#[test]
+fn local_and_loaded_names_hide_only_the_bound_builtin() {
+    for source in [
+        "def getattr(obj, name): return obj[name]\ndef read(obj, key): return getattr(obj, key)\n",
+        "def make(hasattr): return lambda obj, key: hasattr(obj, key)\n",
+        "load(\"//pkg:fields.bzl\", \"getattr\")\ndef read(obj, key): return getattr(obj, key)\n",
+        "load(\"//pkg:fields.bzl\", getattr = \"read\")\ndef f(obj, key): return getattr(obj, key)\n",
+    ] {
+        assert_eq!(computed_names(source), 0, "{source}");
+    }
+    for source in [
+        "def read(obj, key, ops):\n    cache = [getattr(obj, key) for getattr in ops]\n    return getattr(obj, key)\n",
+        "load(\"//pkg:fields.bzl\", read = \"getattr\")\ndef f(obj, key): return getattr(obj, key)\n",
+    ] {
+        assert_eq!(computed_names(source), 1, "{source}");
+    }
+}
+
+#[test]
+fn eager_defaults_keep_the_iteration_key_but_deferred_reads_do_not() {
+    let src = "def build(o):\n    for name in ['a', 'b']:\n        def read(v = getattr(o, name)): return v\n        read()\n";
+    assert_eq!(computed_names(src), 0);
+    let deferred = "def build(o, key):\n    for name in ['a', 'b']:\n        read = lambda: getattr(o, name)\n    name = key\n    return read()\n";
+    assert_eq!(computed_names(deferred), 1);
+}

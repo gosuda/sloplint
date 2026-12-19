@@ -1,0 +1,3 @@
+# `Chain` keeps every `else` of an `else if` chain; `Scoped` declares a
+# local in the `else` branch, so dedenting would widen its scope; `NoElse`
+# has no `else`; `NoReturn` leaves the then-branch without an exit.

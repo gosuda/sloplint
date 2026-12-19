@@ -8,8 +8,8 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     Cx, FileSetKind, TypeHead, any_named_child, child_by_field, find_named_child,
-    first_named_child_matching, first_of_kind, has_child_kind, last_named_child, last_segment,
-    named_children, narrow, pos_of, slice, text, trimmed,
+    first_named_child_matching, has_child_kind, last_named_child, last_segment, named_children,
+    narrow, pos_of, text, trimmed,
 };
 
 use super::funcs::visibility_of;
@@ -61,17 +61,18 @@ fn root_of<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, Pos)> {
     }
 }
 
-pub(crate) fn imports<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Import<'s>>) {
-    let target = first_named_child_matching(n, &["identifier"]);
-    let (Some(target), "import_declaration") = (target, n.kind()) else {
-        return;
-    };
+pub(super) fn import<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Import<'s>> {
+    if n.kind() != "import_declaration" {
+        return None;
+    }
+    let target = first_named_child_matching(n, &["identifier"])?;
     let module = trimmed(cx, target);
-    let named = first_of_kind(n, &["import"]).is_some_and(|keyword| {
-        !slice(cx.src, keyword.end_byte(), target.start_byte())
-            .trim()
-            .is_empty()
-    });
+    let mut cursor = n.walk();
+    let named = n
+        .children(&mut cursor)
+        .any(|part| !part.is_named() && !part.is_extra() && part.kind() != "import");
+    let root = first_named_child_matching(target, &["simple_identifier"])?;
+    let selector = last_named_child(target)?;
     let is_reexport = any_named_child(n, |c| {
         c.kind() == "modifiers"
             && any_named_child(c, |a| {
@@ -81,10 +82,10 @@ pub(crate) fn imports<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Import<'s>
                     })
             })
     });
-    out.push(Import {
+    Some(Import {
         pos: pos_of(n),
         module: Cow::Borrowed(module),
-        name: last_segment(module, &["."]),
+        name: trimmed(cx, selector),
         alias: None,
         kind: if named {
             ImportKind::Named
@@ -94,37 +95,32 @@ pub(crate) fn imports<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Import<'s>
         scope: ImportScope::Module,
         in_test: false,
         is_reexport,
-        external_root: Some(module.split('.').next().unwrap_or(module)),
+        external_root: Some(trimmed(cx, root)),
     })
 }
 
 pub(crate) fn typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
+    if !matches!(
+        n.kind(),
+        "class_declaration" | "protocol_declaration" | "typealias_declaration"
+    ) {
+        return None;
+    }
     let name_node = child_by_field(n, "name")?;
-    let base = TypeDef {
-        name: trimmed(cx, name_node),
-        pos: pos_of(name_node),
-        visibility: visibility_of(cx, n),
-        abstraction: false,
-    };
     let extension =
         child_by_field(n, "declaration_kind").is_some_and(|kind| trimmed(cx, kind) == "extension");
-    let (def, impls) = match n.kind() {
-        "class_declaration" if !extension => (base, inheritance_refs(cx, n)),
-        "protocol_declaration" => (
-            TypeDef {
-                name: trimmed(cx, name_node),
-                pos: pos_of(name_node),
-                visibility: visibility_of(cx, n),
-                abstraction: true,
-            },
-            Vec::new(),
-        ),
-        "typealias_declaration" => (base, Vec::new()),
-        _ => return None,
-    };
     Some(TypeHead {
-        def: Some(def),
-        impls,
+        def: (!extension).then(|| TypeDef {
+            name: trimmed(cx, name_node),
+            pos: pos_of(name_node),
+            visibility: visibility_of(cx, n),
+            abstraction: n.kind() == "protocol_declaration",
+        }),
+        impls: if n.kind() == "class_declaration" {
+            inheritance_refs(cx, n)
+        } else {
+            Vec::new()
+        },
         container: None,
     })
 }
@@ -306,7 +302,7 @@ pub(crate) fn struct_lit<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<'
     if n.kind() != "call_expression" || super::calls::is_subscript(n) {
         return None;
     }
-    let callee = trimmed(cx, n.named_child(0)?);
+    let callee = trimmed(cx, super::calls::call_target(n)?);
     let arguments = super::calls::value_arguments(n);
     let labeled = arguments
         .iter()
@@ -399,7 +395,7 @@ pub(crate) fn ambient<'s>(
             out.push((AmbientKind::EnvRead, trimmed(cx, n), pos_of(n)));
         }
         "call_expression" => out.extend(
-            n.named_child(0)
+            super::calls::call_target(n)
                 .filter(|c| eq_ignoring_whitespace(cx, *c, "getenv"))
                 .map(|c| (AmbientKind::EnvRead, trimmed(cx, c), pos_of(n))),
         ),

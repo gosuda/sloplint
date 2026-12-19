@@ -1,0 +1,5 @@
+# Near-miss: the rule fires nothing here. `classify` keeps its else because the
+# first branch falls through; `grade` is an else-if chain that stays attached;
+# `build` keeps its else because the else body declares `x`.
+# Both cleanups run before `return v` captures 6, not 3. `when` introduces no scope.
+# The context update and `using` binding must expire before the final returns.

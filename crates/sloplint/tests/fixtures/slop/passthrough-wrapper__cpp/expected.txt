@@ -1,1 +1,3 @@
 src/a.cpp:3 info slop/passthrough-wrapper
+src/a.cpp:15 info slop/passthrough-wrapper
+src/bindings.cpp:11 info slop/passthrough-wrapper

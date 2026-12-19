@@ -1882,7 +1882,7 @@
     "fields": {},
     "children": {
       "multiple": false,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "expression",
@@ -2142,6 +2142,10 @@
       "types": [
         {
           "type": "expression",
+          "named": true
+        },
+        {
+          "type": "sequence_expression",
           "named": true
         }
       ]
@@ -4177,7 +4181,7 @@
       },
       "visibility": {
         "multiple": true,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "visibility_modifier",
@@ -4187,9 +4191,13 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
+        {
+          "type": "final_modifier",
+          "named": true
+        },
         {
           "type": "property_hook_list",
           "named": true

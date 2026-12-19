@@ -1,0 +1,2 @@
+# Near-miss: the rule fires nothing here. The sleep runs in library code, not in a
+# test, and the `@(test)` procedure never sleeps.

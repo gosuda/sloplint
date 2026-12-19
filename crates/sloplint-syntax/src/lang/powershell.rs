@@ -1,13 +1,63 @@
 mod arms;
 mod calls;
+mod exports;
 mod funcs;
+mod imports;
+mod sleep;
 mod stmts;
 
-use sloplint_core::facts::{AmbientKind, Assertion, FieldCopy, Handler, Pos, WildcardArm};
+use sloplint_core::facts::{
+    AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Pos, WildcardArm,
+};
 use tree_sitter::Node;
 
 use crate::hooks::{CallHead, Cx, FunctionHead, LangHooks, TypeHead};
 use crate::spec::Role;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quote {
+    Verbatim,
+    Expandable,
+}
+
+impl Quote {
+    fn of(ch: char) -> Option<Self> {
+        match ch {
+            '\'' | '\u{2018}'..='\u{201b}' => Some(Self::Verbatim),
+            '"' | '\u{201c}'..='\u{201e}' => Some(Self::Expandable),
+            _ => None,
+        }
+    }
+
+    fn body(self, raw: &str) -> Option<&str> {
+        let matches = |ch| Self::of(ch) == Some(self);
+        raw.strip_circumfix(matches, matches)
+    }
+
+    fn literal_len(self, body: &str) -> usize {
+        let mut chars = body.chars().peekable();
+        let mut len = 0;
+        while let Some(ch) = chars.next() {
+            if Self::of(ch) == Some(self) {
+                chars.next_if(|&next| Self::of(next) == Some(self));
+            }
+            len += 1;
+        }
+        len
+    }
+}
+
+fn unquote(raw: &str) -> &str {
+    raw.chars()
+        .next()
+        .and_then(Quote::of)
+        .and_then(|quote| quote.body(raw))
+        .unwrap_or(raw)
+}
+
+fn word_syntax(ch: char) -> bool {
+    matches!(ch, '$' | '`') || Quote::of(ch).is_some()
+}
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_statement", Role::Function),
@@ -22,6 +72,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("for_statement", Role::Loop),
     ("foreach_statement", Role::Loop),
     ("catch_clause", Role::Catch),
+    ("using_statement", Role::Import),
     ("command", Role::Call),
     ("invokation_expression", Role::Call),
     ("assignment_expression", Role::Bind),
@@ -59,6 +110,12 @@ impl LangHooks for PowerShellHooks {
     fn is_else_if(&self, _n: Node<'_>, _parent: Option<Node<'_>>) -> bool {
         false
     }
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        stmts::ps_redundant_else(cx, n)
+    }
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleep::ps_blocking_sleep(cx, n)
+    }
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         stmts::ps_decl_names(n, cx, out);
     }
@@ -67,6 +124,12 @@ impl LangHooks for PowerShellHooks {
     }
     fn call<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<CallHead<'s>> {
         calls::ps_call(cx, n)
+    }
+    fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
+        imports::push_imports(cx, n, out);
+    }
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        imports::barrel(cx, root)
     }
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
         funcs::ps_typedef(cx, n)

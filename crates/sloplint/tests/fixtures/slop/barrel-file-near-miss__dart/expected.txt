@@ -1,1 +1,3 @@
-# The barrel re-exports a defining module, not another barrel.
+# A direct export of a defining module hides no local barrel.
+# A library name is not a package identity, so neither the package export nor its forwarder is a local chain.
+# A conditional export reaches a barrel only where dart.library.io exists; elsewhere it exports the defining module directly.

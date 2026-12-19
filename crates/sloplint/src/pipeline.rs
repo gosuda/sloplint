@@ -1,5 +1,10 @@
 //! Per-file analysis, world facts, and the merge that produces the run's findings.
 
+mod dart;
+mod go;
+mod logos;
+mod objc;
+mod swift;
 mod world;
 
 use std::collections::{BTreeSet, HashSet};
@@ -8,7 +13,9 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use rayon::prelude::*;
-use sloplint_syntax::{Analysis, CustomRules, FileInput, Parsers, analyze};
+use sloplint_syntax::{
+    Analysis, CustomRules, FileInput, Parsers, ProjectAnalysis, analyze_project_file,
+};
 
 use sloplint_core::baseline::Baseline;
 use sloplint_core::facts::{ManifestKind, package_scope};
@@ -212,17 +219,23 @@ fn analyze_file(
         source: probe.text,
         role: pipe.roles.role(entry.rel.as_str()),
     };
-    let analysis = analyze(parsers, &input, pipe.custom);
-    file_output(pipe, entry.rel.as_str(), probe, &analysis)
+    let project = analyze_project_file(parsers, &input, pipe.custom);
+    file_output(pipe, entry.rel.as_str(), probe, project)
 }
 
 fn file_output(
     pipe: &Pipeline<'_>,
     rel: &str,
     probe: &Probe<'_>,
-    analysis: &Analysis<'_>,
+    project: ProjectAnalysis<'_>,
 ) -> FileOutput {
-    let world = world::facts(analysis);
+    let ProjectAnalysis {
+        ref analysis,
+        mut world,
+        swift_scopes,
+        implementation,
+    } = project;
+    world::discard_partial_sites(analysis, &mut world);
     let text = SourceText {
         path: rel,
         source: probe.text,
@@ -271,6 +284,8 @@ fn file_output(
         findings,
         suppressions,
         world,
+        swift_scopes,
+        implementation,
     }
 }
 
@@ -322,11 +337,23 @@ pub(crate) fn store_if_touched(cache: &Cache, analyzed: &[Analyzed], loaded: &Lo
     }
 }
 
-pub(crate) fn merge(
+pub(crate) fn merge<'a>(
     pipe: &Pipeline<'_>,
     mut analyzed: Vec<Analyzed>,
     pool: &rayon::ThreadPool,
+    unexamined: impl Iterator<Item = &'a Path>,
 ) -> Result<Vec<Finding>, RunError> {
+    if pipe.rules.is_active("slop/barrel-file") {
+        dart::resolve_exports(pipe, &mut analyzed);
+        swift::resolve_exports(pipe, &mut analyzed);
+    }
+    if pipe.rules.is_active("slop/single-impl-abstraction") {
+        world::discard_incomplete_abstractions(pipe, &mut analyzed, unexamined);
+        go::resolve_assertions(&mut analyzed);
+        objc::resolve_protocols(&mut analyzed);
+        swift::resolve_protocols(&mut analyzed);
+        logos::resolve_properties(&mut analyzed);
+    }
     let mut site = pool.install(|| world::findings(pipe, &analyzed));
     resolve_site_context(pipe, &analyzed, &mut site);
     let mut orphans = Vec::new();

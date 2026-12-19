@@ -12,8 +12,14 @@ mod calls;
 mod decls;
 mod funcs;
 mod items;
+pub(crate) mod partials;
+mod references;
 mod shadow;
 mod sleeps;
+
+fn alternatives(head: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    std::iter::successors(Some(head), |arm| child_by_field(*arm, "alternative"))
+}
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("method_declaration", Role::Function),
@@ -172,6 +178,16 @@ impl LangHooks for CSharpHooks {
 
     fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
         sleeps::blocking_sleep(n, cx)
+    }
+
+    fn function_symbols<'s>(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, 's>,
+        functions: &[sloplint_core::facts::Function<'s>],
+        _references: Vec<sloplint_core::facts::FunctionReference<'s>>,
+    ) -> sloplint_core::facts::FunctionSymbols<'s> {
+        references::function_symbols(cx, root, functions)
     }
 
     fn shadow_filter(&self) -> ShadowKind {

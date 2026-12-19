@@ -18,6 +18,10 @@ use crate::hooks::{
 };
 use crate::spec::Role;
 
+mod flow;
+mod matches;
+pub(crate) mod properties;
+
 pub(crate) static TABLE: crate::lang::Table = &[
     ("function_declaration", Role::Function),
     ("method_declaration", Role::Function),
@@ -44,6 +48,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("type_spec", Role::TypeDef),
     ("comment", Role::Comment),
     ("default_case", Role::MatchArm),
+    ("switch_default_arm", Role::MatchArm),
     ("composite_literal", Role::StructLit),
 ];
 
@@ -125,6 +130,17 @@ impl LangHooks for LogosHooks {
         go::HOOKS.call(n, cx)
     }
 
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        go::HOOKS.blocking_sleep(n, cx)
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        if n.kind() == "const_if_statement" {
+            return flow::const_if_redundant_else(n, cx);
+        }
+        go::HOOKS.redundant_else(n, cx)
+    }
+
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
         go::HOOKS.is_else_if(n, parent)
     }
@@ -156,6 +172,15 @@ impl LangHooks for LogosHooks {
     fn shadow_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&'s str>) {
         go::HOOKS.shadow_names(n, cx, out);
     }
+    fn shadow_scopes<'s>(
+        &self,
+        n: Node<'_>,
+        owner: Option<Node<'_>>,
+        names: Vec<&'s str>,
+        out: &mut Vec<sloplint_core::facts::ClosureScope<'s>>,
+    ) {
+        go::HOOKS.shadow_scopes(n, owner, names, out);
+    }
 
     fn write_roots<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         go::HOOKS.write_roots(n, cx, out);
@@ -163,6 +188,14 @@ impl LangHooks for LogosHooks {
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
         go::HOOKS.imports(n, cx, out);
+    }
+
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        go::HOOKS.type_module(root, cx)
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
@@ -174,7 +207,7 @@ impl LangHooks for LogosHooks {
     }
 
     fn match_arm(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<sloplint_core::facts::WildcardArm> {
-        go::HOOKS.match_arm(n, cx)
+        matches::match_arm(n, cx)
     }
 
     fn handler<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<Handler<'s>> {

@@ -1,6 +1,146 @@
 --- a/grammar.js
 +++ b/grammar.js
-@@ -1240,6 +1240,8 @@
+@@ -12,6 +12,12 @@
+ const DIGITS = token(choice('0', seq(/[1-9]/, optional(seq(optional('_'), sep1(/[0-9]+/, /_+/))))));
+ const DECIMAL_DIGITS = token(sep1(/[0-9]+/, '_'));
+ const HEX_DIGITS = token(sep1(/[A-Fa-f0-9]+/, '_'));
++const LITERAL_ESCAPE = choice(
++  /\\[btnfrs'"\\]/,
++  /\\[0-3][0-7]{2}/,
++  /\\[0-7]{1,2}/,
++  /\\u+[0-9a-fA-F]{4}/,
++);
+ 
+ /* eslint-disable no-multi-spaces */
+ 
+@@ -68,6 +74,7 @@
+   inline: $ => [
+     $._name,
+     $._simple_type,
++    $._record_pattern_type,
+     $._class_body_declaration,
+     $._variable_initializer,
+   ],
+@@ -85,8 +92,12 @@
+     // Only conflicts in switch expressions
+     [$.lambda_expression, $.primary_expression],
+     [$.inferred_parameters, $.primary_expression],
+-    [$.argument_list, $.record_pattern_body],
++    [$.argument_list, $.record_pattern_body, $._unbound_record_pattern_body],
++    [$.argument_list, $._unbound_record_pattern_body],
++    [$.record_pattern_body, $._unbound_record_pattern_body],
++    [$.record_pattern_component, $._unbound_record_pattern_component],
+     [$.yield_statement, $._reserved_identifier],
++    [$.instanceof_expression],
+   ],
+ 
+   word: $ => $.identifier,
+@@ -165,11 +176,7 @@
+ 
+     character_literal: _ => token(seq(
+       '\'',
+-      repeat1(choice(
+-        /[^\\'\n]/,
+-        /\\./,
+-        /\\\n/,
+-      )),
++      choice(/[^\\'\n\r]/, LITERAL_ESCAPE),
+       '\'',
+     )),
+ 
+@@ -196,7 +203,7 @@
+     // We give names to the token() constructs containing a regexp
+     // so as to obtain a node in the CST.
+ 
+-    string_fragment: _ => token.immediate(prec(1, /[^"\\]+/)),
++    string_fragment: _ => token.immediate(prec(1, /[^"\\\n\r]+/)),
+     _multiline_string_fragment: _ => choice(
+       /[^"\\]+/,
+       /"([^"\\]|\\")*/,
+@@ -209,18 +216,10 @@
+     ),
+ 
+     _escape_sequence: $ => choice(
+-      prec(2, token.immediate(seq('\\', /[^bfnrts'\"\\]/))),
+-      prec(1, $.escape_sequence),
++      token.immediate(/\\(?:\r\n?|\n)/),
++      $.escape_sequence,
+     ),
+-    escape_sequence: _ => token.immediate(seq(
+-      '\\',
+-      choice(
+-        /[^xu0-7]/,
+-        /[0-7]{1,3}/,
+-        /x[0-9a-fA-F]{2}/,
+-        /u[0-9a-fA-F]{4}/,
+-        /u\{[0-9a-fA-F]+\}/,
+-      ))),
++    escape_sequence: _ => token.immediate(LITERAL_ESCAPE),
+ 
+     null_literal: _ => 'null',
+ 
+@@ -509,6 +508,7 @@
+       seq('case',
+         choice(
+           $.pattern,
++          commaSep1(alias($._unbound_pattern, $.pattern)),
+           commaSep1($.expression),
+         ),
+         optional($.guard),
+@@ -521,16 +521,37 @@
+       $.record_pattern,
+     ),
+     type_pattern: $ => seq($._unannotated_type, choice($.identifier, $._reserved_identifier)),
+-    record_pattern: $ => seq(choice($.identifier, $._reserved_identifier, $.generic_type), $.record_pattern_body),
++    _record_pattern_type: $ => choice($.identifier, $._reserved_identifier, $.scoped_type_identifier, $.generic_type),
++    record_pattern: $ => prec.dynamic(1, seq($._record_pattern_type, $.record_pattern_body)),
+     record_pattern_body: $ => seq('(', commaSep(choice($.record_pattern_component, $.record_pattern)), ')'),
+     record_pattern_component: $ => choice(
+       $.underscore_pattern,
+       seq(
+         $._unannotated_type,
+-        choice($.identifier, $._reserved_identifier),
++        choice($.identifier, $._reserved_identifier, alias($.underscore_pattern, $.identifier)),
+       ),
+     ),
+ 
++    _unbound_pattern: $ => choice(
++      alias($._unbound_type_pattern, $.type_pattern),
++      alias($._unbound_record_pattern, $.record_pattern),
++    ),
++    _unbound_type_pattern: $ => seq(
++      choice(alias($.identifier, $.type_identifier), $.scoped_type_identifier, $.generic_type, $.array_type),
++      alias($.underscore_pattern, $.identifier),
++    ),
++    _unbound_record_pattern: $ => prec.dynamic(1, seq(
++      $._record_pattern_type,
++      alias($._unbound_record_pattern_body, $.record_pattern_body),
++    )),
++    _unbound_record_pattern_body: $ => seq('(', commaSep(choice(
++      alias($._unbound_record_pattern_component, $.record_pattern_component),
++      alias($._unbound_record_pattern, $.record_pattern),
++    )), ')'),
++    _unbound_record_pattern_component: $ => choice(
++      $.underscore_pattern,
++      seq($._unannotated_type, alias($.underscore_pattern, $.identifier)),
++    ),
+     underscore_pattern: _ => '_',
+ 
+     guard: $ => seq('when', $.expression),
+@@ -978,8 +999,11 @@
+ 
+     constructor_body: $ => seq(
+       '{',
+-      optional($.explicit_constructor_invocation),
+       repeat($.statement),
++      optional(seq(
++        $.explicit_constructor_invocation,
++        repeat($.statement),
++      )),
+       '}',
+     ),
+ 
+@@ -1240,6 +1264,8 @@
      spread_parameter: $ => seq(
        optional($.modifiers),
        $._unannotated_type,
@@ -9,3 +149,20 @@
        '...',
        repeat($._annotation),
        $.variable_declarator,
+@@ -1276,6 +1302,7 @@
+           'record',
+           'with',
+           'sealed',
++          'when',
+         ),
+         $.identifier,
+       )),
+@@ -1287,7 +1314,7 @@
+     super: _ => 'super',
+ 
+     // https://docs.oracle.com/javase/specs/jls/se8/html/jls-3.html#jls-IdentifierChars
+-    identifier: _ => /[\p{XID_Start}_$][\p{XID_Continue}\u00A2_$]*/,
++    identifier: _ => /[\p{L}\p{Nl}\p{Sc}\p{Pc}][\p{L}\p{Nl}\p{Sc}\p{Pc}\p{Mn}\p{Mc}\p{Nd}\p{Cf}\x00-\x08\x0e-\x1b\x7f-\x9f]*/,
+ 
+     line_comment: _ => token(prec(PREC.COMMENT, seq('//', /[^\n]*/))),
+ 

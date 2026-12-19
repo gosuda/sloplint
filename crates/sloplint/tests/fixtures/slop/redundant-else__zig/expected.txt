@@ -1,0 +1,5 @@
+# Direct return, continue and break exits permit flattening nonempty, scope-preserving alternatives.
+src/check.zig:4 info slop/redundant-else
+src/check.zig:13 info slop/redundant-else
+src/check.zig:18 info slop/redundant-else
+src/check.zig:25 info slop/redundant-else

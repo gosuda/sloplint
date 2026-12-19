@@ -1,0 +1,3 @@
+# Positive: racket/base sleep with a positive delay in a test file.
+tests/clock.rkt:3 info agent/no-sleep-in-tests
+tests/clock.rkt:13 info agent/no-sleep-in-tests

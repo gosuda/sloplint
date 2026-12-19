@@ -19,7 +19,7 @@ pub(super) fn else_lines(lang: Lang, path: &str, source: &str) -> Vec<u32> {
 }
 
 #[test]
-fn go_records_direct_exits_and_keyword_positions() {
+fn go_and_logos_record_direct_exits_and_keyword_positions() {
     let sources = [
         "package p\nfunc stop(ready bool) { if ready { return } else { proceed() } }\n",
         "package p\nfunc stop(ready bool) { for { if ready { break } else { proceed() } } }\n",
@@ -27,6 +27,7 @@ fn go_records_direct_exits_and_keyword_positions() {
     ];
     for source in sources {
         assert_eq!(else_lines(Lang::Go, "a.go", source), [2], "{source}");
+        assert_eq!(else_lines(Lang::Logos, "a.lgo", source), [2], "{source}");
     }
 
     let source = "package p\nfunc stop(ready bool) {\n    if ready {\n        println(\"é😊\")\n        return\n        // Completion needs no further work.\n    } else {\n        proceed()\n    }\n}\n";
@@ -316,10 +317,8 @@ fn typescript_keeps_branch_local_type_declarations() {
 }
 
 #[test]
-fn unsupported_expression_and_go_like_languages_stay_silent() {
+fn rust_keeps_value_producing_else() {
     let rust =
         "fn choose(stop: bool) -> u32 { let value = if stop { return 0; } else { 1 }; value }\n";
     assert!(else_lines(Lang::Rust, "a.rs", rust).is_empty());
-    let logos = "package p\nfunc stop(ready bool) { if ready { return } else { proceed() } }\n";
-    assert!(else_lines(Lang::Logos, "a.lgo", logos).is_empty());
 }

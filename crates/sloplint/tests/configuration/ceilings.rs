@@ -233,7 +233,13 @@ fn unreadable_ancestor_metadata_fails_closed() {
     fs::set_permissions(&forbidden, fs::Permissions::from_mode(0o000)).expect("chmod 000");
 
     if fs::read_dir(&forbidden).is_ok() {
-        let _ = fs::set_permissions(&forbidden, fs::Permissions::from_mode(0o755));
+        fs::set_permissions(&forbidden, fs::Permissions::from_mode(0o755)).expect("restore mode");
+        let reason = "this account can read directories with mode 000";
+        assert!(
+            std::env::var_os("SLOPLINT_REQUIRE_FS_CAPS").is_none_or(|value| value.is_empty()),
+            "SLOPLINT_REQUIRE_FS_CAPS is set but {reason}"
+        );
+        eprintln!("SKIP unreadable_ancestor_metadata_fails_closed: {reason}");
         return;
     }
 

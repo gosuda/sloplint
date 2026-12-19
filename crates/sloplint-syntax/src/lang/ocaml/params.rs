@@ -84,12 +84,20 @@ pub(crate) fn spec_signature<'s>(
     let Some(mut current) = child_by_field(n, "type") else {
         return (Vec::new(), None);
     };
-    if current.kind() == "polymorphic_type" {
-        return (Vec::new(), Some(text(cx, current)));
-    }
     let mut params = Vec::new();
     loop {
         if current.kind() != "function_type" {
+            let inner = match current.kind() {
+                "polymorphic_type" => child_by_field(current, "type"),
+                "parenthesized_type" => named_children(current)
+                    .into_iter()
+                    .find(|child| child.kind() != "comment"),
+                _ => None,
+            };
+            if let Some(inner) = inner {
+                current = inner;
+                continue;
+            }
             return (params, Some(text(cx, current)));
         }
         let domain = child_by_field(current, "domain");

@@ -1,0 +1,8 @@
+src/lib.ml:2 info slop/redundant-else
+src/lib.ml:6 info slop/redundant-else
+src/lib.ml:10 info slop/redundant-else
+src/lib.ml:14 info slop/redundant-else
+src/lib.ml:18 info slop/redundant-else
+src/lib.ml:22 info slop/redundant-else
+src/lib.ml:26 info slop/redundant-else
+src/lib.ml:32 info slop/redundant-else

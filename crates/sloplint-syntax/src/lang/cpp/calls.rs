@@ -1,13 +1,11 @@
 //! Cpp call heads, argument shapes, and assertion facts.
 
 use sloplint_core::facts::{Arg, ArgShape, AssertShape, Assertion};
-use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
-use crate::hooks::{
-    Cx, binary_concat, child_by_field, named_children, pos_of, string_arg_shape, text,
-};
-use crate::lang::c_family::{self, bin_op, collect_fragments, first_arg};
+use crate::hooks::{Cx, child_by_field, named_children, pos_of, text};
+use crate::lang::c::string_shape;
+use crate::lang::c_family::{self, bin_op, first_arg};
 
 pub(crate) fn callee_root<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<&'s str> {
     let mut current = n;
@@ -95,134 +93,10 @@ pub(crate) fn call_args<'s>(cx: &Cx<'_, 's>, args_node: Node<'_>) -> Vec<Arg<'s>
 
 fn arg_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
     match n.kind() {
-        "string_literal" => string_arg_shape(cx, n, &["string_content"]),
-        "raw_string_literal" => {
-            let mut segments = Vec::new();
-            collect_fragments(cx, n, &["raw_string_content"], &mut segments);
-            ArgShape::Str {
-                longest_static: longest_static_chunk(&segments),
-            }
-        }
-        "concatenated_string" => concat_shape(cx, n),
-        "binary_expression"
-            if binary_concat(
-                cx,
-                n,
-                "+",
-                &[
-                    "string_literal",
-                    "concatenated_string",
-                    "raw_string_literal",
-                ],
-            ) =>
-        {
-            plus_shape(cx, n)
-        }
         "identifier" => ArgShape::Ident(text(cx, n)),
         "initializer_list" => init_shape(n),
         "lambda_expression" => ArgShape::CodeBody,
-        _ => ArgShape::Other,
-    }
-}
-
-fn concat_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
-    if !concat_known(n) {
-        return ArgShape::Other;
-    }
-    let runs = literal_runs(cx, n);
-    if runs.is_empty() {
-        return ArgShape::Other;
-    }
-    let refs: Vec<&str> = runs.iter().map(String::as_str).collect();
-    let longest = longest_static_chunk(&refs);
-    if concat_dynamic(n) {
-        ArgShape::Concat {
-            longest_static: longest,
-        }
-    } else {
-        ArgShape::Str {
-            longest_static: longest,
-        }
-    }
-}
-
-fn concat_known(n: Node<'_>) -> bool {
-    named_children(n).iter().all(|c| {
-        matches!(
-            c.kind(),
-            "string_literal" | "raw_string_literal" | "identifier"
-        )
-    })
-}
-
-fn concat_dynamic(n: Node<'_>) -> bool {
-    named_children(n).iter().any(|c| c.kind() == "identifier")
-}
-
-fn literal_runs(cx: &Cx<'_, '_>, n: Node<'_>) -> Vec<String> {
-    let mut runs: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for c in named_children(n) {
-        if c.kind() == "string_literal" || c.kind() == "raw_string_literal" {
-            drain_literal(cx, c, &mut current, &mut runs);
-        }
-    }
-    if !current.is_empty() {
-        runs.push(current);
-    }
-    runs
-}
-
-fn drain_literal(cx: &Cx<'_, '_>, n: Node<'_>, current: &mut String, runs: &mut Vec<String>) {
-    for piece in named_children(n) {
-        if piece.kind() == "string_content" || piece.kind() == "raw_string_content" {
-            current.push_str(text(cx, piece));
-        } else if piece.kind() == "escape_sequence" && !current.is_empty() {
-            runs.push(std::mem::take(current));
-        }
-    }
-}
-
-fn plus_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
-    let mut best = 0;
-    let mut current = n;
-    while let (Some(left), Some(op), Some(right)) =
-        (current.child(0), current.child(1), current.child(2))
-    {
-        if current.child_count() != 3 || text(cx, op) != "+" {
-            break;
-        }
-        best = best.max(operand_static(cx, right));
-        if left.kind() == "binary_expression" {
-            current = left;
-        } else {
-            best = best.max(operand_static(cx, left));
-            break;
-        }
-    }
-    ArgShape::Concat {
-        longest_static: best,
-    }
-}
-
-fn operand_static(cx: &Cx<'_, '_>, n: Node<'_>) -> u32 {
-    match n.kind() {
-        "string_literal" => {
-            let mut segments = Vec::new();
-            collect_fragments(cx, n, &["string_content"], &mut segments);
-            longest_static_chunk(&segments)
-        }
-        "raw_string_literal" => {
-            let mut segments = Vec::new();
-            collect_fragments(cx, n, &["raw_string_content"], &mut segments);
-            longest_static_chunk(&segments)
-        }
-        "concatenated_string" => {
-            let runs = literal_runs(cx, n);
-            let refs: Vec<&str> = runs.iter().map(String::as_str).collect();
-            longest_static_chunk(&refs)
-        }
-        _ => 0,
+        _ => string_shape(cx, n),
     }
 }
 
@@ -282,19 +156,6 @@ fn init_shape<'s>(n: Node<'_>) -> ArgShape<'s> {
         ArgShape::CodeBody
     } else {
         ArgShape::Collection
-    }
-}
-
-pub(crate) fn runtime_symbol_lookup(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str> {
-    let func = child_by_field(n, "function")?;
-    let message = match text(cx, func) {
-        "dlsym" | "dlvsym" => "runtime symbol lookup (dlsym)",
-        "GetProcAddress" => "runtime symbol lookup (GetProcAddress)",
-        _ => return None,
-    };
-    match c_family::dynamic_name_argument(n, 1) {
-        Some(found) if c_family::is_plain_dynamic_name(found) => None,
-        _ => Some(message),
     }
 }
 

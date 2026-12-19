@@ -1,0 +1,2 @@
+# near-miss: 3 copies sit below strict min_fields 4, and two sources in one
+# `list` are a merge, not a one-to-one copy.

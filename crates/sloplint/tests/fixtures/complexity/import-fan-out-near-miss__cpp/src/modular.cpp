@@ -1,0 +1,22 @@
+module;
+#include <cstddef>
+export module Dispatch.core;
+export import Transport.wire;
+import Dispatch.api;
+import std;
+import std.compat;
+import Algebra.linear;
+import Archive.tar;
+import Audio.decoder;
+import Cache.lru;
+import Calendar.dates;
+import Codec.base64;
+import Crypto.keys;
+import Database.sql;
+import Geometry.planar;
+import Image.png;
+import Network.http.client;
+import Network.http.server;
+import Parser.text;
+import Renderer.gpu;
+import Storage.disk;

@@ -68,7 +68,7 @@ fn func_outer_names(cx: &Cx<'_, '_>, func: Node<'_>) -> Vec<String> {
     out
 }
 
-fn body_declares(cx: &Cx<'_, '_>, func: Node<'_>, kind: &str, want: &str) -> bool {
+pub(super) fn body_declares(cx: &Cx<'_, '_>, func: Node<'_>, kind: &str, want: &str) -> bool {
     if !file_outer_names(cx).contains(&want) {
         return false;
     }

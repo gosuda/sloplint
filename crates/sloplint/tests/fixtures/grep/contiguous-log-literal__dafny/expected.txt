@@ -1,0 +1,3 @@
+a.dfy:3 info grep/contiguous-log-literal
+a.dfy:5 info grep/contiguous-log-literal
+a.dfy:7 info grep/contiguous-log-literal

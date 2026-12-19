@@ -1,0 +1,102 @@
+================================================================================
+shadowed make and new as qualified composite literal types
+================================================================================
+
+package main
+
+var a = []any{make.Generator{}}
+var b = new.Generator{}
+var c = make([]int, 0)
+var d = new(42)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause
+    (package_identifier))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (composite_literal
+          type: (slice_type
+            element: (type_identifier))
+          body: (literal_value
+            (literal_element
+              (composite_literal
+                type: (qualified_type
+                  package: (package_identifier)
+                  name: (type_identifier))
+                body: (literal_value))))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (composite_literal
+          type: (qualified_type
+            package: (package_identifier)
+            name: (type_identifier))
+          body: (literal_value)))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (call_expression
+          function: (identifier)
+          arguments: (argument_list
+            (slice_type
+              element: (type_identifier))
+            (int_literal))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (call_expression
+          function: (identifier)
+          arguments: (argument_list
+            (int_literal)))))))
+
+================================================================================
+shadowed make keeps parameter field and label roles
+================================================================================
+
+package main
+
+func f(make int) {}
+
+func g() { make: for { break make } }
+
+type S struct { make int }
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause
+    (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter_declaration
+        name: (identifier)
+        type: (type_identifier)))
+    body: (block))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (labeled_statement
+          label: (label_name)
+          (for_statement
+            body: (block
+              (statement_list
+                (break_statement
+                  (label_name)))))))))
+  (type_declaration
+    (type_spec
+      name: (type_identifier)
+      type: (struct_type
+        (field_declaration_list
+          (field_declaration
+            name: (field_identifier)
+            type: (type_identifier)))))))

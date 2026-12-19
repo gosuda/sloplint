@@ -10,8 +10,8 @@ use super::patterns::{
     given_extractor_binders, is_given_tuple_type, is_pattern_binder, is_value_name,
 };
 use crate::hooks::{
-    Container, Cx, TypeHead, any_named_child, child_by_field, has_child_kind, named_children,
-    narrow, pos_of, text, trimmed,
+    Container, Cx, TypeHead, any_named_child, child_by_field, first_named_child_matching,
+    has_child_kind, named_children, narrow, pos_of, text, trimmed,
 };
 
 pub(crate) fn first_ident<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<(&'s str, Pos)> {
@@ -158,25 +158,13 @@ fn extend_info<'s>(cx: &Cx<'_, 's>, c: Node<'_>) -> (Vec<ImplRef<'s>>, bool) {
     (impls, testy)
 }
 
-fn type_vis<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Visibility {
-    let restricted = any_named_child(n, |c| {
-        c.kind() == "access_modifier"
-            || (c.kind() == "modifiers" && has_child_kind(c, "access_modifier"))
-    });
-    if !restricted {
-        return Visibility::Exported;
-    }
-    let scoped = any_named_child(n, |c| {
-        (c.kind() == "access_modifier" && text(cx, c).contains('['))
-            || (c.kind() == "modifiers"
-                && named_children(c)
-                    .iter()
-                    .any(|m| m.kind() == "access_modifier" && text(cx, *m).contains('[')))
-    });
-    if scoped {
-        Visibility::Restricted
-    } else {
-        Visibility::Private
+pub(crate) fn type_vis<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Visibility {
+    let access = first_named_child_matching(n, &["modifiers"])
+        .and_then(|mods| first_named_child_matching(mods, &["access_modifier"]));
+    match access {
+        None => Visibility::Exported,
+        Some(access) if text(cx, access).contains('[') => Visibility::Restricted,
+        Some(_) => Visibility::Private,
     }
 }
 
@@ -384,7 +372,7 @@ fn struct_field<'s>(cx: &Cx<'_, 's>, a: Node<'_>) -> Option<&'s str> {
     let (Some(v), Some(f)) = (child_by_field(r, "value"), child_by_field(r, "field")) else {
         return None;
     };
-    if v.kind() != "identifier" || text(cx, f) != text(cx, l) {
+    if v.kind() != "identifier" || text(cx, v) == "this" || text(cx, f) != text(cx, l) {
         return None;
     }
     Some(text(cx, v))

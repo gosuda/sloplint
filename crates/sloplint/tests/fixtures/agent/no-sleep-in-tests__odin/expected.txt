@@ -1,0 +1,8 @@
+# Positive: the wall-clock sleep at line 7 runs inside a `@(test)` procedure.
+# The identical sleep in `poll` stays silent because library code is not test code.
+a.odin:7 info agent/no-sleep-in-tests
+durations.odin:14 info agent/no-sleep-in-tests
+durations.odin:16 info agent/no-sleep-in-tests
+durations.odin:17 info agent/no-sleep-in-tests
+shadows.odin:14 info agent/no-sleep-in-tests
+shadows.odin:31 info agent/no-sleep-in-tests

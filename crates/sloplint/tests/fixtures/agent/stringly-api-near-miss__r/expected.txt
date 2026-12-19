@@ -1,1 +1,2 @@
 # longest Bool run is 2 below strict minor_at 3: no finding.
+# four Bool defaults stay silent too: the shared rule never counts defaulted params toward a run, and R marks Bool only through defaults.

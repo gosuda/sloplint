@@ -24,7 +24,7 @@ pub(crate) fn dart_primitive(ty: Option<&str>) -> PrimitiveKind {
 
 struct ParamCell<'n> {
     node: Node<'n>,
-    default: Option<Node<'n>>,
+    name: Node<'n>,
     named: bool,
 }
 
@@ -41,7 +41,11 @@ fn param_from<'s>(cx: &Cx<'_, 's>, cell: ParamCell<'_>, out: &mut Vec<Param<'s>>
         return;
     };
     let ty = first_named_child_matching(cell.node, &["type"]).map(|t| text(cx, t));
-    let has_default = cell.default.is_some_and(|nx| {
+    let mut default = cell.node.next_named_sibling();
+    while default.is_some_and(|sibling| COMMENTS.contains(&sibling.kind())) {
+        default = default.and_then(|sibling| sibling.next_named_sibling());
+    }
+    let has_default = default.is_some_and(|nx| {
         !matches!(
             nx.kind(),
             "formal_parameter"
@@ -58,43 +62,25 @@ fn param_from<'s>(cx: &Cx<'_, 's>, cell: ParamCell<'_>, out: &mut Vec<Param<'s>>
         ty,
         primitive_kind: dart_primitive(ty),
         has_default,
-        bool_default: cell
-            .default
-            .is_some_and(|nx| nx.kind() == "true" || nx.kind() == "false"),
+        bool_default: default.is_some_and(|nx| nx.kind() == "true" || nx.kind() == "false"),
         keyword_only: cell.named,
         is_variadic: false,
     });
 }
 
-fn params_from_list<'s>(cx: &Cx<'_, 's>, list: Node<'_>, out: &mut Vec<Param<'s>>) {
-    let mut frames: Vec<(Node<'_>, u32, bool)> = vec![(list, 0, false)];
-    while let Some((parent, index, named)) = frames.last().copied() {
-        let Some(kid) = parent.named_child(index) else {
-            frames.pop();
-            continue;
-        };
-        if let Some(frame) = frames.last_mut() {
-            frame.1 = index.saturating_add(1);
-        }
-        if kid.kind() == "formal_parameter" {
-            let mut following = index.saturating_add(1);
-            while parent
-                .named_child(following)
-                .is_some_and(|nx| COMMENTS.contains(&nx.kind()))
+fn visit_params<'n>(sig: Node<'n>, mut visit: impl FnMut(ParamCell<'n>)) {
+    let Some(list) = first_named_child_matching(sig, &["formal_parameter_list"]) else {
+        return;
+    };
+    let optional = first_named_child_matching(list, &["optional_formal_parameters"]);
+    for group in [Some(list), optional].into_iter().flatten() {
+        let named = has_anon(group, "{");
+        for node in named_children(group) {
+            if node.kind() == "formal_parameter"
+                && let Some(name) = first_named_child_matching(node, &["identifier"])
             {
-                following = following.saturating_add(1);
+                visit(ParamCell { node, name, named });
             }
-            param_from(
-                cx,
-                ParamCell {
-                    node: kid,
-                    default: parent.named_child(following),
-                    named,
-                },
-                out,
-            );
-        } else if kid.kind() == "optional_formal_parameters" {
-            frames.push((kid, 0, has_anon(kid, "{")));
         }
     }
 }
@@ -127,7 +113,7 @@ fn is_fn_kind(kind: &str) -> bool {
 fn fn_parts(n: Node<'_>) -> Option<(Node<'_>, Node<'_>, Node<'_>)> {
     let sig = signature_of(n)?;
     let name_node = child_by_field(sig, "name")?;
-    let body = child_by_field(n, "body")?;
+    let body = first_named_child_matching(n, &["function_body"])?;
     Some((sig, name_node, body))
 }
 
@@ -157,16 +143,6 @@ fn is_forced(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
                 ..
             })
         )
-}
-
-fn collect_params<'s>(cx: &Cx<'_, 's>, sig: Node<'_>) -> Vec<Param<'s>> {
-    let mut params = Vec::new();
-    for c in named_children(sig) {
-        if c.kind() == "formal_parameter_list" {
-            params_from_list(cx, c, &mut params);
-        }
-    }
-    params
 }
 
 fn missing_of<'s>(params: &[Param<'s>], return_type: Option<&'s str>) -> Vec<&'s str> {
@@ -226,11 +202,14 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         return None;
     }
     let (sig, name_node, body) = fn_parts(n)?;
-    if body.kind() != "function_body" {
-        return None;
-    }
+
     let name = text(cx, name_node);
-    let params = collect_params(cx, sig);
+    let mut params = Vec::new();
+    let mut shadow_params = Vec::new();
+    visit_params(sig, |cell| {
+        shadow_params.push(text(cx, cell.name));
+        param_from(cx, cell, &mut params);
+    });
     let return_type = child_by_field(sig, "return_type").map(|t| text(cx, t));
     let missing = missing_of(&params, return_type);
     let (doc, doc_pos) = preceding_comments(
@@ -245,7 +224,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         &[],
     );
     Some(FunctionHead {
-        shadow_params: params.iter().map(|param| param.name).collect(),
+        shadow_params,
         name,
         name_pos: pos_of(name_node),
         visibility: visibility_of(cx, name),
@@ -282,8 +261,5 @@ pub(crate) fn is_else_if(n: Node<'_>, parent: Option<Node<'_>>) -> bool {
 }
 
 pub(crate) fn closure_shadow_params<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
-    if n.kind() != "function_expression" {
-        return;
-    }
-    out.extend(collect_params(cx, n).into_iter().map(|param| param.name));
+    visit_params(n, |cell| out.push(text(cx, cell.name)));
 }

@@ -235,7 +235,7 @@ fn receiver_blocker<'n>(current: Node<'n>) -> Link<'n> {
 fn is_simple_path(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
     match n.kind() {
         "function_call_expression" => child_by_field(n, "function")
-            .is_some_and(|f| f.kind() == "name" || f.kind() == "qualified_name"),
+            .is_some_and(|f| matches!(f.kind(), "name" | "qualified_name" | "relative_name")),
         "member_call_expression" | "nullsafe_member_call_expression" | "scoped_call_expression" => {
             if !is_simple_static(n) {
                 return false;

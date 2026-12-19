@@ -1,0 +1,1 @@
+# Storage declares its own interface even though its implementation forwards. Extended adds a local declaration.

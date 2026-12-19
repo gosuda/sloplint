@@ -1,0 +1,6 @@
+Branches.swift:8 info slop/redundant-else
+Branches.swift:16 info slop/redundant-else
+Branches.swift:25 info slop/redundant-else
+Branches.swift:36 info slop/redundant-else
+Branches.swift:46 info slop/redundant-else
+Branches.swift:55 info slop/redundant-else

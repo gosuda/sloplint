@@ -1,1 +1,2 @@
-a.lean:1 info slop/passthrough-wrapper
+a.lean:4 info slop/passthrough-wrapper
+a.lean:13 info slop/passthrough-wrapper

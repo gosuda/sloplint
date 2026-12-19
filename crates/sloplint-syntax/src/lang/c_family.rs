@@ -1,14 +1,18 @@
 use sloplint_core::facts::{
     AmbientKind, Arg, ArgShape, AssertShape, Assertion, Param, Pos, PrimitiveKind,
 };
+use sloplint_core::lang::Lang;
+use std::borrow::Cow;
 use tree_sitter::Node;
 
 pub(crate) mod flow;
+pub(super) mod functions;
+pub(super) mod lookup;
 
 use crate::hooks::{
     Cx, any_named_child, child_by_field, find_named_child, first_named_child,
     first_named_child_matching, named_children, narrow, only_named_child_matching, pos_of, slice,
-    text,
+    strip_quotes, text,
 };
 
 pub(crate) fn flat(t: &str) -> String {
@@ -19,6 +23,22 @@ pub(crate) fn angles(t: &str) -> &str {
         .unwrap_or(t)
         .strip_suffix('>')
         .unwrap_or(t)
+}
+pub(crate) fn include_module<'s>(cx: &Cx<'_, 's>, path: Node<'_>) -> Cow<'s, str> {
+    let raw = text(cx, path);
+    match path.kind() {
+        "system_lib_string" => Cow::Borrowed(angles(raw)),
+        "string_literal" => {
+            let module = strip_quotes(raw);
+            if !module.contains('/')
+                && Lang::from_path(module).is_some_and(|lang| lang.namespace() == Lang::C)
+            {
+                return Cow::Owned(format!("./{module}"));
+            }
+            Cow::Borrowed(module)
+        }
+        _ => Cow::Borrowed(raw),
+    }
 }
 pub(crate) fn word<'s>(cx: &Cx<'_, 's>, n: Node<'_>, kinds: &[&str], words: &[&str]) -> bool {
     any_named_child(n, |c| {
@@ -37,8 +57,38 @@ pub(crate) fn has_static<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> bool {
             &["__STATIC_INLINE", "__STATIC_FORCEINLINE"],
         )
 }
+pub(super) fn same_tokens<'t>(cx: &Cx<'_, '_>, left: Node<'t>, right: Node<'t>) -> bool {
+    let tokens = |root: Node<'t>| {
+        let mut cursor = root.walk();
+        std::iter::successors(Some(root), move |_| {
+            if cursor.goto_first_child() {
+                return Some(cursor.node());
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return None;
+                }
+            }
+            Some(cursor.node())
+        })
+        .filter(|node| !node.is_extra() && node.child_count() == 0)
+        .map(move |node| (node.kind_id(), text(cx, node)))
+    };
+    text(cx, left) == text(cx, right) || tokens(left).eq(tokens(right))
+}
 pub(crate) fn inner(n: Node<'_>) -> Option<Node<'_>> {
-    child_by_field(n, "declarator").or_else(|| first_named_child(n))
+    child_by_field(n, "declarator").or_else(|| {
+        find_named_child(n, |child| {
+            !child.is_extra()
+                && !matches!(
+                    child.kind(),
+                    "macro_attribute"
+                        | "ms_call_modifier"
+                        | "type_qualifier"
+                        | "attribute_specifier"
+                )
+        })
+    })
 }
 pub(crate) fn unwrap<'n>(n: Node<'n>, wrap: &[&str]) -> Node<'n> {
     let mut current = n;
@@ -98,6 +148,7 @@ pub(crate) struct CDeclarators {
 pub(crate) static C_DECLARATORS: CDeclarators = CDeclarators {
     wrap: &[
         "pointer_declarator",
+        "block_pointer_declarator",
         "array_declarator",
         "parenthesized_declarator",
         "attributed_declarator",
@@ -122,25 +173,17 @@ pub(crate) static CPP_DECLARATORS: CDeclarators = CDeclarators {
     ],
 };
 
-pub(crate) fn func_parts<'n>(
-    n: Node<'n>,
-    decls: &CDeclarators,
-    name_kinds: &[&str],
-) -> Option<(Node<'n>, Node<'n>)> {
-    let fd = unwrap(child_by_field(n, "declarator")?, decls.wrap);
-    if fd.kind() != "function_declarator" {
-        return None;
-    }
-    let name = unwrap(child_by_field(fd, "declarator")?, decls.wrap);
-    let kind = name.kind();
-    if name_kinds.contains(&kind) {
-        return Some((fd, name));
-    }
-    match kind {
-        "qualified_identifier" | "template_function" | "template_method" => {
-            Some((fd, child_by_field(name, "name")?))
+pub(crate) fn func_parts(n: Node<'_>) -> Option<(Node<'_>, Node<'_>)> {
+    let mut current = child_by_field(n, "declarator")?;
+    let mut function = None;
+    loop {
+        match current.kind() {
+            "identifier" => return function.map(|fd| (fd, current)),
+            "function_declarator" => function = Some(current),
+            kind if !C_DECLARATORS.wrap.contains(&kind) => return None,
+            _ => {}
         }
-        _ => None,
+        current = inner(current)?;
     }
 }
 
@@ -193,10 +236,14 @@ pub(crate) fn init_value(cx: &Cx<'_, '_>, n: Node<'_>) -> bool {
 
 pub(crate) fn primitive_kind_of(ty: Option<&str>) -> PrimitiveKind {
     let text = ty.unwrap_or("");
+    let stars = text.bytes().filter(|&b| b == b'*').count();
+    primitive_with_pointers(text, stars)
+}
+
+fn primitive_with_pointers(text: &str, stars: usize) -> PrimitiveKind {
     if text.bytes().any(|b| b == b'<') {
         return PrimitiveKind::Other;
     }
-    let stars = text.bytes().filter(|&b| b == b'*').count();
     let pointer = stars > 0;
     let mut base = "";
     let mut signed = false;
@@ -534,4 +581,55 @@ fn boxed_string(n: Node<'_>) -> bool {
         return false;
     }
     first_named_child(n).is_some_and(|inner| inner.kind() == "string_literal")
+}
+
+#[test]
+fn quoted_includes_but_not_system_includes_cover_same_directory_modules() {
+    use crate::{CustomRules, FileInput, Parsers, analyze};
+    use sloplint_core::facts::WorldFacts;
+    use sloplint_core::module_keys::import_keys;
+    use sloplint_core::role::CodeRole;
+
+    let rules = CustomRules::compile(&[]).expect("empty rule set");
+    let mut parsers = Parsers::new();
+    for (lang, path, source, local) in [
+        (
+            Lang::C,
+            "src/smoke_test.c",
+            "#include \"calc.h\"\n#include <time.h>\n",
+            "src/calc",
+        ),
+        (
+            Lang::Cpp,
+            "src/smoke_test.cpp",
+            "#include \"format.v2.hpp\"\n#include <time.h>\n",
+            "src/format.v2",
+        ),
+        (
+            Lang::ObjC,
+            "src/WidgetTests.m",
+            "#import \"Bridge.h\"\n#import <time.h>\n",
+            "src/Bridge",
+        ),
+    ] {
+        let input = FileInput {
+            lang,
+            path,
+            source,
+            role: CodeRole::Test,
+        };
+        let analysis = analyze(&mut parsers, &input, &rules);
+        assert_eq!(analysis.parse_error, None, "{path}");
+        let world = WorldFacts::from_facts(&analysis.facts);
+        let keys: Vec<_> = world
+            .imports
+            .iter()
+            .flat_map(|spec| import_keys(lang, path, spec))
+            .collect();
+        assert!(keys.iter().any(|key| key == local), "{path}: {keys:?}");
+        assert!(
+            !keys.iter().any(|key| key == "src/time"),
+            "{path}: {keys:?}"
+        );
+    }
 }

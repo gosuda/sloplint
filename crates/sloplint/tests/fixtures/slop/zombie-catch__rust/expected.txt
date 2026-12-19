@@ -1,0 +1,7 @@
+src/lib.rs:16 info slop/zombie-catch
+src/lib.rs:23 info slop/zombie-catch
+src/lib.rs:30 info slop/zombie-catch
+src/lib.rs:39 info slop/zombie-catch
+src/lib.rs:49 info slop/zombie-catch
+src/lib.rs:57 info slop/zombie-catch
+src/lib.rs:61 info slop/zombie-catch

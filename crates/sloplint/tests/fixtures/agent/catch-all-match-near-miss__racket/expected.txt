@@ -1,0 +1,1 @@
+# Near miss: every struct is listed explicitly, the wildcard follows literal patterns, and case else is not a match wildcard.

@@ -3,10 +3,13 @@ use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    CallHead, Cx, any_named_child, binary_concat, child_by_field, first_named_child,
-    first_named_child_matching, last_named_child, named_children, narrow, pos_of, slice, text,
+    CallHead, Cx, FileSetKind, any_named_child, binary_concat, binary_operands, child_by_field,
+    first_named_child, first_named_child_matching, last_named_child, named_children, narrow,
+    pos_of, slice, text,
 };
 
+use super::imports::sdk_prefixes;
+use super::sdk::{reference, shadowed};
 use super::syntax::{COMMENTS, cut_generics, label_text};
 
 fn callee_root<'s>(cx: &Cx<'_, 's>, func: Node<'_>) -> Option<&'s str> {
@@ -58,9 +61,9 @@ fn concat_static(cx: &Cx<'_, '_>, e: Node<'_>) -> u32 {
         if node.kind() == "string_literal" {
             longest_static = longest_static.max(string_static(cx, node).0);
         } else if node.kind() == "additive_expression"
-            && node.child(1).is_some_and(|op| text(cx, op) == "+")
+            && let Some(operands) = binary_operands(cx, node, "+")
         {
-            pending.extend([node.child(0), node.child(2)].into_iter().flatten());
+            pending.extend(operands);
         }
     }
     longest_static
@@ -383,21 +386,23 @@ pub(crate) fn assertion(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
 }
 
 pub(crate) fn dynamic(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<&'static str> {
-    if n.kind() != "call_expression" {
-        return None;
-    }
-    let func = child_by_field(n, "function")?;
-    if func.kind() != "identifier" || text(cx, func) != "Symbol" {
-        return None;
-    }
+    let callee = match n.kind() {
+        "call_expression" => child_by_field(n, "function")?,
+        "constructor_invocation" | "const_object_expression" | "new_expression" => n,
+        _ => return None,
+    };
+    let (prefix, root) = reference(callee, "Symbol", cx)?;
     let args = child_by_field(n, "arguments")?;
     let mut cursor = args.walk();
     let first = args
         .named_children(&mut cursor)
         .find(|c| !COMMENTS.contains(&c.kind()))?;
     let value = arg_value(first);
-    if value.kind() != "string_literal" {
-        return Some("symbol built at runtime");
+    if value.kind() == "string_literal" && !has_interpolation(value) {
+        return None;
     }
-    has_interpolation(value).then_some("symbol built at runtime")
+    let prefixes = cx.file_names(FileSetKind::Type, || {
+        sdk_prefixes(cx, "dart:core", "Symbol")
+    });
+    (prefixes.contains(&prefix) && !shadowed(cx, n, root)).then_some("symbol built at runtime")
 }

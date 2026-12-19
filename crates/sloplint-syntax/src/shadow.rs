@@ -58,6 +58,7 @@ pub(crate) struct FrameDecl {
     pub binding: usize,
     pub frames_at_decl: u32,
     pub scope: usize,
+    pub read_only: bool,
 }
 pub(crate) struct FnFrame<'s> {
     pub index: usize,

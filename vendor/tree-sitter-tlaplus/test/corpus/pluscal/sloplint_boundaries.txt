@@ -1,0 +1,274 @@
+==================|||
+PlusCal C global initialization with a final comma
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo {
+  variables x = 0,
+  { A: x := 1; }
+} *)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (block_comment
+      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
+        (pcal_var_decls (pcal_var_decl (identifier) (nat_number)))
+        (pcal_algorithm_body label: (identifier)
+          (pcal_assign (pcal_lhs (identifier_ref)) (assign) (nat_number)))))
+    (double_line)))
+
+==================|||
+PlusCal P process variables with a final comma
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo
+process P = 1
+  variables x,
+  begin A: x := 1; end process
+end algorithm *)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (block_comment
+      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
+        (pcal_process name: (identifier) (nat_number)
+          (pcal_var_decls (pcal_var_decl (identifier)))
+          (pcal_algorithm_body label: (identifier)
+            (pcal_assign (pcal_lhs (identifier_ref)) (assign) (nat_number))))))
+    (double_line)))
+
+==================|||
+PlusCal C bare last procedure local before the body
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo {
+  procedure f(x = 1) variables a, b
+  { R: return }
+  { A: call f(1) }
+} *)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (block_comment
+      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
+        (pcal_procedure
+          (pcal_proc_decl name: (identifier)
+            (pcal_proc_var_decl (identifier) (nat_number))
+            (pcal_proc_var_decls
+              (pcal_proc_var_decl (identifier))
+              (pcal_proc_var_decl (identifier))))
+          (pcal_algorithm_body label: (identifier) (pcal_return)))
+        (pcal_algorithm_body label: (identifier)
+          (pcal_proc_call name: (identifier) (nat_number)))))
+    (double_line)))
+
+==================|||
+PlusCal P local declarations end at begin
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo
+procedure f(a) variables x = a; y = x
+begin R: return end procedure
+procedure g() variable x
+begin S: return end procedure
+begin A: call f(1) end algorithm *)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (block_comment
+      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
+        (pcal_procedure
+          (pcal_proc_decl name: (identifier)
+            (pcal_proc_var_decl (identifier))
+            (pcal_proc_var_decls
+              (pcal_proc_var_decl (identifier) (identifier_ref))
+              (pcal_proc_var_decl (identifier) (identifier_ref))))
+          (pcal_algorithm_body label: (identifier) (pcal_return)))
+        (pcal_procedure
+          (pcal_proc_decl name: (identifier)
+            (pcal_proc_var_decls (pcal_proc_var_decl (identifier))))
+          (pcal_algorithm_body label: (identifier) (pcal_return)))
+        (pcal_algorithm_body label: (identifier)
+          (pcal_proc_call name: (identifier) (nat_number)))))
+    (double_line)))
+
+==================|||
+PlusCal C clause semicolons preserve nested and line comments
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo {
+  { A: either if (TRUE) skip; (* outer (* nested *) *) else skip; \* clause
+       or { B: skip; };
+    order: skip; }
+} *)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (block_comment
+      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
+        (pcal_algorithm_body label: (identifier)
+          (pcal_either
+            (pcal_if (boolean) (pcal_skip)
+              (block_comment (block_comment_text) (block_comment (block_comment_text)))
+              (pcal_skip))
+            (comment)
+            (pcal_algorithm_body label: (identifier) (pcal_skip)))
+          label: (identifier) (pcal_skip))))
+    (double_line)))
+
+==================|||
+PlusCal C else binds to the nearest if and not an identifier prefix
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo {
+  { A: if (TRUE) if (FALSE) skip; else skip;
+    elsewhere: skip; }
+} *)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (block_comment
+      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
+        (pcal_algorithm_body label: (identifier)
+          (pcal_if (boolean) (pcal_if (boolean) (pcal_skip) (pcal_skip)))
+          label: (identifier) (pcal_skip))))
+    (double_line)))
+
+==================|||
+PlusCal C alternatives and labeled blocks with separators
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo {
+  { A: either { skip; }; or { B: skip; };
+    C: if (TRUE) { skip; }; else { goto "Done"; }; }
+} *)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (block_comment
+      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
+        (pcal_algorithm_body label: (identifier)
+          (pcal_either
+            (pcal_algorithm_body (pcal_skip))
+            (pcal_algorithm_body label: (identifier) (pcal_skip)))
+          label: (identifier)
+          (pcal_if (boolean)
+            (pcal_algorithm_body (pcal_skip))
+            (pcal_algorithm_body (pcal_goto statement: (identifier)))))))
+    (double_line)))
+
+==================|||
+PlusCal P quoted goto label and terminal label
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo
+begin A: goto "B"; B: goto "Done" end algorithm *)
+====
+-------------|||
+
+(source_file
+  (module (header_line) name: (identifier) (header_line)
+    (block_comment
+      (pcal_algorithm (pcal_algorithm_start) name: (identifier)
+        (pcal_algorithm_body label: (identifier) (pcal_goto statement: (identifier))
+          label: (identifier) (pcal_goto statement: (identifier)))))
+    (double_line)))
+
+==================|||
+PlusCal variable initializer cannot be empty
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo { variables x = , { A: skip; } } *)
+====
+-------------|||
+
+==================|||
+PlusCal C initialized local needs a delimiter before the brace
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo {
+  procedure f(a) variable x = a { R: return }
+  { A: call f(1) }
+} *)
+====
+-------------|||
+
+==================|||
+PlusCal P procedure locals need separators between names
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo
+procedure f(a) variables x y begin R: return end procedure
+begin A: call f(1) end algorithm *)
+====
+-------------|||
+
+==================|||
+PlusCal C clause cannot have two semicolons
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo { { A: if (TRUE) skip;; else skip; } } *)
+====
+-------------|||
+
+==================|||
+PlusCal C unbraced inner either takes the or arms
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo { { A: either either skip; or skip; or skip; } } *)
+====
+-------------|||
+
+==================|||
+PlusCal C or still requires a statement
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo { { A: either skip; or } } *)
+====
+-------------|||
+
+==================|||
+PlusCal C else still requires a statement
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo { { A: if (TRUE) skip; else } } *)
+====
+-------------|||
+
+==================|||
+PlusCal P goto needs a closing quote
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo begin A: goto "Done; end algorithm *)
+====
+-------------|||
+
+==================|||
+PlusCal P double colon is not a statement label
+:error
+==================|||
+---- MODULE Test ----
+(* --algorithm Demo begin A:: skip; end algorithm *)
+====
+-------------|||

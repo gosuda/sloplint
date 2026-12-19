@@ -1,0 +1,1 @@
+# Near-miss: every Rust parameter and return type is syntactically required, so no public signature can lack an annotation.

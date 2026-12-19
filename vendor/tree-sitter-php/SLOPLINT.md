@@ -93,6 +93,20 @@ All 13 sloplint cases pass `php -l` 8.5.4. Corpus cases are in
   `_dereferencable_expression`. Class declarations are untouched (no change
   to `_name` itself), and real casts keep their parentheses, so a
   `cast_expression` still parses as one (see the `cast_still_cast` gap test).
+- P9 short-echo lists: `<?=` accepts a comma-separated expression list, as `echo` does. The list ends at `;` or at `?>`. For example, `<h1><?= esc($x), esc($y) ?></h1>` and `<?= esc($x), ' ', esc($y); echo $suffix; ?>` parse, and calls in the list are retained. Template text that looks like a call is not recorded. A short-echo segment after template text stays in the enclosing block, so calls before and after the segment stay with that block. No general comma statement is added: a trailing comma, an empty element, a comma statement after `<?php` or after a terminated short echo, and the PHP 7 curly offset `$x{0}` remain errors. For ordinary inputs the existing tree shape is unchanged: `<?php` is a `php_tag`, `echo $prefix;` is an `echo_statement`, and calls in it are `function_call_expression` nodes. The `php_only` boundary is unchanged: `echo esc($x), esc($y);` parses, while a bare comma statement and template source do not.
+
+PHP 8.5 shapes, in both generated dialects (`php` and `php_only`,
+generated from the shared grammar in `common/`): a discard statement is
+`(void)` followed by an expression, as in `(void) consume($x);` and
+`(void) (work() + 1);`. The prefix is confined to that statement shape and
+is not a nested cast inside assignments, calls, or returns:
+`$a = (void) consume($x);`, `consume((void) work());`, and
+`return (void) work();` stay outside the discard shape. Constructor
+promotion accepts `readonly` before visibility
+(`readonly public string $name`) and `readonly` without visibility
+(`readonly string $name`), including on a promoted property marked final.
+A `declare` statement accepts multiple comma-separated directives, as in
+`declare(ticks=1, strict_types=1);`.
 
 ## Behavior changes on previously clean files
 

@@ -643,6 +643,21 @@ Norm bars
         (identifier)))))
 
 ==============
+Extended norm bars
+==============
+
+#check ‖f x‖ₑ
+
+---
+
+(module
+  (check
+    term: (norm_lit
+      (app
+        fn: (identifier)
+        arg: (identifier)))))
+
+==============
 Double angle bracket constructor
 ==============
 

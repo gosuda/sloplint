@@ -115,6 +115,9 @@ for g in entries:
     if not os.path.isfile(cargo):
         errors.append(f"{n}: missing vendor/{n}/Cargo.toml")
         continue
+    cargo_lock = os.path.join(root, "vendor", n, "Cargo.lock")
+    if os.path.isfile(cargo_lock):
+        errors.append(f"{n}: remove vendor/{n}/Cargo.lock; Cargo generates the publish lockfile")
 
 # The crates.io dependency entry (kind crate) has no vendor dir; check the lock.
 for g in entries:
@@ -311,7 +314,9 @@ cmd_bump() {
   local new_commit="${2:-}"
   local write=0
   [ "${3:-}" = "--write" ] && write=1
-  [ -n "$name" ] && [ -n "$new_commit" ] || die "usage: grammars.sh bump <name> <commit> [--write]"
+  if [ -z "$name" ] || [ -z "$new_commit" ]; then
+    die "usage: grammars.sh bump <name> <commit> [--write]"
+  fi
   need_file "$MANIFEST"
   local upstream old_commit tag generator
   upstream="$(entry_field "$name" "upstream")"

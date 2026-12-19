@@ -17,12 +17,25 @@ pub(crate) struct DeclPieces {
 #[derive(Default)]
 pub(crate) struct MemberStates {
     before: RefCell<HashMap<usize, Option<bool>>>,
+    switch_labels: RefCell<HashMap<usize, u32>>,
     macro_locals: RefCell<HashMap<usize, bool>>,
     decl_pieces: RefCell<HashMap<usize, DeclPieces>>,
+    sleep_bindings: RefCell<HashMap<usize, Option<usize>>>,
     sleep_shadows: RefCell<HashMap<(usize, &'static str), Option<usize>>>,
 }
 
 impl MemberStates {
+    pub(crate) fn sleep_binding(
+        &self,
+        scope: Node<'_>,
+        compute: impl FnOnce() -> Option<usize>,
+    ) -> Option<usize> {
+        *self
+            .sleep_bindings
+            .borrow_mut()
+            .entry(scope.id())
+            .or_insert_with(compute)
+    }
     pub(crate) fn sleep_shadow_start(
         &self,
         scope: Node<'_>,
@@ -34,6 +47,14 @@ impl MemberStates {
             .borrow_mut()
             .entry((scope.id(), name))
             .or_insert_with(compute)
+    }
+
+    pub(crate) fn switch_label_count(&self, body: Node<'_>, count: impl FnOnce() -> u32) -> u32 {
+        *self
+            .switch_labels
+            .borrow_mut()
+            .entry(body.id())
+            .or_insert_with(count)
     }
 
     pub(crate) fn macro_body_is_local(
@@ -175,6 +196,8 @@ pub(crate) enum FileSetKind {
     SleepFunctions,
     VirtualTimeModules,
     SleepDurationTypes,
+    Protocol,
+    Annotation,
 }
 
 impl FileSetKind {
@@ -188,13 +211,21 @@ impl FileSetKind {
             FileSetKind::SleepFunctions => 5,
             FileSetKind::VirtualTimeModules => 6,
             FileSetKind::SleepDurationTypes => 7,
+            FileSetKind::Protocol => 8,
+            FileSetKind::Annotation => 9,
         }
     }
 }
 
 #[derive(Default)]
 pub(crate) struct FileNameSets<'s> {
-    slots: [OnceCell<Vec<&'s str>>; 8],
+    slots: [OnceCell<Vec<&'s str>>; 10],
+    cpp_scope_members: OnceCell<crate::lang::cpp::funcs::ScopeMembers<'s>>,
+    nim_imports: OnceCell<crate::lang::nim::imports::Imports<'s>>,
+    odin_procedures: OnceCell<crate::lang::odin::flow::Procedures<'s>>,
+    csharp_partial_parts: OnceCell<crate::lang::csharp::partials::PartialParts<'s>>,
+    rust_boundary_names: OnceCell<crate::lang::rust::boundary::Names<'s>>,
+    lean_variables: OnceCell<crate::lang::lean::variables::Variables<'s>>,
 }
 
 impl<'s> FileNameSets<'s> {
@@ -306,12 +337,54 @@ impl<'s> Cx<'_, 's> {
         let (from, to) = self.chains.root(family, start, step);
         slice(self.src, from, to)
     }
+    pub(crate) fn lean_variable(&self, name: &str, at: usize) -> bool {
+        let Some(root) = self.root() else {
+            return false;
+        };
+        self.name_sets
+            .lean_variables
+            .get_or_init(|| crate::lang::lean::variables::Variables::collect(self, root))
+            .binds(name, at)
+    }
     pub(crate) fn file_names(
         &self,
         kind: FileSetKind,
         compute: impl FnOnce() -> Vec<&'s str>,
     ) -> &[&'s str] {
         self.name_sets.for_kind(kind, compute)
+    }
+    /// Per-file index built on first use, shared by every Cx of the file.
+    pub(crate) fn cpp_scope_members(
+        &self,
+        compute: impl FnOnce() -> crate::lang::cpp::funcs::ScopeMembers<'s>,
+    ) -> &crate::lang::cpp::funcs::ScopeMembers<'s> {
+        self.name_sets.cpp_scope_members.get_or_init(compute)
+    }
+    /// Per-file index built on first use, shared by every Cx of the file.
+    pub(crate) fn nim_imports(
+        &self,
+        compute: impl FnOnce() -> crate::lang::nim::imports::Imports<'s>,
+    ) -> &crate::lang::nim::imports::Imports<'s> {
+        self.name_sets.nim_imports.get_or_init(compute)
+    }
+    pub(crate) fn odin_procedures(
+        &self,
+        compute: impl FnOnce() -> crate::lang::odin::flow::Procedures<'s>,
+    ) -> &crate::lang::odin::flow::Procedures<'s> {
+        self.name_sets.odin_procedures.get_or_init(compute)
+    }
+    /// Per-file index built on first use, shared by every Cx of the file.
+    pub(crate) fn csharp_partial_parts(
+        &self,
+        compute: impl FnOnce() -> crate::lang::csharp::partials::PartialParts<'s>,
+    ) -> &crate::lang::csharp::partials::PartialParts<'s> {
+        self.name_sets.csharp_partial_parts.get_or_init(compute)
+    }
+    pub(crate) fn rust_boundary_names(
+        &self,
+        compute: impl FnOnce() -> crate::lang::rust::boundary::Names<'s>,
+    ) -> &crate::lang::rust::boundary::Names<'s> {
+        self.name_sets.rust_boundary_names.get_or_init(compute)
     }
     pub(crate) fn literal_targets<R>(
         &self,

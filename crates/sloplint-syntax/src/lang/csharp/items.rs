@@ -7,7 +7,8 @@ use sloplint_core::facts::{
 use tree_sitter::Node;
 
 use super::calls::{arg_expr, callee_text, first_arg};
-use super::{attr_hit, has_mod, seg_last};
+use super::partials::{declared_access, partial_access};
+use super::{alternatives, attr_hit, has_mod, seg_last};
 use crate::hooks::{
     Container, Cx, FileSetKind, TypeHead, child_by_field, find_map_named_child, first_named_child,
     first_named_child_matching, has_child_kind, named_children, pos_of, rfind_named_child, text,
@@ -45,6 +46,15 @@ pub(crate) fn write_roots<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s s
     }
 }
 
+fn push_namespace_first<'s>(cx: &Cx<'_, 's>, name: Node<'_>, out: &mut Vec<&'s str>) {
+    let Some(first) = text(cx, name).split('.').next() else {
+        return;
+    };
+    if !first.is_empty() && !out.contains(&first) {
+        out.push(first);
+    }
+}
+
 fn collect_namespace<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     if n.kind() != "namespace_declaration" && n.kind() != "file_scoped_namespace_declaration" {
         return;
@@ -52,12 +62,17 @@ fn collect_namespace<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<&'s str>) {
     let Some(nm) = child_by_field(n, "name") else {
         return;
     };
-    let Some(first) = text(cx, nm).split('.').next() else {
+    if nm.kind() == "preproc_if" {
+        let mut arm = Some(nm);
+        while let Some(current) = arm {
+            if let Some(name) = child_by_field(current, "name") {
+                push_namespace_first(cx, name, out);
+            }
+            arm = child_by_field(current, "alternative");
+        }
         return;
-    };
-    if !first.is_empty() && !out.contains(&first) {
-        out.push(first);
     }
+    push_namespace_first(cx, nm, out);
 }
 
 fn file_namespace_firsts<'s>(cx: &Cx<'_, 's>) -> Vec<&'s str> {
@@ -147,33 +162,115 @@ fn is_typedef_kind(kind: &str) -> bool {
 }
 
 fn head_visibility(cx: &Cx<'_, '_>, n: Node<'_>, enclosed: bool) -> Visibility {
-    if !enclosed || has_mod(cx, n, "private") {
-        Visibility::Private
-    } else if has_mod(cx, n, "public") || has_mod(cx, n, "protected") {
-        Visibility::Exported
-    } else {
-        Visibility::Restricted
+    if !enclosed {
+        return Visibility::Private;
+    }
+    declared_access(cx, n)
+        .or_else(|| partial_access(cx, n))
+        .unwrap_or(Visibility::Restricted)
+}
+
+fn selected_children(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    let mut cursor = node.walk();
+    let mut more = cursor.goto_first_child();
+    std::iter::from_fn(move || {
+        while more {
+            let child = cursor.node();
+            if matches!(child.kind(), "preproc_if" | "preproc_elif" | "preproc_else")
+                && cursor.goto_first_child()
+            {
+                continue;
+            }
+            let selected =
+                child.is_named() && !child.is_extra() && cursor.field_name() != Some("condition");
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    more = false;
+                    break;
+                }
+            }
+            if selected {
+                return Some(child);
+            }
+        }
+        None
+    })
+}
+
+pub(super) fn stable_name<'t>(cx: &Cx<'_, '_>, name: Node<'t>) -> Option<Node<'t>> {
+    if name.kind() != "preproc_if" {
+        return Some(name);
+    }
+    let first = child_by_field(name, "name")?;
+    alternatives(name)
+        .skip(1)
+        .all(|arm| child_by_field(arm, "name").is_some_and(|id| text(cx, id) == text(cx, first)))
+        .then_some(first)
+}
+
+fn base_key<'s>(cx: &Cx<'_, 's>, node: Node<'_>) -> Cow<'s, str> {
+    let raw = text(cx, node);
+    if !raw.contains(|ch: char| ch.is_whitespace() || ch == '/') {
+        return Cow::Borrowed(raw);
+    }
+    let mut key = String::with_capacity(raw.len());
+    let mut cursor = node.walk();
+    loop {
+        let part = cursor.node();
+        if !part.is_extra() {
+            if cursor.goto_first_child() {
+                continue;
+            }
+            key.push_str(text(cx, part));
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Cow::Owned(key);
+            }
+        }
     }
 }
 
-fn push_base_impl<'s>(
-    cx: &Cx<'_, 's>,
-    t: Node<'_>,
-    child_abstract: bool,
-    has_base: &mut bool,
-    impls: &mut Vec<ImplRef<'s>>,
-) {
-    if t.kind() == "argument_list" || t.kind() == "primary_constructor_base_type" {
-        return;
+fn base_name<'s>(cx: &Cx<'_, 's>, mut base: Node<'_>) -> &'s str {
+    while let Some(name) = child_by_field(base, "name") {
+        base = name;
     }
-    *has_base = true;
-    let raw = text(cx, t);
-    impls.push(ImplRef {
-        name: seg_last(raw),
-        pos: pos_of(t),
-        is_generic: has_child_kind(t, "type_argument_list") || raw.contains('<'),
-        child_is_abstract: child_abstract,
-    });
+    if base.kind() == "generic_name"
+        && let Some(id) = first_named_child_matching(base, &["identifier"])
+    {
+        return text(cx, id);
+    }
+    seg_last(text(cx, base))
+}
+
+fn declared_bases<'s>(cx: &Cx<'_, 's>, n: Node<'_>, child_abstract: bool) -> Vec<ImplRef<'s>> {
+    if n.kind() == "enum_declaration" {
+        return Vec::new();
+    }
+    let mut nodes = selected_children(n)
+        .filter(|node| node.kind() == "base_list")
+        .flat_map(selected_children)
+        .filter_map(|node| match node.kind() {
+            "primary_constructor_base_type" => child_by_field(node, "type"),
+            "argument_list" => None,
+            _ => Some(node),
+        })
+        .peekable();
+    let Some(first) = nodes.next() else {
+        return Vec::new();
+    };
+    let multiple = nodes.peek().is_some();
+    let mut seen = std::collections::HashSet::new();
+    std::iter::once(first)
+        .chain(nodes)
+        .filter(|&node| !multiple || seen.insert(base_key(cx, node)))
+        .map(|node| ImplRef {
+            name: base_name(cx, node),
+            pos: pos_of(node),
+            is_generic: has_child_kind(node, "type_argument_list") || text(cx, node).contains('<'),
+            child_is_abstract: child_abstract,
+        })
+        .collect()
 }
 
 pub(crate) fn typedef_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
@@ -192,16 +289,7 @@ pub(crate) fn typedef_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<
     let visibility = head_visibility(cx, n, enclosed);
     let exported = visibility == Visibility::Exported;
     let child_abstract = has_mod(cx, n, "abstract");
-    let mut impls = Vec::new();
-    let mut has_base = false;
-    for c in named_children(n) {
-        if c.kind() != "base_list" {
-            continue;
-        }
-        for t in named_children(c) {
-            push_base_impl(cx, t, child_abstract, &mut has_base, &mut impls);
-        }
-    }
+    let impls = declared_bases(cx, n, child_abstract);
     let container = if kind == "interface_declaration" {
         Some(Container::Trait { public: exported })
     } else if kind == "enum_declaration" {
@@ -211,11 +299,11 @@ pub(crate) fn typedef_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<
     } else {
         Some(Container::Class {
             exported,
-            implements: has_base,
+            implements: !impls.is_empty(),
         })
     };
     Some(TypeHead {
-        def: Some(TypeDef {
+        def: stable_name(cx, name_node).map(|name_node| TypeDef {
             name: text(cx, name_node),
             pos: pos_of(name_node),
             visibility,

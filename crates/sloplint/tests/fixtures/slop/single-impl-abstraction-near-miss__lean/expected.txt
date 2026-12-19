@@ -1,0 +1,7 @@
+# Near-miss: an exported or public class; two instances (anonymous and named,
+# bare and qualified, or explicit beside an @[instance] definition, a deriving
+# clause, or a subclass whose instances extend it); a qualified instance of a
+# same-named class elsewhere; same-named private classes in two files; a private
+# class whose file also declares a same-named class; and a private class with
+# no instance of its own beside another file's same-named class, even when
+# an instance names the imported class explicitly or in its namespace.

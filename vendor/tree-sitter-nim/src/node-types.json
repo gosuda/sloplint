@@ -852,6 +852,7 @@
   {
     "type": "block_comment",
     "named": true,
+    "extra": true,
     "fields": {},
     "children": {
       "multiple": false,
@@ -867,6 +868,7 @@
   {
     "type": "block_documentation_comment",
     "named": true,
+    "extra": true,
     "fields": {},
     "children": {
       "multiple": false,
@@ -2298,6 +2300,7 @@
   {
     "type": "comment",
     "named": true,
+    "extra": true,
     "fields": {},
     "children": {
       "multiple": false,
@@ -3500,6 +3503,7 @@
   {
     "type": "documentation_comment",
     "named": true,
+    "extra": true,
     "fields": {},
     "children": {
       "multiple": false,
@@ -7130,6 +7134,21 @@
     }
   },
   {
+    "type": "lent_type",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "type_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "let_section",
     "named": true,
     "fields": {},
@@ -10085,6 +10104,10 @@
       "required": true,
       "types": [
         {
+          "type": "dot_expression",
+          "named": true
+        },
+        {
           "type": "symbol_declaration",
           "named": true
         },
@@ -10605,6 +10628,10 @@
           "named": true
         },
         {
+          "type": "lent_type",
+          "named": true
+        },
+        {
           "type": "long_string_literal",
           "named": true
         },
@@ -10719,6 +10746,20 @@
           },
           {
             "type": "exported_symbol",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "package": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "accent_quoted",
             "named": true
           },
           {
@@ -11193,11 +11234,21 @@
             "named": true
           }
         ]
+      },
+      "pragma": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "pragma_list",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
       "multiple": false,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "variant_discriminator_declaration",
@@ -11631,7 +11682,7 @@
     "named": true,
     "fields": {
       "body": {
-        "multiple": false,
+        "multiple": true,
         "required": true,
         "types": [
           {
@@ -11657,11 +11708,19 @@
             "named": true
           },
           {
+            "type": "block",
+            "named": true
+          },
+          {
             "type": "bracket_expression",
             "named": true
           },
           {
             "type": "call",
+            "named": true
+          },
+          {
+            "type": "case",
             "named": true
           },
           {
@@ -11710,6 +11769,10 @@
           },
           {
             "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "if",
             "named": true
           },
           {
@@ -11773,6 +11836,10 @@
             "named": true
           },
           {
+            "type": "try",
+            "named": true
+          },
+          {
             "type": "tuple_construction",
             "named": true
           },
@@ -11782,6 +11849,10 @@
           },
           {
             "type": "var_type",
+            "named": true
+          },
+          {
+            "type": "when",
             "named": true
           }
         ]
@@ -12237,6 +12308,10 @@
   },
   {
     "type": "iterator",
+    "named": false
+  },
+  {
+    "type": "lent",
     "named": false
   },
   {

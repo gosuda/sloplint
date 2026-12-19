@@ -240,6 +240,108 @@ fn powershell_typed_params_report_primitive_kinds() {
 }
 
 #[test]
+fn powershell_param_type_is_selected_around_attributes() {
+    let rows = functions_of(
+        "function Set-Place { param([string]$City, [string][Parameter(Mandatory=$true)]$Region, [STRING]$Street) }\n",
+    );
+    assert_eq!(rows.len(), 1, "one function recorded");
+    assert_eq!(rows[0].params.len(), 3, "three params recorded");
+    assert_eq!(rows[0].params[0].name, "City", "first param name kept");
+    assert_eq!(
+        rows[0].params[0].ty.as_deref(),
+        Some("[string]"),
+        "plain type annotation kept"
+    );
+    assert_eq!(
+        rows[0].params[1].ty.as_deref(),
+        Some("[string]"),
+        "type before attribute kept"
+    );
+    assert_eq!(
+        rows[0].params[2].ty.as_deref(),
+        Some("[STRING]"),
+        "uppercase type annotation kept verbatim"
+    );
+    for param in &rows[0].params {
+        assert_eq!(
+            param.primitive_kind,
+            PrimitiveKind::Str,
+            "string annotation is a string kind"
+        );
+    }
+    let attribute_first =
+        functions_of("function Set-Place { param([Parameter(Mandatory=$true)][string]$Region) }\n");
+    assert_eq!(
+        attribute_first.len(),
+        1,
+        "attribute-first function recorded"
+    );
+    assert_eq!(attribute_first[0].params.len(), 1, "one param recorded");
+    assert_eq!(
+        attribute_first[0].params[0].ty.as_deref(),
+        Some("[string]"),
+        "type after attribute kept"
+    );
+    assert_eq!(
+        attribute_first[0].params[0].primitive_kind,
+        PrimitiveKind::Str,
+        "attribute-first string annotation is a string kind"
+    );
+    let untyped =
+        functions_of("function Set-Place { param([Parameter(Mandatory=$true)]$Region) }\n");
+    assert_eq!(untyped.len(), 1, "untyped function recorded");
+    assert_eq!(untyped[0].params.len(), 1, "one param recorded");
+    assert_eq!(
+        untyped[0].params[0].ty.as_deref(),
+        None,
+        "attribute alone is not a type"
+    );
+    assert_eq!(
+        untyped[0].params[0].primitive_kind,
+        PrimitiveKind::Other,
+        "untyped param keeps the default kind"
+    );
+    assert!(
+        !untyped[0].params[0].has_default,
+        "mandatory attribute is not a default"
+    );
+    assert!(
+        !untyped[0].params[0].bool_default,
+        "mandatory attribute is not a bool default"
+    );
+    let array = functions_of(
+        "function Set-Place { param([string[]][Parameter(Mandatory=$true)]$Regions) }\n",
+    );
+    assert_eq!(array.len(), 1, "array function recorded");
+    assert_eq!(array[0].params.len(), 1, "one param recorded");
+    assert_eq!(
+        array[0].params[0].ty.as_deref(),
+        Some("[string[]]"),
+        "array type before attribute kept"
+    );
+    assert_eq!(
+        array[0].params[0].primitive_kind,
+        PrimitiveKind::Other,
+        "array annotation keeps the default kind"
+    );
+    let custom = functions_of(
+        "function Set-Place { param([CustomType][Parameter(Mandatory=$true)]$Thing) }\n",
+    );
+    assert_eq!(custom.len(), 1, "custom function recorded");
+    assert_eq!(custom[0].params.len(), 1, "one param recorded");
+    assert_eq!(
+        custom[0].params[0].ty.as_deref(),
+        Some("[CustomType]"),
+        "custom type before attribute kept"
+    );
+    assert_eq!(
+        custom[0].params[0].primitive_kind,
+        PrimitiveKind::Other,
+        "custom annotation keeps the default kind"
+    );
+}
+
+#[test]
 fn powershell_command_calls_report_simple_paths() {
     let rows = calls_of("Get-ChildItem -Path $dir\n");
     assert!(!rows.is_empty(), "command call recorded");

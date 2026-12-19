@@ -1,0 +1,3 @@
+# near-miss: else-if chains keep their association; an expression-position
+# `if` cannot dedent; a branch that never exits needs its `else`.
+# Local, captured and non-base functions named stop or return can fall through.

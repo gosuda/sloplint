@@ -788,13 +788,201 @@ static bool operand_word_allowed(TSLexer *lexer) {
   return !word_is_expression_tail(lexer);
 }
 
+static int32_t peek_past_blanks_comments(TSLexer *lexer);
+static bool soft_keyword_starts_declaration(TSLexer *lexer);
+static bool is_case_definition_word(TSLexer *lexer);
+static void skip_group_char(TSLexer *lexer, int32_t *prev);
+
+static bool skip_modifier_trivia(TSLexer *lexer) {
+  int32_t c = peek_past_blanks_comments(lexer);
+  while (c == '\n' || c == '\r') {
+    advance(lexer);
+    c = peek_past_blanks_comments(lexer);
+  }
+  return c != '/';
+}
+
 static bool modifier_name_follows(TSLexer *lexer) {
-  return name_follows_word(lexer) && modifier_word_allowed(lexer);
+  return skip_modifier_trivia(lexer) && name_follows_word(lexer) &&
+         modifier_word_allowed(lexer);
+}
+
+static const char *const definition_starts[] = {
+    "def",  "val",    "var",    "type",  "given", "class",
+    "object", "trait", "enum",   "final", "lazy", "override",
+    "private", "protected", "sealed", "abstract", "implicit"};
+
+static bool starts_definition(const char *word) {
+  return word_in(word, definition_starts,
+                 sizeof(definition_starts) / sizeof(definition_starts[0]));
+}
+
+static const struct {
+  char first;
+  const char *word;
+  TSSymbol symbol;
+} soft_modifiers[] = {
+  {'e', "erased", ERASED_MODIFIER},
+  {'o', "open", OPEN_MODIFIER},
+  {'o', "opaque", OPAQUE_MODIFIER},
+  {'i', "infix", INFIX_MODIFIER},
+  {'t', "tracked", TRACKED_MODIFIER},
+  {'t', "transparent", TRANSPARENT_MODIFIER},
+  {'i', "inline", INLINE_MODIFIER},
+  {'i', "into", INTO_MODIFIER},
+  {'u', "update", UPDATE_MODIFIER},
+  {'c', "consume", CONSUME_MODIFIER},
+};
+
+static const unsigned soft_modifier_count =
+    sizeof(soft_modifiers) / sizeof(soft_modifiers[0]);
+
+static bool skip_modifier_arguments(TSLexer *lexer) {
+  while (lexer->lookahead == '(' || lexer->lookahead == '[') {
+    int32_t open = lexer->lookahead;
+    int32_t close = open == '(' ? ')' : ']';
+    int32_t prev = open;
+    unsigned depth = 1;
+    advance(lexer);
+    while (!lexer->eof(lexer) && depth > 0) {
+      if (lexer->lookahead == open) {
+        depth++;
+      } else if (lexer->lookahead == close) {
+        depth--;
+      }
+      skip_group_char(lexer, &prev);
+    }
+    if (depth != 0 || !skip_modifier_trivia(lexer)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool enum_body_follows(TSLexer *lexer) {
+  advance(lexer);
+  if (!skip_modifier_trivia(lexer)) {
+    return true;
+  }
+  char word[sizeof "transparent"];
+  int len = read_word(lexer, word, (int)sizeof word, NULL);
+  if (len <= 0) {
+    return true;
+  }
+  if (!skip_modifier_trivia(lexer) || lexer->lookahead != '=') {
+    return true;
+  }
+  advance(lexer);
+  if (lexer->lookahead != '>') {
+    return true;
+  }
+  advance(lexer);
+  if (!skip_modifier_trivia(lexer)) {
+    return false;
+  }
+  len = read_word(lexer, word, (int)sizeof word, NULL);
+  return len > 0 && (strcmp(word, "case") == 0 || starts_definition(word));
+}
+
+static bool enum_header_follows(TSLexer *lexer) {
+  if (!skip_modifier_trivia(lexer)) {
+    return false;
+  }
+  if (lexer->lookahead == '`') {
+    advance(lexer);
+    while (lexer->lookahead != '`') {
+      if (lexer->eof(lexer) || lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+        return false;
+      }
+      advance(lexer);
+    }
+    advance(lexer);
+  } else if (is_op_char(lexer->lookahead)) {
+    while (is_op_char(lexer->lookahead)) {
+      advance(lexer);
+    }
+  } else {
+    char name[sizeof "finally"];
+    int len = read_word(lexer, name, (int)sizeof name, NULL);
+    if (len == 0 || word_is_expression_tail_word(name, len)) {
+      return false;
+    }
+  }
+  if (!skip_modifier_trivia(lexer) || !skip_modifier_arguments(lexer)) {
+    return false;
+  }
+  switch (lexer->lookahead) {
+  case '{':
+    return enum_body_follows(lexer);
+  case ':':
+  case '@':
+    return true;
+  default:
+    break;
+  }
+  static const char *const suffixes[] = {
+      "extends", "derives", "uses", "private", "protected"};
+  char word[sizeof "protected"];
+  int len = read_word(lexer, word, (int)sizeof word, NULL);
+  return len > 0 && word_in(word, suffixes, sizeof(suffixes) / sizeof(suffixes[0]));
+}
+
+static bool declaration_modifier_follows(TSLexer *lexer, TSSymbol modifier) {
+  char word[sizeof "transparent"];
+  for (;;) {
+    if (!skip_modifier_trivia(lexer)) {
+      return false;
+    }
+    int len = read_word(lexer, word, (int)sizeof word, NULL);
+    if (len == 0) {
+      return false;
+    }
+    if (len > 0 && strcmp(word, "case") == 0) {
+      return is_case_definition_word(lexer);
+    }
+    if (len > 0 && strcmp(word, "enum") == 0) {
+      return enum_header_follows(lexer);
+    }
+    if (len > 0 && strcmp(word, "given") == 0) {
+      int32_t c = peek_past_blanks_comments(lexer);
+      if (c == '(' || c == '[') {
+        if (!skip_modifier_arguments(lexer)) {
+          return false;
+        }
+        c = lexer->lookahead;
+        return c == '=' || c == ':' ||
+               soft_keyword_starts_declaration(lexer);
+      }
+      return (c >= '0' && c <= '9') ||
+             (c != '/' && c != '=' && soft_keyword_starts_declaration(lexer));
+    }
+    if (len > 0 && starts_definition(word)) {
+      return true;
+    }
+    if (modifier == ERASED_MODIFIER || modifier == CONSUME_MODIFIER ||
+        modifier == TRACKED_MODIFIER) {
+      skip_blanks_and_block_comments(lexer);
+      if (lexer->lookahead == ':') {
+        return true;
+      }
+    }
+    unsigned i = 0;
+    while (i < soft_modifier_count &&
+           (len < 0 || strcmp(soft_modifiers[i].word, word) != 0)) {
+      i++;
+    }
+    if (i == soft_modifier_count) {
+      return false;
+    }
+  }
 }
 
 // `inline` also prefixes the scrutinee of `inline 1 match`, and it can end a
 // modifier line whose definition is on the next one.
 static bool inline_modifier_follows(TSLexer *lexer) {
+  if (peek_past_blanks_comments(lexer) == '/') {
+    return false;
+  }
   if (name_follows_word(lexer)) {
     return modifier_word_allowed(lexer);
   }
@@ -815,22 +1003,18 @@ static bool inline_modifier_follows(TSLexer *lexer) {
   // Across a line break only a reserved word counts. A soft modifier there
   // would be a name too, and `val b = inline` followed by such a line is a
   // value rather than a modifier list.
-  static const char *const definition_starts[] = {
-      "def",     "val",       "var",    "type",     "given",    "class",
-      "object",  "trait",     "enum",   "final",    "lazy",     "override",
-      "private", "protected", "sealed", "abstract", "implicit"};
   char word[sizeof "transparent"];
   int len = read_word(lexer, word, (int)sizeof word, NULL);
-  return len > 0 &&
-         word_in(word, definition_starts,
-                 sizeof(definition_starts) / sizeof(definition_starts[0]));
+  return len > 0 && starts_definition(word);
 }
 
 // True when `class` or `object` follows `case`, marking a definition not a
 // clause. Reads the whole word so an identifier like `cobject` is not misread
 // as `c` plus `object` by chained scan_word calls. Advances the lexer.
 static bool is_case_definition_word(TSLexer *lexer) {
-  advance_past_blanks(lexer);
+  if (peek_past_blanks_comments(lexer) == '/') {
+    return false;
+  }
   char word[sizeof "object"];
   int len = read_word(lexer, word, (int)sizeof word, NULL);
   return len > 0 &&
@@ -1003,8 +1187,6 @@ static bool is_id_continue(int32_t c) {
 static bool is_interpolated_string_start(int32_t prev) {
   return is_id_continue(prev) && !(prev >= '0' && prev <= '9');
 }
-
-static void skip_group_char(TSLexer *lexer, int32_t *prev);
 
 // Skips an interpolated string body after its opening quote(s). `$ident`
 // and `$` before a non-`{` character cannot hold delimiters; `${` opens a
@@ -3095,27 +3277,7 @@ static bool scan_impl(void *payload, TSLexer *lexer,
         (lexer->lookahead == 'c' && !valid_symbols[CATCH]) ||
         (lexer->lookahead == 'f' && !valid_symbols[FINALLY])
       );
-  // These are names too, and an alternative for each in every name position
-  // cost the parse tables about 150KB per word. Lexing them here means the
-  // parser only sees one where a modifier can stand.
-  static const struct {
-    char first;
-    const char *word;
-    TSSymbol symbol;
-  } soft_modifiers[] = {
-    {'e', "erased", ERASED_MODIFIER},
-    {'o', "open", OPEN_MODIFIER},
-    {'o', "opaque", OPAQUE_MODIFIER},
-    {'i', "infix", INFIX_MODIFIER},
-    {'t', "tracked", TRACKED_MODIFIER},
-    {'t', "transparent", TRANSPARENT_MODIFIER},
-    {'i', "inline", INLINE_MODIFIER},
-    {'i', "into", INTO_MODIFIER},
-    {'u', "update", UPDATE_MODIFIER},
-    {'c', "consume", CONSUME_MODIFIER},
-  };
-  const unsigned soft_modifier_count =
-      sizeof(soft_modifiers) / sizeof(soft_modifiers[0]);
+
   // Character first: it rules out most positions without the array load.
   bool modifier_arm = false;
   for (unsigned i = 0; i < soft_modifier_count; i++) {
@@ -3162,11 +3324,17 @@ static bool scan_impl(void *payload, TSLexer *lexer,
       if (modifier != 0) {
         // The modifier spans the word, unlike the zero-width OUTDENT.
         lexer->mark_end(lexer);
-        // A name follows a modifier, so `def open(p)` and `a.infix` keep
-        // reading as plain identifiers.
-        bool follows = modifier == INLINE_MODIFIER
-                           ? inline_modifier_follows(lexer)
-                           : modifier_name_follows(lexer);
+        bool follows;
+        if (modifier == INLINE_MODIFIER) {
+          follows = inline_modifier_follows(lexer);
+        } else if (!valid_symbols[UPDATE_MODIFIER] &&
+                   (modifier == ERASED_MODIFIER ||
+                    modifier == CONSUME_MODIFIER ||
+                    modifier == TRACKED_MODIFIER)) {
+          follows = modifier_name_follows(lexer);
+        } else {
+          follows = declaration_modifier_follows(lexer, modifier);
+        }
         if (follows) {
           lexer->result_symbol = modifier;
           return true;

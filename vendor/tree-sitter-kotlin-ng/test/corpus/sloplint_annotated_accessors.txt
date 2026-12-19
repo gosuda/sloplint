@@ -1,0 +1,73 @@
+================================================================================
+K-ACCANNO: member accessors own their annotations but not the next declaration
+================================================================================
+
+class Options {
+    var enabled = false
+        @Deprecated("use the builder" /* ) */)
+        set
+    @Suppress("unused")
+    var body = ""
+        get() = field
+        @Deprecated("use change(value)") public set(value) { field = value }
+    val after = 1
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (class_declaration
+    name: (identifier)
+    (class_body
+      (property_declaration
+        (variable_declaration
+          (identifier))
+        (identifier)
+        (setter
+          (modifiers
+            (annotation
+              (constructor_invocation
+                (user_type
+                  (identifier))
+                (value_arguments
+                  (value_argument
+                    (string_literal
+                      (string_content)))
+                  (block_comment)))))))
+      (property_declaration
+        (modifiers
+          (annotation
+            (constructor_invocation
+              (user_type
+                (identifier))
+              (value_arguments
+                (value_argument
+                  (string_literal
+                    (string_content)))))))
+        (variable_declaration
+          (identifier))
+        (string_literal)
+        (getter
+          (function_body
+            (identifier)))
+        (setter
+          (modifiers
+            (annotation
+              (constructor_invocation
+                (user_type
+                  (identifier))
+                (value_arguments
+                  (value_argument
+                    (string_literal
+                      (string_content))))))
+            (visibility_modifier))
+          (identifier)
+          (function_body
+            (block
+              (assignment
+                left: (identifier)
+                right: (identifier))))))
+      (property_declaration
+        (variable_declaration
+          (identifier))
+        (number_literal)))))

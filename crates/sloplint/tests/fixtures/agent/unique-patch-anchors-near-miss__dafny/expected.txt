@@ -1,0 +1,2 @@
+# The two blocks differ, so no repeated block reaches the strict minimum
+# of three identical windows.

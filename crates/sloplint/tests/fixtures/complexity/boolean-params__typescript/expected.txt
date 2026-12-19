@@ -1,1 +1,2 @@
 src/mod.ts:1 info complexity/boolean-params
+src/mod.ts:7 info complexity/boolean-params

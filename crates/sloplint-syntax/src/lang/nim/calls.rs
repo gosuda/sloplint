@@ -244,7 +244,17 @@ pub(super) fn field_copy<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<'
 fn copied_from<'s>(cx: &Cx<'_, 's>, field: Node<'_>) -> Option<&'s str> {
     let key = child_by_field(field, "left")?;
     let value = child_by_field(field, "right").filter(|value| value.kind() == "dot_expression")?;
-    let source = child_by_field(value, "left").filter(|source| source.kind() == "identifier")?;
+    let source = child_by_field(value, "left")?;
+    let mut prefix = source;
+    while prefix.kind() == "dot_expression" {
+        if child_by_field(prefix, "right")?.kind() != "identifier" {
+            return None;
+        }
+        prefix = child_by_field(prefix, "left")?;
+    }
+    if prefix.kind() != "identifier" {
+        return None;
+    }
     let member = child_by_field(value, "right")?;
     (text(cx, member) == text(cx, key)).then(|| text(cx, source))
 }

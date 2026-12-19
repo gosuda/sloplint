@@ -1,0 +1,3 @@
+---- MODULE Front ----
+EXTENDS Bridge
+====

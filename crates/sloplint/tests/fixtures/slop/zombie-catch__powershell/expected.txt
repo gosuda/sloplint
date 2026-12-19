@@ -1,1 +1,4 @@
 a.ps1:4 info slop/zombie-catch
+a.ps1:11 info slop/zombie-catch
+a.ps1:14 info slop/zombie-catch
+a.ps1:15 info slop/zombie-catch

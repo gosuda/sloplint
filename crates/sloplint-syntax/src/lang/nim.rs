@@ -1,19 +1,22 @@
 use sloplint_core::facts::{
     AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Pos, WildcardArm,
 };
+use sloplint_core::lang::NimIdent;
 use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
 use crate::hooks::{
     CallHead, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, child_by_field, first_of_kind,
-    has_child_kind, named_children, text,
+    has_child_kind, named_children, pos_of, text,
 };
 use crate::spec::Role;
 
 mod calls;
+mod flow;
 mod funcs;
-mod imports;
+pub(crate) mod imports;
 mod items;
+mod sleeps;
 
 pub(crate) static TABLE: crate::lang::Table = &[
     ("proc_declaration", Role::Function),
@@ -121,6 +124,243 @@ fn module_level<'t>(n: Node<'t>, kinds: &[&str], out: &mut Vec<Node<'t>>) {
     }
 }
 
+static RESERVED: &[NimIdent<'static>] = &[
+    NimIdent("addr"),
+    NimIdent("and"),
+    NimIdent("as"),
+    NimIdent("asm"),
+    NimIdent("bind"),
+    NimIdent("block"),
+    NimIdent("break"),
+    NimIdent("case"),
+    NimIdent("cast"),
+    NimIdent("concept"),
+    NimIdent("const"),
+    NimIdent("continue"),
+    NimIdent("converter"),
+    NimIdent("defer"),
+    NimIdent("discard"),
+    NimIdent("distinct"),
+    NimIdent("div"),
+    NimIdent("do"),
+    NimIdent("elif"),
+    NimIdent("else"),
+    NimIdent("end"),
+    NimIdent("enum"),
+    NimIdent("except"),
+    NimIdent("export"),
+    NimIdent("finally"),
+    NimIdent("for"),
+    NimIdent("from"),
+    NimIdent("func"),
+    NimIdent("if"),
+    NimIdent("import"),
+    NimIdent("in"),
+    NimIdent("include"),
+    NimIdent("interface"),
+    NimIdent("is"),
+    NimIdent("isnot"),
+    NimIdent("iterator"),
+    NimIdent("let"),
+    NimIdent("macro"),
+    NimIdent("method"),
+    NimIdent("mixin"),
+    NimIdent("mod"),
+    NimIdent("nil"),
+    NimIdent("not"),
+    NimIdent("notin"),
+    NimIdent("object"),
+    NimIdent("of"),
+    NimIdent("or"),
+    NimIdent("out"),
+    NimIdent("proc"),
+    NimIdent("ptr"),
+    NimIdent("raise"),
+    NimIdent("ref"),
+    NimIdent("return"),
+    NimIdent("shl"),
+    NimIdent("shr"),
+    NimIdent("static"),
+    NimIdent("template"),
+    NimIdent("try"),
+    NimIdent("tuple"),
+    NimIdent("type"),
+    NimIdent("using"),
+    NimIdent("var"),
+    NimIdent("when"),
+    NimIdent("while"),
+    NimIdent("xor"),
+    NimIdent("yield"),
+];
+
+static BRANCH_WORDS: &[NimIdent<'static>] = &[
+    NimIdent("else"),
+    NimIdent("elif"),
+    NimIdent("except"),
+    NimIdent("finally"),
+];
+
+fn contains<'a>(words: &[NimIdent<'a>], word: &'a str) -> bool {
+    words.contains(&NimIdent(word))
+}
+
+fn is_reserved(word: &str) -> bool {
+    RESERVED.binary_search(&NimIdent(word)).is_ok()
+}
+
+fn is_for_builtin(word: &str) -> bool {
+    ["addr", "static", "type"]
+        .iter()
+        .any(|builtin| NimIdent(word) == NimIdent(builtin))
+}
+
+fn is_for_binder(node: Node<'_>) -> bool {
+    let Some(list) = node
+        .parent()
+        .filter(|parent| parent.kind() == "symbol_declaration_list")
+    else {
+        return false;
+    };
+    let Some(parent) = list.parent().filter(|parent| parent.kind() == "for") else {
+        return false;
+    };
+    child_by_field(parent, "left") == Some(list)
+}
+
+fn is_statement_target(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    if matches!(parent.kind(), "source_file" | "statement_list") {
+        return true;
+    }
+    let mut parenthesized = parent;
+    while parenthesized.kind() == "parenthesized" {
+        let mut cursor = parenthesized.walk();
+        if parenthesized
+            .children(&mut cursor)
+            .any(|child| child.kind() == ";")
+        {
+            return true;
+        }
+        let Some(next) = parenthesized.parent() else {
+            return false;
+        };
+        parenthesized = next;
+    }
+    false
+}
+
+pub(crate) fn invalid_token(root: Node<'_>, source: &str) -> Option<Pos> {
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        let invalid = match node.kind() {
+            "identifier"
+                if imports::same_spelling(&source[node.byte_range()], "do")
+                    && !quoted_or_field(node) =>
+            {
+                Some(pos_of(node))
+            }
+            "symbol_declaration" => reserved_name(node, source).map(pos_of),
+            "call" => branch_head(node, source)
+                .or_else(|| chained_partial_member_dot(node))
+                .map(pos_of),
+            "generalized_string" => branch_head(node, source).map(pos_of),
+            "assignment" => chained_partial_member_dot(node).map(pos_of),
+            "var_type" if is_statement_target(node) => nested_var_type_dot(node).map(pos_of),
+            "escape_sequence" if invalid_escape(&source[node.byte_range()]) => Some(pos_of(node)),
+            _ => None,
+        };
+        if let Some(pos) = invalid {
+            return Some(pos);
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return None;
+            }
+        }
+    }
+}
+
+fn reserved_name<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
+    let mut name = child_by_field(node, "name")?;
+    if name.kind() == "exported_symbol" {
+        name = name.named_child(0)?;
+    }
+    let text = &source[name.byte_range()];
+    let exempt = is_for_binder(node) && is_for_builtin(text);
+    (name.kind() == "identifier" && is_reserved(text) && !exempt).then_some(name)
+}
+
+fn branch_head<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
+    let mut head = child_by_field(node, "function")?;
+    if node.kind() == "call" && head.kind() == "generalized_string" {
+        head = child_by_field(head, "function")?;
+    }
+    let parent = node.parent()?;
+    (head.kind() == "identifier"
+        && matches!(parent.kind(), "source_file" | "statement_list")
+        && contains(BRANCH_WORDS, &source[head.byte_range()]))
+    .then_some(head)
+}
+
+fn quoted_or_field(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    match parent.kind() {
+        "accent_quoted" => true,
+        "dot_expression" => child_by_field(parent, "right") == Some(node),
+        "dot_generic_call" => child_by_field(parent, "function") == Some(node),
+        "type_symbol_declaration" => {
+            child_by_field(parent, "name") == Some(node)
+                && child_by_field(parent, "package").is_some()
+        }
+        _ => false,
+    }
+}
+
+fn chained_partial_member_dot(node: Node<'_>) -> Option<Node<'_>> {
+    let field = if node.kind() == "call" {
+        "function"
+    } else {
+        "left"
+    };
+    let var_type = child_by_field(node, field).filter(|child| child.kind() == "var_type")?;
+    nested_var_type_dot(var_type)
+}
+
+fn nested_var_type_dot(var_type: Node<'_>) -> Option<Node<'_>> {
+    let type_expression = first_of_kind(var_type, &["type_expression"])?;
+    let mut extra = first_of_kind(type_expression, &["dot_expression"])?;
+    let mut left = child_by_field(extra, "left")?;
+    if left.kind() != "dot_expression" {
+        return None;
+    }
+    while child_by_field(left, "left").is_some_and(|next| next.kind() == "dot_expression") {
+        extra = left;
+        left = child_by_field(extra, "left")?;
+    }
+    let mut cursor = extra.walk();
+    extra
+        .children(&mut cursor)
+        .find(|child| !child.is_named() && child.kind() == ".")
+}
+
+fn invalid_escape(text: &str) -> bool {
+    match text.as_bytes() {
+        [b'\\', b'0'..=b'9', ..] => text[1..].parse::<u8>().is_err(),
+        [b'\\', b'u' | b'U', b'{', .., b'}'] => {
+            !u32::from_str_radix(&text[3..text.len() - 1], 16).is_ok_and(|value| value <= 0x10ffff)
+        }
+        _ => false,
+    }
+}
+
 pub(crate) struct NimHooks;
 
 pub(crate) static HOOKS: NimHooks = NimHooks;
@@ -137,6 +377,10 @@ impl LangHooks for NimHooks {
         cx: &Cx<'_, 's>,
     ) -> Option<FunctionHead<'s>> {
         Some(funcs::closure_head(cx, n))
+    }
+
+    fn untyped_throws(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> bool {
+        funcs::untyped_throws(cx, n)
     }
 
     fn shadow_filter(&self) -> ShadowKind {
@@ -230,5 +474,13 @@ impl LangHooks for NimHooks {
 
     fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
         calls::assertion(cx, n)
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
     }
 }

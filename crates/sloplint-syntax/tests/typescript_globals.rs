@@ -441,10 +441,22 @@ fn for_in_let_shadows_top_let_write() {
         "let counter = 0;\nfunction f(xs) {\n  counter = 1;\n  for (var counter of xs) {\n  }\n}\n";
     for lang in [Lang::JavaScript, Lang::TypeScript] {
         with_harness(lang, "a.ts", bare, |analysis| {
+            let mut lines: Vec<_> = analysis
+                .facts
+                .ambient
+                .iter()
+                .filter(|a| {
+                    a.kind == AmbientKind::GlobalWrite
+                        && a.name == "counter"
+                        && a.in_function.is_some()
+                })
+                .map(|a| a.pos.line)
+                .collect();
+            lines.sort_unstable();
             assert_eq!(
-                in_function_writes_to(&analysis, "counter"),
-                1,
-                "{lang:?}: a bare for-in write to file-scope let stays a GlobalWrite"
+                lines,
+                [3, 4],
+                "{lang:?}: the bare for-in header and body writes stay GlobalWrites, one per target"
             );
         });
         with_harness(lang, "a.ts", shadowed, |analysis| {

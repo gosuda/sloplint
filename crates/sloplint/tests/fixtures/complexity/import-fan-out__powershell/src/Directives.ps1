@@ -1,0 +1,15 @@
+using module Az.Accounts
+using module 'Az.Storage'
+using module ImportExcel
+using module SqlServer
+using module PSWindowsUpdate
+using module Posh-SSH
+using module MicrosoftTeams
+using module PSFramework
+using module PSScriptAnalyzer
+using module AWS.Tools.S3
+using module PnP.PowerShell
+using module dbatools
+using module Microsoft.Graph.Users
+using module ExchangeOnlineManagement
+using module VMware.PowerCLI

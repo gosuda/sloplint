@@ -11,6 +11,7 @@ pub(crate) fn redundant_else(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
     {
         return None;
     }
+    let alternative = child_by_field(n, "alternative")?;
     let statement = cx.parent().filter(|p| p.kind() == "expression_statement")?;
     if !cx.parent_of(statement).is_some_and(|p| p.kind() == "block")
         || has_outer_attribute(statement)
@@ -18,7 +19,6 @@ pub(crate) fn redundant_else(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
     {
         return None;
     }
-    let alternative = child_by_field(n, "alternative")?;
     let body = find_named_child(alternative, executable).filter(|b| b.kind() == "block")?;
     if !discarded_statements(body) {
         return None;

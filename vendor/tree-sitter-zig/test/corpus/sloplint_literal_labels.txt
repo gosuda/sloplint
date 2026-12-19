@@ -1,0 +1,47 @@
+================================================================================
+A boolean spelling names a switch prong block but stays a value in an expression
+================================================================================
+
+fn answer(flag: anytype) bool {
+    return switch (flag) {
+        .false => false,
+        .true => true: { break :true !flag.check(); },
+    };
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    name: (identifier)
+    (parameters (parameter name: (identifier) type: (builtin_type)))
+    type: (builtin_type)
+    body: (block
+      (expression_statement
+        (return_expression
+          (switch_expression
+            (identifier)
+            (switch_case (field_expression member: (identifier)) (boolean))
+            (switch_case
+              (field_expression member: (identifier))
+              (labeled_type_expression
+                (block_label (identifier))
+                (block
+                  (expression_statement
+                    (break_expression
+                      (break_label (identifier))
+                      (unary_expression
+                        argument: (call_expression
+                          function: (field_expression
+                            object: (identifier)
+                            member: (identifier))
+                          arguments: (arguments))))))))))))))
+
+================================================================================
+A label cannot precede a bare value
+:error
+================================================================================
+
+const bad = true: false;
+
+--------------------------------------------------------------------------------

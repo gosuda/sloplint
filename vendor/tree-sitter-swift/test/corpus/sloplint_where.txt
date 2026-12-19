@@ -188,19 +188,12 @@ typealias A<T> = T where let: Hashable
 
 ================================================================================
 Reject associated types outside protocols
+:error
 ================================================================================
 
 struct S { associatedtype A: Equatable, Sendable }
 
 --------------------------------------------------------------------------------
-
-(ERROR
-  (type_identifier)
-  (ERROR
-    (UNEXPECTED 'A'))
-  (inheritance_specifier
-    (user_type
-      (type_identifier))))
 
 ================================================================================
 Reject a function type with no parameter tuple in a bound
@@ -226,42 +219,18 @@ protocol P { associatedtype A: Equatable, Int -> String }
 
 ================================================================================
 Require a type name after each in a bound
+:error
 ================================================================================
 
 protocol P { associatedtype A: Equatable, each }
 
 --------------------------------------------------------------------------------
 
-(source_file
-  (protocol_declaration
-    (type_identifier)
-    (protocol_body
-      (associatedtype_declaration
-        (type_identifier)
-        (user_type
-          (type_identifier))
-        (type_parameter_pack
-          (user_type
-            (type_identifier
-              (MISSING "_type_name_token1"))))))))
-
 ================================================================================
 Require a type name after repeat in a bound
+:error
 ================================================================================
 
 protocol P { associatedtype A: Equatable, repeat }
 
 --------------------------------------------------------------------------------
-
-(source_file
-  (protocol_declaration
-    (type_identifier)
-    (protocol_body
-      (associatedtype_declaration
-        (type_identifier)
-        (user_type
-          (type_identifier))
-        (type_pack_expansion
-          (user_type
-            (type_identifier
-              (MISSING "_type_name_token1"))))))))

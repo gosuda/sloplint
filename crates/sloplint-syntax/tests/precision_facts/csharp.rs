@@ -208,6 +208,56 @@ fn switch_default_reports_ident_scrutinee() {
 }
 
 #[test]
+fn guarded_defaults_only_count_labels_in_their_own_branch() {
+    for (sections, count) in [
+        (
+            "#if Z\ncase Mode.D: return 4;\n#endif\n#if X\ncase Mode.B: return 2;\ndefault: return 0;\n#else\ncase Mode.C: return 3;\n#endif",
+            2,
+        ),
+        (
+            "#if X\ncase Mode.B: return 2;\n#else\ncase Mode.C: return 3;\ndefault: return 0;\n#endif",
+            2,
+        ),
+        (
+            "#if X\ncase Mode.B: return 2;\n#elif Y\ncase Mode.C: return 3;\ndefault: return 0;\n#else\ncase Mode.D: return 4;\n#endif",
+            2,
+        ),
+        (
+            "#if X\ncase Mode.B: return 2;\n#if Y\ncase Mode.C: return 3;\ndefault: return 0;\n#else\ncase Mode.D: return 4;\n#endif\n#else\ncase Mode.E: return 5;\n#endif",
+            3,
+        ),
+        (
+            "#if X\ncase Mode.B: return 2;\n#else\ndefault: return 0;\n#endif",
+            1,
+        ),
+    ] {
+        let source = format!(
+            "class C {{ int M(Mode mode) {{ switch (mode) {{ case Mode.A: return 1;\n{sections}\n}} return 0; }} }}"
+        );
+        with_facts(&source, "case.cs", |facts| {
+            let [arm] = facts.wildcard_arms.as_slice() else {
+                panic!("expected one default in {sections}");
+            };
+            assert_eq!(arm.scrutinee, ScrutineeKind::Ident);
+            assert_eq!(arm.variant_count, count, "{sections}");
+            assert_eq!(arm.enum_like, count >= 2, "{sections}");
+        });
+    }
+}
+
+#[test]
+fn switch_results_and_guards_are_not_variant_labels() {
+    let source = "class C { Mode M(Mode x) => x switch { Mode.A when Mode.Enabled => Mode.B, _ => Mode.C }; }";
+    with_facts(source, "case.cs", |facts| {
+        let [arm] = facts.wildcard_arms.as_slice() else {
+            panic!("expected a discard arm");
+        };
+        assert_eq!(arm.variant_count, 1);
+        assert!(!arm.enum_like);
+    });
+}
+
+#[test]
 fn receiver_call_text_stays_out_of_callee() {
     let source = r#"using System;
 public class Svc {
@@ -492,6 +542,154 @@ fn interpolated_message_with_static_is_concat() {
                 .first()
                 .is_some_and(|a| matches!(a.shape, ArgShape::Str { .. }))),
             "a plain literal stays a string"
+        );
+    });
+}
+
+#[test]
+fn guarded_receiver_thread_sleep_is_blocking() {
+    let source = r#"class ReceiverTests { public void Wait() {
+System.Threading
+#if X
+.Thread
+#else
+.Thread
+#endif
+.Sleep(1);
+} }
+"#;
+    with_facts(source, "case.cs", |facts| {
+        assert!(
+            facts
+                .blocking_sleeps
+                .iter()
+                .map(|sleep| sleep.line)
+                .collect::<Vec<_>>()
+                == vec![2],
+            "both arms complete the Thread receiver"
+        );
+    });
+
+    let source = r#"class C { public void Wait() {
+System.Threading
+#if X
+.Thread
+#elif Y
+.Thread
+#else
+.Thread
+#endif
+.Sleep(1);
+} }
+"#;
+    with_facts(source, "case.cs", |facts| {
+        assert!(
+            facts
+                .blocking_sleeps
+                .iter()
+                .map(|sleep| sleep.line)
+                .collect::<Vec<_>>()
+                == vec![2],
+            "every arm completes the Thread receiver"
+        );
+    });
+}
+
+#[test]
+fn guarded_receiver_non_thread_or_incomplete_sleep_is_not_blocking() {
+    let source = r#"class AltTests { public void Wait() {
+System.Threading
+#if X
+.Thread
+#else
+.Clock
+#endif
+.Sleep(1);
+} }
+"#;
+    with_facts(source, "case.cs", |facts| {
+        assert_eq!(
+            facts.blocking_sleeps,
+            vec![],
+            "arms completing different receivers are not a Thread sleep"
+        );
+    });
+
+    let source = r#"public class C {
+    public void M() {
+        System.Threading
+#if X
+        .Thread
+#endif
+        .Sleep(1);
+    }
+}
+"#;
+    with_facts(source, "case.cs", |facts| {
+        assert_eq!(
+            facts.blocking_sleeps,
+            vec![],
+            "a guarded receiver without an else arm is incomplete"
+        );
+    });
+
+    let source = r#"public class C {
+    public void M() {
+        System.Threading
+#if X
+        .GetDomain()
+#else
+        .GetDomain()
+#endif
+        .Sleep(1);
+    }
+}
+"#;
+    with_facts(source, "case.cs", |facts| {
+        assert_eq!(
+            facts.blocking_sleeps,
+            vec![],
+            "invocation arms do not complete a plain Thread receiver"
+        );
+    });
+
+    let source = r#"public class C {
+    public void Wait(int System) {
+        System.Threading
+#if X
+        .Thread
+#else
+        .Thread
+#endif
+        .Sleep(1);
+    }
+}
+"#;
+    with_facts(source, "case.cs", |facts| {
+        assert_eq!(
+            facts.blocking_sleeps,
+            vec![],
+            "a System parameter shadows the namespace receiver"
+        );
+    });
+
+    let source = r#"public class C {
+    public void M() {
+        System.Threading
+#if X
+        .Thread
+#else
+        .Thread
+#endif
+        .Sleep(0);
+    }
+}
+"#;
+    with_facts(source, "case.cs", |facts| {
+        assert_eq!(
+            facts.blocking_sleeps,
+            vec![],
+            "a zero sleep is not blocking"
         );
     });
 }

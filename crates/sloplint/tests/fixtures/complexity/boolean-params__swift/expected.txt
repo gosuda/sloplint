@@ -1,1 +1,2 @@
 src/lib.swift:1 info complexity/boolean-params
+src/lib.swift:11 info complexity/boolean-params

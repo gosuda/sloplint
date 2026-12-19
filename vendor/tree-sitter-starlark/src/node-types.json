@@ -676,6 +676,10 @@
           "named": true
         },
         {
+          "type": "type_alias_statement",
+          "named": true
+        },
+        {
           "type": "while_statement",
           "named": true
         },
@@ -1922,6 +1926,10 @@
         {
           "type": "parenthesized_list_splat",
           "named": true
+        },
+        {
+          "type": "type",
+          "named": true
         }
       ]
     }
@@ -2136,6 +2144,10 @@
           "named": true
         },
         {
+          "type": "type_alias_statement",
+          "named": true
+        },
+        {
           "type": "while_statement",
           "named": true
         },
@@ -2199,6 +2211,10 @@
           {
             "type": "expression",
             "named": true
+          },
+          {
+            "type": "string",
+            "named": true
           }
         ]
       },
@@ -2208,6 +2224,10 @@
         "types": [
           {
             "type": "expression",
+            "named": true
+          },
+          {
+            "type": "type",
             "named": true
           }
         ]
@@ -2570,7 +2590,19 @@
           "named": true
         },
         {
+          "type": "dictionary",
+          "named": true
+        },
+        {
+          "type": "ellipsis",
+          "named": true
+        },
+        {
           "type": "expression",
+          "named": true
+        },
+        {
+          "type": "false",
           "named": true
         },
         {
@@ -2578,7 +2610,19 @@
           "named": true
         },
         {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "list",
+          "named": true
+        },
+        {
           "type": "member_type",
+          "named": true
+        },
+        {
+          "type": "none",
           "named": true
         },
         {
@@ -2586,10 +2630,48 @@
           "named": true
         },
         {
+          "type": "string",
+          "named": true
+        },
+        {
+          "type": "true",
+          "named": true
+        },
+        {
+          "type": "tuple",
+          "named": true
+        },
+        {
           "type": "union_type",
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "type_alias_statement",
+    "named": true,
+    "fields": {
+      "left": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type",
+            "named": true
+          }
+        ]
+      },
+      "right": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -3211,6 +3293,10 @@
   {
     "type": "true",
     "named": true
+  },
+  {
+    "type": "type",
+    "named": false
   },
   {
     "type": "type_conversion",

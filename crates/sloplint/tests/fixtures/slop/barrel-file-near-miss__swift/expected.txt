@@ -1,0 +1,1 @@
+# The manifest builds Bridge from Selected/Definition.swift, which declares a type, so Front re-exports a defining module; the forwarding Sources/Bridge/Pass.swift belongs to no target.

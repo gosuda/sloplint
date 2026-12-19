@@ -1,0 +1,11 @@
+# Positive: a shUnit2 truth check on a bare variable, positional parameter, or
+# exit status has no message, including a quoted or escaped check name.
+cache_test.sh:10 info agent/informative-assertions
+cache_test.sh:12 info agent/informative-assertions
+lock_test.sh:5 info agent/informative-assertions
+name_quoting_test.sh:5 info agent/informative-assertions
+name_quoting_test.sh:6 info agent/informative-assertions
+positional_helper_test.sh:2 info agent/informative-assertions
+status_param_test.sh:3 info agent/informative-assertions
+status_param_test.sh:5 info agent/informative-assertions
+status_param_test.sh:7 info agent/informative-assertions

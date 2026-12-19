@@ -1,5 +1,7 @@
 //! Boundaries of the core rules, one module per mechanism under `rule_boundaries/`.
 
+#[path = "rule_boundaries/callback_identity.rs"]
+mod callback_identity;
 #[path = "rule_boundaries/colocation_rust_index.rs"]
 mod colocation_rust_index;
 #[path = "rule_boundaries/log_missing_message.rs"]

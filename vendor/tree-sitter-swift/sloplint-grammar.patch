@@ -1,10 +1,10 @@
-Backport of tree-sitter-swift PR #684 at 38b1a7b4d24564a33268ac5125f673b7d00bdfe8
-Adapted for the 0.7.4 generic precedence and local syntax fixes.
-
-diff --git a/grammar.js b/grammar.js
 --- a/grammar.js
 +++ b/grammar.js
-@@ -75,13 +75,40 @@
+@@ -72,45 +72,99 @@
+ const HEX_DIGITS = token(sep1(/[0-9a-fA-F]+/, /_+/));
+ const OCT_DIGITS = token(sep1(/[0-7]+/, /_+/));
+ const BIN_DIGITS = token(sep1(/[01]+/, /_+/));
++const COMPOUND_ASSIGNMENTS = ["+=", "-=", "*=", "/=", "%="];
  const REAL_EXPONENT = token(seq(/[eE]/, optional(/[+-]/), DEC_DIGITS));
  const HEX_REAL_EXPONENT = token(seq(/[pP]/, optional(/[+-]/), DEC_DIGITS));
  
@@ -20,8 +20,8 @@ diff --git a/grammar.js b/grammar.js
 +  ? String.raw`(_|[^a-z\P{XID_Start}]|[^0-9#*\P{Emoji}])`
 +  : String.raw`(_|[^a-z\P{XID_Start}])`;
 +const NON_LOWER_CONTINUE = EMOJI
-+  ? String.raw`([^a-z\P{XID_Continue}]|[\p{Emoji}\x{200D}])`
-+  : String.raw`[^a-z\P{XID_Continue}]`;
++  ? String.raw`([^a-z\P{XID_Continue}]|[$\p{Emoji}\x{200D}])`
++  : String.raw`([^a-z\P{XID_Continue}]|\$)`;
 +const MODIFIER = EMOJI ? String.raw`(\p{EMod}|\x{FE0F}\x{20E3}?)?` : "";
 +const ID_TAIL = `${MODIFIER}(([a-z]|${NON_LOWER_CONTINUE})${MODIFIER})*`;
 +const LEXICAL_IDENTIFIER = new RegExp(`([a-z]|${NON_LOWER_START})${ID_TAIL}`);
@@ -34,7 +34,11 @@ diff --git a/grammar.js b/grammar.js
 +).split(" ");
 +const TYPE_NAME = new RegExp(
 +  `(${NON_LOWER_START}|[a-z]+${NON_LOWER_CONTINUE})${ID_TAIL}|` +
-+    non_keyword_words(["", ...RESERVED_WORDS])
++    non_keyword_words(["", ...RESERVED_WORDS, "sending"])
++);
++const TYPE_NAME_WITHOUT_NONISOLATED = new RegExp(
++  `(${NON_LOWER_START}|[a-z]+${NON_LOWER_CONTINUE})${ID_TAIL}|` +
++    non_keyword_words(["", ...RESERVED_WORDS, "sending", "nonisolated"])
 +);
 +
 +function non_keyword_words(words) {
@@ -51,7 +55,20 @@ diff --git a/grammar.js b/grammar.js
  }
  
  module.exports = grammar({
-@@ -91,7 +118,9 @@
+   name: "swift",
+   conflicts: ($) => [
++    [$._nominal_reference, $.array_type],
++    [$._nominal_reference],
++    [$.user_type, $.array_type],
++    [$.statements],
++    [$._unary_expression, $._unsafe_comparison_condition],
++    [$._attributed_macro_invocation, $._lambda_type_declaration, $._local_property_declaration, $._local_typealias_declaration, $._local_function_declaration, $._local_class_declaration, $._local_protocol_declaration, $.type_parameter_modifiers],
++    [$._lambda_type_declaration, $._local_property_declaration, $._local_typealias_declaration, $._local_function_declaration, $._local_class_declaration, $._local_protocol_declaration, $.type_parameter_modifiers],
++    [$._binary_expression, $._unsafe_condition_infix],
++    [$._binary_expression, $._unsafe_condition_arithmetic_comparison],
++    [$.tuple_type, $._optional_parenthesized_type],
++    [$._tuple_pattern_item, $._unapplied_function_labels],
+     // @Type(... could either be an annotation constructor invocation or an annotated expression
      [$.attribute],
      [$._attribute_argument],
      // Is `foo { ... }` a constructor invocation or function invocation?
@@ -61,16 +78,52 @@ diff --git a/grammar.js b/grammar.js
 +    [$._each_user_type],
      // To support nested types A.B not being interpreted as `(navigation_expression ... (type_identifier)) (navigation_suffix)`
      [$.user_type],
++    [$._type_name, $._sending_user_type],
++    [$._sending_user_type],
++    [$._unannotated_type, $._sending_result_type],
      // How to tell the difference between Foo.bar(with:and:), and Foo.bar(with: smth, and: other)? You need GLR
-@@ -110,7 +139,6 @@
+     [$.value_argument],
++    [$.key_path_expression],
+     // { (foo, bar) ...
+     [$._expression, $.lambda_parameter],
+     [$._primary_expression, $.lambda_parameter],
+     // (start: start, end: end)
+     [$._tuple_type_item_identifier, $.tuple_expression],
++    [$.tuple_type, $.tuple_expression],
+     // After a `{` in a function or switch context, it's ambigous whether we're starting a set of local statements or
+     // applying some modifiers to a capture or pattern.
+     [$.modifiers],
++    [$.modifiers, $._optional_body_modifiers],
++    ...attributed_macro_conflicts($),
++    // A directive after the opening brace can start a switch case list or a trailing closure.
++    [$._unary_expression, $.switch_statement],
+     // `+(...)` is ambigously either "call the function produced by a reference to the operator `+`" or "use the unary
+     // operator `+` on the result of the parenthetical expression."
+     [$._additive_operator, $._prefix_unary_operator],
      [$._referenceable_operator, $._prefix_unary_operator],
++    [$._prefix_unary_operator, $.suppressed_constraint],
      // `{ [self, b, c] ...` could be a capture list or an array literal depending on what else happens.
      [$.capture_list_item, $._expression],
 -    [$.capture_list_item, $._expression, $._simple_user_type],
      [$._primary_expression, $.capture_list_item],
      // a ? b : c () could be calling c(), or it could be calling a function that's produced by the result of
      // `(a ? b : c)`. We have a small hack to force it to be the former of these by intentionally introducing a
-@@ -151,7 +179,18 @@
+@@ -137,6 +191,9 @@
+     // unsafe {expression} has the same special cases as `try`, `await`, and `consume`.
+     [$.unsafe_expression, $._unary_expression],
+     [$.unsafe_expression, $._expression],
++    [$._expression, $._unsafe_comparison_operand],
++    [$._expression, $._infix_pair_operand],
++    [$._primary_expression, $._infix_pair_primary],
+     // `unsafe try foo()!` / `unsafe await foo()!` have the same postfix-operator ambiguity as `try await foo()!`
+     // above.
+     [$.unsafe_expression, $._primary_expression],
+@@ -147,16 +204,30 @@
+       $._local_typealias_declaration,
+       $._local_function_declaration,
+       $._local_class_declaration,
++      $._local_protocol_declaration,
+       $.computed_getter,
        $.computed_modify,
        $.computed_setter,
      ],
@@ -82,6 +135,7 @@ diff --git a/grammar.js b/grammar.js
 +      $._local_typealias_declaration,
 +      $._local_function_declaration,
 +      $._local_class_declaration,
++      $._local_protocol_declaration,
 +      $.computed_getter,
 +      $.computed_modify,
 +      $.computed_setter,
@@ -90,9 +144,17 @@ diff --git a/grammar.js b/grammar.js
      [$._bodyless_function_declaration, $.property_modifier],
      [$.init_declaration, $.property_modifier],
      // Patterns, man
-@@ -168,6 +207,33 @@
+     [$._navigable_type_expression, $._case_pattern],
+     [$._no_expr_pattern_already_bound, $._binding_pattern_no_expr],
++    [$._binding_pattern_with_expr, $._range_bound_value],
+ 
+     // On encountering a closure starting with `{ @Foo ...`, we don't yet know if that attribute applies to the closure
+     // type or to a declaration within the closure. What a mess! We just have to hope that if we keep going, only one of
+@@ -167,7 +238,37 @@
+       $._local_typealias_declaration,
        $._local_function_declaration,
        $._local_class_declaration,
++      $._local_protocol_declaration,
      ],
 +    // The set above plus `modifiers`: a modifier run may span a directive, so a
 +    // declaration-level modifiers list competes in `{ @attr` states too.
@@ -102,6 +164,7 @@ diff --git a/grammar.js b/grammar.js
 +      $._local_typealias_declaration,
 +      $._local_function_declaration,
 +      $._local_class_declaration,
++      $._local_protocol_declaration,
 +      $.modifiers,
 +    ],
 +    // `{ @attr package ...` after a switch subject: closure-type attributes compete with a
@@ -117,6 +180,7 @@ diff --git a/grammar.js b/grammar.js
 +      $._local_typealias_declaration,
 +      $._local_function_declaration,
 +      $._local_class_declaration,
++      $._local_protocol_declaration,
 +      $.modifiers,
 +    ],
 +    // NOTE: `[enum_class_body, modifiers]` lived here briefly; the generator flags it
@@ -124,62 +188,174 @@ diff --git a/grammar.js b/grammar.js
  
      // We want `foo() { }` to be treated as one function call, but we _also_ want `if foo() { ... }` to be treated as a
      // full if-statement. This means we have to treat it as a conflict rather than purely a left or right associative
-@@ -188,8 +254,6 @@
+@@ -183,18 +284,26 @@
+ 
+     // `borrowing` and `consuming` are legal as identifiers, but are also legal modifiers
+     [$.parameter_modifiers],
++    // After an attribute, `nonisolated` can name the type or start a function-type modifier.
++    [$.type_modifiers],
+ 
+     // These are keywords sometimes, but simple identifiers other times, and it just depends on the rest of their usage.
      [$._contextual_simple_identifier, $._modifierless_class_declaration],
      [$._contextual_simple_identifier, $.property_behavior_modifier],
++    [$._contextual_simple_identifier, $.inheritance_modifier],
++    [$._contextual_simple_identifier, $.ownership_modifier],
      [$._contextual_simple_identifier, $.parameter_modifier],
 -    [$._contextual_simple_identifier, $.type_parameter_pack],
 -    [$._contextual_simple_identifier, $.type_pack_expansion],
++    [$._type_name, $.parameter_modifier],
++    [$._type_name, $._sending_result_modifier],
      [$._contextual_simple_identifier, $.visibility_modifier],
++    [$._contextual_simple_identifier, $._nonisolated_modifier],
++    [$._contextual_simple_identifier, $._nonsending_modifier],
++    [$._contextual_simple_identifier, $._nonisolated_modifier, $._nonsending_modifier],
      // `consume` is a contextual keyword: identifier in most positions, operator in `consume x`.
      [$._contextual_simple_identifier, $._consume_operator],
-@@ -287,12 +351,20 @@
+     // `unsafe` is a contextual keyword: identifier in most positions, operator in `unsafe x`.
+     [$._contextual_simple_identifier, $._unsafe_operator],
++    [$._contextual_simple_identifier, $._local_modifier],
+   ],
+   extras: ($) => [
+     $.comment,
+@@ -261,6 +370,16 @@
+     // Fake operator that will never get triggered, but follows the sequence of characters for `try!`. Tracked by the
+     // custom scanner so that it can avoid triggering `$.bang` for that case.
+     $._fake_try_bang,
++    $._spaced_import_dot_custom,
++    $._import_path_comment,
++    "\\(",
++    $._oneline_regex_literal,
++    $._multi_hash_regex,
++    $._closure_label,
++    $._star_then_ws,
++    $._key_path_postfix_dot,
++    $._custom_postfix,
++    $._pair_infix,
+   ],
+   inline: ($) => [$._locally_permitted_modifiers],
+   rules: {
+@@ -285,30 +404,15 @@
+     ////////////////////////////////
+     comment: ($) => token(prec(PRECS.comment, seq("//", /.*/))),
      // Identifiers
-     simple_identifier: ($) =>
-       choice(
+-    simple_identifier: ($) =>
+-      choice(
 -        LEXICAL_IDENTIFIER,
-+        prec(PRECS.expr, $._type_name),
-+        "each",
-+        "repeat",
-+        new RegExp(RESERVED_WORDS.join("|"))
-+      ),
-+    _type_name: ($) =>
-+      choice(
-+        TYPE_NAME,
-         /`[^\r\n`]+`/,
-         /\$[0-9]+/,
-         token(seq("$", LEXICAL_IDENTIFIER)),
-         $._contextual_simple_identifier
-       ),
+-        /`[^\r\n`]+`/,
+-        /\$[0-9]+/,
+-        token(seq("$", LEXICAL_IDENTIFIER)),
+-        $._contextual_simple_identifier
+-      ),
++    simple_identifier: ($) => simple_identifier($._type_name),
++    _type_name: ($) => choice($._non_sending_type_name, "sending"),
++    _non_sending_type_name: ($) => choice(named_identifier($), /\$[0-9]+/),
++    _trailing_closure_label: ($) => simple_identifier(choice(named_identifier($), "sending")),
 +    _nominal_type_name: ($) => choice($._type_name, "each"),
      // Keywords that were added after they were already legal as identifiers. `tree-sitter` will prefer exact matches
      // when parsing so unless we explicitly say that these are legal, the parser will interpret them as their keyword.
      _contextual_simple_identifier: ($) =>
-@@ -302,9 +374,7 @@
-         "consume",
-         "copy",
-         "discard",
+-      choice(
+-        "actor",
+-        "async",
+-        "consume",
+-        "copy",
+-        "discard",
 -        "each",
-         "lazy",
+-        "lazy",
 -        "repeat",
-         "package",
-         "unsafe",
-         $._parameter_ownership_modifier
-@@ -455,15 +525,39 @@
-         )
+-        "package",
+-        "unsafe",
+-        $._parameter_ownership_modifier
+-      ),
++      choice(...contextual_identifiers($), "nonisolated"),
+     identifier: ($) => sep1($.simple_identifier, $._dot),
+     // Literals
+     _basic_literal: ($) =>
+@@ -399,6 +503,7 @@
+     // But required modifications to hit all of the cases in SE-354
+     regex_literal: ($) =>
+       choice(
++        $._multi_hash_regex,
+         $._extended_regex_literal,
+         $._multiline_regex_literal,
+         $._oneline_regex_literal
+@@ -411,17 +516,13 @@
+       // The closing `/#` may be indented, as it is in practice.
+       seq($._hash_symbol, /\/\n/, /(\/[^#]|[^/])*?\n[ \t]*\/#/),
+ 
+-    _oneline_regex_literal: ($) =>
+-      token(
+-        prec(
+-          PRECS.regex,
+-          seq(
+-            "/",
+-            token.immediate(/[^ \t\n]?[^/\n]*[^ \t\n/]/),
+-            token.immediate("/")
+-          )
+-        )
+-      ),
++    _oneline_regex_literal: () => {
++      const escaped = /\\[^\n]/;
++      const edge = choice(/[^ \t\n/\\]/, escaped);
++      return token(prec(PRECS.regex, seq(
++        "/", edge, optional(seq(repeat(choice(/[^\n/\\]/, escaped)), edge)), "/"
++      )));
++    },
+     ////////////////////////////////
+     // Types - https://docs.swift.org/swift-book/ReferenceManual/Types.html
+     ////////////////////////////////
+@@ -432,38 +533,111 @@
+     _type: ($) =>
+       prec.right(
+         PRECS.ty,
+-        seq(optional($.type_modifiers), field("name", $._unannotated_type))
++        seq(
++          optional($.type_modifiers),
++          field(
++            "name",
++            choice(
++              $._unannotated_type,
++              alias($._projected_pack, $.type_pack_expansion)
++            )
++          )
++        )
        ),
-     // The grammar just calls this whole thing a `type-identifier` but that's a bit confusing.
--    user_type: ($) => sep1($._simple_user_type, $._dot),
-+    user_type: ($) =>
-+      seq($._simple_user_type, repeat(seq($._dot, $._member_type))),
+-    _unannotated_type: ($) =>
++    _unannotated_type: ($) => prec.right(PRECS.ty, type_choices($, $.user_type)),
++    // The grammar just calls this whole thing a `type-identifier` but that's a bit confusing.
++    module_selector: () => token(seq(choice(LEXICAL_IDENTIFIER, /`[^\r\n`]+`/), "::")),
++    user_type: ($) => $._nominal_reference,
++    _nominal_reference: ($) =>
++      seq(
++        optional(field("module", $.module_selector)),
++        $._simple_user_type,
++        repeat(seq($._dot, $._member_type))
++      ),
 +    _member_type: ($) =>
-+      prec.right(
-+        PRECS.ty,
+       prec.right(
+         PRECS.ty,
+-        choice(
+-          $.user_type,
+-          $.tuple_type,
+-          $.function_type,
+-          $.array_type,
+-          $.dictionary_type,
+-          $.optional_type,
+-          $.metatype,
+-          $.bracket_qualified_type,
+-          $.opaque_type,
+-          $.existential_type,
+-          $.protocol_composition_type,
+-          $.type_parameter_pack,
+-          $.type_pack_expansion,
+-          $.suppressed_constraint
 +        seq(
 +          alias(choice($._nominal_type_name, "self"), $.type_identifier),
 +          optional($.type_arguments)
-+        )
-+      ),
+         )
+       ),
+-    // The grammar just calls this whole thing a `type-identifier` but that's a bit confusing.
+-    user_type: ($) => sep1($._simple_user_type, $._dot),
      _simple_user_type: ($) =>
        prec.right(
          PRECS.ty,
@@ -197,6 +373,59 @@ diff --git a/grammar.js b/grammar.js
 +        ),
 +        repeat(seq($._dot, $._member_type))
 +      ),
++    _projected_pack: ($) =>
++      prec.right(
++        seq(
++          "repeat",
++          choice(
++            alias($._parenthesized_pack_user_type, $.user_type),
++            alias($._optional_pack_projection, $.optional_type)
++          )
++        )
++      ),
++    _optional_pack_projection: ($) =>
++      prec.left(
++        seq(
++          field("wrapped", alias($._parenthesized_pack_user_type, $.user_type)),
++          repeat1(
++            choice(
++              alias($._immediate_quest, "?"),
++              alias($._double_optional, "??")
++            )
++          )
++        )
++      ),
++    _parenthesized_pack_user_type: ($) =>
++      prec.right(
++        PRECS.ty,
++        seq(
++          $.tuple_type,
++          repeat1(seq($._dot, $._member_type))
++        )
++      ),
++    _inheritance_user_type: ($) =>
++      seq(
++        $._inheritance_simple_user_type,
++        repeat(seq($._dot, $._member_type))
++      ),
++    _inheritance_simple_user_type: ($) =>
++      prec.right(
++        PRECS.ty,
++        seq(
++          alias($._inheritance_type_name, $.type_identifier),
++          optional($.type_arguments)
++        )
++      ),
++    _inheritance_type_name: ($) =>
++      choice($._inheritance_non_sending_type_name, "sending"),
++    _inheritance_non_sending_type_name: ($) =>
++      choice(
++        TYPE_NAME_WITHOUT_NONISOLATED,
++        /`[^\r\n`]+`/,
++        /\$[0-9]+/,
++        token(seq("$", LEXICAL_IDENTIFIER)),
++        ...contextual_identifiers($)
++      ),
 +    _each_composition: ($) =>
 +      prec.left(
 +        seq(
@@ -207,7 +436,29 @@ diff --git a/grammar.js b/grammar.js
      tuple_type: ($) =>
        choice(
          seq(
-@@ -493,7 +587,7 @@
+@@ -479,26 +653,52 @@
+         seq(
+           optional($._tuple_type_item_identifier),
+           optional($.parameter_modifiers),
+-          field("type", $._type)
++          field("type", choice($._type, $.wildcard_pattern))
+         )
+       ),
+     _tuple_type_item_identifier: ($) =>
+       prec(
+         PRECS.expr,
+         seq(
+-          optional($.wildcard_pattern),
+-          field("name", $.simple_identifier),
++          choice(
++            field("name", $.simple_identifier),
++            seq(
++              $.wildcard_pattern,
++              optional(field("name", $.simple_identifier))
++            )
++          ),
+           ":"
+         )
        ),
      function_type: ($) =>
        seq(
@@ -216,7 +467,50 @@ diff --git a/grammar.js b/grammar.js
          optional($._async_keyword),
          optional(choice($.throws_clause, $.throws)),
          $._arrow_operator,
-@@ -547,27 +641,32 @@
+-        field("return_type", $._type)
++        choice(
++          field("return_type", $._type),
++          seq(
++            alias($._sending_result_modifier, $.parameter_modifiers),
++            field("return_type", $._sending_result_type)
++          )
++        )
+       ),
++    _sending_result_modifier: ($) => alias("sending", $.parameter_modifier),
++    _sending_result_type: ($) =>
++      prec.right(
++        PRECS.ty,
++        seq(
++          optional($.type_modifiers),
++          field("name", type_choices($, alias($._sending_user_type, $.user_type)))
++        )
++      ),
++    _sending_user_type: ($) =>
++      seq(
++        alias($._non_sending_type_name, $.type_identifier),
++        optional($.type_arguments),
++        repeat(seq($._dot, $._member_type))
++      ),
+     array_type: ($) =>
+       choice(
+         seq("[", field("element", $._type), "]"),
+@@ -508,6 +708,15 @@
+           "of",
+           field("element", $._type),
+           "]"
++        ),
++        seq(
++          "[",
++          "(",
++          field("count", alias($._simple_user_type, $.simple_identifier)),
++          ")",
++          "of",
++          field("element", $._type),
++          "]"
+         )
+       ),
+     dictionary_type: ($) =>
+@@ -547,54 +756,44 @@
          PRECS.ty,
          seq(
            choice($.array_type, $.dictionary_type),
@@ -254,19 +548,132 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -625,6 +724,10 @@
+     // Expressions - https://docs.swift.org/swift-book/ReferenceManual/Expressions.html
+     ////////////////////////////////
+-    _expression: ($) =>
+-      prec(
+-        PRECS.expr,
+-        choice(
+-          $.simple_identifier,
+-          $._unary_expression,
+-          $._binary_expression,
+-          $.ternary_expression,
+-          $._primary_expression,
+-          $.if_statement,
+-          $.switch_statement,
+-          $.assignment,
+-          $.value_parameter_pack,
+-          $.value_pack_expansion,
+-          seq($._expression, alias($._immediate_quest, "?"))
+-        )
+-      ),
++    _expression: ($) => expression($, $._primary_expression, $._expression),
+     // Unary expressions
+     _unary_expression: ($) =>
+       choice(
+         $.postfix_expression,
+         $.call_expression,
++        alias($._module_value, $.simple_identifier),
+         $.macro_invocation,
+         $.constructor_expression,
+         $.navigation_expression,
+@@ -625,6 +824,7 @@
            $.constructor_suffix
          )
        ),
-+    // NOTE: adding `function_type` (or attribute modifiers) to this choice flips `~`
-+    // resolution in expression parens (`(~x)` starts parsing as a type), regressing two
-+    // clean files. Reverted to upstream; `(@convention(c) (A) -> B).self` stays an error
-+    // (see still-fails). Only `some`/`any`/dictionary parens are parenthesized types here.
++    // Function types are navigation targets, not general parenthesized expressions.
      _parenthesized_type: ($) =>
        seq(
          "(",
-@@ -840,7 +943,10 @@
-       sep1($.lambda_literal, seq(field("name", $.simple_identifier), ":")),
+@@ -634,6 +834,7 @@
+         ),
+         ")"
+       ),
++    _optional_parenthesized_type: ($) => seq($._parenthesized_type, alias($._immediate_quest, "?")),
+     navigation_expression: ($) =>
+       prec.left(
+         PRECS.navigation,
+@@ -643,12 +844,16 @@
+             choice(
+               $._navigable_type_expression,
+               $._expression,
+-              $._parenthesized_type
++              $._parenthesized_type,
++              alias($._optional_parenthesized_type, $.optional_type),
++              alias($._parenthesized_function_type, $.tuple_type)
+             )
+           ),
+           field("suffix", $.navigation_suffix)
+         )
+       ),
++    _parenthesized_function_type: ($) =>
++      seq("(", optional($.type_modifiers), field("element", $.function_type), ")"),
+     _navigable_type_expression: ($) =>
+       choice($.user_type, $.array_type, $.dictionary_type),
+     open_start_range_expression: ($) =>
+@@ -669,14 +874,20 @@
+     prefix_expression: ($) =>
+       prec.left(
+         PRECS.prefix_operations,
+-        seq(
+-          field("operation", $._prefix_unary_operator),
+-          field(
+-            "target",
+-            choice(
+-              $._expression,
+-              alias(choice("async", "if", "switch"), $._expression)
++        choice(
++          seq(
++            field("operation", $._prefix_unary_operator),
++            field(
++              "target",
++              choice(
++                $._expression,
++                alias(choice("async", "if", "switch"), $._expression)
++              )
+             )
++          ),
++          seq(
++            field("operation", $._dot),
++            field("target", alias(choice("await", "try"), $.simple_identifier))
+           )
+         )
+       ),
+@@ -737,12 +948,22 @@
+         )
+       ),
+     infix_expression: ($) =>
+-      prec.left(
+-        PRECS.infix_operations,
+-        seq(
+-          field("lhs", $._expression),
+-          field("op", $.custom_operator),
+-          field("rhs", $._expr_hack_at_ternary_binary_suffix)
++      choice(
++        prec.left(
++          PRECS.infix_operations,
++          seq(
++            field("lhs", $._expression),
++            field("op", $.custom_operator),
++            field("rhs", $._expr_hack_at_ternary_binary_suffix)
++          )
++        ),
++        prec.left(
++          PRECS.infix_operations,
++          seq(
++            field("lhs", $._expression),
++            field("op", alias($._pair_infix, $.custom_operator)),
++            field("rhs", $._infix_pair_operand)
++          )
+         )
+       ),
+     nil_coalescing_expression: ($) =>
+@@ -837,10 +1058,13 @@
+     _constructor_value_arguments: ($) =>
+       seq("(", optional(sep1Opt($.value_argument, ",")), ")"),
+     _fn_call_lambda_arguments: ($) =>
+-      sep1($.lambda_literal, seq(field("name", $.simple_identifier), ":")),
++      sep1($.lambda_literal, seq(field("name", alias($._trailing_closure_label, $.simple_identifier)), ":")),
      type_arguments: ($) =>
        prec.left(
 -        seq("<", sep1Opt(choice($._type, $.integer_literal), ","), ">")
@@ -277,32 +684,84 @@ diff --git a/grammar.js b/grammar.js
        ),
      value_arguments: ($) =>
        seq(
-@@ -1014,6 +1120,8 @@
+@@ -995,6 +1219,8 @@
+       ),
+     expr_hack_at_ternary_binary_call_suffix: ($) =>
+       prec(PRECS.call_suffix, $.value_arguments),
++    _module_value: ($) =>
++      seq(field("module", $.module_selector), $.simple_identifier),
+     call_expression: ($) =>
+       prec(
+         PRECS.call,
+@@ -1008,49 +1234,52 @@
+           seq(
+             $._hash_symbol,
+             $.simple_identifier,
+-            optional($.type_parameters),
++            optional(alias($._macro_arguments, $.type_parameters)),
+             // A freestanding macro may take no arguments at all: `#isolation`
+             optional($.call_suffix)
            )
          )
        ),
-+    // `()` (Void value) parses as an empty `tuple_expression` (explicit empty choice
-+    // below). A token("()") instead hijacks type-position parens (`() -> Void`).
-     _primary_expression: ($) =>
+-    _primary_expression: ($) =>
++    _macro_arguments: ($) =>
++      seq("<", sep1Opt(alias($._macro_type_argument, $.type_parameter), ","), ">"),
++    _macro_type_argument: ($) =>
        choice(
-         $.tuple_expression,
-@@ -1038,19 +1146,24 @@
-           alias($._three_dot_operator, $.fully_open_range)
+-        $.tuple_expression,
+-        $._basic_literal,
+-        $.lambda_literal,
+-        $.special_literal,
+-        $.playground_literal,
+-        $.array_literal,
+-        $.dictionary_literal,
+-        $.self_expression,
+-        $.super_expression,
+-        $.try_expression,
+-        $.await_expression,
+-        $.consume_expression,
+-        $.unsafe_expression,
+-        $.discard_statement,
+-        $._referenceable_operator,
+-        $.key_path_expression,
+-        $.key_path_string_expression,
+-        prec.right(
+-          PRECS.fully_open_range,
+-          alias($._three_dot_operator, $.fully_open_range)
++        seq($._nominal_reference, optional($._immediate_quest)),
++        $.dictionary_type,
++        $.array_type,
++        $.bracket_qualified_type,
++        $.tuple_type,
++        $.function_type,
++        seq(
++          choice($.array_type, $.dictionary_type, $.bracket_qualified_type, $.tuple_type),
++          repeat1(choice(alias($._immediate_quest, "?"), alias($._double_optional, "??")))
          )
        ),
++    _attributed_macro_invocation: ($) =>
++      seq($.attribute, choice($.macro_invocation, $._attributed_macro_invocation)),
++    // `()` (Void value) parses as an empty `tuple_expression` (explicit empty choice
++    // below). A token("()") instead hijacks type-position parens (`() -> Void`).
++    _primary_expression: ($) => primary_expression($, $._referenceable_operator),
++    _infix_pair_operand: ($) => expression($, $._infix_pair_primary, $._infix_pair_operand),
++    _infix_pair_primary: ($) => primary_expression($),
 +    // `()` is a value of type Void (`let x = ()`, `return ()`, `f(())`). The empty case
 +    // is an explicit choice so the non-empty path matches upstream exactly.
      tuple_expression: ($) =>
-       prec.right(
-         PRECS.tuple,
+-      prec.right(
+-        PRECS.tuple,
 -        seq(
 -          "(",
 -          sep1Opt(
 -            seq(
 -              optional(seq(field("name", $.simple_identifier), ":")),
 -              field("value", $._expression)
-+        choice(
-+          seq("(", ")"),
++      choice(
++        seq("(", ")"),
++        prec.right(
++          PRECS.tuple,
 +          seq(
 +            "(",
 +            sep1Opt(
@@ -320,7 +779,414 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      array_literal: ($) =>
-@@ -1454,7 +1567,6 @@
+@@ -1120,7 +1349,7 @@
+         PRECS.expr,
+         seq(
+           choice(
+-            $.lambda_function_type_parameters,
++            alias($._shorthand_parameters, $.lambda_function_type_parameters),
+             seq("(", optional($.lambda_function_type_parameters), ")")
+           ),
+           optional($._async_keyword),
+@@ -1134,6 +1363,13 @@
+           )
+         )
+       ),
++    _shorthand_parameters: ($) =>
++      sep1(alias($._shorthand_parameter, $.lambda_parameter), ","),
++    _shorthand_parameter: ($) =>
++      prec(
++        PRECS.expr,
++        field("name", alias($._nominal_type_name, $.simple_identifier))
++      ),
+     lambda_function_type_parameters: ($) => sep1Opt($.lambda_parameter, ","),
+     lambda_parameter: ($) =>
+       seq(
+@@ -1143,8 +1379,8 @@
+           prec(
+             PRECS.expr,
+             seq(
+-              optional(field("external_name", $.simple_identifier)),
+-              field("name", $.simple_identifier),
++              optional(field("external_name", alias($._closure_label, $.simple_identifier))),
++              field("name", choice($.simple_identifier, $.self_expression)),
+               ":",
+               optional($.parameter_modifiers),
+               field("type", $._possibly_implicitly_unwrapped_type)
+@@ -1160,17 +1396,142 @@
+         PRECS["if"],
+         seq(
+           "if",
+-          sep1(field("condition", $._if_condition_sequence_item), ","),
++          $._block_conditions,
+           $._block,
+           optional(seq($["else"], $._else_options))
+         )
+       ),
++    _block_conditions: ($) =>
++      seq(
++        repeat(seq(field("condition", $._if_condition_sequence_item), ",")),
++        field(
++          "condition",
++          choice(
++            $._if_condition_sequence_item,
++            alias($._unsafe_comparison_condition, $.unsafe_expression)
++          )
++        )
++      ),
++    _unsafe_comparison_condition: ($) =>
++      prec.dynamic(
++        -1,
++        seq(
++          $._unsafe_operator,
++          field(
++            "expr",
++            choice(
++              $._unsafe_condition_boolean_expression,
++              $.simple_identifier,
++              $.prefix_expression,
++              alias($._unsafe_navigation, $.navigation_expression),
++              alias($._unsafe_operand_disjunction, $.disjunction_expression)
++            )
++          )
++        )
++      ),
++    _unsafe_condition_infix: ($) =>
++      seq(
++        field("lhs", $._unsafe_comparison_operand),
++        field("op", $.custom_operator),
++        field("rhs", choice($._unsafe_comparison_operand, $.additive_expression))
++      ),
++    _unsafe_condition_equality: ($) =>
++      seq(
++        field("lhs", $._unsafe_comparison_operand),
++        field("op", $._equality_operator),
++        field("rhs", $._unsafe_comparison_operand)
++      ),
++    _unsafe_condition_comparison: ($) =>
++      seq(
++        field("lhs", $._unsafe_comparison_operand),
++        field("op", $._comparison_operator),
++        field("rhs", $._unsafe_comparison_operand)
++      ),
++    _unsafe_condition_arithmetic_comparison: ($) =>
++      seq(
++        field(
++          "lhs",
++          choice(
++            $.additive_expression,
++            alias($._unsafe_condition_infix, $.infix_expression)
++          )
++        ),
++        field("op", choice($._comparison_operator, $.custom_operator)),
++        field("rhs", $._unsafe_comparison_operand)
++      ),
++    _unsafe_condition_conjunction: ($) =>
++      prec.left(
++        PRECS.conjunction,
++        seq(
++          field("lhs", $._unsafe_condition_boolean_expression),
++          field("op", $._conjunction_operator),
++          field("rhs", choice($._unsafe_condition_boolean_expression, $.call_expression))
++        )
++      ),
++    _unsafe_operand_disjunction: ($) =>
++      seq(
++        field("lhs", $._unsafe_comparison_operand),
++        field("op", $._disjunction_operator),
++        field("rhs", $._unsafe_comparison_operand)
++      ),
++    _unsafe_condition_disjunction: ($) =>
++      prec.left(
++        PRECS.disjunction,
++        seq(
++          field("lhs", $._unsafe_condition_boolean_expression),
++          field("op", $._disjunction_operator),
++          field("rhs", $._unsafe_condition_boolean_expression)
++        )
++      ),
++    _unsafe_condition_boolean_expression: ($) =>
++      choice(
++        alias($._unsafe_condition_conjunction, $.conjunction_expression),
++        alias($._unsafe_condition_disjunction, $.disjunction_expression),
++        alias($._unsafe_condition_infix, $.infix_expression),
++        alias($._unsafe_condition_equality, $.equality_expression),
++        alias($._unsafe_condition_comparison, $.comparison_expression),
++        alias($._unsafe_condition_arithmetic_comparison, $.comparison_expression)
++      ),
++    _unsafe_comparison_operand: ($) =>
++      prec(
++        PRECS.expr,
++        choice($.simple_identifier, $._primary_expression, $._unary_expression)
++      ),
+     _if_condition_sequence_item: ($) =>
+       choice($._if_let_binding, $._expression, $.availability_condition),
++    _if_binding_initializer: ($) =>
++      choice(
++        $._expression,
++        alias($.for_statement_unsafe, $.unsafe_expression),
++        alias($._if_binding_try, $.try_expression),
++        alias($._if_binding_await, $.await_expression),
++        alias($._if_binding_try_await, $.try_expression)
++      ),
++    _if_binding_try: ($) =>
++      prec(PRECS.block, seq($.try_operator, field("expr", choice($.simple_identifier, $.navigation_expression)))),
++    _if_binding_await: ($) =>
++      prec(PRECS.block, seq($._await_operator, field("expr", choice($.simple_identifier, $.navigation_expression)))),
++    _if_binding_try_await: ($) =>
++      prec(
++        PRECS.block,
++        seq($.try_operator, field("expr", alias($._if_binding_await, $.await_expression)))
++      ),
+     _if_let_binding: ($) =>
+       seq(
+-        $._direct_or_indirect_binding,
+-        optional(seq($._equal_sign, $._expression)),
++        choice(
++          seq(
++            $._binding_kind_and_pattern,
++            optional($.type_annotation),
++            optional(seq($._equal_sign, $._if_binding_initializer))
++          ),
++          seq(
++            "case",
++            choice($._binding_pattern_no_expr, $._string_literal),
++            optional($.type_annotation),
++            $._equal_sign,
++            $._if_binding_initializer
++          )
++        ),
+         optional($.where_clause)
+       ),
+     guard_statement: ($) =>
+@@ -1188,15 +1549,39 @@
+         PRECS["switch"],
+         seq(
+           "switch",
+-          field("expr", $._expression),
++          field(
++            "expr",
++            choice(
++              $._expression,
++              alias($._switch_bare_consume_subject, $.consume_expression),
++              alias($._switch_bare_unsafe_subject, $.unsafe_expression),
++              alias($._switch_bare_await_subject, $.await_expression),
++              alias($._switch_bare_try_await_subject, $.try_expression)
++            )
++          ),
+           "{",
++          // Only leading directives lack a case's statement list. Allowing a
++          // directive after every entry suppresses the newline before any '#'.
++          repeat(seq($.directive, optional($._semi))),
+           repeat($.switch_entry),
+           "}"
+         )
+       ),
++    _switch_bare_consume_subject: ($) =>
++      prec(
++        PRECS.block,
++        seq(
++          $._consume_operator,
++          field("expr", choice($.simple_identifier, $.self_expression))
++        )
++      ),
++    _switch_bare_unsafe_subject: ($) => prec(PRECS.block, seq($._unsafe_operator, field("expr", choice($.simple_identifier, $.self_expression, alias($._unsafe_navigation, $.navigation_expression))))),
++    _switch_bare_await_subject: ($) => prec(PRECS.block, seq($._await_operator, field("expr", choice($.simple_identifier, $.self_expression)))),
++    _switch_bare_try_await_subject: ($) => prec(PRECS.block, seq($.try_operator, field("expr", alias($._switch_bare_await_subject, $.await_expression)))),
++    _unsafe_navigation: ($) => prec.left(PRECS.navigation, seq(field("target", choice($.simple_identifier, $.self_expression, alias($._unsafe_navigation, $.navigation_expression))), field("suffix", $.navigation_suffix))),
+     switch_entry: ($) =>
+       seq(
+-        optional($.modifiers),
++        optional(alias($.type_parameter_modifiers, $.modifiers)),
+         choice(
+           seq(
+             "case",
+@@ -1211,8 +1596,7 @@
+           $.default_keyword
+         ),
+         ":",
+-        $.statements,
+-        optional("fallthrough")
++        $.statements
+       ),
+     switch_pattern: ($) => alias($._binding_pattern_with_expr, $.pattern),
+     do_statement: ($) =>
+@@ -1228,22 +1612,69 @@
+     catch_block: ($) =>
+       seq(
+         $.catch_keyword,
+-        field("error", optional(alias($._binding_pattern_no_expr, $.pattern))),
+-        optional($.where_clause),
++        optional(
++          choice(
++            $.where_clause,
++            sep1(
++              seq(
++                field("error", alias($._binding_pattern_no_expr, $.pattern)),
++                optional($.where_clause)
++              ),
++              ","
++            )
++          )
++        ),
+         $._block
+       ),
+     where_clause: ($) => prec.left(seq($.where_keyword, $._expression)),
+     key_path_expression: ($) =>
+-      prec.right(
++      prec(
+         PRECS.keypath,
+-        seq(
+-          "\\",
+-          optional(
+-            choice($._simple_user_type, $.array_type, $.dictionary_type)
++        choice(
++          seq(
++            "\\",
++            optional(
++              seq(
++                choice($._simple_user_type, $.array_type, $.dictionary_type),
++                optional(alias($._immediate_quest, "?"))
++              )
++            ),
++            choice(
++              repeat(seq(choice(".", alias($._key_path_postfix_dot, ".")), $._key_path_component)),
++              seq($._dot, $._key_path_subscript_component)
++            )
+           ),
+-          repeat(seq(".", $._key_path_component))
++          seq(
++            alias(token(prec(PRECS.regex, "/")), "/"),
++            $._simple_user_type,
++            repeat1(seq(".", $.simple_identifier))
++          )
+         )
+       ),
++    _key_path_subscript_component: ($) =>
++      prec.right(
++        seq(
++          $._key_path_subscript,
++          repeat(
++            choice(
++              alias(token.immediate("!"), $.bang),
++              alias($._immediate_quest, "?"),
++              $._key_path_subscript
++            )
++          )
++        )
++      ),
++    _key_path_subscript: ($) =>
++      seq(
++        token.immediate("["),
++        optional(sep1Opt(alias($._key_path_argument, $.value_argument), ",")),
++        "]"
++      ),
++    _key_path_argument: ($) =>
++      seq(
++        optional(seq(field("name", $.value_argument_label), ":")),
++        field("value", $._expression)
++      ),
+     key_path_string_expression: ($) =>
+       prec.left(seq($._hash_symbol, "keyPath", "(", $._expression, ")")),
+     _key_path_component: ($) =>
+@@ -1267,7 +1698,7 @@
+     _try_operator_type: ($) =>
+       choice(token.immediate("!"), token.immediate("?")),
+     _assignment_and_operator: ($) =>
+-      choice("+=", "-=", "*=", "/=", "%=", $._equal_sign),
++      choice(...COMPOUND_ASSIGNMENTS, $._equal_sign),
+     _equality_operator: ($) => choice("!=", "!==", $._eq_eq, "==="),
+     _comparison_operator: ($) => choice("<", ">", "<=", ">="),
+     _three_dot_operator: ($) => alias("...", "..."), // Weird alias to satisfy highlight queries
+@@ -1283,40 +1714,31 @@
+     // The `/` operator conflicts with a regex literal (which itself appears to conflict with a
+     // comment, for some reason), so we must give it equivalent token precedence.
+     _multiplicative_operator: ($) =>
+-      choice("*", alias(token(prec(PRECS.regex, "/")), "/"), "%"),
++      choice(alias($._star_then_ws, "*"), "*", alias(token(prec(PRECS.regex, "/")), "/"), "%"),
+     as_operator: ($) => choice($._as, $._as_quest, $._as_bang),
+     _prefix_unary_operator: ($) =>
+-      prec.right(
+-        choice(
+-          "++",
+-          "--",
+-          "-",
+-          "+",
+-          $.bang,
+-          "&",
+-          "~",
+-          $._dot,
+-          $.custom_operator
+-        )
++      choice(
++        "~",
++        prec.right(choice("++", "--", "-", "+", $.bang, "&", $._dot, $.custom_operator))
+       ),
+     _bitwise_binary_operator: ($) => choice("&", "|", "^", "<<", ">>"),
+-    _postfix_unary_operator: ($) => choice("++", "--", $.bang),
++    _postfix_unary_operator: ($) =>
++      choice("++", "--", alias(token.immediate("!"), $.bang), alias($._custom_postfix, $.custom_operator)),
+     directly_assignable_expression: ($) => $._expression,
+ 
+     ////////////////////////////////
+     // Statements - https://docs.swift.org/swift-book/ReferenceManual/Statements.html
+     ////////////////////////////////
+     statements: ($) =>
+-      prec.left(
+-        // Left precedence is required in switch statements
+-        seq(
+-          $._local_statement,
+-          repeat(seq($._semi, $._local_statement)),
+-          optional($._semi)
+-        )
++      seq(
++        $._local_statement,
++        repeat(seq($._semi, $._local_statement)),
++        optional($._semi)
+       ),
+     _local_statement: ($) =>
+       choice(
++        alias("fallthrough", $.simple_identifier),
++        $._attributed_macro_invocation,
+         $._expression,
+         $._local_declaration,
+         $._labeled_statement,
+@@ -1324,6 +1746,7 @@
+       ),
+     _top_level_statement: ($) =>
+       choice(
++        $._attributed_macro_invocation,
+         $._expression,
+         $._global_declaration,
+         $._labeled_statement,
+@@ -1368,18 +1791,23 @@
+       // To fix that, we simply undo the special casing by defining our own `await_expression`/`unsafe_expression`.
+       choice(
+         $._expression,
++        alias($.for_statement_try, $.try_expression),
+         alias($.for_statement_await, $.await_expression),
++        alias($._open_range_collection, $.open_end_range_expression),
+         alias($.for_statement_unsafe, $.unsafe_expression)
+       ),
+-    for_statement_await: ($) => seq($._await_operator, $._expression),
+-    for_statement_unsafe: ($) => seq($._unsafe_operator, $._expression),
++    _open_range_collection: ($) =>
++      prec(PRECS.block, seq(field("start", $._expression), $._three_dot_operator)),
++    for_statement_await: ($) => seq($._await_operator, field("expr", $._expression)),
++    for_statement_try: ($) => seq($.try_operator, field("expr", $._expression)),
++    for_statement_unsafe: ($) => seq($._unsafe_operator, field("expr", $._expression)),
+ 
+     while_statement: ($) =>
+       prec(
+         PRECS.loop,
+         seq(
+           "while",
+-          sep1(field("condition", $._if_condition_sequence_item), ","),
++          $._block_conditions,
+           "{",
+           optional($.statements),
+           "}"
+@@ -1454,7 +1882,6 @@
          $.protocol_declaration,
          $.operator_declaration,
          $.precedence_group_declaration,
@@ -328,7 +1194,7 @@ diff --git a/grammar.js b/grammar.js
          $.macro_declaration
        ),
      _type_level_declaration: ($) =>
-@@ -1469,8 +1581,7 @@
+@@ -1469,18 +1896,19 @@
          $.deinit_declaration,
          $.subscript_declaration,
          $.operator_declaration,
@@ -338,7 +1204,65 @@ diff --git a/grammar.js b/grammar.js
        ),
      _local_declaration: ($) =>
        choice(
-@@ -1527,8 +1638,20 @@
+         alias($._local_property_declaration, $.property_declaration),
+         alias($._local_typealias_declaration, $.typealias_declaration),
+         alias($._local_function_declaration, $.function_declaration),
+-        alias($._local_class_declaration, $.class_declaration)
++        alias($._local_class_declaration, $.class_declaration),
++        alias($._local_protocol_declaration, $.protocol_declaration)
+       ),
+     _local_property_declaration: ($) =>
+       seq(
++        optional($._local_modifier),
+         optional($._locally_permitted_modifiers),
+         $._modifierless_property_declaration
+       ),
+@@ -1499,12 +1927,19 @@
+         optional($._locally_permitted_modifiers),
+         $._modifierless_class_declaration
+       ),
++    _local_protocol_declaration: ($) =>
++      seq(
++        optional($._locally_permitted_modifiers),
++        $._protocol_header_and_body
++      ),
+     import_declaration: ($) =>
+       seq(
+         optional($.modifiers),
+         "import",
+-        optional($._import_kind),
+-        $.identifier
++        choice(
++          seq(optional($._import_kind), $.identifier),
++          seq("func", alias($._function_import_path, $.identifier))
++        )
+       ),
+     _import_kind: ($) =>
+       choice(
+@@ -1514,9 +1949,20 @@
+         "enum",
+         "protocol",
+         "let",
+-        "var",
+-        "func"
++        "var"
+       ),
++    _function_import_path: ($) =>
++      seq(
++        sep1($.simple_identifier, choice($._dot, $._spaced_import_dot)),
++        optional(seq($._spaced_import_dot, $.imported_operator))
++      ),
++    _spaced_import_dot: ($) =>
++      seq(
++        optional(alias($._import_path_comment, $.multiline_comment)),
++        alias($._spaced_import_dot_custom, ".")
++      ),
++    imported_operator: ($) =>
++      choice(operator_name($, choice(...COMPOUND_ASSIGNMENTS)), $._range_operator),
+     protocol_property_declaration: ($) =>
+       prec.right(
+         seq(
+@@ -1527,10 +1973,28 @@
            $.protocol_property_requirements
          )
        ),
@@ -348,19 +1272,28 @@ diff --git a/grammar.js b/grammar.js
 +      seq(
 +        "{",
 +        repeat(
-+          choice(
-+            $.getter_specifier,
-+            $.setter_specifier,
-+            $.borrow_specifier,
-+            $.mutate_specifier
++          seq(
++            accessor_attributes($),
++            choice(
++              $.getter_specifier,
++              $.setter_specifier,
++              $.borrow_specifier,
++              $.mutate_specifier
++            )
 +          )
 +        ),
 +        "}"
 +      ),
      property_declaration: ($) =>
-       seq(optional($.modifiers), $._modifierless_property_declaration),
+-      seq(optional($.modifiers), $._modifierless_property_declaration),
++      seq(
++        optional(choice($.modifiers, alias($._optional_body_modifiers, $.modifiers))),
++        $._modifierless_property_declaration
++      ),
      _modifierless_property_declaration: ($) =>
-@@ -1589,10 +1712,12 @@
+       prec.right(
+         seq(
+@@ -1589,14 +2053,23 @@
      _modifierless_typealias_declaration: ($) =>
        seq(
          "typealias",
@@ -375,7 +1308,58 @@ diff --git a/grammar.js b/grammar.js
        ),
      function_declaration: ($) =>
        prec.right(
-@@ -1661,7 +1786,7 @@
+-        seq($._bodyless_function_declaration, field("body", $.function_body))
++        choice(
++          seq($._bodyless_function_declaration, field("body", $.function_body)),
++          seq(
++            alias($._optional_body_modifiers, $.modifiers),
++            $._modifierless_function_declaration_no_body,
++            optional(field("body", $.function_body))
++          )
++        )
+       ),
+     _modifierless_function_declaration: ($) =>
+       prec.right(
+@@ -1612,21 +2085,28 @@
+         $._modifierless_function_declaration_no_body
+       ),
+     _modifierless_function_declaration_no_body: ($) =>
+-      prec.right(
++      function_signature($, $._function_value_parameters),
++    abi_function_signature: ($) =>
++      choice(
+         seq(
+-          $._non_constructor_function_decl,
++          optional(choice("mutating", "nonmutating", "consuming", "borrowing", "__consuming", "static", "class", $._nonisolated_modifier)),
++          function_signature($, abi_parameters($))
++        ),
++        seq(
++          field("name", "init"),
++          optional(choice($._quest, $.bang)),
+           optional($.type_parameters),
+-          $._function_value_parameters,
++          abi_parameters($),
+           optional($._async_keyword),
+           optional(choice($.throws_clause, $.throws)),
+-          optional(
+-            seq(
+-              $._arrow_operator,
+-              optional($.parameter_modifiers),
+-              field("return_type", $._possibly_implicitly_unwrapped_type)
+-            )
+-          ),
+           optional($.type_constraints)
++        ),
++        seq(
++          optional(choice("static", "class")),
++          choice("var", "let"),
++          field("name", alias($._no_expr_pattern_already_bound, $.pattern)),
++          $.type_annotation,
++          optional($.type_constraints)
+         )
+       ),
+     function_body: ($) => $._block,
+@@ -1661,7 +2141,7 @@
          choice(
            seq(
              field("declaration_kind", choice("class", "struct", "actor")),
@@ -384,7 +1368,7 @@ diff --git a/grammar.js b/grammar.js
              optional($.type_parameters),
              optional(seq(":", $._inheritance_specifiers)),
              optional($.type_constraints),
-@@ -1678,7 +1803,7 @@
+@@ -1678,7 +2158,7 @@
            seq(
              optional("indirect"),
              field("declaration_kind", "enum"),
@@ -393,7 +1377,30 @@ diff --git a/grammar.js b/grammar.js
              optional($.type_parameters),
              optional(seq(":", $._inheritance_specifiers)),
              optional($.type_constraints),
-@@ -1713,13 +1838,13 @@
+@@ -1691,9 +2171,19 @@
+       prec.left(sep1($._annotated_inheritance_specifier, choice(",", "&"))),
+     inheritance_specifier: ($) =>
+       prec.left(
+-        field(
+-          "inherits_from",
+-          choice($.user_type, $.function_type, $.suppressed_constraint)
++        choice(
++          seq(
++            alias("nonisolated", $.member_modifier),
++            field("inherits_from", $.user_type)
++          ),
++          field(
++            "inherits_from",
++            choice(
++              alias($._inheritance_user_type, $.user_type),
++              $.function_type,
++              $.suppressed_constraint
++            )
++          )
+         )
+       ),
+     _annotated_inheritance_specifier: ($) =>
+@@ -1713,13 +2203,13 @@
          optional(seq(":", $._type))
        ),
      _type_parameter_possibly_packed: ($) =>
@@ -412,7 +1419,7 @@ diff --git a/grammar.js b/grammar.js
      type_constraint: ($) =>
        choice($.inheritance_constraint, $.equality_constraint),
      inheritance_constraint: ($) =>
-@@ -1733,15 +1858,33 @@
+@@ -1733,22 +2223,42 @@
        seq(
          repeat($.attribute),
          field("constrained_type", $._constrained_type),
@@ -448,10 +1455,89 @@ diff --git a/grammar.js b/grammar.js
 +          )
          )
        ),
++    _member_directive: ($) =>
++      choice($.directive, $.diagnostic, $._attributed_macro_invocation, $.macro_invocation),
      _class_member_separator: ($) => choice($._semi, $.multiline_comment),
-@@ -1866,13 +2009,24 @@
+     _class_member_declarations: ($) =>
+       seq(
+         sep1(
+-          choice($._type_level_declaration, $.directive),
++          choice($._type_level_declaration, $._member_directive),
+           $._class_member_separator
+         ),
+         optional($._class_member_separator)
+@@ -1759,7 +2269,7 @@
+       ),
+     _function_value_parameter: ($) =>
+       seq(
+-        optional($.attribute),
++        repeat($.attribute),
+         $.parameter,
+         optional(seq($._equal_sign, field("default_value", $._expression)))
+       ),
+@@ -1775,27 +2285,9 @@
+     _non_constructor_function_decl: ($) =>
+       seq(
+         "func",
+-        field("name", choice($.simple_identifier, $._referenceable_operator))
++        field("name", choice($.simple_identifier, $._referenceable_operator, $._range_operator))
+       ),
+-    _referenceable_operator: ($) =>
+-      choice(
+-        $.custom_operator,
+-        $._comparison_operator,
+-        $._additive_operator,
+-        $._multiplicative_operator,
+-        $._equality_operator,
+-        $._comparison_operator,
+-        $._assignment_and_operator,
+-        "++",
+-        "--",
+-        $.bang,
+-        "~",
+-        "|",
+-        "^",
+-        "<<",
+-        ">>",
+-        "&"
+-      ),
++    _referenceable_operator: ($) => operator_name($, $._assignment_and_operator),
+     // Hide the fact that certain symbols come from the custom scanner by aliasing them to their
+     // string variants. This keeps us from having to see them in the syntax tree (which would be
+     // noisy) but allows callers to refer to them as nodes by their text form like with any
+@@ -1822,7 +2314,7 @@
+     enum_class_body: ($) =>
+       seq(
+         "{",
+-        repeat(choice($.enum_entry, $._type_level_declaration, $.directive)),
++        repeat(choice($.enum_entry, $._type_level_declaration, $._member_directive)),
+         "}"
+       ),
+     enum_entry: ($) =>
+@@ -1851,7 +2343,13 @@
+           sep1(
+             seq(
+               optional(
+-                seq(optional($.wildcard_pattern), $.simple_identifier, ":")
++                seq(
++                  choice(
++                    $.simple_identifier,
++                    seq($.wildcard_pattern, optional($.simple_identifier))
++                  ),
++                  ":"
++                )
+               ),
+               $._type,
+               optional(seq($._equal_sign, $._expression))
+@@ -1862,22 +2360,34 @@
+         ")"
+       ),
+     protocol_declaration: ($) =>
++      seq(optional($.modifiers), $._protocol_header_and_body),
++    _protocol_header_and_body: ($) =>
+       prec.right(
          seq(
-           optional($.modifiers),
+-          optional($.modifiers),
            field("declaration_kind", "protocol"),
 -          field("name", alias($.simple_identifier, $.type_identifier)),
 +          field("name", alias($._nominal_type_name, $.type_identifier)),
@@ -476,7 +1562,13 @@ diff --git a/grammar.js b/grammar.js
      protocol_body: ($) =>
        seq("{", optional($._protocol_member_declarations), "}"),
      _protocol_member_declarations: ($) =>
-@@ -1944,14 +2098,26 @@
+       seq(
+-        sep1(choice($._protocol_member_declaration, $.directive), $._semi),
++        sep1(choice($._protocol_member_declaration, $._member_directive), $._semi),
+         optional($._semi)
+       ),
+     _protocol_member_declaration: ($) =>
+@@ -1944,28 +2454,52 @@
          ),
          "}"
        ),
@@ -486,16 +1578,18 @@ diff --git a/grammar.js b/grammar.js
      computed_getter: ($) =>
 -      seq(repeat($.attribute), $.getter_specifier, optional($._block)),
 +      seq(
-+        repeat($.attribute),
-+        choice($.getter_specifier, $.borrow_specifier),
++        accessor_attributes($),
++        choice($.getter_specifier, $.borrow_specifier, $.read_specifier),
 +        optional($._block)
 +      ),
      computed_modify: ($) =>
-       seq(repeat($.attribute), $.modify_specifier, optional($._block)),
+-      seq(repeat($.attribute), $.modify_specifier, optional($._block)),
++      seq(accessor_attributes($), $.modify_specifier, optional($._block)),
      computed_setter: ($) =>
        seq(
-         repeat($.attribute),
+-        repeat($.attribute),
 -        $.setter_specifier,
++        accessor_attributes($),
 +        choice(
 +          $.setter_specifier,
 +          $.mutate_specifier,
@@ -505,11 +1599,13 @@ diff --git a/grammar.js b/grammar.js
          optional(seq("(", $.simple_identifier, ")")),
          optional($._block)
        ),
-@@ -1959,6 +2125,12 @@
-       seq(optional($.mutation_modifier), "get", optional($._getter_effects)),
+     getter_specifier: ($) =>
+-      seq(optional($.mutation_modifier), "get", optional($._getter_effects)),
++      seq(optional(choice($.mutation_modifier, "borrowing", "consuming")), "get", optional($._getter_effects)),
      setter_specifier: ($) => seq(optional($.mutation_modifier), "set"),
      modify_specifier: ($) => seq(optional($.mutation_modifier), "_modify"),
 +    borrow_specifier: ($) => seq(optional($.mutation_modifier), "borrow"),
++    read_specifier: ($) => seq(optional($.mutation_modifier), "_read"),
 +    mutate_specifier: ($) => seq(optional($.mutation_modifier), "mutate"),
 +    unsafe_address_specifier: ($) =>
 +      seq(optional($.mutation_modifier), "unsafeAddress"),
@@ -518,7 +1614,22 @@ diff --git a/grammar.js b/grammar.js
      _getter_effects: ($) =>
        repeat1(choice($._async_keyword, $.throws_clause, $.throws)),
      operator_declaration: ($) =>
-@@ -1991,10 +2163,11 @@
+       seq(
+-        choice("prefix", "infix", "postfix"),
+-        "operator",
+-        $._referenceable_operator,
++        choice(
++          seq(
++            choice("prefix", "infix", "postfix"),
++            "operator",
++            $._referenceable_operator
++          ),
++          seq(choice("prefix", "infix", "postfix"), "operator", $._range_operator)
++        ),
+         optional(seq(":", $.simple_identifier)),
+         optional($.deprecated_operator_declaration_body)
+       ),
+@@ -1991,10 +2525,11 @@
        seq(
          optional($.modifiers),
          "associatedtype",
@@ -534,7 +1645,115 @@ diff --git a/grammar.js b/grammar.js
        ),
      ////////////////////////////////
      // Attributes - https://docs.swift.org/swift-book/ReferenceManual/Attributes.html
-@@ -2022,6 +2195,26 @@
+@@ -2002,10 +2537,104 @@
+     attribute: ($) =>
+       seq(
+         "@",
+-        $.user_type,
+-        // attribute arguments are a mess of special cases, maybe this is good enough?
+-        optional(seq("(", optional(sep1Opt($._attribute_argument, ",")), ")"))
++        choice(
++          alias($._rethrows_attribute_name, $.user_type),
++          seq(
++            alias($._abi_attribute_name, $.user_type),
++            "(",
++            $.abi_function_signature,
++            ")"
++          ),
++          seq(
++            alias($._effects_attribute_name, $.user_type),
++            "(",
++            sep1Opt(
++              choice(
++                seq("notEscaping", field("source", $.effect_path)),
++                seq(
++                  "escaping",
++                  field("source", $.effect_path),
++                  choice("=>", $._arrow_operator),
++                  field("destination", $.effect_path)
++                ),
++                $._attribute_argument
++              ),
++              ","
++            ),
++            ")"
++          ),
++          seq(
++            alias($._specialize_attribute_name, $.user_type),
++            "(",
++            repeat(seq(choice($._attribute_argument, $._specialize_target), ",")),
++            optional(
++              seq(
++                alias("availability", $.simple_identifier),
++                ":",
++                sep1($._availability_argument, ","),
++                ";"
++              )
++            ),
++            optional(seq($._specialize_target, ",")),
++            $.type_constraints,
++            ")"
++          ),
++          seq(alias($._specialized_attribute_name, $.user_type), "(", $.type_constraints, ")"),
++          seq(
++            $.user_type,
++            optional(seq("(", optional(sep1Opt($._attribute_argument, ",")), ")"))
++          )
++        )
+       ),
++    _rethrows_attribute_name: ($) => alias($._rethrows_keyword, $.type_identifier),
++    _abi_attribute_name: ($) => alias("abi", $.type_identifier),
++    _effects_attribute_name: ($) => alias("_effects", $.type_identifier),
++    effect_path: ($) =>
++      seq(
++        field("root", choice($.simple_identifier, $.self_expression)),
++        repeat(
++          seq(
++            ".",
++            choice(
++              $.integer_literal,
++              "*",
++              "**",
++              seq($.simple_identifier, optional(token.immediate("**")))
++            )
++          )
++        )
++      ),
++    _specialize_target: ($) =>
++      seq(
++        alias("target", $.simple_identifier),
++        ":",
++        $.identifier,
++        optional(choice(seq("(", ")"), $._unapplied_function_labels))
++      ),
++    _specialize_attribute_name: ($) => alias("_specialize", $.type_identifier),
++    _specialized_attribute_name: ($) => alias("specialized", $.type_identifier),
++    _extern_attribute: ($) =>
++      seq(
++        "@",
++        alias($._extern_attribute_name, $.user_type),
++        "(",
++        alias("c", $.simple_identifier),
++        optional(seq(",", $._string_literal)),
++        ")"
++      ),
++    _silgen_attribute: ($) =>
++      seq(
++        "@",
++        alias($._silgen_attribute_name, $.user_type),
++        "(",
++        optional(seq(alias("raw", $.simple_identifier), ":")),
++        $._string_literal,
++        ")"
++      ),
++    _extern_attribute_name: ($) => alias("_extern", $.type_identifier),
++    _silgen_attribute_name: ($) => alias("_silgen_name", $.type_identifier),
++    _nsmanaged_attribute: ($) => seq("@", alias($._nsmanaged_attribute_name, $.user_type)),
++    _nsmanaged_attribute_name: ($) => alias("NSManaged", $.type_identifier),
+     _attribute_argument: ($) =>
+       choice(
+         // labeled function parameters, used in custom property wrappers
+@@ -2022,6 +2651,26 @@
            ":",
            repeat1($.simple_identifier),
            sep1($.integer_literal, ".")
@@ -561,7 +1780,110 @@ diff --git a/grammar.js b/grammar.js
          )
        ),
      ////////////////////////////////
-@@ -2112,10 +2305,30 @@
+@@ -2055,6 +2704,8 @@
+         choice(
+           $._universally_allowed_pattern,
+           $._binding_pattern,
++          alias($._closed_range_pattern, $.range_expression),
++          alias($._open_end_range_pattern, $.open_end_range_expression),
+           $._expression
+         ),
+         optional($._quest)
+@@ -2064,14 +2715,6 @@
+         choice($._universally_allowed_pattern, $._expression),
+         optional($._quest)
+       ),
+-    _direct_or_indirect_binding: ($) =>
+-      seq(
+-        choice(
+-          $._binding_kind_and_pattern,
+-          seq("case", $._binding_pattern_no_expr)
+-        ),
+-        optional($.type_annotation)
+-      ),
+     value_binding_pattern: ($) => field("mutability", choice("var", "let")),
+     _possibly_async_binding_pattern_kind: ($) =>
+       seq(optional($._async_modifier), $.value_binding_pattern),
+@@ -2095,29 +2738,93 @@
+         optional("case"),
+         optional($.user_type), // XXX this should just be _type but that creates ambiguity
+         $._dot,
+-        $.simple_identifier,
+-        optional($._tuple_pattern)
++        choice($.simple_identifier, alias("self", $.simple_identifier)),
++        repeat(seq($._dot, field("suffix", choice($.simple_identifier, alias("self", $.simple_identifier))))),
++        optional(choice($._tuple_pattern, $._unapplied_function_labels, seq("(", ")")))
+       ),
++    _unapplied_function_labels: ($) =>
++      seq("(", repeat1(seq(field("label", choice($.simple_identifier, $.wildcard_pattern)), ":")), ")"),
++    _range_bound_value: ($) =>
++      choice(
++        $._expression,
++        alias($._parenthesized_range_bound, $.tuple_expression),
++        alias($._range_bound_sum, $.additive_expression),
++        alias($._range_bound_product, $.multiplicative_expression)
++      ),
++    _range_bound_product: ($) =>
++      prec.left(
++        PRECS.multiplication,
++        seq(
++          field("lhs", alias($._parenthesized_range_bound, $.tuple_expression)),
++          field("op", $._multiplicative_operator),
++          field("rhs", $._expression)
++        )
++      ),
++    _range_bound_sum: ($) =>
++      prec.left(
++        PRECS.addition,
++        seq(
++          field("lhs", alias($._parenthesized_range_bound, $.tuple_expression)),
++          field("op", $._additive_operator),
++          field("rhs", $._expression)
++        )
++      ),
++    _parenthesized_range_bound: ($) =>
++      seq("(", field("value", $._range_bound_value), ")"),
++    _range_pattern_start: ($) =>
++      choice(
++        alias($._implicit_member_bound, $.prefix_expression),
++        alias($._parenthesized_range_bound, $.tuple_expression)
++      ),
++    _closed_range_pattern: ($) =>
++      prec.right(
++        PRECS.range,
++        seq(
++          field("start", $._range_pattern_start),
++          field("op", $._range_operator),
++          field("end", $._expr_hack_at_ternary_binary_suffix)
++        )
++      ),
++    _open_end_range_pattern: ($) =>
++      prec.right(
++        PRECS.range,
++        seq(
++          field("start", $._range_pattern_start),
++          $._three_dot_operator
++        )
++      ),
++    _implicit_member_bound: ($) =>
++      seq(field("operation", $._dot), field("target", $.simple_identifier)),
+     _type_casting_pattern: ($) =>
+       choice(
+         seq("is", $._type),
+         seq(alias($._binding_pattern_no_expr, $.pattern), $._as, $._type)
+       ),
+     _binding_pattern: ($) =>
+-      seq(
+-        seq(optional("case"), $.value_binding_pattern),
+-        $._no_expr_pattern_already_bound
++      choice(
++        seq(
++          seq(optional("case"), $.value_binding_pattern),
++          $._no_expr_pattern_already_bound
++        ),
++        seq("case", $._tuple_pattern)
+       ),
+ 
      // ==========
      // Modifiers
      // ==========
@@ -569,33 +1891,23 @@ diff --git a/grammar.js b/grammar.js
 +    // follow it (`@a #if X @b func f`, `#if !DEBUG @exclusivity(unchecked) #endif ... var x`).
 +    // The first element is pinned to a real modifier so a lone directive never parses as
 +    // modifiers: `#if X` on its own stays a directive statement with unchanged trees.
-+    // (An earlier `repeat1` encoding of the same idea re-resolved `class func` away from
-+    // `property_modifier` and broke 58 files; the pinned `seq` holds the 51-error state.
-+    // `class` reaches `property_modifier` because the anonymous `optional("class")` slot
-+    // in `_bodyless_function_declaration` is removed below.)
++    // Keep both parses of a following `class` until the next token distinguishes
++    // a nested type from a modified member such as `public override class var`.
      modifiers: ($) =>
 -      repeat1(
 -        prec.left(
 -          choice($._non_local_scope_modifier, $._locally_permitted_modifiers)
-+      prec.left(
-+        seq(
-+          choice(
-+            $._non_local_scope_modifier,
-+            $.attribute,
-+            $._locally_permitted_modifier
-+          ),
-+          repeat(
-+            choice(
-+              $.directive,
-+              $._non_local_scope_modifier,
-+              $.attribute,
-+              $._locally_permitted_modifier
-+            )
-+          )
-         )
+-        )
++      choice(
++        declaration_modifiers($),
++        declaration_modifiers($, $._silgen_attribute)
        ),
++    _optional_body_modifiers: ($) =>
++      declaration_modifiers($, choice($._extern_attribute, $._silgen_attribute, $._nsmanaged_attribute)),
      _locally_permitted_modifiers: ($) =>
-@@ -2132,26 +2345,31 @@
+       repeat1(choice($.attribute, $._locally_permitted_modifier)),
+     parameter_modifiers: ($) => repeat1($.parameter_modifier),
+@@ -2132,26 +2839,36 @@
          $.property_modifier,
          $.parameter_modifier
        ),
@@ -604,10 +1916,12 @@ diff --git a/grammar.js b/grammar.js
 +    // (`nonisolated`, `(`, `unsafe`, `)`) instead of one node. Aliasing the named rule
 +    // reference keeps the match whole.
 +    _nonisolated_modifier: ($) =>
-+      seq(
-+        "nonisolated",
-+        optional(seq("(", choice("unsafe", "nonsending"), ")"))
++      choice(
++        seq("nonisolated", optional(seq("(", "unsafe", ")"))),
++        $._nonsending_modifier
 +      ),
++    _nonsending_modifier: ($) => seq("nonisolated", "(", "nonsending", ")"),
++    _local_modifier: ($) => "_local",
      _locally_permitted_modifier: ($) =>
        choice(
          $.ownership_modifier,
@@ -619,7 +1933,7 @@ diff --git a/grammar.js b/grammar.js
 +        alias($._nonisolated_modifier, $.member_modifier)
        ),
      property_behavior_modifier: ($) => "lazy",
-     type_modifiers: ($) => repeat1($.attribute),
+-    type_modifiers: ($) => repeat1($.attribute),
 -    member_modifier: ($) =>
 -      choice(
 -        "override",
@@ -631,7 +1945,10 @@ diff --git a/grammar.js b/grammar.js
 -          "nonisolated",
 -          optional(seq("(", choice("unsafe", "nonsending"), ")"))
 -        )
--      ),
++    type_modifiers: ($) =>
++      repeat1(
++        choice($.attribute, alias($._nonsending_modifier, $.member_modifier))
+       ),
 +    // `nonisolated` lives in `_locally_permitted_modifier` (aliased here) rather than here:
 +    // defining it in both places makes the `modifiers` repeat match it twice, yielding
 +    // duplicate `member_modifier` siblings for one keyword. The alias keeps the node kind
@@ -640,7 +1957,12 @@ diff --git a/grammar.js b/grammar.js
      visibility_modifier: ($) =>
        seq(
          choice(
-@@ -2179,8 +2397,18 @@
+@@ -2175,12 +2892,22 @@
+         "inout",
+         "@escaping",
+         "@autoclosure",
++        "sending",
+         $._parameter_ownership_modifier
        ),
      ownership_modifier: ($) =>
        choice("weak", "unowned", "unowned(safe)", "unowned(unsafe)"),
@@ -651,7 +1973,6 @@ diff --git a/grammar.js b/grammar.js
 +      choice(
 +        "borrowing",
 +        "consuming",
-+        "sending",
 +        "isolated",
 +        "__consuming",
 +        "__owned",
@@ -660,21 +1981,232 @@ diff --git a/grammar.js b/grammar.js
      use_site_target: ($) =>
        seq(
          choice(
-@@ -2225,6 +2453,10 @@
+@@ -2223,8 +2950,31 @@
+             sep1($.integer_literal, "."),
+             ")"
            ),
-           seq("canImport", "(", sep1($.simple_identifier, "."), ")"),
+-          seq("canImport", "(", sep1($.simple_identifier, "."), ")"),
++          seq(
++            "canImport",
++            "(",
++            sep1($.simple_identifier, "."),
++            optional(
++              seq(
++                ",",
++                choice("_version", "_underlyingVersion"),
++                ":",
++                sep1($.integer_literal, ".")
++              )
++            ),
++            ")"
++          ),
            seq("targetEnvironment", "(", $.simple_identifier, ")"),
 +          // Builtin configurations with a single identifier argument:
-+          // `_runtime(_multithreaded)` and `objectFormat(MachO)`.
++          // `_runtime(_multithreaded)`, `objectFormat(MachO)`,
++          // `hasFeature(Embedded)`, and `_pointerBitWidth(_64)`.
 +          seq("_runtime", "(", $.simple_identifier, ")"),
 +          seq("objectFormat", "(", $.simple_identifier, ")"),
++          seq("hasFeature", "(", $.simple_identifier, ")"),
++          seq("_pointerBitWidth", "(", $.simple_identifier, ")"),
++          seq("_hasAtomicBitWidth", "(", $.simple_identifier, ")"),
++          seq("_ptrauth", "(", $.simple_identifier, ")"),
++          seq("_endian", "(", $.simple_identifier, ")"),
            $.boolean_literal,
            $.simple_identifier,
            seq("(", $._compilation_condition, ")"),
-@@ -2264,6 +2496,17 @@
+@@ -2241,6 +2991,12 @@
+           )
+         )
+       ),
++    _diagnostic_message: ($) =>
++      choice(
++        seq('"', repeat($._line_string_content), '"'),
++        seq('"""', repeat($._multi_line_string_content), '"""'),
++        $.raw_str_end_part
++      ),
+     diagnostic: ($) =>
+       prec(
+         PRECS.comment,
+@@ -2249,6 +3005,7 @@
+           choice(
+             // Using regexes here, rather than actually validating the string literal, because complex string literals
+             // cannot be used inside `token()` and we need that to ensure we get the right precedence.
++            seq(token(seq(choice("error", "warning"), /[ \t]*\([ \t]*\r?\n/)), $._diagnostic_message, ")"),
+             seq(/error([^\r\n]*)/),
+             seq(/warning([^\r\n]*)/),
+             seq(/sourceLocation([^\r\n]*)/)
+@@ -2264,6 +3021,185 @@
        choice(alias("unused1", "try?"), alias("unused2", "try!")),
    },
  });
++function accessor_attributes($) {
++  return repeat(choice($.attribute, alias($._silgen_attribute, $.attribute)));
++}
++
++function attributed_macro_conflicts($) {
++  const macro = $._attributed_macro_invocation;
++  const locals = [
++    $._local_property_declaration,
++    $._local_typealias_declaration,
++    $._local_function_declaration,
++    $._local_class_declaration,
++    $._local_protocol_declaration,
++  ];
++  const inClosure = [macro, $._lambda_type_declaration, ...locals];
++  const inProperty = [macro, ...locals, $.computed_getter, $.computed_modify, $.computed_setter];
++  return [
++    [macro, $.modifiers],
++    [macro, $.modifiers, $._optional_body_modifiers],
++    [macro, ...locals],
++    inClosure,
++    [...inClosure, $.modifiers],
++    inProperty,
++    [...inProperty, $.modifiers],
++  ];
++}
++
++function declaration_modifiers($, requiredAttribute) {
++  const modifier = choice(
++    $._non_local_scope_modifier,
++    $.attribute,
++    $._locally_permitted_modifier
++  );
++  const tail = repeat(choice($.directive, modifier));
++  const modifiers = seq(modifier, tail);
++  return requiredAttribute
++    ? seq(optional(modifiers), alias(requiredAttribute, $.attribute), tail)
++    : modifiers;
++}
++
++function simple_identifier(name) {
++  return choice(prec(PRECS.expr, name), "each", "repeat", new RegExp(RESERVED_WORDS.join("|")));
++}
++
++function expression($, primary, operand) {
++  return prec(
++    PRECS.expr,
++    choice(
++      $.simple_identifier,
++      $._unary_expression,
++      $._binary_expression,
++      $.ternary_expression,
++      primary,
++      $.if_statement,
++      $.switch_statement,
++      $.assignment,
++      $.value_parameter_pack,
++      $.value_pack_expansion,
++      seq(operand, alias($._immediate_quest, "?"))
++    )
++  );
++}
++
++function primary_expression($, ...operators) {
++  return choice(
++    $.tuple_expression,
++    $._basic_literal,
++    $.lambda_literal,
++    $.special_literal,
++    $.playground_literal,
++    $.array_literal,
++    $.dictionary_literal,
++    $.self_expression,
++    $.super_expression,
++    $.try_expression,
++    $.await_expression,
++    $.consume_expression,
++    $.unsafe_expression,
++    $.discard_statement,
++    ...operators,
++    $.key_path_expression,
++    $.key_path_string_expression,
++    prec.right(
++      PRECS.fully_open_range,
++      alias($._three_dot_operator, $.fully_open_range)
++    )
++  );
++}
++
++function named_identifier($) {
++  return choice(
++    TYPE_NAME,
++    /`[^\r\n`]+`/,
++    token(seq("$", /[0-9]*/, LEXICAL_IDENTIFIER)),
++    $._contextual_simple_identifier
++  );
++}
++
++function contextual_identifiers($) {
++  return ["actor", "async", "consume", "copy", "discard", "lazy", "final", "weak", "package", "prefix", "unsafe", "_local", $._parameter_ownership_modifier];
++}
++
++function abi_parameters($) {
++  return seq(
++    "(",
++    optional(sep1Opt(seq(optional($.attribute), $.parameter), ",")),
++    ")"
++  );
++}
++
++function function_signature($, parameters) {
++  return prec.right(
++    seq(
++      $._non_constructor_function_decl,
++      optional($.type_parameters),
++      parameters,
++      optional($._async_keyword),
++      optional(choice($.throws_clause, $.throws)),
++      optional(
++        seq(
++          $._arrow_operator,
++          optional($.parameter_modifiers),
++          field("return_type", $._possibly_implicitly_unwrapped_type)
++        )
++      ),
++      optional($.type_constraints)
++    )
++  );
++}
++
++function operator_name($, assignment) {
++  return choice(
++    $.custom_operator,
++    $._comparison_operator,
++    $._additive_operator,
++    $._multiplicative_operator,
++    $._equality_operator,
++    assignment,
++    "++",
++    "--",
++    $.bang,
++    "~",
++    "|",
++    "^",
++    "<<",
++    ">>",
++    "&"
++  );
++}
++
++function type_choices($, user_type) {
++  return choice(
++    user_type,
++    $.tuple_type,
++    $.function_type,
++    $.array_type,
++    $.dictionary_type,
++    $.optional_type,
++    $.metatype,
++    $.bracket_qualified_type,
++    $.opaque_type,
++    $.existential_type,
++    $.protocol_composition_type,
++    $.type_parameter_pack,
++    $.type_pack_expansion,
++    $.suppressed_constraint
++  );
++}
++
 +function named_type_operand($) {
 +  return choice($._unannotated_type, alias($._each_user_type, $.user_type));
 +}
@@ -689,44 +2221,991 @@ diff --git a/grammar.js b/grammar.js
  function sep1(rule, separator) {
    return seq(rule, repeat(seq(separator, rule)));
  }
-diff --git a/src/scanner.c b/src/scanner.c
 --- a/src/scanner.c
 +++ b/src/scanner.c
-@@ -712,7 +712,6 @@
+@@ -1,11 +1,10 @@
+ #include "tree_sitter/parser.h"
++#include <assert.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <wctype.h>
  
- static enum ParseDirective eat_comment(
-     TSLexer *lexer,
--    const bool *valid_symbols,
-     bool mark_end,
-     enum TokenType *symbol_result
+-#define TOKEN_COUNT 34
+-
+ enum TokenType {
+     BLOCK_COMMENT,
+     RAW_STR_PART,
+@@ -40,11 +39,24 @@
+     DIRECTIVE_ELSEIF,
+     DIRECTIVE_ELSE,
+     DIRECTIVE_ENDIF,
+-    FAKE_TRY_BANG
++    FAKE_TRY_BANG,
++    SPACED_IMPORT_DOT,
++    IMPORT_PATH_COMMENT,
++    STRING_INTERPOLATION,
++    BARE_REGEX,
++    EXTENDED_REGEX,
++    CLOSURE_LABEL,
++    STAR_THEN_WS,
++    KEY_PATH_POSTFIX_DOT,
++    POSTFIX_OPERATOR,
++    PAIR_INFIX,
++    TOKEN_COUNT
+ };
+ 
+-#define OPERATOR_COUNT 20
++static_assert(TOKEN_COUNT <= 64, "operator suppressors use a 64-bit mask");
+ 
++#define OPERATOR_COUNT 21
++
+ /// Identifies fixed operators by their position in the shared lookup tables.
+ enum OperatorIndex {
+     /// Identifies the arrow operator.
+@@ -86,7 +98,8 @@
+     /// Identifies the forced cast operator.
+     OPERATOR_INDEX_AS_BANG,
+     /// Identifies the async keyword.
+-    OPERATOR_INDEX_ASYNC
++    OPERATOR_INDEX_ASYNC,
++    OPERATOR_INDEX_STAR_THEN_WHITESPACE
+ };
+ 
+ const char* OPERATORS[OPERATOR_COUNT] = {
+@@ -109,7 +122,8 @@
+     "as",
+     "as?",
+     "as!",
+-    "async"
++    "async",
++    "*"
+ };
+ 
+ enum IllegalTerminatorGroup {
+@@ -139,7 +153,8 @@
+     ALPHANUMERIC,     // as
+     OPERATOR_SYMBOLS, // as?
+     OPERATOR_SYMBOLS, // as!
+-    ALPHANUMERIC      // async
++    ALPHANUMERIC,     // async
++    NON_WHITESPACE,
+ };
+ 
+ const enum TokenType OP_SYMBOLS[OPERATOR_COUNT] = {
+@@ -162,7 +177,8 @@
+     AS_KEYWORD,
+     AS_QUEST,
+     AS_BANG,
+-    ASYNC_KEYWORD
++    ASYNC_KEYWORD,
++    STAR_THEN_WS
+ };
+ 
+ const uint64_t OP_SYMBOL_SUPPRESSOR[OPERATOR_COUNT] = {
+@@ -185,10 +201,11 @@
+         0, // AS_KEYWORD,
+         0, // AS_QUEST,
+         0, // AS_BANG,
+-        0, // ASYNC_KEYWORD
++        0, // ASYNC_KEYWORD,
++        0,
+ };
+ 
+-#define RESERVED_OP_COUNT 31
++#define RESERVED_OP_COUNT 30
+ 
+ const char* RESERVED_OPS[RESERVED_OP_COUNT] = {
+     "/",
+@@ -206,7 +223,6 @@
+     "?",
+     "~",
+     ".",
+-    "..",
+     "->",
+     "/*",
+     "*/",
+@@ -232,6 +248,7 @@
+     case EQ_EQ:
+     case PLUS_THEN_WS:
+     case MINUS_THEN_WS:
++    case STAR_THEN_WS:
+     case THROWS_KEYWORD:
+     case RETHROWS_KEYWORD:
+     case DEFAULT_KEYWORD:
+@@ -270,13 +287,21 @@
+     CONTINUE_PARSING_NOTHING_FOUND,
+     CONTINUE_PARSING_TOKEN_FOUND,
+     CONTINUE_PARSING_SLASH_CONSUMED,
+-    STOP_PARSING_NOTHING_FOUND,
+     STOP_PARSING_TOKEN_FOUND,
+     STOP_PARSING_END_OF_FILE
+ };
+ 
++struct CommentBoundary {
++    uint32_t end_column;
++    uint32_t semi_column;
++};
++
++#define MAX_RAW_DEPTH ((TREE_SITTER_SERIALIZATION_BUFFER_SIZE - sizeof(struct CommentBoundary)) / sizeof(uint32_t))
++
+ struct ScannerState {
+-    uint32_t ongoing_raw_str_hash_count;
++    uint32_t raw_delimiters[MAX_RAW_DEPTH];
++    unsigned raw_depth;
++    struct CommentBoundary comment;
+ };
+ 
+ void *tree_sitter_swift_external_scanner_create() {
+@@ -293,18 +318,17 @@
+ }
+ 
+ void tree_sitter_swift_external_scanner_reset(void *payload) {
+-    struct ScannerState *state = (struct ScannerState *)payload;
+-    state->ongoing_raw_str_hash_count = 0;
++    struct ScannerState *state = payload;
++    state->raw_depth = 0;
++    state->comment = (struct CommentBoundary){0};
+ }
+ 
+ unsigned tree_sitter_swift_external_scanner_serialize(void *payload, char *buffer) {
+-    struct ScannerState *state = (struct ScannerState *)payload;
+-    uint32_t hash_count = state->ongoing_raw_str_hash_count;
+-    buffer[0] = (hash_count >> 24) & 0xff;
+-    buffer[1] = (hash_count >> 16) & 0xff;
+-    buffer[2] = (hash_count >> 8) & 0xff;
+-    buffer[3] = (hash_count) & 0xff;
+-    return 4;
++    const struct ScannerState *state = payload;
++    unsigned raw_bytes = state->raw_depth * sizeof(uint32_t);
++    memcpy(buffer, &state->comment, sizeof(state->comment));
++    memcpy(buffer + sizeof(state->comment), state->raw_delimiters, raw_bytes);
++    return sizeof(state->comment) + raw_bytes;
+ }
+ 
+ void tree_sitter_swift_external_scanner_deserialize(
+@@ -312,18 +336,16 @@
+     const char *buffer,
+     unsigned length
  ) {
-@@ -780,6 +779,11 @@
-             if (semi_is_valid) {
-                 ws_directive = STOP_PARSING_TOKEN_FOUND;
-                 lexer->advance(lexer, false);
-+                lexer->mark_end(lexer);
-+                // A `;` preceded by whitespace (`f(); g()`, `{ 4 ; 5 }`) otherwise emits
-+                // whatever happened to be on the stack: the result symbol was never assigned
-+                // on this path, and the token end was left before the `;`.
-+                *symbol_result = EXPLICIT_SEMI;
+-    if (length < 4) {
++    struct ScannerState *state = payload;
++    tree_sitter_swift_external_scanner_reset(state);
++    if (length < sizeof(state->comment) || length > TREE_SITTER_SERIALIZATION_BUFFER_SIZE ||
++        length % sizeof(uint32_t) != 0) {
+         return;
+     }
+-
+-    uint32_t hash_count = (
+-                              (((uint32_t) buffer[0]) << 24) |
+-                              (((uint32_t) buffer[1]) << 16) |
+-                              (((uint32_t) buffer[2]) << 8) |
+-                              (((uint32_t) buffer[3]))
+-                          );
+-    struct ScannerState *state = (struct ScannerState *)payload;
+-    state->ongoing_raw_str_hash_count = hash_count;
++    memcpy(&state->comment, buffer, sizeof(state->comment));
++    unsigned raw_bytes = length - sizeof(state->comment);
++    memcpy(state->raw_delimiters, buffer + sizeof(state->comment), raw_bytes);
++    state->raw_depth = raw_bytes / sizeof(uint32_t);
+ }
+ 
+ static void advance(TSLexer *lexer) {
+@@ -413,6 +435,11 @@
+     }
+ }
+ 
++static bool is_identifier_head(int32_t ch) {
++    return ch == '_' || iswalpha(ch) ||
++        (ch >= 0x80 && !iswspace(ch) && !is_legal_custom_operator(0, ch, ch));
++}
++
+ /// Collects valid fixed operators that can begin with the character.
+ static uint32_t collect_fixed_operator_candidates(
+     int32_t character,
+@@ -460,6 +487,11 @@
+             candidates[count++] = OPERATOR_INDEX_EQUALITY;
+         }
+         break;
++    case '*':
++        if (valid_symbols[STAR_THEN_WS] && !valid_symbols[FAKE_TRY_BANG]) {
++            candidates[count++] = OPERATOR_INDEX_STAR_THEN_WHITESPACE;
++        }
++        break;
+     case '+':
+         if (valid_symbols[PLUS_THEN_WS]) {
+             candidates[count++] = OPERATOR_INDEX_PLUS_THEN_WHITESPACE;
+@@ -520,6 +552,11 @@
+     return count;
+ }
+ 
++static bool has_right_space(int32_t ch) {
++    return !ch || iswspace(ch) || ch == ')' || ch == ']' ||
++        ch == '}' || ch == ',' || ch == ';' || ch == ':';
++}
++
+ static bool eat_operators(
+     TSLexer *lexer,
+     const bool *valid_symbols,
+@@ -684,6 +721,9 @@
              }
+         }
+         enum TokenType matched_symbol = OP_SYMBOLS[full_match];
++        if (matched_symbol == STAR_THEN_WS && token_is_immediate) {
++            return false;
++        }
+         if (
+             matched_symbol == NIL_COALESCING_OPERATOR &&
+             valid_symbols[DOUBLE_OPTIONAL]
+@@ -699,8 +739,21 @@
+         return true;
+     }
  
-             break;
-@@ -802,7 +806,7 @@
-             // comes after it. We care about what comes after it for the purpose of suppressing the newline.
++    if (valid_symbols[PAIR_INFIX] && !valid_symbols[FAKE_TRY_BANG] &&
++        (first_char == '+' || first_char == '-') && str_idx == 2 &&
++        last_examined_char == first_char && token_is_immediate != has_right_space(lexer->lookahead) &&
++        !(token_is_immediate && lexer->lookahead == '.')) {
++        if (mark_end) {
++            lexer->mark_end(lexer);
++        }
++        *symbol_result = PAIR_INFIX;
++        return true;
++    }
+     if (possible_custom_operator && !any_reserved_ops(reserved_operators)) {
+-        if ((last_examined_char != '<' || iswspace(lexer->lookahead)) && mark_end) {
++        bool generic_start = last_examined_char == '<' && valid_symbols[EQ_EQ] &&
++            valid_symbols[EQUAL_SIGN] && !valid_symbols[DOT_OPERATOR] &&
++            (is_identifier_head(lexer->lookahead) || lexer->lookahead == '`');
++        if (mark_end && !generic_start) {
+             lexer->mark_end(lexer);
+         }
+         *symbol_result = CUSTOM_OPERATOR;
+@@ -710,12 +763,7 @@
+     return false;
+ }
  
-             enum TokenType multiline_comment_result;
+-static enum ParseDirective eat_comment(
+-    TSLexer *lexer,
+-    const bool *valid_symbols,
+-    bool mark_end,
+-    enum TokenType *symbol_result
+-) {
++static enum ParseDirective eat_comment(TSLexer *lexer) {
+     if (lexer->lookahead != '/') {
+         return CONTINUE_PARSING_NOTHING_FOUND;
+     }
+@@ -744,10 +792,6 @@
+                 after_star = false;
+                 nesting_depth--;
+                 if (nesting_depth == 0) {
+-                    if (mark_end) {
+-                        lexer->mark_end(lexer);
+-                    }
+-                    *symbol_result = BLOCK_COMMENT;
+                     return STOP_PARSING_TOKEN_FOUND;
+                 }
+             } else {
+@@ -767,284 +811,315 @@
+     }
+ }
+ 
+-static enum ParseDirective eat_whitespace(
+-    TSLexer *lexer,
+-    const bool *valid_symbols,
+-    enum TokenType *symbol_result
+-) {
+-    enum ParseDirective ws_directive = CONTINUE_PARSING_NOTHING_FOUND;
+-    bool semi_is_valid = valid_symbols[IMPLICIT_SEMI] && valid_symbols[EXPLICIT_SEMI];
+-    uint32_t lookahead;
+-    while (should_treat_as_wspace(lookahead = lexer->lookahead)) {
+-        if (lookahead == ';') {
+-            if (semi_is_valid) {
+-                ws_directive = STOP_PARSING_TOKEN_FOUND;
+-                lexer->advance(lexer, false);
+-            }
++static bool is_line_break(int32_t ch) {
++    return ch == '\n' || ch == '\r';
++}
+ 
+-            break;
++static bool non_consuming_continuation(int32_t ch, const bool *valid_symbols) {
++    for (int i = 0; i < NON_CONSUMING_CROSS_SEMI_CHAR_COUNT; i++) {
++        if (NON_CONSUMING_CROSS_SEMI_CHARS[i] == (uint32_t)ch) {
++            return true;
+         }
++    }
++    return ch == '#' && valid_symbols[HASH_SYMBOL] && valid_symbols[DIRECTIVE_IF] &&
++        !valid_symbols[DEFAULT_KEYWORD];
++}
+ 
+-        lexer->advance(lexer, true);
+-
+-        lexer->mark_end(lexer);
+-
+-        if (ws_directive == CONTINUE_PARSING_NOTHING_FOUND && (lookahead == '\n' || lookahead == '\r')) {
+-            ws_directive = CONTINUE_PARSING_TOKEN_FOUND;
++static enum TokenType find_possible_compiler_directive(TSLexer *lexer) {
++    char name[sizeof("elseif")];
++    size_t length = 0;
++    while (is_identifier_head(lexer->lookahead) || iswdigit(lexer->lookahead)) {
++        if (length == sizeof(name) - 1 || lexer->lookahead > 0x7f) {
++            return HASH_SYMBOL;
+         }
++        name[length++] = (char)lexer->lookahead;
++        advance(lexer);
+     }
++    name[length] = '\0';
++    if (strcmp(name, "if") == 0) return DIRECTIVE_IF;
++    if (strcmp(name, "else") == 0) return DIRECTIVE_ELSE;
++    if (strcmp(name, "elseif") == 0) return DIRECTIVE_ELSEIF;
++    if (strcmp(name, "endif") == 0) return DIRECTIVE_ENDIF;
++    return HASH_SYMBOL;
++}
+ 
+-    enum ParseDirective any_comment = CONTINUE_PARSING_NOTHING_FOUND;
+-    if (ws_directive == CONTINUE_PARSING_TOKEN_FOUND && lookahead == '/') {
+-        bool has_seen_single_comment = false;
+-        while (lexer->lookahead == '/') {
+-            // It's possible that this is a comment - start an exploratory mission to find out, and if it is, look for what
+-            // comes after it. We care about what comes after it for the purpose of suppressing the newline.
++static enum TokenType newline_before_hash(TSLexer *lexer, const bool *valid_symbols) {
++    advance(lexer);
++    enum TokenType token = find_possible_compiler_directive(lexer);
++    return token != HASH_SYMBOL && valid_symbols[token] ? token : IMPLICIT_SEMI;
++}
+ 
+-            enum TokenType multiline_comment_result;
 -            any_comment = eat_comment(lexer, valid_symbols, /* mark_end */ false, &multiline_comment_result);
-+            any_comment = eat_comment(lexer, /* mark_end */ false, &multiline_comment_result);
-             if (any_comment == STOP_PARSING_TOKEN_FOUND) {
-                 // This is a multiline comment. This scanner should be parsing those, so we might want to bail out and
-                 // emit it instead. However, we only want to do that if we haven't advanced through a _single_ line
-@@ -1073,7 +1077,7 @@
+-            if (any_comment == STOP_PARSING_TOKEN_FOUND) {
+-                // This is a multiline comment. This scanner should be parsing those, so we might want to bail out and
+-                // emit it instead. However, we only want to do that if we haven't advanced through a _single_ line
+-                // comment on the way - otherwise that will get lumped into this.
+-                if (!has_seen_single_comment) {
+-                    lexer->mark_end(lexer);
+-                    *symbol_result = multiline_comment_result;
+-                    return STOP_PARSING_TOKEN_FOUND;
+-                }
+-            } else if (any_comment == STOP_PARSING_END_OF_FILE) {
+-                return STOP_PARSING_END_OF_FILE;
+-            } else if (any_comment == CONTINUE_PARSING_SLASH_CONSUMED) {
+-                // We accidentally ate a slash -- we should actually bail out, say we saw nothing, and let the next pass
+-                // take it from after the newline.
+-                return CONTINUE_PARSING_SLASH_CONSUMED;
+-            } else if (lexer->lookahead == '/') {
+-                // There wasn't a multiline comment, which we know means that the comment parser ate its `/` and then
+-                // bailed out. If it had seen anything comment-like after that first `/` it would have continued going
+-                // and eventually had a well-formed comment or an EOF. Thus, if we're currently looking at a `/`, it's
+-                // the second one of those and it means we have a single-line comment.
+-                has_seen_single_comment = true;
+-                while (lexer->lookahead != '\n' && lexer->lookahead != '\0') {
+-                    lexer->advance(lexer, true);
+-                }
+-            } else if (iswspace(lexer->lookahead)) {
+-                // We didn't see any type of comment - in fact, we saw an operator that we don't normally treat as an
+-                // operator. Still, this is a reason to stop parsing.
+-                return STOP_PARSING_NOTHING_FOUND;
+-            }
++static enum ParseDirective look_past_inline_trivia(TSLexer *lexer) {
++    enum ParseDirective comment;
++    do {
++        while (iswspace(lexer->lookahead) && !is_line_break(lexer->lookahead)) {
++            advance(lexer);
++        }
++        comment = eat_comment(lexer);
++    } while (comment == STOP_PARSING_TOKEN_FOUND);
++    return comment;
++}
  
-     // Now consume comments (before custom operators so that those aren't treated as comments)
-     enum TokenType comment_result;
+-            // If we skipped through some comment, we're at whitespace now, so advance.
+-            while(iswspace(lexer->lookahead)) {
+-                any_comment = CONTINUE_PARSING_NOTHING_FOUND; // We're advancing, so clear out the comment
+-                lexer->advance(lexer, true);
++static bool look_past_label_trivia(TSLexer *lexer) {
++    for (;;) {
++        enum ParseDirective comment = look_past_inline_trivia(lexer);
++        if (comment == CONTINUE_PARSING_SLASH_CONSUMED && lexer->lookahead == '/') {
++            while (lexer->lookahead && !is_line_break(lexer->lookahead)) {
++                advance(lexer);
+             }
++        } else if (comment != CONTINUE_PARSING_NOTHING_FOUND) {
++            return false;
+         }
+-
+-        enum TokenType operator_result;
+-        bool saw_operator = eat_operators(
+-                                lexer,
+-                                valid_symbols,
+-                                /* mark_end */ false,
+-                                /* token_is_immediate */ false,
+-                                '\0',
+-                                &operator_result
+-                            );
+-        if (saw_operator) {
+-            // The operator we saw should suppress the newline, so bail out.
+-            return STOP_PARSING_NOTHING_FOUND;
+-        } else {
+-            // Promote the implicit newline to an explicit one so we don't check for operators again.
+-            *symbol_result = IMPLICIT_SEMI;
+-            ws_directive = STOP_PARSING_TOKEN_FOUND;
++        if (!is_line_break(lexer->lookahead)) {
++            return true;
+         }
++        advance(lexer);
+     }
++}
+ 
+-    // Let's consume operators that can live after a "semicolon" style newline. Before we do that, though, we want to
+-    // check for a set of characters that we do not consume, but that still suppress the semi.
+-    if (ws_directive == CONTINUE_PARSING_TOKEN_FOUND) {
+-        for (int i = 0; i < NON_CONSUMING_CROSS_SEMI_CHAR_COUNT; i++) {
+-            if (NON_CONSUMING_CROSS_SEMI_CHARS[i] == lookahead) {
+-                return CONTINUE_PARSING_NOTHING_FOUND;
++static bool trailing_closure_label(TSLexer *lexer, int32_t first_char) {
++    if (first_char == '`') {
++        advance(lexer);
++        while (lexer->lookahead && lexer->lookahead != '`' && !is_line_break(lexer->lookahead)) {
++            advance(lexer);
++        }
++        if (lexer->lookahead != '`') {
++            return false;
++        }
++        advance(lexer);
++    } else if (is_identifier_head(first_char) || first_char == '$') {
++        if (first_char == '$') {
++            do {
++                advance(lexer);
++            } while (lexer->lookahead >= '0' && lexer->lookahead <= '9');
++            if (!is_identifier_head(lexer->lookahead)) {
++                return false;
+             }
+         }
++        while (iswalnum(lexer->lookahead) || lexer->lookahead == '_' ||
++               (lexer->lookahead >= 0x80 && !iswspace(lexer->lookahead))) {
++            advance(lexer);
++        }
++    } else {
++        return false;
+     }
++    if (!look_past_label_trivia(lexer) || lexer->lookahead != ':') {
++        return false;
++    }
++    advance(lexer);
++    return look_past_label_trivia(lexer) && lexer->lookahead == '{';
++}
+ 
+-    if (semi_is_valid && ws_directive != CONTINUE_PARSING_NOTHING_FOUND) {
+-        // If the upcoming token is a compiler directive (`#if`/`#elseif`/`#else`/`#endif`) that is
+-        // valid in this parse state, prefer emitting the directive over an implicit semicolon. This
+-        // matters when a directive is the *first* member of a type body (e.g. a `#if` directly after
+-        // a `{`): there both a separator-style semi and the directive are valid, but the semi has no
+-        // slot in the grammar, so emitting it produces a spurious error. Suppressing the semi here
+-        // lets the directive be scanned instead. In a genuine separator position (e.g. between two
+-        // members) the directive tokens are not valid until the semi has been consumed, so this does
+-        // not interfere with using a newline as a member/statement separator.
+-        bool directive_is_valid = valid_symbols[DIRECTIVE_IF] || valid_symbols[DIRECTIVE_ELSEIF] ||
+-            valid_symbols[DIRECTIVE_ELSE] || valid_symbols[DIRECTIVE_ENDIF];
+-        if (lookahead == '#' && directive_is_valid) {
+-            return CONTINUE_PARSING_NOTHING_FOUND;
+-        }
++static bool needs_semi_after_comment(TSLexer *lexer, const bool *valid_symbols) {
++    if (look_past_inline_trivia(lexer) != CONTINUE_PARSING_NOTHING_FOUND) {
++        return false;
++    }
++    int32_t first_char = lexer->lookahead;
++    if (!first_char || is_line_break(first_char) || first_char == ';' ||
++        non_consuming_continuation(first_char, valid_symbols)) {
++        return false;
++    }
++    if (first_char == '#') {
++        return newline_before_hash(lexer, valid_symbols) == IMPLICIT_SEMI;
++    }
++    enum TokenType op;
++    if (eat_operators(lexer, valid_symbols, false, false, '\0', &op)) {
++        return !is_cross_semi_token(op);
++    }
++    return !trailing_closure_label(lexer, first_char);
++}
+ 
+-        *symbol_result = lookahead == ';' ? EXPLICIT_SEMI : IMPLICIT_SEMI;
+-        return ws_directive;
++static enum ParseDirective eat_whitespace(
++    TSLexer *lexer,
++    const bool *valid_symbols,
++    enum TokenType *symbol_result
++) {
++    bool newline = false;
++    while (iswspace(lexer->lookahead)) {
++        newline |= is_line_break(lexer->lookahead);
++        lexer->advance(lexer, true);
++        lexer->mark_end(lexer);
+     }
+ 
++    if (!valid_symbols[IMPLICIT_SEMI] || !valid_symbols[EXPLICIT_SEMI]) {
++        return CONTINUE_PARSING_NOTHING_FOUND;
++    }
++    if (lexer->lookahead == ';') {
++        advance(lexer);
++        lexer->mark_end(lexer);
++        *symbol_result = EXPLICIT_SEMI;
++        return STOP_PARSING_TOKEN_FOUND;
++    }
++    if (newline && !non_consuming_continuation(lexer->lookahead, valid_symbols)) {
++        if (lexer->lookahead == '#') {
++            *symbol_result = newline_before_hash(lexer, valid_symbols);
++            if (*symbol_result != IMPLICIT_SEMI) {
++                lexer->mark_end(lexer);
++            }
++            return STOP_PARSING_TOKEN_FOUND;
++        }
++        *symbol_result = IMPLICIT_SEMI;
++        return CONTINUE_PARSING_TOKEN_FOUND;
++    }
+     return CONTINUE_PARSING_NOTHING_FOUND;
+ }
+ 
+-#define DIRECTIVE_COUNT 4
+-const char* DIRECTIVES[OPERATOR_COUNT] = {
+-    "if",
+-    "elseif",
+-    "else",
+-    "endif"
+-};
++#define RAW_MULTILINE (UINT32_C(1) << 31)
+ 
+-const enum TokenType DIRECTIVE_SYMBOLS[DIRECTIVE_COUNT] = {
+-    DIRECTIVE_IF,
+-    DIRECTIVE_ELSEIF,
+-    DIRECTIVE_ELSE,
+-    DIRECTIVE_ENDIF
+-};
++static uint32_t quote_run(TSLexer *lexer) {
++    uint32_t count = 0;
++    while (lexer->lookahead == '"') {
++        advance(lexer);
++        count++;
++    }
++    return count;
++}
+ 
+-static enum TokenType find_possible_compiler_directive(TSLexer *lexer) {
+-    bool possible_directives[DIRECTIVE_COUNT];
+-    for (int dir_idx = 0; dir_idx < DIRECTIVE_COUNT; dir_idx++) {
+-        possible_directives[dir_idx] = true;
++static bool raw_hashes(TSLexer *lexer, uint32_t count) {
++    while (count && lexer->lookahead == '#') {
++        advance(lexer);
++        count--;
+     }
++    return count == 0;
++}
+ 
+-    int32_t str_idx = 0;
+-    int32_t full_match = -1;
+-    while(true) {
+-        for (int dir_idx = 0; dir_idx < DIRECTIVE_COUNT; dir_idx++) {
+-            if (!possible_directives[dir_idx]) {
+-                continue;
+-            }
++static bool finish_raw_string(TSLexer *lexer) {
++    if (lexer->lookahead == '#') {
++        return false;
++    }
++    lexer->mark_end(lexer);
++    lexer->result_symbol = RAW_STR_END_PART;
++    return true;
++}
+ 
+-            uint8_t expected_char = DIRECTIVES[dir_idx][str_idx];
+-            if (expected_char == '\0') {
+-                full_match = dir_idx;
+-                lexer->mark_end(lexer);
++static bool eat_raw_str_part(TSLexer *lexer, uint32_t delimiter) {
++    uint32_t hashes = delimiter & ~RAW_MULTILINE;
++    uint32_t quotes = (delimiter & RAW_MULTILINE) ? 3 : 1;
++    while (lexer->lookahead) {
++        if (lexer->lookahead == '"') {
++            if (quote_run(lexer) >= quotes && raw_hashes(lexer, hashes)) {
++                return finish_raw_string(lexer);
+             }
+-
+-            if (expected_char != lexer->lookahead) {
+-                possible_directives[dir_idx] = false;
+-                continue;
+-            }
++            continue;
+         }
+-
+-        uint8_t match_count = 0;
+-        for (int dir_idx = 0; dir_idx < DIRECTIVE_COUNT; dir_idx += 1) {
+-            if (possible_directives[dir_idx]) {
+-                match_count += 1;
+-            }
++        if (lexer->lookahead != '\\') {
++            advance(lexer);
++            continue;
+         }
+-
+-        if (match_count == 0) {
+-            break;
++        lexer->mark_end(lexer);
++        advance(lexer);
++        if (!raw_hashes(lexer, hashes)) {
++            continue;
+         }
+-
+-        lexer->advance(lexer, false);
+-        str_idx += 1;
++        if (lexer->lookahead == '(') {
++            lexer->result_symbol = RAW_STR_PART;
++            return true;
++        }
++        if (lexer->lookahead == '"' || lexer->lookahead == '\\') {
++            advance(lexer);
++        }
+     }
+-
+-    if (full_match == -1) {
+-        // No compiler directive found, so just match the starting symbol
+-        return HASH_SYMBOL;
+-    }
+-
+-    return DIRECTIVE_SYMBOLS[full_match];
++    return false;
+ }
+ 
+-static bool eat_raw_str_part(
+-    struct ScannerState *state,
+-    TSLexer *lexer,
+-    const bool *valid_symbols,
+-    enum TokenType *symbol_result
+-) {
+-    uint32_t hash_count = state->ongoing_raw_str_hash_count;
+-    if (!valid_symbols[RAW_STR_PART]) {
+-        return false;
+-    } else if (hash_count == 0) {
+-        // If this is a raw_str_part, it's the first one - look for hashes
+-        while (lexer->lookahead == '#') {
+-            hash_count += 1;
++static bool extended_regex(TSLexer *lexer, uint32_t hashes) {
++    advance(lexer);
++    const bool multiline = lexer->lookahead == '\n' || lexer->lookahead == '\r';
++    while (!lexer->eof(lexer)) {
++        if (!multiline && (lexer->lookahead == '\n' || lexer->lookahead == '\r')) {
++            return false;
++        }
++        const int32_t c = lexer->lookahead;
++        advance(lexer);
++        if (c == '\\' && !lexer->eof(lexer)) {
+             advance(lexer);
++        } else if (c == '/') {
++            uint32_t n = 0;
++            while (lexer->lookahead == '#') {
++                advance(lexer);
++                n++;
++            }
++            if (n >= hashes) {
++                lexer->mark_end(lexer);
++                lexer->result_symbol = EXTENDED_REGEX;
++                return n == hashes;
++            }
+         }
++    }
++    return false;
++}
+ 
+-        if (hash_count == 0) {
++static bool start_raw_str_or_directive(struct ScannerState *state, TSLexer *lexer, const bool *valid_symbols) {
++    uint32_t hash_count = 0;
++    while (lexer->lookahead == '#') {
++        hash_count++;
++        advance(lexer);
++    }
++    if (hash_count > 1 && lexer->lookahead == '/' && valid_symbols[EXTENDED_REGEX]) {
++        return extended_regex(lexer, hash_count);
++    }
++    if (lexer->lookahead != '"') {
++        if (hash_count != 1) {
+             return false;
+         }
+-
+-        if (lexer->lookahead == '"') {
+-            advance(lexer);
+-        } else if (hash_count == 1) {
++        lexer->mark_end(lexer);
++        enum TokenType token = find_possible_compiler_directive(lexer);
++        if (token != HASH_SYMBOL) {
+             lexer->mark_end(lexer);
+-            *symbol_result = find_possible_compiler_directive(lexer);
+-            return true;
+-        } else {
++        }
++        lexer->result_symbol = token;
++        return valid_symbols[token];
++    }
++    if (!valid_symbols[RAW_STR_PART] || hash_count >= RAW_MULTILINE) {
++        return false;
++    }
++
++    advance(lexer);
++    uint32_t opening = quote_run(lexer);
++    if (opening == 2 && is_line_break(lexer->lookahead)) {
++        hash_count |= RAW_MULTILINE;
++    } else if (opening && raw_hashes(lexer, hash_count)) {
++        return finish_raw_string(lexer);
++    }
++    if (!eat_raw_str_part(lexer, hash_count)) {
++        return false;
++    }
++    if (lexer->result_symbol == RAW_STR_PART) {
++        if (state->raw_depth == MAX_RAW_DEPTH) {
+             return false;
+         }
++        state->raw_delimiters[state->raw_depth++] = hash_count;
++    }
++    return true;
++}
+ 
+-    } else if (valid_symbols[RAW_STR_CONTINUING_INDICATOR]) {
+-        // This is the end of an interpolation - now it's another raw_str_part. This is a synthetic
+-        // marker to tell us that the grammar just consumed a `(` symbol to close a raw
+-        // interpolation (since we don't want to fire on every `(` in existence). We don't have
+-        // anything to do except continue.
+-    } else {
++static bool resume_raw_str(struct ScannerState *state, TSLexer *lexer) {
++    if (!eat_raw_str_part(lexer, state->raw_delimiters[state->raw_depth - 1])) {
+         return false;
+     }
++    if (lexer->result_symbol == RAW_STR_END_PART) {
++        state->raw_depth--;
++    }
++    return true;
++}
+ 
+-    // We're in a state where anything other than `hash_count` hash symbols in a row should be eaten
+-    // and is part of a string.
+-    // The last character _before_ the hashes will tell us what happens next.
+-    // Matters are also complicated by the fact that we don't want to consume every character we
+-    // visit; if we see a `\#(`, for instance, with the appropriate number of hash symbols, we want
+-    // to end our parsing _before_ that sequence. This allows highlighting tools to treat that as a
+-    // separate token.
+-    while (lexer->lookahead != '\0') {
+-        uint8_t last_char = '\0';
+-        lexer->mark_end(lexer); // We always want to parse thru the start of the string so far
+-        // Advance through anything that isn't a hash symbol, because we want to count those.
+-        while (lexer->lookahead != '#' && lexer->lookahead != '\0') {
+-            last_char = lexer->lookahead;
+-            advance(lexer);
+-            if (last_char != '\\' || lexer->lookahead == '\\') {
+-                // Mark a new end, but only if we didn't just advance past a `\` symbol, since we
+-                // don't want to consume that. Exception: if this is a `\` that happens _right
+-                // after_ another `\`, we for some reason _do_ want to consume that, because
+-                // apparently that is parsed as a literal `\` followed by something escaped.
+-                lexer->mark_end(lexer);
+-            }
++static bool ends_regex_literal(TSLexer *lexer) {
++    int32_t previous = 0;
++    while (!lexer->eof(lexer) && lexer->lookahead != '\n') {
++        if (lexer->lookahead == '/') {
++            return previous != ' ' && previous != '\t';
+         }
+-
+-        // We hit at least one hash - count them and see if they match.
+-        uint32_t current_hash_count = 0;
+-        while (lexer->lookahead == '#' && current_hash_count < hash_count) {
+-            current_hash_count += 1;
++        if (lexer->lookahead == '\\') {
+             advance(lexer);
+-        }
+-
+-        // If we saw exactly the right number of hashes, one of three things is true:
+-        // 1. We're trying to interpolate into this string.
+-        // 2. The string just ended.
+-        // 3. This was just some hash characters doing nothing important.
+-        if (current_hash_count == hash_count) {
+-            if (last_char == '\\' && lexer->lookahead == '(') {
+-                // Interpolation case! Don't consume those chars; they get saved for grammar.js.
+-                *symbol_result = RAW_STR_PART;
+-                state->ongoing_raw_str_hash_count = hash_count;
+-                return true;
+-            } else if (last_char == '"') {
+-                // The string is finished! Mark the end here, on the very last hash symbol.
+-                lexer->mark_end(lexer);
+-                *symbol_result = RAW_STR_END_PART;
+-                state->ongoing_raw_str_hash_count = 0;
+-                return true;
++            if (lexer->eof(lexer) || lexer->lookahead == '\n') {
++                return false;
+             }
+-            // Nothing special happened - let the string continue.
++            previous = lexer->lookahead == '\t' ? '\t' : '\\';
++        } else {
++            previous = lexer->lookahead;
+         }
++        advance(lexer);
+     }
+-
+     return false;
+ }
+ 
+@@ -1053,11 +1128,27 @@
+     TSLexer *lexer,
+     const bool *valid_symbols
+ ) {
+-    // Figure out our scanner state
+-    struct ScannerState *state = (struct ScannerState *)payload;
++    struct ScannerState *state = payload;
++    if (valid_symbols[STRING_INTERPOLATION] && !valid_symbols[FAKE_TRY_BANG]) {
++        return false;
++    }
++    struct CommentBoundary boundary = state->comment;
++    state->comment = (struct CommentBoundary){0};
++    uint32_t pending_column = boundary.semi_column;
++    if (pending_column && valid_symbols[IMPLICIT_SEMI] &&
++        lexer->get_column(lexer) == pending_column) {
++        lexer->mark_end(lexer);
++        lexer->result_symbol = IMPLICIT_SEMI;
++        return true;
++    }
++    if (state->raw_depth && valid_symbols[RAW_STR_CONTINUING_INDICATOR] &&
++        valid_symbols[RAW_STR_PART] && !valid_symbols[FAKE_TRY_BANG]) {
++        return resume_raw_str(state, lexer);
++    }
+ 
+     // Consume any whitespace at the start.
+-    bool token_is_immediate = !should_treat_as_wspace(lexer->lookahead);
++    bool after_comment = boundary.end_column && boundary.end_column == lexer->get_column(lexer);
++    bool token_is_immediate = !after_comment && !should_treat_as_wspace(lexer->lookahead);
+     enum TokenType ws_result;
+     enum ParseDirective ws_directive = eat_whitespace(lexer, valid_symbols, &ws_result);
+     if (ws_directive == STOP_PARSING_TOKEN_FOUND) {
+@@ -1065,25 +1156,78 @@
+         return true;
+     }
+ 
+-    if (ws_directive == STOP_PARSING_NOTHING_FOUND || ws_directive == STOP_PARSING_END_OF_FILE) {
+-        return false;
+-    }
+-
+-    bool has_ws_result = (ws_directive == CONTINUE_PARSING_TOKEN_FOUND);
+-
+-    // Now consume comments (before custom operators so that those aren't treated as comments)
+-    enum TokenType comment_result;
 -    enum ParseDirective comment = ws_directive == CONTINUE_PARSING_SLASH_CONSUMED ? ws_directive : eat_comment(lexer, valid_symbols, /* mark_end */ true, &comment_result);
-+    enum ParseDirective comment = ws_directive == CONTINUE_PARSING_SLASH_CONSUMED ? ws_directive : eat_comment(lexer, /* mark_end */ true, &comment_result);
++    enum ParseDirective comment = eat_comment(lexer);
++    bool has_ws_result = ws_directive == CONTINUE_PARSING_TOKEN_FOUND &&
++        comment != CONTINUE_PARSING_SLASH_CONSUMED;
      if (comment == STOP_PARSING_TOKEN_FOUND) {
++        bool needs_separator = has_ws_result &&
++            (!valid_symbols[DIRECTIVE_IF] || valid_symbols[DEFAULT_KEYWORD]);
++        uint8_t candidates[4];
++        bool can_label_closure = valid_symbols[CUSTOM_OPERATOR] && !valid_symbols[DOUBLE_OPTIONAL];
++        if (needs_separator && !can_label_closure && is_identifier_head(lexer->lookahead) &&
++            !collect_fixed_operator_candidates(lexer->lookahead, valid_symbols, candidates)) {
++            lexer->result_symbol = IMPLICIT_SEMI;
++            return true;
++        }
++
          lexer->mark_end(lexer);
-         lexer->result_symbol = comment_result;
+-        lexer->result_symbol = comment_result;
++        lexer->result_symbol = BLOCK_COMMENT;
++        state->comment.end_column = lexer->get_column(lexer);
++        if (valid_symbols[IMPORT_PATH_COMMENT] && !valid_symbols[FAKE_TRY_BANG] &&
++            lexer->lookahead == '.') {
++            lexer->result_symbol = IMPORT_PATH_COMMENT;
++        } else if (needs_separator && needs_semi_after_comment(lexer, valid_symbols)) {
++            state->comment.semi_column = state->comment.end_column;
++        }
+         return true;
+     }
+ 
+     if (comment == STOP_PARSING_END_OF_FILE) {
+         return false;
+     }
++    if (valid_symbols[CLOSURE_LABEL] && !valid_symbols[FAKE_TRY_BANG] &&
++        comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '_') {
++        advance(lexer);
++        lexer->mark_end(lexer);
++        if (!iswspace(lexer->lookahead) && lexer->lookahead != '/') {
++            return false;
++        }
++        lexer->result_symbol = CLOSURE_LABEL;
++        return look_past_label_trivia(lexer) && (is_identifier_head(lexer->lookahead) || lexer->lookahead == '`');
++    }
++    if (valid_symbols[KEY_PATH_POSTFIX_DOT] && !valid_symbols[FAKE_TRY_BANG] &&
++        comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '.') {
++        advance(lexer);
++        if (lexer->lookahead == '!' || lexer->lookahead == '?') {
++            lexer->mark_end(lexer);
++            lexer->result_symbol = KEY_PATH_POSTFIX_DOT;
++            return true;
++        }
++        if (!valid_symbols[DOT_OPERATOR] || is_legal_custom_operator(1, '.', lexer->lookahead)) {
++            return false;
++        }
++        lexer->mark_end(lexer);
++        lexer->result_symbol = DOT_OPERATOR;
++        return true;
++    }
++    if (valid_symbols[SPACED_IMPORT_DOT] && !valid_symbols[FAKE_TRY_BANG] &&
++        comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '.' &&
++        (!token_is_immediate || !valid_symbols[DOT_OPERATOR])) {
++        advance(lexer);
++        lexer->mark_end(lexer);
++        bool separated = iswspace(lexer->lookahead);
++        if (lexer->lookahead == '/') {
++            advance(lexer);
++            separated = lexer->lookahead == '/' || lexer->lookahead == '*';
++        }
++        if (!separated && !valid_symbols[DOT_OPERATOR]) {
++            return false;
++        }
++        lexer->result_symbol = separated ? SPACED_IMPORT_DOT : DOT_OPERATOR;
++        return true;
++    }
+     // Now consume any operators that might cause our whitespace to be suppressed.
++    int32_t first_char = lexer->lookahead;
+     enum TokenType operator_result;
+     bool saw_operator = eat_operators(
+                             lexer,
+@@ -1094,6 +1238,16 @@
+                             &operator_result
+                         );
+ 
++    if (saw_operator && operator_result == CUSTOM_OPERATOR && comment == CONTINUE_PARSING_SLASH_CONSUMED &&
++        valid_symbols[BARE_REGEX] && !valid_symbols[FAKE_TRY_BANG] && ends_regex_literal(lexer)) {
++        return false;
++    }
++    if (saw_operator && operator_result == CUSTOM_OPERATOR && token_is_immediate &&
++        valid_symbols[POSTFIX_OPERATOR] && !valid_symbols[FAKE_TRY_BANG] &&
++        has_right_space(lexer->lookahead)) {
++        lexer->result_symbol = POSTFIX_OPERATOR;
++        return true;
++    }
+     if (saw_operator && (!has_ws_result || is_cross_semi_token(operator_result))) {
+         lexer->result_symbol = operator_result;
+         if (has_ws_result) lexer->mark_end(lexer);
+@@ -1101,19 +1255,14 @@
+     }
+ 
+     if (has_ws_result) {
++        if (!saw_operator && trailing_closure_label(lexer, first_char)) {
++            return false;
++        }
+         // Don't `mark_end`, since we may have advanced through some operators.
+         lexer->result_symbol = ws_result;
+         return true;
+     }
+ 
+-    // NOTE: this will consume any `#` characters it sees, even if it does not find a result. Keep
+-    // it at the end so that it doesn't interfere with special literals or selectors!
+-    enum TokenType raw_str_result;
+-    bool saw_raw_str_part = eat_raw_str_part(state, lexer, valid_symbols, &raw_str_result);
+-    if (saw_raw_str_part) {
+-        lexer->result_symbol = raw_str_result;
+-        return true;
+-    }
+-
+-    return false;
++    return comment == CONTINUE_PARSING_NOTHING_FOUND && lexer->lookahead == '#' &&
++        start_raw_str_or_directive(state, lexer, valid_symbols);
+ }

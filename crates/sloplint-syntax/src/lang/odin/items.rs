@@ -17,7 +17,11 @@ fn is_identifier(c: &Node<'_>) -> bool {
     c.kind() == "identifier"
 }
 
-fn names_before_sep<'a>(cx: &Cx<'_, '_>, parent: Node<'a>, seps: &[&str]) -> Vec<Node<'a>> {
+pub(super) fn names_before_sep<'a>(
+    cx: &Cx<'_, '_>,
+    parent: Node<'a>,
+    seps: &[&str],
+) -> Vec<Node<'a>> {
     let mut out = Vec::new();
     for i in 0..parent.child_count() {
         let Some(child) = parent.child(i) else {
@@ -171,13 +175,17 @@ pub(crate) fn imports_head<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Impor
         return;
     }
     let alias = child_by_field(n, "alias").map(|a| text(cx, a));
-    let name = alias.unwrap_or_else(|| last_path_segment(inner));
+    let kind = if alias.is_some() {
+        ImportKind::Named
+    } else {
+        ImportKind::Namespace
+    };
     let namespaced = Import {
         pos,
         module: Cow::Borrowed(inner),
-        name,
+        name: last_path_segment(inner),
         alias,
-        kind: ImportKind::Namespace,
+        kind,
         scope: ImportScope::Module,
         in_test: false,
         is_reexport: false,

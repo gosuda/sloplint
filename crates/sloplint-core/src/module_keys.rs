@@ -197,7 +197,9 @@ fn resolve_relative(importer: &str, spec: &str, segs: &mut Vec<String>) {
         match seg {
             "." | "" => {}
             ".." => {
-                let _ = parts.pop();
+                if parts.pop().is_none() {
+                    return;
+                }
             }
             _ => parts.push(seg),
         }
@@ -462,6 +464,10 @@ fn dir_segments(dir: &str) -> Vec<&str> {
 
 fn python_segments(importer: &str, spec: &str, segs: &mut Vec<String>) {
     let dots = spec.bytes().take_while(|byte| *byte == b'.').count();
+    let dirs = dir_segments(split_dir(importer).0);
+    if dots > dirs.len() + 1 {
+        return;
+    }
     let mut rest = &spec[dots..];
     while let Some(stripped) = rest.strip_prefix('/') {
         rest = stripped;
@@ -470,9 +476,11 @@ fn python_segments(importer: &str, spec: &str, segs: &mut Vec<String>) {
     if dots == 0 || segs.len() >= MAX_KEY_SEGMENTS {
         return;
     }
-    let dirs = dir_segments(split_dir(importer).0);
-    let keep = (dots - 1).min(dirs.len());
-    let upper = dirs.len() - keep;
+    let upper = dirs.len() - (dots - 1);
+    let dirs = dirs[..upper]
+        .strip_prefix(&["src"])
+        .unwrap_or(&dirs[..upper]);
+    let upper = dirs.len();
     let lower = upper.saturating_sub(MAX_KEY_SEGMENTS - segs.len());
     let mut resolved: Vec<String> = Vec::with_capacity(segs.len() + upper - lower);
     push_all(&mut resolved, &dirs[lower..upper]);

@@ -1,0 +1,1 @@
+# Fourteen distinct opens stay below the strict rung.

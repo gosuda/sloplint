@@ -6,9 +6,9 @@ use sloplint_core::facts::{Import, ImportKind, ImportScope, Pos};
 use tree_sitter::Node;
 
 use crate::hooks::{
-    Cx, child_by_field, first_named_child_matching, pos_of, rfind_named_child, strip_quotes, text,
+    Cx, child_by_field, first_named_child_matching, pos_of, rfind_named_child, text,
 };
-use crate::lang::c_family::{angles, flat, in_function};
+use crate::lang::c_family::{flat, in_function, include_module};
 
 fn import_fact<'s>(
     pos: Pos,
@@ -43,14 +43,9 @@ pub(crate) fn push_include<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Impor
     let Some(path) = child_by_field(n, "path") else {
         return;
     };
-    let module = match path.kind() {
-        "string_literal" => strip_quotes(text(cx, path)),
-        "system_lib_string" => angles(text(cx, path)),
-        _ => text(cx, path),
-    };
     out.push(import_fact(
         pos_of(n),
-        Cow::Borrowed(module),
+        include_module(cx, path),
         "",
         None,
         ImportKind::SideEffect,

@@ -79,40 +79,20 @@ fn classify<'s>(
     lang: Lang,
     stmts: &[Stmt<'s>],
 ) -> Option<(&'static str, &'static str)> {
-    let (stmts, logs) = trim_log_calls(patterns, lang, stmts);
-    match stmts {
-        [] if logs == 0 => Some((
+    let first_non_log = stmts.iter().enumerate().find(|(_, stmt)| {
+        !matches!(stmt, Stmt::Call { callee, kind } if is_log(patterns, lang, callee, *kind))
+    });
+    match first_non_log {
+        None if stmts.is_empty() => Some((
             "swallows the error",
             "handle the error or propagate it; never discard it silently",
         )),
-        [Stmt::Rethrow] if logs > 0 => Some((
+        Some((index, Stmt::Rethrow)) if index > 0 => Some((
             "logs and rethrows the same error",
             "either log and stop propagation here, or propagate without logging; doing both reports the failure twice",
         )),
         _ => None,
     }
-}
-
-fn trim_log_calls<'a, 's>(
-    patterns: &[CalleePattern],
-    lang: Lang,
-    stmts: &'a [Stmt<'s>],
-) -> (&'a [Stmt<'s>], u32) {
-    let mut rest = stmts;
-    let mut logs = 0u32;
-    while let Some(Stmt::Call { callee, kind }) = rest.first()
-        && is_log(patterns, lang, callee, *kind)
-    {
-        rest = &rest[1..];
-        logs += 1;
-    }
-    while let Some(Stmt::Call { callee, kind }) = rest.last()
-        && is_log(patterns, lang, callee, *kind)
-    {
-        rest = &rest[..rest.len() - 1];
-        logs += 1;
-    }
-    (rest, logs)
 }
 
 fn is_log(patterns: &[CalleePattern], lang: Lang, callee: &str, kind: CallKind) -> bool {
@@ -165,6 +145,8 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers,
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
@@ -172,6 +154,7 @@ mod tests {
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
             body_comments: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         }
@@ -197,6 +180,13 @@ mod tests {
     fn log_call() -> Stmt<'static> {
         Stmt::Call {
             callee: "console.error",
+            kind: CallKind::Plain,
+        }
+    }
+
+    fn recover_call() -> Stmt<'static> {
+        Stmt::Call {
+            callee: "recover",
             kind: CallKind::Plain,
         }
     }
@@ -264,5 +254,45 @@ mod tests {
     fn log_and_rethrow_flags() {
         let handlers = vec![handler(vec![log_call(), Stmt::Rethrow])];
         assert_eq!(flagged("try: pass\n", handlers), 1);
+    }
+
+    #[test]
+    fn logging_only_stays_silent() {
+        let handlers = vec![handler(vec![log_call()])];
+        assert_eq!(flagged("console.error(e);", handlers), 0);
+    }
+
+    #[test]
+    fn unreachable_logs_do_not_turn_a_bare_rethrow_into_duplicate_reporting() {
+        let handlers = vec![handler(vec![Stmt::Rethrow, log_call()])];
+        assert_eq!(flagged("throw e; console.error(e);", handlers), 0);
+    }
+
+    #[test]
+    fn unreachable_logs_do_not_hide_logging_before_rethrow() {
+        let source = "console.error(e); throw e; console.error(e);";
+        let handlers = vec![handler(vec![log_call(), Stmt::Rethrow, log_call()])];
+        assert_eq!(flagged(source, handlers), 1);
+    }
+
+    #[test]
+    fn real_handling_between_logging_and_rethrow_stays_silent() {
+        let source = "console.error(e); recover(e); throw e;";
+        let handlers = vec![handler(vec![log_call(), recover_call(), Stmt::Rethrow])];
+        assert_eq!(flagged(source, handlers), 0);
+    }
+
+    #[test]
+    fn unreachable_handling_does_not_hide_logging_before_rethrow() {
+        let source = "console.error(e); throw e; recover(e);";
+        let handlers = vec![handler(vec![log_call(), Stmt::Rethrow, recover_call()])];
+        assert_eq!(flagged(source, handlers), 1);
+    }
+
+    #[test]
+    fn handling_before_logging_and_rethrow_stays_silent() {
+        let source = "recover(e); console.error(e); throw e;";
+        let handlers = vec![handler(vec![recover_call(), log_call(), Stmt::Rethrow])];
+        assert_eq!(flagged(source, handlers), 0);
     }
 }

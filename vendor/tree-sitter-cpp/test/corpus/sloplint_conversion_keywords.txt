@@ -1,0 +1,115 @@
+==========================================
+Conversion name excludes true
+:error
+==========================================
+
+void f(W x) { x.operator true(); }
+
+---
+
+==========================================
+Conversion name excludes false
+:error
+==========================================
+
+void f(W x) { x.operator false(); }
+
+---
+
+==========================================
+Conversion name excludes this
+:error
+==========================================
+
+void f(W x) { x.operator this(); }
+
+---
+
+==========================================
+Conversion name excludes nullptr
+:error
+==========================================
+
+void f(W x) { x.operator nullptr(); }
+
+---
+
+==========================================
+Conversion name excludes noexcept
+:error
+==========================================
+
+void f(W x) { x.operator noexcept(); }
+
+---
+
+==========================================
+Conversion name excludes named casts
+:error
+==========================================
+
+void f(W *p) { p->W::operator const static_cast*(); }
+
+---
+
+==========================================
+Conversion name excludes typeid
+:error
+==========================================
+
+void f(W x) { x.operator typeid(); }
+
+---
+
+==========================================
+Conversion name excludes export
+:error
+==========================================
+
+void f(W x) { x.operator export(); }
+
+---
+
+==========================================
+Conversion names allow uppercase aliases and keyword prefixes
+==========================================
+
+void f(W x) {
+  x.operator TRUE();
+  x.operator FALSE();
+  x.operator this_();
+}
+
+---
+
+(translation_unit
+  (function_definition
+    type: (primitive_type)
+    declarator: (function_declarator
+      declarator: (identifier)
+      parameters: (parameter_list
+        (parameter_declaration
+          type: (type_identifier)
+          declarator: (identifier))))
+    body: (compound_statement
+      (expression_statement
+        (call_expression
+          function: (field_expression
+            argument: (identifier)
+            field: (operator_cast_name
+              type: (type_identifier)))
+          arguments: (argument_list)))
+      (expression_statement
+        (call_expression
+          function: (field_expression
+            argument: (identifier)
+            field: (operator_cast_name
+              type: (type_identifier)))
+          arguments: (argument_list)))
+      (expression_statement
+        (call_expression
+          function: (field_expression
+            argument: (identifier)
+            field: (operator_cast_name
+              type: (type_identifier)))
+          arguments: (argument_list))))))

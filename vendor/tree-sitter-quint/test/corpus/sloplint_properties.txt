@@ -1,0 +1,202 @@
+========================================
+An invariant and a typed observation follow an action
+========================================
+
+module Properties {
+  var n: int
+  action step = n' = n + 1
+  invariant bounded = n >= 0
+  observation reaches(k: int): bool = n == k
+}
+
+---
+
+(source_file
+  (module_definition
+    name: (identifier)
+    (variable_declaration
+      name: (identifier)
+      type: (primitive_type))
+    (operator_definition
+      name: (identifier)
+      body: (assignment_expression
+        target: (primed_identifier
+          name: (identifier))
+        value: (binary_expression
+          left: (name_reference
+            name: (identifier))
+          right: (integer_literal))))
+    (operator_definition
+      name: (identifier)
+      body: (binary_expression
+        left: (name_reference
+          name: (identifier))
+        right: (integer_literal)))
+    (operator_definition
+      name: (identifier)
+      parameter: (annotated_parameter
+        name: (identifier)
+        type: (primitive_type))
+      return_type: (primitive_type)
+      body: (binary_expression
+        left: (name_reference
+          name: (identifier))
+        right: (name_reference
+          name: (identifier))))))
+
+========================================
+Property qualifiers remain usable as identifiers
+========================================
+
+module Names {
+  val invariant = true
+  def observation(x) = x
+  invariant ok = observation(invariant)
+  observation seen = ok
+}
+
+---
+
+(source_file
+  (module_definition
+    name: (identifier)
+    (value_definition
+      name: (identifier)
+      value: (boolean_literal))
+    (operator_definition
+      name: (identifier)
+      parameter: (parameter
+        name: (identifier))
+      body: (name_reference
+        name: (identifier)))
+    (operator_definition
+      name: (identifier)
+      body: (call_expression
+        function: (name_reference
+          name: (identifier))
+        argument: (name_reference
+          name: (identifier))))
+    (operator_definition
+      name: (identifier)
+      body: (name_reference
+        name: (identifier)))))
+
+========================================
+Unary minus starts the local body in an invariant
+========================================
+
+module Minus {
+  val n = 2
+  invariant check = { val saved = n
+    -n > 0 }
+}
+
+---
+
+(source_file
+  (module_definition
+    name: (identifier)
+    (value_definition
+      name: (identifier)
+      value: (integer_literal))
+    (operator_definition
+      name: (identifier)
+      body: (block_expression
+        expression: (nested_definition_expression
+          definition: (value_definition
+            name: (identifier)
+            value: (name_reference
+              name: (identifier)))
+          body: (binary_expression
+            left: (unary_expression
+              operand: (name_reference
+                name: (identifier)))
+            right: (integer_literal)))))))
+
+========================================
+Property headers may omit the entire body
+========================================
+
+module Abstract {
+  invariant bounded: bool;
+  observation seen
+}
+
+---
+
+(source_file
+  (module_definition
+    name: (identifier)
+    (operator_definition
+      name: (identifier)
+      return_type: (primitive_type))
+    (operator_definition
+      name: (identifier))))
+
+========================================
+An invariant cannot be a local definition
+:error
+========================================
+
+module Local { val p = { invariant ok = true ok } }
+
+---
+
+(source_file)
+
+========================================
+An observation cannot be a local definition
+:error
+========================================
+
+module Local { val p = { observation seen = true seen } }
+
+---
+
+(source_file)
+
+========================================
+An invariant needs an expression after the equals sign
+:error
+========================================
+
+module Missing { invariant bounded = }
+
+---
+
+(source_file)
+
+========================================
+An observation needs a name
+:error
+========================================
+
+module Missing { observation = false }
+
+---
+
+(source_file)
+
+========================================
+A qualifier cannot split an identifier
+:error
+========================================
+
+module NotAQualifier { invariantly = true }
+
+---
+
+(source_file)
+
+========================================
+An assignment inside a plain action block takes no trailing comma
+:error
+========================================
+
+module Invalid { var n: int action init = {
+  n' = 0,
+} }
+
+---
+
+(source_file)

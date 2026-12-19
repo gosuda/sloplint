@@ -12,8 +12,8 @@ Each language adapter supplies only the facts its syntax can establish.
 
 | Rule | Supported languages |
 |---|---|
-| `slop/redundant-else` | C, C++, C#, Go, Java, JavaScript/JSX, Kotlin, Python, Rust, TypeScript/TSX |
-| `agent/no-sleep-in-tests` | C#, Go, Java, Kotlin, Python, Rust, Scala |
+| `slop/redundant-else` | Bash, C, C++, C#, Dafny, Dart, Go, Java, JavaScript/JSX, Kotlin, Lean, LoGOs, Nim, Objective-C, OCaml implementations and interfaces, Odin, PHP, PowerShell, Python, R, Racket, Ruby, Rust, Scala, Starlark, Swift, TLA+ (PlusCal procedures), TypeScript/TSX, Zig |
+| `agent/no-sleep-in-tests` | Bash, C, C++, C#, Dart, Go, Java, JavaScript/JSX, Kotlin, Lean, LoGOs, Nim, Objective-C, OCaml implementations, Odin, PHP, PowerShell, Python, R, Racket, Ruby, Rust, Scala, Swift, TypeScript/TSX, Zig |
 
 Both rules start **off at minimal, basic, and standard**, and **info with low
 confidence at strict**. Their precision has not yet been measured on the
@@ -75,8 +75,11 @@ the suggested change. Additional restrictions follow each language's semantics:
 | Go | Initializer scopes, including variables introduced by `if value := read(); ...` |
 | JavaScript/TypeScript | Conditionals directly under unbraced control statements; branch-local declarations; statement boundaries that rely on automatic semicolon insertion |
 | C/C++ | Preprocessor regions, condition declarations and initializers, and `if constexpr` |
+| TLA+ | Value expressions and PlusCal alternatives without an existing first label. Only a direct procedure guard that returns qualifies. Preserve the label and regenerate the translation. |
 | Java/C# | Pattern bindings, declaration expressions, and branches outside a containing block |
 | Kotlin | An `if` outside the direct statements of a function or loop body, where it can be a value; alternatives with direct declarations |
+| Lean | Tail expressions and value-producing branches. The rule requires a discarded conditional in a do block. |
+| Racket | Value-producing `cond` forms. A discarded guard must escape through a visible `let/ec` continuation. |
 | Rust | Value-producing or tail `if` expressions, pattern bindings, non-identifier conditions, outer attributes, and alternatives with direct declarations, macros, or implicit tail values |
 
 Rust coverage deliberately requires a discarded statement, a plain identifier
@@ -89,17 +92,34 @@ where an `if` can produce a value.
 
 `agent/no-sleep-in-tests` follows the deterministic-synchronization principle
 from the [source testing analyzer](https://github.com/gosuda/JustGoodPractices/blob/7b80f75de6c626aa4f1466269468935a9b0ef444/internal/analyzer/rules_testing.go).
-It reports identified standard-library sleep calls in effective test or
+It reports recognized wall-clock sleep calls in effective test or
 test-support roles, including inline test regions.
 
 | Language | Recognized API and aliases |
 |---|---|
-| Go | `time.Sleep` through an explicit package import or alias |
+| Go, LoGOs | `time.Sleep` through an explicit package import or alias |
 | Python | `time.sleep`, module aliases, and module-scope `from time import sleep` aliases |
+| Racket | Unshadowed `sleep` in test files and test submodules |
+| JavaScript/JSX, TypeScript/TSX | Unshadowed Bun `sleepSync` calls with a known delay of at least one millisecond. Asynchronous `Bun.sleep` is excluded. |
 | Rust | `std::thread::sleep`, leading `::std` paths, and explicit source-file-level `use` aliases or grouped imports |
 | Java | `java.lang.Thread.sleep`, unambiguous `Thread.sleep`, and static imports from that exact type |
 | C# | `System.Threading.Thread.Sleep`, `global::` paths, file-scope namespace imports, direct type aliases, and static imports from that exact type |
-| Kotlin, Scala | `java.lang.Thread.sleep`, and `Thread.sleep` unless a top-level import or declaration names another `Thread` |
+| Bash | `sleep` and explicit paths such as `/bin/sleep` |
+| C | POSIX `sleep` and `usleep` with `<unistd.h>`, and `nanosleep` with `<time.h>` |
+| C++ | `std::this_thread::sleep_for` with a recognized standard binding |
+| Dart | `dart:io` sleep through a direct, prefixed or selective import |
+| Kotlin, Scala | JVM `java.lang.Thread.sleep` and `Thread.sleep` when no binding redirects the name |
+| Lean | `IO.sleep` |
+| Nim | `sleep` and `os.sleep` from the OS module |
+| Objective-C | `NSThread` class messages `sleepForTimeInterval:` and `sleepUntilDate:` |
+| OCaml | `Unix.sleep`, `Unix.sleepf`, and `Thread.delay` outside unevaluated `module type of` expressions |
+| Odin | `time.sleep` from `core:time` |
+| PHP | `sleep`, `usleep`, `time_nanosleep` and `time_sleep_until` |
+| PowerShell | `Start-Sleep` and its `sleep` alias |
+| R | `Sys.sleep` |
+| Ruby | `sleep` and `Kernel.sleep` |
+| Swift | `Thread.sleep(forTimeInterval:)`, `sleep` and `usleep` with a recognized import |
+| Zig | `std.Io.sleep` with a proven `std.testing.io` binding |
 
 ```go
 go rebuildIndex()
@@ -112,13 +132,12 @@ signal or an observable condition. A bounded timeout can explain a failure;
 it should not be the evidence that the operation succeeded. Use virtual time
 when the behavior under test is a timer.
 
-The adapters omit ambiguous bindings instead of treating arbitrary methods named
-`sleep` as standard-library calls. A shadowing declaration or rebinding anywhere
-in a file conservatively disables recognition of that imported name, including
-when the shadow is in a separate scope. This can miss real sleeps, but avoids
-accusing a fake clock or unrelated object of using wall-clock time.
+Binding checks vary by language. Some adapters exclude a name for the whole
+file when they find a competing declaration. Others check the enclosing scope.
+Dynamic dispatch, runtime imports and changes to the command search path can
+still hide or imitate a library call.
 
-Go sleeps inside recognized inline `testing/synctest.Test` or `Run` callbacks
+Go and LoGOs sleeps inside recognized inline `testing/synctest.Test` or `Run` callbacks
 are excluded. A dot-imported or shadowed synctest binding conservatively disables
 the check for the file. The adapter
 does not follow calls into separate helper functions to discover their clock
@@ -139,7 +158,7 @@ matching signatures, as specified in
 The adapter keeps that veto instead of assuming the members of an external
 class. A fully qualified `java.lang.Thread.sleep` remains recognizable.
 
-Delay exemptions follow the runtime. Go and Python omit literal nonpositive
+Delay exemptions follow the runtime. Go, LoGOs and Python omit literal nonpositive
 delays. Rust omits identity-proven standard `Duration::ZERO` and zero-valued
 standard duration constructors. Java and C# omit zero numeric delays; Java's
 two-argument overload is checked for both milliseconds and nanoseconds. A

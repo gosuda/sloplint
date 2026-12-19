@@ -32,15 +32,28 @@ library shapes;
 import 'dart:async';
 export 'src/circle.dart';
 export 'package:shapes/src/square.dart' show Square;
+export r'package:other/src/square.dart' show OtherSquare;
 export 'dart:math';
 ";
     assert_eq!(
         targets(source),
         Some(vec![
             vec!["lib/src/circle.dart".to_string()],
-            vec!["lib/src/square.dart".to_string()],
+            vec!["package:shapes/src/square.dart".to_string()],
+            vec!["package:other/src/square.dart".to_string()],
         ]),
-        "relative and package exports resolve; `dart:` exports have no file"
+        "relative exports resolve beside the file; package URIs need a manifest, not a library name"
+    );
+}
+
+#[test]
+fn a_nonlocal_branch_invalidates_only_its_own_export() {
+    let source = "export 'real.dart';\n\
+                  export 'base.dart' if (dart.library.io) 'dart:io';\n\
+                  export '../../other.dart' if (dart.library.html) 'web.dart';\n";
+    assert_eq!(
+        targets(source),
+        Some(vec![vec!["lib/real.dart".to_owned()]])
     );
 }
 

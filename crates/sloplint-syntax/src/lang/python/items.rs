@@ -8,7 +8,7 @@ use tree_sitter::Node;
 
 use crate::hooks::{
     Container, Cx, TypeHead, child_by_field, code_children, first_named_child,
-    first_named_child_matching, last_segment, named_children, pos_of, text,
+    first_named_child_matching, has_child_kind, last_segment, named_children, pos_of, text,
 };
 
 use super::{
@@ -16,23 +16,11 @@ use super::{
     py_callee_text, py_targets,
 };
 
-fn strip_as(value: &str) -> &str {
-    let rest = value.trim_start();
-    if rest.len() > 2 && rest.starts_with("as") && rest[2..].starts_with(char::is_whitespace) {
-        rest[2..].trim_start()
-    } else {
-        value
-    }
-}
-
 fn py_raise<'s>(cx: &Cx<'_, 's>, s: Node<'_>, binding: &str) -> Stmt<'s> {
-    let Some(first) = s.named_child(0) else {
+    let Some(raised) = s.named_child(0).map(unwrap_parens) else {
         return Stmt::Rethrow;
     };
-    if s.named_child(1).is_some() {
-        return Stmt::Other;
-    }
-    if first.kind() == "identifier" && text(cx, first) == binding {
+    if raised.kind() == "identifier" && text(cx, raised) == binding {
         Stmt::Rethrow
     } else {
         Stmt::Other
@@ -64,13 +52,27 @@ fn raise_stmt<'s>(cx: &Cx<'_, 's>, s: Node<'_>, binding: &str) -> Stmt<'s> {
     Stmt::Other
 }
 
-fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
-    let pat = first_named_child(arm)?;
-    if pat.kind() == "case_pattern" {
-        first_named_child(pat)
-    } else {
-        Some(pat)
+fn ungroup_pattern(mut pattern: Node<'_>) -> Node<'_> {
+    while pattern.kind() == "as_pattern"
+        || (pattern.kind() == "tuple_pattern" && !has_child_kind(pattern, ","))
+    {
+        let Some(inner) =
+            first_named_child_matching(pattern, &["case_pattern"]).and_then(first_named_child)
+        else {
+            break;
+        };
+        pattern = inner;
     }
+    pattern
+}
+
+fn arm_pattern(arm: Node<'_>) -> Option<Node<'_>> {
+    let pattern = first_named_child_matching(arm, &["case_pattern"]).and_then(first_named_child)?;
+    let inner = ungroup_pattern(pattern);
+    if inner.kind() == "union_pattern" {
+        return (!has_child_kind(arm, ",")).then_some(inner);
+    }
+    Some(pattern)
 }
 
 fn ctor_name<'s>(cx: &Cx<'_, 's>, p: Node<'_>) -> &'s str {
@@ -138,7 +140,7 @@ pub(crate) fn push_typedef<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<
     }
     let name_node = child_by_field(n, "name")?;
     let name = text(cx, name_node);
-    let visibility = if name.starts_with('_') {
+    let visibility = if name.starts_with('_') || cx.nearest_class_exported() == Some(false) {
         Visibility::Private
     } else {
         Visibility::Exported
@@ -209,20 +211,26 @@ pub(crate) fn push_match_arm(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<WildcardArm
     };
     let mut variant_count = 0u32;
     let mut has_nullable_ctor = false;
-    if let Some(body) = child_by_field(stmt, "body") {
-        for arm in named_children(body) {
-            if arm.kind() != "case_clause" || arm.id() == n.id() {
-                continue;
+    let body = child_by_field(stmt, "body")?;
+    let mut cursor = body.walk();
+    let mut patterns = body
+        .named_children(&mut cursor)
+        .filter(|arm| arm.kind() == "case_clause" && arm.id() != n.id())
+        .filter_map(arm_pattern)
+        .collect::<Vec<_>>();
+    while let Some(pattern) = patterns.pop() {
+        match pattern.kind() {
+            "union_pattern" => {
+                let mut cursor = pattern.walk();
+                patterns.extend(pattern.named_children(&mut cursor).map(ungroup_pattern));
             }
-            let Some(p) = arm_pattern(arm) else {
-                continue;
-            };
-            if p.kind() == "class_pattern" || p.kind() == "dotted_name" {
+            "class_pattern" | "dotted_name" => {
                 variant_count = variant_count.saturating_add(1);
+                has_nullable_ctor |=
+                    matches!(ctor_name(cx, pattern), "Some" | "None" | "Ok" | "Err");
             }
-            if matches!(ctor_name(cx, p), "Some" | "None" | "Ok" | "Err") {
-                has_nullable_ctor = true;
-            }
+            "none" => has_nullable_ctor = true,
+            _ => {}
         }
     }
     Some(WildcardArm {
@@ -238,7 +246,12 @@ pub(crate) fn push_handler<'s>(n: Node<'_>, cx: &Cx<'_, 's>) -> Option<Handler<'
     if n.kind() != "except_clause" {
         return None;
     }
-    let binding = child_by_field(n, "alias").map_or("", |a| strip_as(text(cx, a)));
+    let binding = child_by_field(n, "alias")
+        .or_else(|| {
+            let value = child_by_field(n, "value").filter(|v| v.kind() == "as_pattern")?;
+            child_by_field(value, "alias")
+        })
+        .map_or("", |alias| text(cx, alias));
     let block = first_named_child_matching(n, &["block"])?;
     let mut stmts = Vec::new();
     for s in code_children(block) {
@@ -366,7 +379,13 @@ fn push_module_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(AmbientKin
                     out.push((AmbientKind::GlobalMutable, name, pos_of(cur)));
                 }
             }
-            "tuple_pattern" | "pattern_list" | "list_pattern" | "tuple" | "list" => {
+            "tuple_pattern"
+            | "pattern_list"
+            | "list_pattern"
+            | "list_splat_pattern"
+            | "parenthesized_expression"
+            | "tuple"
+            | "list" => {
                 let mut cursor = cur.walk();
                 stack.extend(cur.children(&mut cursor).filter(|child| child.is_named()));
             }
@@ -439,11 +458,21 @@ pub(crate) fn push_ambient<'s>(
     }
 }
 
+fn unwrap_parens(mut n: Node<'_>) -> Node<'_> {
+    while n.kind() == "parenthesized_expression" {
+        match first_named_child(n) {
+            Some(inner) => n = inner,
+            None => break,
+        }
+    }
+    n
+}
+
 pub(crate) fn push_assertion(n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
     if n.kind() != "assert_statement" {
         return None;
     }
-    let cond = first_named_child(n)?;
+    let cond = unwrap_parens(first_named_child(n)?);
     let shape = if cond.kind() == "identifier" || cond.kind() == "attribute" {
         AssertShape::BareName
     } else if cond.kind() == "comparison_operator" {

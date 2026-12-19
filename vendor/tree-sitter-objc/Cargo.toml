@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "sloplint-grammar-objc"
-version = "0.1.5"
+version = "0.2.0"
 authors = ["Amaan Qureshi <amaanq12@gmail.com>"]
 build = "bindings/rust/build.rs"
 include = ["LICENSE", 
@@ -20,6 +20,7 @@ include = ["LICENSE",
     "./grammar.js",
     "queries/*",
     "src/*",
+    "!src/parser.c",
     "./tree-sitter.json",
 ]
 autolib = false
@@ -55,3 +56,6 @@ version = "0.24"
 
 [build-dependencies.cc]
 version = "1.2"
+
+[build-dependencies.ruzstd]
+version = "0.9.1"

@@ -1,1 +1,3 @@
 src/greet.php:2 info slop/passthrough-wrapper
+src/greet.php:9 info slop/passthrough-wrapper
+src/relative.php:3 info slop/passthrough-wrapper

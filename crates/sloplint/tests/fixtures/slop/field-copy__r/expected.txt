@@ -1,0 +1,2 @@
+# Positive: 4 fields copied one-to-one from `user` (strict min_fields 4).
+src/record.R:2 minor slop/field-copy

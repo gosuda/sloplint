@@ -130,6 +130,67 @@ fn java_qualified_calls_survive_a_shadowed_short_name() {
 }
 
 #[test]
+fn java_qualified_sleep_survives_unrelated_thread_type() {
+    let source = r#"package p;
+class Thread { static void sleep(long n) {} }
+class ClockTest {
+    void check() throws Exception {
+        Thread.sleep(1L);
+        java.lang.Thread.sleep(10L);
+    }
+}
+"#;
+    assert_eq!(sleep_lines(Lang::Java, source), [6]);
+    let shadowed_package_declaration = r#"package java.lang;
+class Thread { static void sleep(long n) {} }
+class ClockTest {
+    void check() throws Exception {
+        java.lang.Thread.sleep(10L);
+    }
+}
+"#;
+    assert!(sleep_lines(Lang::Java, shadowed_package_declaration).is_empty());
+    let nested_shadowed_package_declaration = r#"package java.lang;
+class Outer { static class Thread { static void sleep(long n) {} } }
+class ClockTest {
+    void check() throws Exception {
+        java.lang.Thread.sleep(10L);
+    }
+}
+"#;
+    assert_eq!(
+        sleep_lines(Lang::Java, nested_shadowed_package_declaration),
+        [5]
+    );
+}
+
+#[test]
+fn java_qualified_sleep_with_local_thread_and_inheritance_is_not_guessed() {
+    let top_level_thread = r#"package p;
+class Thread { static void sleep(long n) {} }
+class ClockTest extends Base {
+    void check() throws Exception { java.lang.Thread.sleep(10L); }
+}
+"#;
+    assert!(sleep_lines(Lang::Java, top_level_thread).is_empty());
+    let nested_thread = r#"package p;
+class Outer { static class Thread { static void sleep(long n) {} } }
+class ClockTest extends Base {
+    void check() throws Exception { java.lang.Thread.sleep(10L); }
+}
+"#;
+    assert!(sleep_lines(Lang::Java, nested_thread).is_empty());
+    let without_local_thread = r#"package p;
+class ClockTest extends Base {
+    void check() throws Exception {
+        java.lang.Thread.sleep(10L);
+    }
+}
+"#;
+    assert_eq!(sleep_lines(Lang::Java, without_local_thread), [4]);
+}
+
+#[test]
 fn java_import_and_inheritance_ambiguity_is_not_guessed() {
     for source in [
         "import application.Thread; class Clock { void waitForIndex() { Thread.sleep(1); } }",

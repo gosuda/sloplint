@@ -1,0 +1,124 @@
+================================================================================
+Split if heads share one consequence and one alternative
+================================================================================
+
+#if X
+if (a)
+#elif Y
+if (b)
+#else
+if (c)
+#endif
+{} else {}
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (global_statement
+    (if_statement
+      condition: (preproc_if
+        condition: (identifier)
+        (identifier)
+        alternative: (preproc_elif
+          condition: (identifier)
+          (identifier)
+          alternative: (preproc_else
+            (identifier))))
+      consequence: (block)
+      alternative: (block))))
+
+================================================================================
+Split if heads expose pattern bindings below the condition
+================================================================================
+
+#if X
+if (o is string s)
+#else
+if (o is int s)
+#endif
+{}
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (global_statement
+    (if_statement
+      condition: (preproc_if
+        condition: (identifier)
+        (is_pattern_expression
+          expression: (identifier)
+          pattern: (declaration_pattern
+            type: (predefined_type)
+            name: (identifier)))
+        alternative: (preproc_else
+          (is_pattern_expression
+            expression: (identifier)
+            pattern: (declaration_pattern
+              type: (predefined_type)
+              name: (identifier)))))
+      consequence: (block))))
+
+================================================================================
+Split if heads leave the ordinary inner else attached to the nearest if
+================================================================================
+
+#if X
+if (x)
+#else
+if (y)
+#endif
+if (a) {} else {}
+
+--------------------------------------------------------------------------------
+
+(compilation_unit
+  (global_statement
+    (if_statement
+      condition: (preproc_if
+        condition: (identifier)
+        (identifier)
+        alternative: (preproc_else
+          (identifier)))
+      consequence: (if_statement
+        condition: (identifier)
+        consequence: (block)
+        alternative: (block)))))
+
+================================================================================
+Split if heads require both closing parentheses
+:error
+================================================================================
+
+#if X
+if (a)
+#else
+if (b
+#endif
+{}
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Split if heads require a shared statement
+:error
+================================================================================
+
+#if X
+if (a)
+#else
+if (b)
+#endif
+
+--------------------------------------------------------------------------------
+
+================================================================================
+Split if heads cannot attach a shared else to an absent branch
+:error
+================================================================================
+
+#if X
+if (a)
+#endif
+{} else {}
+
+--------------------------------------------------------------------------------

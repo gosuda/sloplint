@@ -1,0 +1,2 @@
+# Positive: fifteen distinct installed collection roots.
+src/sync.rkt:3 minor complexity/import-fan-out

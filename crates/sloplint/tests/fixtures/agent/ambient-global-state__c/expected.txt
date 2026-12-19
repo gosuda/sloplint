@@ -1,0 +1,5 @@
+# Positive: mutable file-scope global assigned from a function.
+src/cache.c:1 info agent/ambient-global-state
+# Positive: mutable file-scope global and getenv read inside the function that writes it.
+src/retries.c:3 info agent/ambient-global-state
+src/retries.c:6 info agent/ambient-global-state

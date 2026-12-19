@@ -1,0 +1,145 @@
+================================================================================
+Selected operator imports keep their symbols inside the import path
+================================================================================
+
+import func Arithmetic . *
+import func Swift . +
+import func Swift . ==
+import func Swift . &+
+import func Swift . ...
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration
+    (identifier (simple_identifier) (imported_operator)))
+  (import_declaration
+    (identifier (simple_identifier) (imported_operator)))
+  (import_declaration
+    (identifier (simple_identifier) (imported_operator)))
+  (import_declaration
+    (identifier (simple_identifier) (imported_operator (custom_operator))))
+  (import_declaration
+    (identifier (simple_identifier) (imported_operator))))
+
+================================================================================
+Selected functions keep ordinary dotted import paths
+================================================================================
+
+import Swift
+import struct Swift.Int
+import func Swift.min
+import func Swift
+    . max
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration
+    (identifier (simple_identifier)))
+  (import_declaration
+    (identifier (simple_identifier) (simple_identifier)))
+  (import_declaration
+    (identifier (simple_identifier) (simple_identifier)))
+  (import_declaration
+    (identifier (simple_identifier) (simple_identifier))))
+
+================================================================================
+An unqualified star is not a module
+================================================================================
+
+import *
+
+--------------------------------------------------------------------------------
+
+(source_file (ERROR))
+
+================================================================================
+An operator selection requires a module
+================================================================================
+
+import func *
+
+--------------------------------------------------------------------------------
+
+(source_file (ERROR))
+
+================================================================================
+A module import does not admit a wildcard suffix
+================================================================================
+
+import Swift . *
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration (identifier (simple_identifier)))
+  (ERROR))
+
+================================================================================
+A struct import cannot name an operator
+================================================================================
+
+import struct Swift . *
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration (identifier (simple_identifier)))
+  (ERROR))
+
+================================================================================
+An attached star is not a selected operator
+================================================================================
+
+import func Swift.*
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration (identifier (simple_identifier)))
+  (ERROR))
+
+================================================================================
+An operator separator requires space on both sides
+================================================================================
+
+import func Swift. *
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration (identifier (simple_identifier)))
+  (ERROR))
+
+================================================================================
+The assignment token is not an importable function name
+================================================================================
+
+import func Swift . =
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration (identifier (simple_identifier)))
+  (ERROR))
+
+================================================================================
+A comment can separate an operator import dot without swallowing the next import
+================================================================================
+
+import func Swift.min /* ordinary */
+import func Swift/* module */./* operator */*
+import func Swift
+    . +
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (import_declaration
+    (identifier (simple_identifier) (simple_identifier)))
+  (multiline_comment)
+  (import_declaration
+    (identifier (simple_identifier) (multiline_comment) (multiline_comment) (imported_operator)))
+  (import_declaration
+    (identifier (simple_identifier) (imported_operator))))

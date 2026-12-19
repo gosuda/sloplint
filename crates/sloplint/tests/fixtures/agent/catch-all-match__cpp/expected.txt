@@ -1,0 +1,1 @@
+src/a.cpp:6 info agent/catch-all-match

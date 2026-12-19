@@ -1,0 +1,1 @@
+# Bridge defines IsEmpty, so Front re-exports a defining module.

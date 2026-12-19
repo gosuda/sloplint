@@ -9,3 +9,7 @@ class Lazy:
 def load():
     for lib in ("os", "sys"):
         importlib.import_module(lib)
+
+
+def reader(getattr):
+    return lambda obj, key: getattr(obj, key)

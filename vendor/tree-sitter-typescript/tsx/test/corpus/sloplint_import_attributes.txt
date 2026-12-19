@@ -1,0 +1,128 @@
+================================================================================
+export type re-exports with import attributes
+================================================================================
+
+export type * from "pkg" with { "resolution-mode": "import" };
+export type * as NS from "pkg" with {};
+export type { Settings }
+from "pkg"
+with { type: "json" }
+[0];
+
+---
+
+(program
+  (export_statement
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (string
+            (string_fragment))
+          value: (string
+            (string_fragment))))))
+  (export_statement
+    (namespace_export
+      (identifier))
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object)))
+  (export_statement
+    (export_clause
+      (export_specifier
+        name: (identifier)))
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment))))))
+  (expression_statement
+    (array
+      (number))))
+
+================================================================================
+Re-export with import attributes and module ASI in TypeScript
+================================================================================
+
+export * from "pkg" with { type: "json" };
+import "pkg"
+with { type: "json" }
+[0];
+
+---
+
+(program
+  (export_statement
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment))))))
+  (import_statement
+    source: (string
+      (string_fragment))
+    (import_attribute
+      (object
+        (pair
+          key: (property_identifier)
+          value: (string
+            (string_fragment))))))
+  (expression_statement
+    (array
+      (number))))
+
+================================================================================
+export type needs a from clause before attributes
+:error
+================================================================================
+
+export type * with {};
+
+---
+
+================================================================================
+A local export type does not continue into a from call
+:error
+================================================================================
+
+type A = number;
+export type { A }
+from();
+
+---
+
+================================================================================
+Same-line statement after re-export attributes requires a separator
+:error
+================================================================================
+
+export * from "pkg" with {} [0];
+
+---
+
+================================================================================
+Multiline legacy import assert is rejected
+:error
+================================================================================
+
+import "pkg"
+assert { type: "json" };
+
+---
+
+================================================================================
+Spread in TypeScript import attributes is rejected
+:error
+================================================================================
+
+import "pkg" with { ...opts };
+
+---

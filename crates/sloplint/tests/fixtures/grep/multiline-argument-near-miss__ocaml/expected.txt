@@ -1,2 +1,3 @@
 # Near-miss: non-Str argument spans 4 lines, below strict Minor(15).
 # Retired positive (retired_f.ml): match arg is a CodeBody, so it stays silent.
+# Short collections below strict min_span 15 stay silent too.

@@ -1,3 +1,4 @@
+# Positive: wall-clock sleeps in test and support code.
 ClockSpec.scala:6 info agent/no-sleep-in-tests
 ClockSpec.scala:7 info agent/no-sleep-in-tests
 ClockSpec.scala:8 info agent/no-sleep-in-tests
@@ -12,3 +13,16 @@ PackageScopeSpec.scala:11 info agent/no-sleep-in-tests
 RenamedImportSpec.scala:4 info agent/no-sleep-in-tests
 ScopedClockSpec.scala:13 info agent/no-sleep-in-tests
 SuffixImportSpec.scala:4 info agent/no-sleep-in-tests
+src/ClockTest.scala:5 info agent/no-sleep-in-tests
+src/ClockTest.scala:9 info agent/no-sleep-in-tests
+tests/DelayTest.scala:3 info agent/no-sleep-in-tests
+tests/DelayTest.scala:4 info agent/no-sleep-in-tests
+tests/DelayTest.scala:5 info agent/no-sleep-in-tests
+tests/DirectTest.scala:4 info agent/no-sleep-in-tests
+tests/MemberTest.scala:7 info agent/no-sleep-in-tests
+tests/SelectorTest.scala:6 info agent/no-sleep-in-tests
+tests/ThreadScopeTest.scala:10 info agent/no-sleep-in-tests
+tests/ThreadScopeTest.scala:14 info agent/no-sleep-in-tests
+tests/ThreadScopeTest.scala:19 info agent/no-sleep-in-tests
+tests/ThreadScopeTest.scala:7 info agent/no-sleep-in-tests
+testutils/wait.scala:5 info agent/no-sleep-in-tests

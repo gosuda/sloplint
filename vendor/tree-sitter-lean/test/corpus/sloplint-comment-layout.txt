@@ -1,0 +1,166 @@
+==============
+Sloplint: outdented comments between do statements
+==============
+
+def f : IO Nat := do
+  pure ()
+-- note
+/- a /- b -/
+   c -/
+  pure 2
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      type: (app fn: (identifier) arg: (identifier))
+      body: (do_block
+        stmt: (app fn: (identifier) arg: (paren))
+        (line_comment)
+        (block_comment)
+        stmt: (app fn: (identifier) arg: (num_lit))))))
+
+==============
+Sloplint: outdented comment before a continued argument
+==============
+
+def f : IO Nat := do
+  pure
+/- arg -/
+    42
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      type: (app fn: (identifier) arg: (identifier))
+      body: (do_block
+        stmt: (app
+          fn: (identifier)
+          (block_comment)
+          arg: (num_lit))))))
+
+==============
+Sloplint: outdented comment before a minus statement
+==============
+
+def f : Int := do
+  x
+-- note
+  -α
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      type: (identifier)
+      body: (do_block
+        stmt: (identifier)
+        (line_comment)
+        stmt: (unary_op rhs: (identifier))))))
+
+==============
+Sloplint: outdented doc after nested do blocks
+==============
+
+def f : IO Nat := do
+  do
+    pure 1
+/-- Second. -/
+def g := 2
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      type: (app fn: (identifier) arg: (identifier))
+      body: (do_block
+        stmt: (do_block
+          stmt: (app fn: (identifier) arg: (num_lit))))))
+  (doc_comment)
+  (declaration
+    (def name: (identifier) body: (num_lit))))
+
+==============
+Sloplint: code after a multiline comment closes two do blocks
+==============
+
+def f := do
+  do
+      do
+        x
+    /- note
+
+    /- deeper -/
+-/y
+  z
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      body: (do_block
+        stmt: (do_block
+          stmt: (do_block
+            stmt: (identifier)
+            (block_comment)))
+        stmt: (identifier)
+        stmt: (identifier)))))
+
+==============
+Sloplint: code after a block comment aligns inside or dedents between levels
+==============
+
+def f := do
+  do
+            x
+  /- a -/   y
+  /- b -/ z
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      body: (do_block
+        stmt: (do_block
+          stmt: (identifier)
+          (block_comment)
+          stmt: (identifier)
+          (block_comment))
+        stmt: (identifier)))))
+
+==============
+Sloplint: dedent before a block-commented catch keeps the catch body whole
+==============
+
+def f : IO Unit := do
+  try
+              x
+  /- c -/ catch e =>
+      foo bar
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      type: (app fn: (identifier) arg: (identifier))
+      body: (do_block
+        stmt: (do_try
+          stmt: (identifier)
+          (block_comment)
+          name: (identifier)
+          body: (app fn: (identifier) arg: (identifier)))))))

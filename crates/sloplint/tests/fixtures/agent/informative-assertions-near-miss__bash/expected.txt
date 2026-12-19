@@ -1,0 +1,6 @@
+# Near-miss: a message comes before the condition, and shell tests or computed
+# conditions are not bare names. A call before the loader, a shadowed command,
+# or a shUnit2 load that is not the final literal source is not proved.
+# alias, eval, or a source inside a function can rebind the checks at run time,
+# also through builtin, command, or an escaped name. Unquoted variables and
+# positionals can split or vanish, and other shUnit2 checks are not modeled.

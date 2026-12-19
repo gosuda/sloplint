@@ -1,1 +1,1 @@
-# Quint has no assert construct, so assertion checks stay silent.
+# Quint's unary assert has no failure-message argument, even for a bare name or equality.

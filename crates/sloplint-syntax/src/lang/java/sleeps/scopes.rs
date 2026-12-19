@@ -6,25 +6,39 @@ use crate::hooks::{
 };
 use crate::lang::scala;
 
-pub(super) fn shadowed(
+pub(in crate::lang) fn shadowed(
     cx: &Cx<'_, '_>,
     call: Node<'_>,
     name: &'static str,
     import_kind: &str,
 ) -> bool {
     let offset = call.start_byte();
-    let mut child_kind = call.kind();
+    let mut child = call;
+    let mut grandchild = call;
+    let mut has_instance = true;
     let mut initializer = false;
     cx.ancestors().any(|scope| {
-        let child = std::mem::replace(&mut child_kind, scope.kind());
+        let member = std::mem::replace(&mut child, scope);
+        let nested = std::mem::replace(&mut grandchild, member);
         match scope.kind() {
             "class_body" | "enum_class_body" => {
-                initializer = matches!(child, "anonymous_initializer" | "property_declaration");
+                has_instance &= captures_instance(member, nested, cx);
+                initializer = member.kind() == "anonymous_initializer"
+                    || (member.kind() == "property_declaration"
+                        && !matches!(nested.kind(), "getter" | "setter"));
+                if !has_instance {
+                    return false;
+                }
             }
             "class_declaration" => {
+                if !has_instance {
+                    return false;
+                }
                 let in_constructor =
-                    matches!(child, "primary_constructor" | "delegation_specifiers")
-                        || (matches!(child, "class_body" | "enum_class_body") && initializer);
+                    matches!(
+                        member.kind(),
+                        "primary_constructor" | "delegation_specifiers"
+                    ) || (matches!(member.kind(), "class_body" | "enum_class_body") && initializer);
                 if in_constructor && constructor_shadows(cx, scope, name, offset) {
                     return true;
                 }
@@ -61,6 +75,23 @@ pub(super) fn shadowed(
             .sleep_shadow_start(scope, name, || binding_start(cx, scope, name, import_kind))
             .is_some_and(|start| start <= offset)
     })
+}
+
+pub(in crate::lang) fn captures_instance(
+    member: Node<'_>,
+    child: Node<'_>,
+    cx: &Cx<'_, '_>,
+) -> bool {
+    match member.kind() {
+        "companion_object" | "object_declaration" => false,
+        "enum_entry" => child.kind() == "class_body",
+        "class_declaration" => first_of_kind(member, &["modifiers"]).is_some_and(|modifiers| {
+            any_named_child(modifiers, |modifier| {
+                modifier.kind() == "class_modifier" && text(cx, modifier) == "inner"
+            })
+        }),
+        _ => true,
+    }
 }
 
 fn constructor_shadows(
@@ -188,7 +219,6 @@ fn declares(cx: &Cx<'_, '_>, item: Node<'_>, name: &str) -> bool {
         | "trait_definition"
         | "enum_definition"
         | "package_object"
-        | "type_definition"
         | "given_definition"
         | "function_definition"
         | "function_declaration" => {

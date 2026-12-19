@@ -67,6 +67,46 @@ fn params_of<'a>(analysis: &'a Analysis<'a>, function: &str) -> Vec<(&'a str, Op
 }
 
 #[test]
+fn constructor_prologues_preserve_both_delegation_forms() {
+    let analysis = run_clean(concat!(
+        "class Base { Base(int value) {} }\n",
+        "class Child extends Base {\n",
+        "  Child(int raw) { int n = Math.abs(raw); super(n); done(); }\n",
+        "  Child(String text) { int n = text.length(); this(n); }\n",
+        "  void done() {}\n",
+        "}\n",
+    ));
+    assert_eq!(
+        function_names(&analysis),
+        ["Base", "Child", "Child", "done"]
+    );
+    let calls: Vec<_> = analysis
+        .facts
+        .calls
+        .iter()
+        .map(|call| call.callee)
+        .collect();
+    assert_eq!(calls, ["Math.abs", "done", "text.length"]);
+}
+
+#[test]
+fn constructor_invocations_remain_unique_and_top_level() {
+    for body in [
+        "int n = 1; super(n); this();",
+        "int n = 1; { super(n); }",
+        "int n = 1; super(n)",
+    ] {
+        let source = format!("class Child {{ Child() {{ {body} }} }}");
+        assert!(run(&source).parse_error.is_some(), "{body}");
+    }
+    assert!(
+        run("class Child { void f() { int n = 1; super(n); } }")
+            .parse_error
+            .is_some()
+    );
+}
+
+#[test]
 fn annotation_before_ellipsis_parses() {
     let analysis = run_clean("void m(String @N ... xs) {\n}\n");
     assert_eq!(function_names(&analysis), ["m"]);
@@ -151,4 +191,61 @@ fn invalid_varargs_still_report_parse_errors() {
         analysis.parse_error.is_some(),
         "a doubled ellipsis must still report a parse error"
     );
+}
+
+#[test]
+fn contextual_when_names_parse_and_lower() {
+    let analysis = run_clean(
+        "class C {\n  boolean check(Object o) { return o instanceof String when && !when.isEmpty(); }\n  void loop(String[] xs) { for (String when : xs) when.strip(); }\n  void ordinary() {}\n}",
+    );
+    assert_eq!(function_names(&analysis), ["check", "loop", "ordinary"]);
+}
+
+#[test]
+fn java_identifier_characters_and_repeated_unicode_markers_parse() {
+    let source = concat!(
+        r#"class C { String £text() { return "a\uu0020b\uuuu0041"; }"#,
+        " int ‿price(int €cost) { return €cost; }",
+        " int read(int va\u{200b}lue) { return value; } }",
+    );
+    let analysis = run_clean(source);
+    assert_eq!(function_names(&analysis), ["£text", "‿price", "read"]);
+}
+
+#[test]
+fn malformed_when_names_and_unicode_escape_report_parse_errors() {
+    for source in [
+        "class C { void m(String[] xs) { for (String when : ) {} } }",
+        "class C { int m(Object o) { return switch (o) { case String s when -> 1; default -> 0; }; } }",
+        r##"class C { String m() { return "\uuu001"; } }"##,
+        "class C { int \u{200b}value; }",
+        "class C { int \u{0301}name; }",
+        "class C { int m\u{00b7}x; }",
+    ] {
+        assert!(run(source).parse_error.is_some(), "{source}");
+    }
+}
+
+#[test]
+fn literal_escapes_respect_delimiters() {
+    let source = concat!(
+        "class Escapes {\n",
+        "  char marker = '\\377';\n",
+        "  String octal = \"\\477\";\n",
+        "  String block = \"\"\"\n\\uuuu0041\\\nline\n\"\"\";\n",
+        "  void after() {}\n}\n",
+    );
+    assert_eq!(function_names(&run_clean(source)), ["after"]);
+    for field in [
+        r#"char c = '\477';"#,
+        r#"String s = "\u{41}";"#,
+        "String s = \"\"\"\n\\uuu012\n\"\"\";",
+        r#"String s = "\q";"#,
+        "String s = \"first\nsecond\";",
+    ] {
+        assert!(
+            run(&format!("class C {{ {field} }}")).parse_error.is_some(),
+            "{field}"
+        );
+    }
 }

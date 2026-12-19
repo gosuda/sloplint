@@ -1,0 +1,3 @@
+# Every branch below keeps its `else` for a reason: the value is used,
+# the chain tests another condition, the exit is missing, or the exit is
+# scoped to another object.

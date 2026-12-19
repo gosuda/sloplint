@@ -1,0 +1,1 @@
+# Near-miss: each handler logs then recovers, wraps into a different error, or rethrows without logging; none logs and rethrows the same error.

@@ -1,0 +1,11 @@
+package clocks
+
+import "time"
+
+type clock interface {
+	Sleep(time.Duration)
+}
+
+func advance(time clock) {
+	time.Sleep(1)
+}

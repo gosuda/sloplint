@@ -370,6 +370,10 @@
         {
           "type": "expression",
           "named": true
+        },
+        {
+          "type": "if_type_expression",
+          "named": true
         }
       ]
     }
@@ -1111,6 +1115,10 @@
             "named": true
           },
           {
+            "type": "error_set_declaration",
+            "named": true
+          },
+          {
             "type": "if_type_expression",
             "named": true
           },
@@ -1225,7 +1233,7 @@
     "fields": {},
     "children": {
       "multiple": true,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "comptime_declaration",
@@ -1495,6 +1503,10 @@
             "named": true
           },
           {
+            "type": "error_union_type",
+            "named": true
+          },
+          {
             "type": "if_type_expression",
             "named": true
           },
@@ -1556,6 +1568,10 @@
         "types": [
           {
             "type": "comptime_type_expression",
+            "named": true
+          },
+          {
+            "type": "error_union_type",
             "named": true
           },
           {
@@ -1918,7 +1934,7 @@
     "fields": {},
     "children": {
       "multiple": true,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "comptime_declaration",
@@ -2041,6 +2057,10 @@
         {
           "type": "expression",
           "named": true
+        },
+        {
+          "type": "if_type_expression",
+          "named": true
         }
       ]
     }
@@ -2129,6 +2149,10 @@
           "named": true
         },
         {
+          "type": "if_type_expression",
+          "named": true
+        },
+        {
           "type": "type_expression",
           "named": true
         }
@@ -2196,7 +2220,7 @@
     "fields": {},
     "children": {
       "multiple": true,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "comptime_declaration",
@@ -2399,7 +2423,7 @@
     "fields": {},
     "children": {
       "multiple": true,
-      "required": true,
+      "required": false,
       "types": [
         {
           "type": "comptime_declaration",

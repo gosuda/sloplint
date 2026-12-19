@@ -1,0 +1,4 @@
+model/aliased.als:6 info complexity/boolean-params
+model/flags.als:6 info complexity/boolean-params
+model/qualified.als:6 info complexity/boolean-params
+model/receiver.als:4 info complexity/boolean-params

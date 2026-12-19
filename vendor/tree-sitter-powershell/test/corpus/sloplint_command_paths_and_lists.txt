@@ -1,0 +1,174 @@
+====================
+Absolute executable path on the right of an assignment
+====================
+
+$result = /bin/bash -c $cmd
+
+---
+
+(program
+  (statement_list
+    (pipeline
+      (assignment_expression
+        (left_assignment_expression
+          (logical_expression
+            (bitwise_expression
+              (comparison_expression
+                (additive_expression
+                  (multiplicative_expression
+                    (format_expression
+                      (range_expression
+                        (array_literal_expression
+                          (unary_expression
+                            (variable)))))))))))
+        (assignement_operator)
+        value: (pipeline
+          (pipeline_chain
+            (command
+              command_name: (command_name)
+              command_elements: (command_elements
+                (command_argument_sep)
+                (command_parameter)
+                (command_argument_sep)
+                (array_literal_expression
+                  (unary_expression
+                    (variable)))))))))))
+
+====================
+Absolute executable path after a pipe
+====================
+
+Get-Item | /bin/cat
+
+---
+
+(program
+  (statement_list
+    (pipeline
+      (pipeline_chain
+        (command
+          command_name: (command_name)
+          command_elements: (command_elements
+            (command_argument_sep)))
+        (command
+          command_name: (command_name))))))
+
+====================
+Whitespace before a later property comma stays in one list
+====================
+
+Select-Object A, B , C
+
+---
+
+(program
+  (statement_list
+    (pipeline
+      (pipeline_chain
+        (command
+          command_name: (command_name)
+          command_elements: (command_elements
+            (command_argument_sep)
+            (array_literal_expression
+              (generic_token)
+              (generic_token)
+              (generic_token))))))))
+
+====================
+Whitespace before the first comma between variable arguments
+====================
+
+Select-Object $a , $b
+
+---
+
+(program
+  (statement_list
+    (pipeline
+      (pipeline_chain
+        (command
+          command_name: (command_name)
+          command_elements: (command_elements
+            (command_argument_sep)
+            (array_literal_expression
+              (unary_expression
+                (variable))
+              (unary_expression
+                (variable)))))))))
+
+====================
+Block comment before a property comma remains in the array
+====================
+
+Select-Object A, B <#note#> , C
+
+---
+
+(program
+  (statement_list
+    (pipeline
+      (pipeline_chain
+        (command
+          command_name: (command_name)
+          command_elements: (command_elements
+            (command_argument_sep)
+            (array_literal_expression
+              (generic_token)
+              (generic_token)
+              (comment)
+              (generic_token))))))))
+
+====================
+An absolute path does not supply a missing pipeline command
+:error
+====================
+
+/usr/bin/tool |
+
+---
+
+====================
+Division still requires a right operand
+:error
+====================
+
+$q = 4 /
+
+---
+
+====================
+No implicit continuation before a comma on the next line
+:error
+====================
+
+Select-Object A, B
+ , C
+
+---
+
+====================
+A command list cannot end in a spaced comma
+:error
+====================
+
+Select-Object A, B ,
+
+---
+
+====================
+A second comma cannot start a command argument word
+:error
+====================
+
+Select-Object A, B ,,C
+
+---
+
+====================
+A second comma cannot start a unary command argument
+:error
+====================
+
+Select-Object A, B , ,$x
+
+---

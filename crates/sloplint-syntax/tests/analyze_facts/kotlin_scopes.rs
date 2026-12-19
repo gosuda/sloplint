@@ -15,6 +15,15 @@ fn named_all<'a>(found: &'a [MutBinding<'a>], name: &str) -> Vec<&'a MutBinding<
         .collect()
 }
 
+fn kotlin_sleep_lines(source: &str) -> Vec<u32> {
+    run_clean(Lang::Kotlin, "case.kt", source)
+        .facts
+        .blocking_sleeps
+        .into_iter()
+        .map(|pos| pos.line)
+        .collect()
+}
+
 #[test]
 fn block_local_ends_at_block_exit() {
     let source = "fun f(c: Boolean): Int {\n    var n = 0\n    if (c) {\n        var n = 1\n        n++\n    }\n    n += 10\n    return n\n}\n";
@@ -185,4 +194,92 @@ fn lambda_local_ends_at_lambda_exit() {
             "lambda local keeps only its own write: {found:?}"
         );
     });
+}
+
+#[test]
+fn function_parameter_thread_shadows_only_its_own_function() {
+    let source =
+        "fun helper(Thread: Fake) { Thread.sleep(8L) }\nfun waits() { Thread.sleep(5L) }\n";
+    assert_eq!(
+        kotlin_sleep_lines(source),
+        [2],
+        "parameter Thread masks its own body only, sibling unqualified Thread.sleep still flags"
+    );
+}
+
+#[test]
+fn nested_lambda_capturing_parameter_thread_stays_shadowed() {
+    let source = "fun helper(Thread: Fake) {\n    val run = { Thread.sleep(8L) }\n    run()\n}\nfun waits() { Thread.sleep(5L) }\n";
+    assert_eq!(
+        kotlin_sleep_lines(source),
+        [5],
+        "lambda capturing the parameter stays shadowed, sibling Thread.sleep still flags"
+    );
+}
+
+#[test]
+fn lambda_parameter_and_import_alias_thread_shadow_only_their_scope() {
+    let lambda_source =
+        "fun waits() {\n    register { Thread -> Thread.sleep(8L) }\n    Thread.sleep(5L)\n}\n";
+    assert_eq!(
+        kotlin_sleep_lines(lambda_source),
+        [3],
+        "lambda parameter Thread masks the lambda body only"
+    );
+    let alias_source = "import java.lang.Thread as T\nfun helper(T: Fake) { T.sleep(8L) }\nfun waits() { T.sleep(5L) }\n";
+    assert_eq!(
+        kotlin_sleep_lines(alias_source),
+        [3],
+        "parameter named as the import alias masks its own body only"
+    );
+}
+
+#[test]
+fn class_parameter_thread_shadows_only_its_class() {
+    let source = "class Holder(val Thread: Fake) { fun inside() { Thread.sleep(8L) } }\nfun waits() { Thread.sleep(5L) }\n";
+    assert_eq!(
+        kotlin_sleep_lines(source),
+        [2],
+        "class parameter Thread masks calls inside its class only, sibling Thread.sleep still flags"
+    );
+}
+
+#[test]
+fn companion_thread_masks_only_its_enclosing_class() {
+    let source = "class Holder {\n    companion object { val Thread = Fake() }\n    fun check() { Thread.sleep(1L) }\n}\nclass Sibling { fun check() = Thread.sleep(2L) }\n";
+    assert_eq!(kotlin_sleep_lines(source), [5]);
+}
+
+#[test]
+fn forward_thread_properties_mask_only_their_object_or_enum() {
+    for declaration in ["val x = object {", "enum class Holder { A;"] {
+        let source = format!(
+            "{declaration}\n    fun check() = Thread.sleep(1L)\n    val Thread = Fake()\n}}\nfun waits() = Thread.sleep(2L)\n"
+        );
+        assert_eq!(kotlin_sleep_lines(&source), [5], "{declaration}");
+    }
+}
+
+#[test]
+fn enum_entry_sees_forward_properties_in_its_body_not_its_arguments() {
+    let source = "enum class Holder(val result: Unit) {\n    A(Thread.sleep(1L)) {\n        override fun check() = Thread.sleep(2L)\n    };\n    abstract fun check()\n    val Thread = Fake()\n}\n";
+    assert_eq!(kotlin_sleep_lines(source), [2]);
+}
+
+#[test]
+fn plain_constructor_parameter_masks_initializers_not_methods_or_accessors() {
+    let source = "class Holder(Thread: Fake) {\n    val result = Thread.sleep(1L)\n    init { Thread.sleep(2L) }\n    val delay get() = Thread.sleep(3L)\n    fun check() = Thread.sleep(4L)\n}\n";
+    assert_eq!(kotlin_sleep_lines(source), [4, 5]);
+}
+
+#[test]
+fn constructor_property_requires_an_enclosing_instance() {
+    let source = "class Holder(val Thread: Fake) {\n    companion object { fun check() = Thread.sleep(1L) }\n    class Nested { fun check() = Thread.sleep(2L) }\n    inner class Inner { fun check() = Thread.sleep(3L) }\n}\n";
+    assert_eq!(kotlin_sleep_lines(source), [2, 3]);
+}
+
+#[test]
+fn constructor_thread_masks_later_defaults_and_super_arguments_only() {
+    let source = "class Holder(\n    val first: Unit = Thread.sleep(1L),\n    Thread: Fake,\n    val second: Unit = Thread.sleep(2L)\n) : Base(Thread.sleep(3L))\n";
+    assert_eq!(kotlin_sleep_lines(source), [2]);
 }

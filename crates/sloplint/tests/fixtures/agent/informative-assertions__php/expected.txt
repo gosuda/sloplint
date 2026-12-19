@@ -1,1 +1,2 @@
 src/checks.php:3 info agent/informative-assertions
+src/checks.php:7 info agent/informative-assertions

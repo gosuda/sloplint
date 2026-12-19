@@ -16,8 +16,7 @@ tee -a $c >/dev/null <<<"x $y"
         (variable_name)))
     (file_redirect
       (word))
-    (ERROR)
-    (file_redirect
+    (herestring_redirect
       (string
         (string_content)
         (simple_expansion
@@ -40,8 +39,7 @@ cat >f <<<x >g
     (file_redirect
       (file_descriptor)
       (number))
-    (ERROR)
-    (file_redirect
+    (herestring_redirect
       (word)))
   (redirected_statement
     (command
@@ -49,11 +47,32 @@ cat >f <<<x >g
         (word)))
     (file_redirect
       (word))
-    (ERROR)
-    (file_redirect
+    (herestring_redirect
       (word))
     (file_redirect
       (word))))
+
+================================================================================
+Here-string with a descriptor and continued word after a file redirect
+================================================================================
+
+cat >f 3<<<\
+  "$input"
+
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    (command
+      (command_name
+        (word)))
+    (file_redirect
+      (word))
+    (herestring_redirect
+      (file_descriptor)
+      (string
+        (simple_expansion
+          (variable_name))))))
 
 ================================================================================
 Read-write redirect
@@ -68,9 +87,9 @@ exec 3<>file
   (redirected_statement
     (command
       (command_name
-        (word))
-      (number))
+        (word)))
     (file_redirect
+      (file_descriptor)
       (string
         (expansion
           (variable_name))
@@ -93,21 +112,20 @@ Y=a >f
 --------------------------------------------------------------------------------
 
 (program
-  (command
+  (redirected_statement
     (variable_assignment
       (variable_name)
       (string
         (string_content)))
     (file_redirect
       (file_descriptor)
-      (word))
+      (word)))
+  (redirected_statement
     (variable_assignment
       (variable_name)
       (word))
     (file_redirect
-      (word))
-    (command_name
-      (MISSING word))))
+      (word))))
 
 ================================================================================
 Assignment with a redirect in a list
@@ -123,16 +141,14 @@ Y="a" && Y+=" b" 2>/dev/null
       (variable_name)
       (string
         (string_content)))
-    (command
+    (redirected_statement
       (variable_assignment
         (variable_name)
         (string
           (string_content)))
       (file_redirect
         (file_descriptor)
-        (word))
-      (command_name
-        (MISSING word)))))
+        (word)))))
 
 ================================================================================
 Assignment with a here-string
@@ -143,14 +159,105 @@ Y=a <<<x
 --------------------------------------------------------------------------------
 
 (program
-  (command
+  (redirected_statement
     (variable_assignment
       (variable_name)
       (word))
     (herestring_redirect
+      (word))))
+
+================================================================================
+A redirected assignment ends before the next command
+================================================================================
+
+Y=a >f
+other
+
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    body: (variable_assignment
+      name: (variable_name)
+      value: (word))
+    redirect: (file_redirect
+      destination: (word)))
+  (command
+    name: (command_name
+      (word))))
+
+================================================================================
+A redirected assignment can end after several redirects
+================================================================================
+
+Y=a 2>f 3>g
+Y=a <<<x >f
+other
+
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    body: (variable_assignment
+      name: (variable_name)
+      value: (word))
+    redirect: (file_redirect
+      descriptor: (file_descriptor)
+      destination: (word))
+    redirect: (file_redirect
+      descriptor: (file_descriptor)
+      destination: (word)))
+  (redirected_statement
+    body: (variable_assignment
+      name: (variable_name)
+      value: (word))
+    redirect: (herestring_redirect
       (word))
-    (command_name
-      (MISSING word))))
+    redirect: (file_redirect
+      destination: (word)))
+  (command
+    name: (command_name
+      (word))))
+
+================================================================================
+Assignments and redirects in any order without a command
+================================================================================
+
+>f A=1
+A=1 >f B=2
+2>/dev/null A=1 >g
+other
+
+--------------------------------------------------------------------------------
+
+(program
+  (redirected_statement
+    redirect: (file_redirect
+      destination: (word))
+    (variable_assignment
+      name: (variable_name)
+      value: (number)))
+  (redirected_statement
+    body: (variable_assignment
+      name: (variable_name)
+      value: (number))
+    redirect: (file_redirect
+      destination: (word))
+    (variable_assignment
+      name: (variable_name)
+      value: (number)))
+  (redirected_statement
+    redirect: (file_redirect
+      descriptor: (file_descriptor)
+      destination: (word))
+    (variable_assignment
+      name: (variable_name)
+      value: (number))
+    redirect: (file_redirect
+      destination: (word)))
+  (command
+    name: (command_name
+      (word))))
 
 ================================================================================
 Assignment with redirect before a command name

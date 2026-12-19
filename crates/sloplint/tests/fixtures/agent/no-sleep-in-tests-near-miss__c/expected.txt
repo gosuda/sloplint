@@ -1,0 +1,1 @@
+# Near-miss: zero delays, file-local or parameter shadows, missing system header, and production code stay silent.

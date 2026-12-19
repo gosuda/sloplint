@@ -1,0 +1,1 @@
+# Plain and own-name imports keep their name, core:crypto/hash needs an alias because core:hash already binds hash, and libc names a foreign library.

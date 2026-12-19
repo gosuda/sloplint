@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::callee::CalleePattern;
+use crate::callee::{CalleePattern, strip_comments};
 use crate::config::Strictness;
-use crate::facts::{ArgShape, Call, FileFacts};
+use crate::facts::{ArgShape, Call, CallKind, FileFacts};
 use crate::finding::{Confidence, Finding, Level, Severity};
 use crate::lang::Lang;
 use crate::role::{RolePolicy, Shift};
@@ -93,7 +93,7 @@ impl FileRule for ContiguousLogLiteral {
             if !is_log_call(patterns, facts.lang, call) {
                 continue;
             }
-            let Some(reason) = self.reason(call) else {
+            let Some(reason) = self.reason(facts.lang, call) else {
                 continue;
             };
             out.push(Finding::at(
@@ -112,11 +112,15 @@ impl FileRule for ContiguousLogLiteral {
 }
 
 impl ContiguousLogLiteral {
-    fn reason(&self, call: &Call<'_>) -> Option<String> {
-        if call.args.is_empty() {
+    fn reason(&self, lang: Lang, call: &Call<'_>) -> Option<String> {
+        let args = match printf_format_index(lang, call) {
+            Some(index) => call.args.get(index..=index).unwrap_or_default(),
+            None => call.args.as_slice(),
+        };
+        if args.is_empty() {
             return Some("no message".to_string());
         }
-        for arg in &call.args {
+        for arg in args {
             match &arg.shape {
                 ArgShape::Str { longest_static } | ArgShape::Concat { longest_static } => {
                     if *longest_static < self.min_len {
@@ -135,6 +139,41 @@ impl ContiguousLogLiteral {
     }
 }
 
+fn printf_format_index(lang: Lang, call: &Call<'_>) -> Option<usize> {
+    if call.kind != CallKind::Plain
+        || !call.is_simple_path
+        || !matches!(lang, Lang::C | Lang::ObjC | Lang::Cpp)
+    {
+        return None;
+    }
+    let stripped = strip_comments(call.callee, lang);
+    let callee = stripped.as_deref().unwrap_or(call.callee).trim();
+    if lang == Lang::ObjC && call.callee_root != Some(callee) {
+        return None;
+    }
+    let path = if lang == Lang::Cpp {
+        callee.strip_prefix("::").unwrap_or(callee).trim_start()
+    } else {
+        callee
+    };
+    if matches!(path, "warn" | "warnx") {
+        return Some(0);
+    }
+    let name = if lang == Lang::Cpp
+        && let Some((scope, name)) = path.split_once("::")
+        && scope.trim_end() == "std"
+    {
+        name.trim_start()
+    } else {
+        path
+    };
+    match name {
+        "printf" => Some(0),
+        "fprintf" => Some(1),
+        _ => None,
+    }
+}
+
 fn is_log_call(patterns: &[CalleePattern], lang: Lang, call: &Call<'_>) -> bool {
     for pattern in patterns {
         if pattern.matches(call.callee, call.kind, lang) {
@@ -147,7 +186,7 @@ fn is_log_call(patterns: &[CalleePattern], lang: Lang, call: &Call<'_>) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::facts::{Arg, CallKind, Pos};
+    use crate::facts::{Arg, Pos};
     use crate::lang::Lang;
     use crate::role::CodeRole;
 
@@ -196,6 +235,8 @@ mod tests {
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
@@ -203,6 +244,7 @@ mod tests {
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
             body_comments: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         }
@@ -305,6 +347,105 @@ mod tests {
     fn receiver_then_literal_passes() {
         let out = check(&rule(), vec![call(vec![ident_arg("err"), str_arg(20)])]);
         assert!(out.is_empty(), "literals after a receiver pass: {out:?}");
+    }
+
+    #[test]
+    fn printf_data_literal_cannot_replace_a_dynamic_format() {
+        let rule = rule();
+        for (lang, callee, root) in [
+            (Lang::C, "printf", "printf"),
+            (Lang::C, "warn", "warn"),
+            (Lang::C, "warnx", "warnx"),
+            (Lang::Cpp, "printf", "printf"),
+            (Lang::Cpp, "::printf", "printf"),
+            (Lang::Cpp, "std::printf", "std"),
+            (Lang::Cpp, "::std::printf", "std"),
+            (Lang::Cpp, "std/*note*/::printf", "std"),
+            (Lang::Cpp, "std::/*note*/printf", "std"),
+            (Lang::Cpp, ":: /*note*/ std // note\n :: printf", "std"),
+            (Lang::Cpp, "warn", "warn"),
+            (Lang::Cpp, "warnx", "warnx"),
+            (Lang::Cpp, "::warn", "warn"),
+            (Lang::Cpp, ":: /* note */ warnx", "warnx"),
+            (Lang::ObjC, "printf", "printf"),
+            (Lang::ObjC, "warn", "warn"),
+            (Lang::ObjC, "warnx", "warnx"),
+        ] {
+            let mut log = Call {
+                callee,
+                kind: CallKind::Plain,
+                callee_root: Some(root),
+                ..call(vec![ident_arg("path"), str_arg(14)])
+            };
+            assert_eq!(
+                rule.reason(lang, &log).as_deref(),
+                Some("dynamic message"),
+                "{lang:?} {callee}"
+            );
+            log.args.swap(0, 1);
+            assert_eq!(rule.reason(lang, &log), None, "{lang:?} {callee}");
+        }
+    }
+
+    #[test]
+    fn configured_fprintf_checks_only_the_format_after_the_stream() {
+        let rule = rule();
+        for (lang, callee, root) in [
+            (Lang::C, "fprintf", "fprintf"),
+            (Lang::Cpp, "fprintf", "fprintf"),
+            (Lang::Cpp, "::std /*note*/ :: /*note*/ fprintf", "std"),
+            (Lang::ObjC, "fprintf", "fprintf"),
+        ] {
+            let mut log = Call {
+                callee,
+                kind: CallKind::Plain,
+                callee_root: Some(root),
+                ..call(vec![ident_arg("stderr"), ident_arg("path"), str_arg(14)])
+            };
+            assert_eq!(
+                rule.reason(lang, &log).as_deref(),
+                Some("dynamic message"),
+                "{lang:?} {callee}"
+            );
+            log.args.swap(1, 2);
+            assert_eq!(rule.reason(lang, &log), None, "{lang:?} {callee}");
+        }
+    }
+
+    #[test]
+    fn unrelated_printf_calls_still_allow_a_receiver_before_the_literal() {
+        let rule = rule();
+        for (lang, callee, callee_root, is_simple_path) in [
+            (Lang::Cpp, "logger.printf", Some("logger"), true),
+            (Lang::Cpp, "custom::printf", Some("custom"), true),
+            (Lang::Cpp, "spdlog::warn", Some("spdlog"), true),
+            (Lang::Cpp, "std::warn", Some("std"), true),
+            (Lang::Cpp, "::std::warn", Some("std"), true),
+            (
+                Lang::Cpp,
+                ":: /* note */ custom::warnx",
+                Some("custom"),
+                true,
+            ),
+            (Lang::Cpp, "custom/*note*/::warnx", Some("custom"), true),
+            (Lang::Cpp, "logger.warn", Some("logger"), true),
+            (Lang::C, "logger->warnx", Some("logger"), true),
+            (Lang::ObjC, "warn", Some("logger"), true),
+            (Lang::ObjC, "warnx", Some("logger"), true),
+            (Lang::Rust, "warn", Some("warn"), true),
+            (Lang::Cpp, "printf", None, false),
+            (Lang::ObjC, "printf", Some("logger"), true),
+            (Lang::Bash, "printf", Some("printf"), true),
+        ] {
+            let log = Call {
+                callee,
+                kind: CallKind::Plain,
+                callee_root,
+                is_simple_path,
+                ..call(vec![ident_arg("receiver"), str_arg(14)])
+            };
+            assert_eq!(rule.reason(lang, &log), None, "{lang:?} {callee}");
+        }
     }
 
     #[test]

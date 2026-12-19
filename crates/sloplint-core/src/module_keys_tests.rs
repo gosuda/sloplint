@@ -40,9 +40,45 @@ fn nested_rust_module_matches_its_import() {
 #[test]
 fn python_double_dot_resolves_against_importer_dir() {
     assert_eq!(
+        import_keys(Lang::Python, "src/app/main.py", "..util"),
+        library_keys(Lang::Python, "src/util.py")
+    );
+    assert_eq!(
         import_keys(Lang::Python, "tests/unit/test_x.py", "..core"),
         ["core"]
     );
+}
+
+#[test]
+fn escaping_relative_imports_credit_no_in_root_module() {
+    for (lang, importer, path) in [
+        (Lang::TypeScript, "src/a.test.ts", "shared/util.ts"),
+        (Lang::Tsx, "src/a.test.tsx", "shared/util.tsx"),
+        (Lang::JavaScript, "src/a.test.js", "shared/util.js"),
+        (Lang::Nim, "src/test_a.nim", "shared/util.nim"),
+    ] {
+        assert!(
+            import_keys(lang, importer, "../../shared/util").is_empty(),
+            "{lang:?}"
+        );
+        assert_eq!(
+            import_keys(lang, importer, "../shared/util"),
+            library_keys(lang, path),
+            "{lang:?}"
+        );
+    }
+    assert!(import_keys(Lang::TypeScript, "a.ts", "../util").is_empty());
+    assert_eq!(
+        import_keys(Lang::TypeScript, "src/a.ts", "../util"),
+        ["util"]
+    );
+    assert!(import_keys(Lang::Python, "src/a_test.py", "...shared.util").is_empty());
+    assert_eq!(
+        import_keys(Lang::Python, "src/a_test.py", "..shared.util"),
+        library_keys(Lang::Python, "shared/util.py")
+    );
+    assert!(import_keys(Lang::Python, "a_test.py", "..util").is_empty());
+    assert_eq!(import_keys(Lang::Python, "a_test.py", ".util"), ["util"]);
 }
 
 #[test]

@@ -1,1 +1,1 @@
-# Near-miss: pub traits, two impls, and a generic blanket impl never fire.
+# Near-miss: pub traits, multiple concrete or generic-Self impls, and blanket impls never fire.

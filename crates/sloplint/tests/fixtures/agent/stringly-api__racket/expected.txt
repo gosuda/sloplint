@@ -1,0 +1,2 @@
+# Positive: an exported Typed Racket function with three consecutive required String parameters.
+src/route.rkt:3 info agent/stringly-api

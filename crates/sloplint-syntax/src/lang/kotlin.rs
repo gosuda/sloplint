@@ -1,17 +1,20 @@
 use sloplint_core::facts::{
     AmbientKind, Assertion, FieldCopy, Handler, Import, Pos, Visibility, WildcardArm,
 };
+use sloplint_core::role::CodeRole;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    CallHead, Container, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, any_named_child,
-    first_of_kind, named_children, text,
+    CallHead, Container, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, named_children, text,
 };
 use crate::spec::Role;
 
+mod barrel;
 mod calls;
+mod flow;
 mod funcs;
 mod items;
+mod sleeps;
 
 pub(crate) static TABLE: &[(&str, Role)] = &[
     ("function_declaration", Role::Function),
@@ -85,30 +88,79 @@ pub(crate) fn first_code(n: Node<'_>) -> Option<Node<'_>> {
     })
 }
 
-pub(crate) fn modifiers_of(n: Node<'_>) -> Option<Node<'_>> {
-    first_of_kind(n, &["modifiers"])
+struct Modifiers {
+    visibility: Visibility,
+    protected: bool,
+    is_abstract: bool,
+    is_override: bool,
+    is_decorated: bool,
+    is_deprecated: bool,
+    role: Option<CodeRole>,
 }
 
-pub(crate) fn has_modifier_word(cx: &Cx<'_, '_>, n: Node<'_>, word: &str) -> bool {
-    modifiers_of(n).is_some_and(|modifiers| {
-        (0..modifiers.child_count())
-            .filter_map(|i| modifiers.child(i))
-            .any(|child| text(cx, child) == word)
-    })
+impl Modifiers {
+    fn add_annotations(&mut self, cx: &Cx<'_, '_>, annotation: Node<'_>) {
+        self.is_decorated = true;
+        let mut cursor = annotation.walk();
+        let names = annotation.named_children(&mut cursor).filter_map(|entry| {
+            let ty = match entry.kind() {
+                "user_type" => entry,
+                "constructor_invocation" => crate::hooks::first_of_kind(entry, &["user_type"])?,
+                _ => return None,
+            };
+            crate::hooks::rfind_named_child(ty, |part| part.kind() == "identifier")
+        });
+        for name in names {
+            match text(cx, name) {
+                "Deprecated" => self.is_deprecated = true,
+                "Benchmark" if self.role.is_none() => self.role = Some(CodeRole::Bench),
+                name if TEST_ANNOTATIONS.contains(&name) => self.role = Some(CodeRole::Test),
+                _ => {}
+            }
+        }
+    }
 }
 
-pub(crate) fn annotation_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<&'s str> {
-    let Some(modifiers) = modifiers_of(n) else {
-        return Vec::new();
+fn modifiers_of(cx: &Cx<'_, '_>, n: Node<'_>) -> Modifiers {
+    let mut result = Modifiers {
+        visibility: Visibility::Exported,
+        protected: false,
+        is_abstract: false,
+        is_override: false,
+        is_decorated: false,
+        is_deprecated: false,
+        role: None,
     };
-    named_children(modifiers)
-        .into_iter()
-        .filter(|child| child.kind() == "annotation")
-        .map(|child| {
-            let bare = text(cx, child).trim_start_matches('@');
-            crate::hooks::last_segment(bare.split('(').next().unwrap_or(""), &["."])
+    let groups = (0..n.child_count())
+        .filter_map(|i| n.child(i))
+        .take_while(|child| {
+            matches!(child.kind(), "modifiers" | "context_parameters") || is_comment(*child)
         })
-        .collect()
+        .filter(|child| child.kind() == "modifiers");
+    for group in groups {
+        for part in (0..group.child_count()).filter_map(|i| group.child(i)) {
+            match (part.kind(), text(cx, part)) {
+                ("visibility_modifier", "private") => result.visibility = Visibility::Private,
+                ("visibility_modifier", "internal") => {
+                    result.visibility =
+                        stricter_visibility(result.visibility, Visibility::Restricted);
+                }
+                ("visibility_modifier", "protected") => result.protected = true,
+                ("inheritance_modifier", "abstract") => result.is_abstract = true,
+                ("member_modifier", "override") => result.is_override = true,
+                ("annotation", _)
+                    if matches!(
+                        n.kind(),
+                        "function_declaration" | "primary_constructor" | "secondary_constructor"
+                    ) =>
+                {
+                    result.add_annotations(cx, part);
+                }
+                _ => {}
+            }
+        }
+    }
+    result
 }
 
 pub(crate) fn type_after_colon(n: Node<'_>) -> Option<Node<'_>> {
@@ -138,24 +190,6 @@ pub(crate) fn previous_code_sibling(n: Node<'_>) -> Option<Node<'_>> {
     None
 }
 
-fn has_visibility_word(cx: &Cx<'_, '_>, n: Node<'_>, words: &[&str]) -> bool {
-    modifiers_of(n).is_some_and(|modifiers| {
-        any_named_child(modifiers, |child| {
-            child.kind() == "visibility_modifier" && words.contains(&text(cx, child))
-        })
-    })
-}
-
-pub(crate) fn type_visibility(cx: &Cx<'_, '_>, n: Node<'_>) -> Visibility {
-    if has_visibility_word(cx, n, &["private"]) {
-        Visibility::Private
-    } else if has_visibility_word(cx, n, &["internal"]) {
-        Visibility::Restricted
-    } else {
-        Visibility::Exported
-    }
-}
-
 pub(crate) fn stricter_visibility(first: Visibility, second: Visibility) -> Visibility {
     match (first, second) {
         (Visibility::Private, _) | (_, Visibility::Private) => Visibility::Private,
@@ -165,6 +199,14 @@ pub(crate) fn stricter_visibility(first: Visibility, second: Visibility) -> Visi
 }
 
 impl LangHooks for KotlinHooks {
+    fn type_module(
+        &self,
+        root: Node<'_>,
+        cx: &Cx<'_, '_>,
+    ) -> Option<sloplint_core::facts::TypeModule> {
+        barrel::type_module(cx, root)
+    }
+
     fn shadow_filter(&self) -> ShadowKind {
         ShadowKind::DeclsAndBinds
     }
@@ -181,10 +223,6 @@ impl LangHooks for KotlinHooks {
     ) -> Option<FunctionHead<'s>> {
         let _ = parent;
         funcs::closure_head(cx, n)
-    }
-
-    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
-        calls::blocking_sleep(cx, n)
     }
 
     fn block_scoped_decls(&self) -> bool {
@@ -209,10 +247,6 @@ impl LangHooks for KotlinHooks {
 
     fn is_else_if(&self, n: Node<'_>, parent: Option<Node<'_>>) -> bool {
         items::is_else_if(n, parent)
-    }
-
-    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
-        items::redundant_else(cx, n)
     }
 
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
@@ -271,5 +305,13 @@ impl LangHooks for KotlinHooks {
 
     fn assertion(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Assertion> {
         calls::assertion_site(cx, n)
+    }
+
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
     }
 }

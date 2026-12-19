@@ -1,1 +1,2 @@
 # A domain-specific name stays silent.
+# A generic namespace segment before the defined name stays silent.

@@ -1,20 +1,17 @@
-use std::borrow::Cow;
-
 use sloplint_core::facts::{
-    AmbientKind, Arg, ArgShape, Assertion, CallKind, FieldCopy, Import, ImportKind, ImportScope,
-    Pos, ScrutineeKind, TypeDef, Visibility, WildcardArm,
+    AmbientKind, Arg, ArgShape, Assertion, Barrel, CallKind, FieldCopy, Handler, Import,
+    ImportKind, ImportScope, Pos, ScrutineeKind, WildcardArm,
 };
 use sloplint_core::text::longest_static_chunk;
 use tree_sitter::Node;
 
 use crate::hooks::{
-    CallHead, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, binary_concat, child_by_field,
-    first_named_child, named_children, narrow, pos_of, preceding_comments, string_arg_shape,
-    strip_quotes, text,
+    CallHead, Cx, FileSetKind, FunctionHead, LangHooks, ShadowKind, TypeHead, any_named_child,
+    binary_operands, child_by_field, first_named_child, named_children, narrow,
+    only_named_child_matching, pos_of, string_arg_shape, text,
 };
 use crate::lang::c_family::{
-    self, C_DECLARATORS, angles, in_function, init_value, inner, pair_source, plain_assert,
-    root_of, sole_call, span, word,
+    self, C_DECLARATORS, init_value, pair_source, plain_assert, root_of, word,
 };
 use crate::spec::Role;
 
@@ -26,6 +23,7 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("for_statement", Role::Loop),
     ("while_statement", Role::Loop),
     ("do_statement", Role::Loop),
+    ("seh_except_clause", Role::Catch),
     ("conditional_expression", Role::Ternary),
     ("call_expression", Role::Call),
     ("declaration", Role::Decl),
@@ -44,11 +42,19 @@ pub(crate) static TABLE: crate::lang::Table = &[
     ("preproc_def", Role::Global),
     ("preproc_function_def", Role::Global),
 ];
+mod sleeps;
+mod switch;
+mod types;
+use switch::{case_labels, switch_scrutinee};
 pub(crate) struct CHooks;
 pub(crate) static HOOKS: CHooks = CHooks;
 impl LangHooks for CHooks {
     fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
         c_family::flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
     }
 
     fn shadow_filter(&self) -> ShadowKind {
@@ -60,40 +66,7 @@ impl LangHooks for CHooks {
     }
 
     fn function<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
-        let body = child_by_field(n, "body")?;
-        let (fd, name_node) = c_family::func_parts(n, &C_DECLARATORS, &["identifier"])?;
-        let (doc, doc_pos) = preceding_comments(cx, n, &["comment"], &[]);
-        let public = !c_family::has_static(cx, n);
-        let params = c_family::params(cx, fd, &C_DECLARATORS, &["parameter_declaration"]);
-        Some(FunctionHead {
-            shadow_params: params
-                .iter()
-                .map(|param| param.name)
-                .filter(|name| !name.is_empty())
-                .collect(),
-            name: text(cx, name_node),
-            name_pos: pos_of(name_node),
-            visibility: if public {
-                Visibility::Exported
-            } else {
-                Visibility::Private
-            },
-            signature_forced: false,
-            entry_point: text(cx, name_node) == "main" && !in_function(cx),
-            in_test: false,
-            is_overload: false,
-            is_deprecated: false,
-            is_decorated: false,
-            is_trait_item: false,
-            region: None,
-            receiver: None,
-            params,
-            return_type: return_type(cx, n, fd),
-            missing_annotations: Vec::new(),
-            doc,
-            doc_pos,
-            sole_call: sole_call(body),
-        })
+        c_family::functions::head(cx, n)
     }
     fn decl_names<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s str, Pos)>) {
         if word(cx, n, &["type_qualifier"], &["const"]) {
@@ -152,14 +125,9 @@ impl LangHooks for CHooks {
         let Some(path) = child_by_field(n, "path") else {
             return;
         };
-        let module = match path.kind() {
-            "string_literal" => strip_quotes(text(cx, path)),
-            "system_lib_string" => angles(text(cx, path)),
-            _ => text(cx, path),
-        };
         out.push(Import {
             pos: pos_of(n),
-            module: Cow::Borrowed(module),
+            module: c_family::include_module(cx, path),
             name: "",
             alias: None,
             kind: ImportKind::SideEffect,
@@ -169,10 +137,13 @@ impl LangHooks for CHooks {
             external_root: None,
         });
     }
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        barrel_file(cx, root)
+    }
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {
         match n.kind() {
-            "struct_specifier" | "union_specifier" | "enum_specifier" => tag_typedef(cx, n),
-            "type_definition" => alias_typedef(cx, n),
+            "struct_specifier" | "union_specifier" | "enum_specifier" => types::tag_typedef(cx, n),
+            "type_definition" => types::alias_typedef(cx, n),
             _ => None,
         }
     }
@@ -180,21 +151,52 @@ impl LangHooks for CHooks {
         if child_by_field(n, "value").is_some() {
             return None;
         }
-        let mut ancestors = cx.ancestors();
-        let body = ancestors.next();
-        let switch = ancestors.next();
-        let (scrutinee, variant_count) = match (body, switch) {
-            (Some(body), Some(switch)) if switch.kind() == "switch_statement" => {
-                (switch_scrutinee(switch), case_labels(body))
-            }
-            _ => (ScrutineeKind::Other, 0),
-        };
+        let (scrutinee, variant_count) = cx
+            .ancestors()
+            .find(|a| a.kind() == "switch_statement")
+            .and_then(|switch| {
+                let body = child_by_field(switch, "body")?;
+                let labels = cx
+                    .members
+                    .switch_label_count(body, || case_labels(cx, body));
+                Some((switch_scrutinee(switch), labels))
+            })
+            .unwrap_or((ScrutineeKind::Other, 0));
         Some(WildcardArm {
             pos: pos_of(n),
             enum_like: variant_count >= 2,
             scrutinee,
             variant_count,
             has_nullable_ctor: false,
+        })
+    }
+    fn handler<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<Handler<'s>> {
+        if n.kind() != "seh_except_clause" {
+            return None;
+        }
+        let is_code = |child: Node<'_>| child.kind() != "comment";
+        if any_named_child(child_by_field(n, "body")?, is_code) {
+            return None;
+        }
+        let mut filter = child_by_field(n, "filter")?;
+        loop {
+            filter = match filter.kind() {
+                "parenthesized_expression" => only_named_child_matching(filter, is_code)?,
+                "cast_expression" if integer_type(cx, child_by_field(filter, "type")?) => {
+                    child_by_field(filter, "value")?
+                }
+                "identifier" if text(cx, filter) == "EXCEPTION_EXECUTE_HANDLER" => break,
+                "number_literal" if integer_one(text(cx, filter)) => break,
+                "true" => break,
+                _ => return None,
+            };
+        }
+        Some(Handler {
+            pos: pos_of(n),
+            stmts: Vec::new(),
+            has_else: false,
+            try_imports_only: false,
+            in_cleanup: cx.ancestors().any(|a| a.kind() == "seh_finally_clause"),
         })
     }
     fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
@@ -235,6 +237,7 @@ impl LangHooks for CHooks {
     ) {
         match n.kind() {
             "declaration" if !in_function => global_ambient(cx, n, out),
+            "assignment_expression" | "update_expression" => write_ambient(cx, n, in_function, out),
             "call_expression" => c_family::env_ambient(cx, n, out, C_DECLARATORS.envs),
             _ => {}
         }
@@ -247,18 +250,7 @@ impl LangHooks for CHooks {
                     .contains("##")
                     .then_some("token-pasting macro")
             }
-            "call_expression" => {
-                let func = child_by_field(n, "function")?;
-                let message = match text(cx, func) {
-                    "dlsym" | "dlvsym" => "runtime symbol lookup (dlsym)",
-                    "GetProcAddress" => "runtime symbol lookup (GetProcAddress)",
-                    _ => return None,
-                };
-                match c_family::dynamic_name_argument(n, 1) {
-                    Some(found) if c_family::is_plain_dynamic_name(found) => None,
-                    _ => Some(message),
-                }
-            }
+            "call_expression" => c_family::lookup::runtime_symbol(cx, n),
             _ => None,
         }
     }
@@ -273,81 +265,197 @@ impl LangHooks for CHooks {
         Some(plain_assert(cx, n))
     }
 }
-fn return_type<'s>(cx: &Cx<'_, 's>, n: Node<'_>, fd: Node<'_>) -> Option<&'s str> {
-    let ty = child_by_field(n, "type")?;
-    Some(span(cx, ty, fd))
+
+fn barrel_file(cx: &Cx<'_, '_>, root: Node<'_>) -> Option<Barrel> {
+    let stem = cx.path.strip_suffix(".h")?;
+    let directory = stem.rsplit_once('/').map(|(dir, _)| dir);
+    let mut targets = Vec::new();
+    for child in named_children(root) {
+        match child.kind() {
+            "comment" => {}
+            "preproc_include" => {
+                let path = child_by_field(child, "path")?;
+                if path.kind() != "string_literal" {
+                    return None;
+                }
+                let target = local_header(directory, text(cx, path))?;
+                if target.strip_suffix(".h") == Some(stem) {
+                    return None;
+                }
+                targets.push(vec![target]);
+            }
+            _ => return None,
+        }
+    }
+    if targets.is_empty() {
+        None
+    } else {
+        Some(Barrel { targets })
+    }
 }
+
+fn local_header(directory: Option<&str>, literal: &str) -> Option<String> {
+    let inner = literal.strip_prefix('"')?.strip_suffix('"')?;
+    if !inner.ends_with(".h") || inner.starts_with('/') {
+        return None;
+    }
+    let mut segments: Vec<&str> = directory
+        .map(|dir| dir.split('/').collect())
+        .unwrap_or_default();
+    for segment in inner.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                segments.pop()?;
+            }
+            segment => segments.push(segment),
+        }
+    }
+    Some(segments.join("/"))
+}
+
+fn integer_type(cx: &Cx<'_, '_>, node: Node<'_>) -> bool {
+    match node.kind() {
+        "type_descriptor" | "sized_type_specifier" => node
+            .named_children(&mut node.walk())
+            .all(|part| integer_type(cx, part)),
+        "primitive_type" => matches!(
+            text(cx, node),
+            "int"
+                | "char"
+                | "bool"
+                | "_Bool"
+                | "__int8"
+                | "__int16"
+                | "__int32"
+                | "__int64"
+                | "__int128"
+        ),
+        "type_qualifier" => matches!(text(cx, node), "const" | "volatile"),
+        "comment" => true,
+        _ => false,
+    }
+}
+
+fn integer_one(raw: &str) -> bool {
+    let digits = raw
+        .strip_prefix('0')
+        .and_then(|rest| rest.strip_prefix(['x', 'X', 'b', 'B']))
+        .unwrap_or(raw);
+    let Some(suffix) = digits.trim_start_matches(['0', '\'']).strip_prefix('1') else {
+        return false;
+    };
+    let width = suffix
+        .strip_prefix(['u', 'U'])
+        .or_else(|| suffix.strip_suffix(['u', 'U']))
+        .unwrap_or(suffix);
+    matches!(width, "" | "l" | "L" | "ll" | "LL" | "wb" | "WB")
+}
+
 fn call_args<'s>(cx: &Cx<'_, 's>, args_node: Node<'_>) -> Vec<Arg<'s>> {
     c_family::call_args(cx, args_node, arg_shape)
 }
 fn arg_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
     match n.kind() {
-        "string_literal" => string_arg_shape(cx, n, &["string_content"]),
-        "concatenated_string" => concat_shape(cx, n),
-        "binary_expression" if binary_concat(cx, n, "+", &["string_literal"]) => ArgShape::Concat {
-            longest_static: binary_static(cx, n),
-        },
         "identifier" => ArgShape::Ident(text(cx, n)),
         "initializer_list" => init_shape(n),
         "compound_literal_expression" => compound_shape(n),
+        _ => string_shape(cx, n),
+    }
+}
+fn ungroup(mut n: Node<'_>) -> Node<'_> {
+    while n.kind() == "parenthesized_expression"
+        && let Some(child) = only_named_child_matching(n, |c| c.kind() != "comment")
+    {
+        n = child;
+    }
+    n
+}
+
+pub(super) fn string_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
+    let n = ungroup(n);
+    if n.kind() != "binary_expression" {
+        return literal_shape(cx, n);
+    }
+    let Some(operands) = binary_operands(cx, n, "+") else {
+        return ArgShape::Other;
+    };
+    let mut pending = Vec::from(operands);
+    let mut best = None;
+    while let Some(next) = pending.pop() {
+        let operand = ungroup(next);
+        if operand.kind() == "binary_expression"
+            && let Some(parts) = binary_operands(cx, operand, "+")
+        {
+            pending.extend(parts);
+        } else if let ArgShape::Str { longest_static } | ArgShape::Concat { longest_static } =
+            literal_shape(cx, operand)
+        {
+            best = best.max(Some(longest_static));
+        }
+    }
+    best.map_or(ArgShape::Other, |longest_static| ArgShape::Concat {
+        longest_static,
+    })
+}
+
+fn literal_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
+    match n.kind() {
+        "string_literal" => string_arg_shape(cx, n, &["string_content"]),
+        "raw_string_literal" => {
+            let mut segments = Vec::new();
+            c_family::collect_fragments(cx, n, &["raw_string_content"], &mut segments);
+            ArgShape::Str {
+                longest_static: longest_static_chunk(&segments),
+            }
+        }
+        "concatenated_string" => concat_shape(cx, n),
+        "at_expression" => match only_named_child_matching(n, |c| c.kind() != "comment") {
+            Some(child) if child.kind() == "string_literal" => {
+                string_arg_shape(cx, child, &["string_content"])
+            }
+            _ => ArgShape::Other,
+        },
         _ => ArgShape::Other,
     }
 }
 fn concat_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
     let mut best = 0;
     let mut current = String::new();
-    let mut prefixed = false;
-    for c in named_children(n) {
-        if c.kind() == "comment" {
-            continue;
-        }
-        if c.kind() == "string_literal" {
-            let mut cursor = c.walk();
-            for piece in c.children(&mut cursor) {
-                if piece.kind() == "escape_sequence" {
-                    best = best.max(longest_static_chunk(&[current.as_str()]));
-                    current.clear();
-                } else if piece.kind() == "string_content" {
-                    current.push_str(text(cx, piece));
+    let mut dynamic = false;
+    for child in n.named_children(&mut n.walk()) {
+        match child.kind() {
+            "comment" => continue,
+            "identifier" | "call_expression" => {
+                best = best.max(longest_static_chunk(&[&current]));
+                current.clear();
+                dynamic = true;
+            }
+            "string_literal" | "raw_string_literal" => {
+                for piece in child.named_children(&mut child.walk()) {
+                    match piece.kind() {
+                        "string_content" | "raw_string_content" => {
+                            current.push_str(text(cx, piece))
+                        }
+                        "escape_sequence" => {
+                            best = best.max(longest_static_chunk(&[&current]));
+                            current.clear();
+                        }
+                        _ => {}
+                    }
                 }
             }
-            continue;
+            _ => return ArgShape::Other,
         }
-        if c.kind() == "identifier" {
-            best = best.max(longest_static_chunk(&[current.as_str()]));
-            current.clear();
-            prefixed = true;
-            continue;
-        }
-        return ArgShape::Other;
     }
-    let longest_static = best.max(longest_static_chunk(&[current.as_str()]));
-    if prefixed {
+    let longest_static = best.max(longest_static_chunk(&[&current]));
+    if dynamic {
         ArgShape::Concat { longest_static }
     } else {
         ArgShape::Str { longest_static }
     }
 }
-fn binary_static(cx: &Cx<'_, '_>, n: Node<'_>) -> u32 {
-    let mut best = 0;
-    let mut current = n;
-    while let (Some(left), Some(right)) = (current.child(0), current.child(2)) {
-        for operand in [left, right] {
-            if operand.kind() == "string_literal"
-                && let ArgShape::Str { longest_static } =
-                    string_arg_shape(cx, operand, &["string_content"])
-            {
-                best = best.max(longest_static);
-            }
-        }
-        if left.kind() == "binary_expression" {
-            current = left;
-        } else {
-            break;
-        }
-    }
-    best
-}
+
 fn compound_shape<'s>(n: Node<'_>) -> ArgShape<'s> {
     let Some(value) = child_by_field(n, "value") else {
         return ArgShape::Other;
@@ -383,88 +491,60 @@ fn init_shape<'s>(body: Node<'_>) -> ArgShape<'s> {
         ArgShape::Collection
     }
 }
-fn switch_scrutinee(switch: Node<'_>) -> ScrutineeKind {
-    let cond = child_by_field(switch, "condition").and_then(|cond| {
-        if cond.kind() == "parenthesized_expression" {
-            first_named_child(cond)
-        } else {
-            Some(cond)
-        }
-    });
-    match cond.map(|node| node.kind()) {
-        Some("identifier") => ScrutineeKind::Ident,
-        Some("field_expression") => ScrutineeKind::Field,
-        _ => ScrutineeKind::Other,
-    }
-}
-fn case_labels(body: Node<'_>) -> u32 {
-    let mut count = 0;
-    for sib in named_children(body) {
-        if sib.kind() == "case_statement"
-            && child_by_field(sib, "value").is_some_and(|value| value.kind() == "identifier")
-        {
-            count += 1;
-        }
-    }
-    narrow(count)
-}
-fn tag_typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
-    child_by_field(n, "body")?;
-    let name_node = child_by_field(n, "name")?;
-    let public = !in_function(cx);
-    Some(TypeHead {
-        def: Some(TypeDef {
-            name: text(cx, name_node),
-            pos: pos_of(name_node),
-            visibility: if public {
-                Visibility::Exported
-            } else {
-                Visibility::Private
-            },
-            abstraction: false,
-        }),
-        impls: Vec::new(),
-        container: None,
+fn file_mutable_globals<'a, 's>(cx: &'a Cx<'_, 's>) -> &'a [&'s str] {
+    let Some(root) = cx.root() else {
+        return &[];
+    };
+    cx.file_names(FileSetKind::Scope, || {
+        let mut names: Vec<&'s str> = named_children(root)
+            .into_iter()
+            .filter(|child| child.kind() == "declaration")
+            .flat_map(|child| global_ambient_names(cx, child))
+            .map(|(name, _)| name)
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     })
 }
-fn alias_typedef<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
-    let mut current = child_by_field(n, "declarator")?;
-    loop {
-        if current.kind() == "type_identifier" || current.kind() == "identifier" {
-            let public = !in_function(cx);
-            return Some(TypeHead {
-                def: Some(TypeDef {
-                    name: text(cx, current),
-                    pos: pos_of(current),
-                    visibility: if public {
-                        Visibility::Exported
-                    } else {
-                        Visibility::Private
-                    },
-                    abstraction: false,
-                }),
-                impls: Vec::new(),
-                container: None,
-            });
-        }
-        {
-            let next = inner(current)?;
-            current = next
-        }
-    }
-}
-fn global_ambient<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(AmbientKind, &'s str, Pos)>) {
-    if word(cx, n, &["type_qualifier"], &["const"]) {
-        return;
-    }
-    if word(cx, n, &["storage_class_specifier"], &["extern"]) {
-        return;
+
+fn global_ambient_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Vec<(&'s str, Pos)> {
+    if word(cx, n, &["type_qualifier"], &["const"])
+        || word(cx, n, &["storage_class_specifier"], &["extern"])
+    {
+        return Vec::new();
     }
     let (names, func) = c_family::decl_info(cx, n, C_DECLARATORS.wrap);
     if func {
+        return Vec::new();
+    }
+    names
+}
+
+fn write_ambient<'s>(
+    cx: &Cx<'_, 's>,
+    n: Node<'_>,
+    in_function: bool,
+    out: &mut Vec<(AmbientKind, &'s str, Pos)>,
+) {
+    if !in_function {
         return;
     }
-    if let Some((name, pos)) = names.into_iter().next() {
+    let target = match n.kind() {
+        "assignment_expression" => child_by_field(n, "left"),
+        "update_expression" => child_by_field(n, "argument"),
+        _ => None,
+    };
+    let Some((name, _)) = target.and_then(|t| root_of(cx, t)) else {
+        return;
+    };
+    if name != "_" && file_mutable_globals(cx).binary_search(&name).is_ok() {
+        out.push((AmbientKind::GlobalWrite, name, pos_of(n)));
+    }
+}
+
+fn global_ambient<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(AmbientKind, &'s str, Pos)>) {
+    for (name, pos) in global_ambient_names(cx, n) {
         out.push((AmbientKind::GlobalMutable, name, pos));
     }
 }

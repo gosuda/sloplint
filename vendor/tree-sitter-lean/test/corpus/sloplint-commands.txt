@@ -62,6 +62,90 @@ et.semantics.termination "total"
       arg: (str_lit))))
 
 ==============
+Sloplint: capitalized arguments stop at a custom command
+==============
+
+def M := StateT Nat IO
+World "Lecture10"
+#check List
+  String
+#check List TypeName
+#check List Falsehood
+
+---
+
+(module
+  (declaration
+    (def
+      name: (identifier)
+      body: (app
+        fn: (app
+          fn: (identifier)
+          arg: (identifier))
+        arg: (identifier))))
+  (custom_command
+    command: (custom_command_head)
+    arg: (str_lit))
+  (check
+    term: (app
+      fn: (identifier)
+      arg: (identifier)))
+  (check
+    term: (app
+      fn: (identifier)
+      arg: (identifier)))
+  (check
+    term: (app
+      fn: (identifier)
+      arg: (identifier))))
+
+==============
+Sloplint: capitalized constants still use the keyword lexer
+==============
+
+#check Type
+#check Prop
+#check Sort u
+#check True
+#check False
+
+---
+
+(module
+  (check
+    term: (type_const))
+  (check
+    term: (prop_const))
+  (check
+    term: (sort_const
+      (identifier)))
+  (check
+    term: (true_const))
+  (check
+    term: (false_const)))
+
+==============
+Sloplint: comparisons following capitalized names
+==============
+
+#check N>0
+#check f Index<1
+
+---
+
+(module
+  (check
+    term: (binary_op
+      lhs: (identifier)
+      rhs: (num_lit)))
+  (check
+    term: (binary_op
+      lhs: (app
+        fn: (identifier)
+        arg: (identifier))
+      rhs: (num_lit))))
+
+==============
 Sloplint: try-catch-finally in do blocks
 ==============
 

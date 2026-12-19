@@ -1,15 +1,15 @@
 diff --git a/grammar.js b/grammar.js
-index 2bbe35c..0ae2620 100644
 --- a/grammar.js
 +++ b/grammar.js
-@@ -88,20 +88,21 @@ module.exports = grammar({
-     ')',
-     '}',
-     'except',
-   ],
+@@ -47,6 +47,7 @@
  
-   inline: $ => [
-     $._simple_statement,
+   conflicts: $ => [
+     [$.primary_expression, $.pattern],
++    [$.primary_expression, $._unpacking_pattern],
+     [$.primary_expression, $.list_splat_pattern],
+     [$.tuple, $.tuple_pattern],
+     [$.list, $.list_pattern],
+@@ -95,6 +96,7 @@
      $._compound_statement,
      $._suite,
      $._expressions,
@@ -17,21 +17,7 @@ index 2bbe35c..0ae2620 100644
      $._left_hand_side,
      $.keyword_identifier,
    ],
- 
-   reserved: {
-     global: _ => [
-       // https://docs.python.org/3/reference/lexical_analysis.html#keywords
-       'False', 'await', 'else', 'import', 'pass',
-       'None', 'break', 'except', 'in', 'raise',
-       'True', 'class', 'finally', 'is', 'return',
-@@ -143,20 +144,21 @@ module.exports = grammar({
-       $.pass_statement,
-       $.break_statement,
-       $.continue_statement,
-       $.global_statement,
-       $.nonlocal_statement,
-       $.exec_statement,
-       $.type_alias_statement,
+@@ -150,6 +152,7 @@
      ),
  
      import_statement: $ => seq(
@@ -39,21 +25,7 @@ index 2bbe35c..0ae2620 100644
        'import',
        $._import_list,
      ),
- 
-     import_prefix: _ => repeat1('.'),
- 
-     relative_import: $ => seq(
-       $.import_prefix,
-       optional($.dotted_name),
-     ),
-@@ -165,20 +167,21 @@ module.exports = grammar({
-       'from',
-       '__future__',
-       'import',
-       choice(
-         $._import_list,
-         seq('(', $._import_list, ')'),
-       ),
+@@ -172,6 +175,7 @@
      ),
  
      import_from_statement: $ => seq(
@@ -61,21 +33,7 @@ index 2bbe35c..0ae2620 100644
        'from',
        field('module_name', choice(
          $.relative_import,
-         $.dotted_name,
-       )),
-       'import',
-       choice(
-         $.wildcard_import,
-         $._import_list,
-         seq('(', $._import_list, ')'),
-@@ -220,21 +223,21 @@ module.exports = grammar({
-       $.expression,
-     ),
- 
-     assert_statement: $ => seq(
-       'assert',
-       commaSep1($.expression),
-     ),
+@@ -227,7 +231,7 @@
  
      expression_statement: $ => choice(
        $.expression,
@@ -84,21 +42,7 @@ index 2bbe35c..0ae2620 100644
        $.assignment,
        $.augmented_assignment,
        $.yield,
-     ),
- 
-     named_expression: $ => seq(
-       field('name', $._named_expression_lhs),
-       ':=',
-       field('value', $.expression),
-     ),
-@@ -413,20 +416,51 @@ module.exports = grammar({
-     ),
- 
-     parameters: $ => seq(
-       '(',
-       optional($._parameters),
-       ')',
-     ),
+@@ -420,6 +424,37 @@
  
      lambda_parameters: $ => $._parameters,
  
@@ -136,21 +80,7 @@ index 2bbe35c..0ae2620 100644
      list_splat: $ => seq(
        '*',
        $.expression,
-     ),
- 
-     dictionary_splat: $ => seq(
-       '**',
-       $.expression,
-     ),
- 
-@@ -461,25 +495,31 @@ module.exports = grammar({
-     class_definition: $ => seq(
-       'class',
-       field('name', $.identifier),
-       field('type_parameters', optional($.type_parameter)),
-       field('superclasses', optional($.argument_list)),
-       ':',
-       field('body', $._suite),
+@@ -468,11 +503,17 @@
      ),
      type_parameter: $ => seq(
        '[',
@@ -169,21 +99,7 @@ index 2bbe35c..0ae2620 100644
      parenthesized_list_splat: $ => prec(PREC.parenthesized_list_splat, seq(
        '(',
        choice(
-         alias($.parenthesized_list_splat, $.parenthesized_expression),
-         $.list_splat,
-       ),
-       ')',
-     )),
- 
-     argument_list: $ => seq(
-@@ -516,33 +556,38 @@ module.exports = grammar({
-       seq($._indent, $.block),
-       alias($._newline, $.block),
-     ),
- 
-     block: $ => seq(
-       repeat($._statement),
-       $._dedent,
+@@ -523,19 +564,24 @@
      ),
  
      expression_list: $ => prec.right(seq(
@@ -210,21 +126,7 @@ index 2bbe35c..0ae2620 100644
      dotted_name: $ => prec(1, sep1($.identifier, '.')),
  
      // Match cases
- 
-     case_pattern: $ => prec(1, choice(
-       alias($._as_pattern, $.as_pattern),
-       $.keyword_pattern,
-       $._simple_pattern,
-     )),
- 
-@@ -551,21 +596,21 @@ module.exports = grammar({
-       $.splat_pattern,
-       $.union_pattern,
-       alias($._list_pattern, $.list_pattern),
-       alias($._tuple_pattern, $.tuple_pattern),
-       $.dict_pattern,
-       $.string,
-       $.concatenated_string,
+@@ -558,7 +604,7 @@
        $.true,
        $.false,
        $.none,
@@ -233,21 +135,7 @@ index 2bbe35c..0ae2620 100644
        $.complex_pattern,
        $.dotted_name,
        '_',
-     )),
- 
-     _as_pattern: $ => seq($.case_pattern, 'as', $.identifier),
- 
-     union_pattern: $ => prec.right(seq($._simple_pattern, repeat1(prec.left(seq('|', $._simple_pattern))))),
- 
-     _list_pattern: $ => seq(
-@@ -609,21 +654,21 @@ module.exports = grammar({
-       $.dotted_name,
-       '(',
-       optional(seq(
-         commaSep1($.case_pattern),
-         optional(','),
-       )),
-       ')',
+@@ -616,7 +662,7 @@
      ),
  
      complex_pattern: $ => prec(1, seq(
@@ -256,21 +144,73 @@ index 2bbe35c..0ae2620 100644
        choice($.integer, $.float),
        choice('+', '-'),
        choice($.integer, $.float),
-     )),
- 
-     // Patterns
- 
-     _parameters: $ => seq(
-       commaSep1($.parameter),
+@@ -629,11 +675,14 @@
        optional(','),
-@@ -894,21 +939,21 @@ module.exports = grammar({
+     ),
  
-     attribute: $ => prec(PREC.call, seq(
-       field('object', $.primary_expression),
-       '.',
-       field('attribute', $.identifier),
-     )),
+-    _patterns: $ => seq(
+-      commaSep1($.pattern),
+-      optional(','),
++    _unpacking_pattern: $ => choice(
++      $.pattern,
++      $.list_splat_pattern,
++      alias($._parenthesized_splat_pattern, $.list_splat_pattern),
+     ),
  
++    _parenthesized_splat_pattern: $ => prec.dynamic(-1, seq('*', $.tuple_pattern)),
++
+     parameter: $ => choice(
+       $.identifier,
+       $.typed_parameter,
+@@ -651,20 +700,19 @@
+       $.keyword_identifier,
+       $.subscript,
+       $.attribute,
+-      $.list_splat_pattern,
+       $.tuple_pattern,
+       $.list_pattern,
+     ),
+ 
+     tuple_pattern: $ => seq(
+       '(',
+-      optional($._patterns),
++      optional(choice($.pattern, $._comma_patterns)),
+       ')',
+     ),
+ 
+     list_pattern: $ => seq(
+       '[',
+-      optional($._patterns),
++      optional(choice($._unpacking_pattern, $._comma_patterns)),
+       ']',
+     ),
+ 
+@@ -858,18 +906,12 @@
+       $.pattern_list,
+     ),
+ 
+-    pattern_list: $ => seq(
+-      $.pattern,
+-      choice(
+-        ',',
+-        seq(
+-          repeat1(seq(
+-            ',',
+-            $.pattern,
+-          )),
+-          optional(','),
+-        ),
+-      ),
++    pattern_list: $ => $._comma_patterns,
++
++    _comma_patterns: $ => seq(
++      $._unpacking_pattern,
++      ',',
++      optional(seq(commaSep1($._unpacking_pattern), optional(','))),
+     ),
+ 
+     _right_hand_side: $ => choice(
+@@ -901,7 +943,7 @@
      subscript: $ => prec(PREC.call, seq(
        field('value', $.primary_expression),
        '[',
@@ -279,21 +219,7 @@ index 2bbe35c..0ae2620 100644
        optional(','),
        ']',
      )),
- 
-     slice: $ => seq(
-       optional($.expression),
-       ':',
-       optional($.expression),
-       optional(seq(':', optional($.expression))),
-     ),
-@@ -934,21 +979,24 @@ module.exports = grammar({
-     )),
- 
-     type: $ => choice(
-       prec(1, $.expression),
-       $.splat_type,
-       $.generic_type,
-       $.union_type,
+@@ -941,7 +983,10 @@
        $.constrained_type,
        $.member_type,
      ),
@@ -305,21 +231,7 @@ index 2bbe35c..0ae2620 100644
      generic_type: $ => prec(1, seq(
        choice(
          $.identifier,
-         alias('type', $.identifier),
-       ),
-       $.type_parameter,
-     )),
-     union_type: $ => prec.left(seq($.type, '|', $.type)),
-     constrained_type: $ => prec.right(seq($.type, ':', $.type)),
-     member_type: $ => seq($.type, '.', $.identifier),
-@@ -994,21 +1042,21 @@ module.exports = grammar({
- 
-     list_comprehension: $ => seq(
-       '[',
-       field('body', $.expression),
-       $._comprehension_clauses,
-       ']',
-     ),
+@@ -1001,7 +1046,7 @@
  
      dictionary_comprehension: $ => seq(
        '{',
@@ -328,21 +240,7 @@ index 2bbe35c..0ae2620 100644
        $._comprehension_clauses,
        '}',
      ),
- 
-     set_comprehension: $ => seq(
-       '{',
-       field('body', $.expression),
-       $._comprehension_clauses,
-       '}',
-     ),
-@@ -1168,21 +1216,21 @@ module.exports = grammar({
-       prec(-3, alias(
-         choice(
-           'print',
-           'exec',
-           'async',
-           'await',
-         ),
+@@ -1175,7 +1220,7 @@
          $.identifier,
        )),
        alias(
@@ -351,10 +249,3 @@ index 2bbe35c..0ae2620 100644
          $.identifier,
        ),
      ),
- 
-     true: _ => 'True',
-     false: _ => 'False',
-     none: _ => 'None',
- 
-     await: $ => prec(PREC.unary, seq(
-       'await',

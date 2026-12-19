@@ -1,0 +1,2 @@
+# near-miss: the rule only covers annotated languages
+# (TypeScript, Python, Kotlin, Scala, Dart); R has no signature annotations.

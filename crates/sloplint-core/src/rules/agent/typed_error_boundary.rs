@@ -1,6 +1,6 @@
 use crate::config::Strictness;
 
-use crate::facts::{FileFacts, Function, Import, ImportKind};
+use crate::facts::{FileFacts, Function};
 use crate::finding::{Confidence, Finding, Level, Severity};
 use crate::lang::Lang;
 use crate::role::{RolePolicy, Shift};
@@ -11,14 +11,9 @@ const RUST_FIX: &str = "return a crate error enum (thiserror) that names each fa
 const ZIG_FIX: &str = "declare the failure cases as an explicit error set on the return type";
 const SWIFT_FIX: &str = "throw a typed error enum and declare it in the throws clause";
 const JAVA_FIX: &str = "declare the specific exception types in the throws clause";
-
-const RUST_MARKERS: &[&str] = &[
-    "Box<dynError",
-    "Box<dynstd::error::Error",
-    "Box<dyncore::error::Error",
-    "anyhow::",
-    "eyre::",
-];
+const NIM_FIX: &str = "name the specific exception types in the raises pragma";
+const ML_FIX: &str = "replace exn in the result error slot with a named error variant";
+const SCALA_FIX: &str = "use a specific error type in the left side of Either";
 
 pub(crate) const INFO: RuleInfo = RuleInfo {
     id: "agent/typed-error-boundary",
@@ -59,7 +54,16 @@ impl FileRule for TypedErrorBoundary {
     fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
         if !matches!(
             facts.lang,
-            Lang::Rust | Lang::Zig | Lang::Swift | Lang::Java
+            Lang::Rust
+                | Lang::Zig
+                | Lang::Swift
+                | Lang::Java
+                | Lang::Nim
+                | Lang::Ocaml
+                | Lang::OcamlInterface
+                | Lang::Scala
+                | Lang::TypeScript
+                | Lang::Tsx
         ) {
             return;
         }
@@ -67,7 +71,7 @@ impl FileRule for TypedErrorBoundary {
             if !function.exported() || function.entry_point {
                 continue;
             }
-            let Some((message, fix)) = untyped_boundary(facts, function) else {
+            let Some((message, fix)) = untyped_boundary(facts.lang, function) else {
                 continue;
             };
             out.push(Finding::at(
@@ -82,118 +86,32 @@ impl FileRule for TypedErrorBoundary {
     }
 }
 
-fn untyped_boundary(
-    facts: &FileFacts<'_>,
-    function: &Function<'_>,
-) -> Option<(String, &'static str)> {
+fn untyped_boundary(lang: Lang, function: &Function<'_>) -> Option<(String, &'static str)> {
     let name = function.name;
-    let throws_fix = match facts.lang {
-        Lang::Swift => Some(SWIFT_FIX),
-        Lang::Java => Some(JAVA_FIX),
-        _ => None,
-    };
-    if let Some(fix) = throws_fix {
-        let message = format!("public `{name}` throws an untyped error");
-        return function.untyped_throws.then_some((message, fix));
+    if matches!(lang, Lang::Swift | Lang::Java | Lang::Nim) {
+        if !function.untyped_throws {
+            return None;
+        }
+        let fix = match lang {
+            Lang::Java => JAVA_FIX,
+            Lang::Nim => NIM_FIX,
+            _ => SWIFT_FIX,
+        };
+        return Some((format!("public `{name}` throws an untyped error"), fix));
     }
     let return_type = function.return_type?;
-    let fix = untyped_fix(facts, return_type)?;
+    let fix = match lang {
+        Lang::Rust if function.untyped_throws => RUST_FIX,
+        Lang::Ocaml | Lang::OcamlInterface if function.untyped_throws => ML_FIX,
+        Lang::Scala if function.untyped_throws => SCALA_FIX,
+        Lang::TypeScript | Lang::Tsx if function.untyped_throws => {
+            "use a specific failure type for the error property of the unsuccessful result"
+        }
+        Lang::Zig if zig_untyped(return_type) => ZIG_FIX,
+        _ => return None,
+    };
     let message = format!("public `{name}` returns an untyped error (`{return_type}`)");
     Some((message, fix))
-}
-
-fn untyped_fix(facts: &FileFacts<'_>, return_type: &str) -> Option<&'static str> {
-    match facts.lang {
-        Lang::Rust => rust_untyped(&facts.imports, return_type).then_some(RUST_FIX),
-        Lang::Zig => zig_untyped(return_type).then_some(ZIG_FIX),
-        _ => None,
-    }
-}
-
-fn rust_untyped(imports: &[Import<'_>], return_type: &str) -> bool {
-    let compact: String = return_type.chars().filter(|c| !c.is_whitespace()).collect();
-    if RUST_MARKERS.iter().any(|marker| compact.contains(marker)) {
-        return true;
-    }
-    let Some((head, inner)) = split_head(&compact) else {
-        return false;
-    };
-    if top_level_commas(inner) != 0 {
-        return false;
-    }
-    let head = match head.strip_prefix("self::") {
-        Some(name) if !name.contains("::") => name,
-        _ => head,
-    };
-    if head.contains("::") {
-        return is_untyped_qualified_head(head);
-    }
-    resolves_anyhow_result(imports, head)
-}
-
-fn split_head(compact: &str) -> Option<(&str, &str)> {
-    let (head, rest) = compact.split_once('<')?;
-    let inner = rest.strip_suffix('>')?;
-    if head.is_empty()
-        || !head.split("::").all(|segment| {
-            !segment.is_empty()
-                && segment
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        })
-    {
-        return None;
-    }
-    Some((head, inner))
-}
-
-fn is_untyped_qualified_head(head: &str) -> bool {
-    head == "anyhow::Result" || head == "eyre::Result"
-}
-
-fn resolves_anyhow_result(imports: &[Import<'_>], head: &str) -> bool {
-    imports.iter().any(|import| {
-        let root = import.external_root.or_else(|| {
-            let module: &str = &import.module;
-            (!module.contains("::")).then_some(module)
-        });
-        let Some(root) = root else {
-            return false;
-        };
-        if root != "anyhow" && root != "eyre" {
-            return false;
-        }
-        if import.kind == ImportKind::Wildcard {
-            return head == "Result";
-        }
-        if import.name != "Result" {
-            return false;
-        }
-        match import.alias {
-            None => head == "Result",
-            Some(alias) => alias == head,
-        }
-    })
-}
-
-fn top_level_commas(inner: &str) -> usize {
-    let mut angles = 0u32;
-    let mut parens = 0u32;
-    let mut squares = 0u32;
-    let mut commas = 0usize;
-    for token in inner.chars() {
-        match token {
-            '<' => angles += 1,
-            '>' => angles = angles.saturating_sub(1),
-            '(' => parens += 1,
-            ')' => parens = parens.saturating_sub(1),
-            '[' => squares += 1,
-            ']' => squares = squares.saturating_sub(1),
-            ',' if angles == 0 && parens == 0 && squares == 0 => commas += 1,
-            _ => {}
-        }
-    }
-    commas
 }
 
 fn zig_untyped(return_type: &str) -> bool {
@@ -206,14 +124,9 @@ mod tests {
     use super::*;
     use crate::facts::{Pos, Visibility};
     use crate::finding::line_starts;
-    use std::borrow::Cow;
 
-    fn facts<'s>(
-        lang: Lang,
-        source: &'s str,
-        functions: Vec<Function<'s>>,
-        imports: Vec<Import<'s>>,
-    ) -> FileFacts<'s> {
+    fn facts(lang: Lang, functions: Vec<Function<'_>>) -> FileFacts<'_> {
+        let source = "fn f() {}\n";
         FileFacts {
             lang,
             path: "src/lib.rs",
@@ -227,11 +140,13 @@ mod tests {
             functions,
             calls: Vec::new(),
             bindings: Vec::new(),
-            imports,
+            imports: Vec::new(),
             types: Vec::new(),
             impls: Vec::new(),
             wildcard_arms: Vec::new(),
             handlers: Vec::new(),
+            closure_scopes: Vec::new(),
+            function_symbols: Default::default(),
             redundant_elses: Vec::new(),
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
@@ -239,6 +154,7 @@ mod tests {
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
             body_comments: Vec::new(),
+            type_module: None,
             barrel: None,
             has_inline_tests: false,
         }
@@ -271,227 +187,101 @@ mod tests {
             missing_annotations: Vec::new(),
             cognitive: 0,
             max_depth: 0,
+            body_start_byte: 0,
+            end_byte: u32::MAX,
+            shadow_params: Vec::new(),
             deepest_line: 8,
             end_line: 8,
             sole_call: None,
         }
     }
 
-    fn import<'s>(module: &'s str, name: &'s str, alias: Option<&'s str>) -> Import<'s> {
-        Import {
-            pos: Pos { line: 1, byte: 0 },
-            module: Cow::Borrowed(module),
-            name,
-            alias,
-            kind: crate::facts::ImportKind::Named,
-            scope: crate::facts::ImportScope::Module,
-            in_test: false,
-            is_reexport: false,
-            external_root: None,
+    fn findings(lang: Lang, functions: Vec<Function<'_>>) -> Vec<Finding> {
+        let mut out = Vec::new();
+        TypedErrorBoundary.check(&facts(lang, functions), &mut out);
+        out
+    }
+
+    #[test]
+    fn rust_uses_the_analysis_fact_and_preserves_the_return_spelling() {
+        let mut load = function(
+            "load",
+            Visibility::Exported,
+            Some("Fallible< (Config, u8) >"),
+        );
+        load.untyped_throws = true;
+        let typed = function(
+            "typed",
+            Visibility::Exported,
+            Some("anyhow::Result<Config>"),
+        );
+        let found = findings(Lang::Rust, vec![load, typed]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].message,
+            "public `load` returns an untyped error (`Fallible< (Config, u8) >`)"
+        );
+        assert_eq!(found[0].fix, RUST_FIX);
+    }
+
+    #[test]
+    fn rust_skips_internal_functions_and_entry_points() {
+        for visibility in [Visibility::Private, Visibility::Restricted] {
+            let mut internal = function("load", visibility, Some("Fallible<()>"));
+            internal.untyped_throws = true;
+            assert!(findings(Lang::Rust, vec![internal]).is_empty());
         }
-    }
-
-    fn lines(
-        rule: &TypedErrorBoundary,
-        lang: Lang,
-        functions: Vec<Function<'_>>,
-        imports: Vec<Import<'_>>,
-    ) -> Vec<String> {
-        let source = "fn f() {}\n";
-        let mut out = Vec::new();
-        rule.check(&facts(lang, source, functions, imports), &mut out);
-        out.into_iter().map(|finding| finding.message).collect()
-    }
-
-    #[test]
-    fn alias_and_arity_narrow_the_rust_boundary() {
-        let rule = TypedErrorBoundary;
-        let anyhow = import("anyhow", "Result", None);
-        let source = "fn f() {}\n";
-        let mut out = Vec::new();
-        rule.check(
-            &facts(
-                Lang::Rust,
-                source,
-                vec![
-                    function(
-                        "load",
-                        Visibility::Exported,
-                        Some("Result<Config,ApplyError>"),
-                    ),
-                    function("quiet", Visibility::Restricted, Some("Result<()>")),
-                ],
-                vec![anyhow],
-            ),
-            &mut out,
-        );
-        assert!(out.is_empty());
-        let found = lines(
-            &rule,
-            Lang::Rust,
-            vec![
-                function(
-                    "load",
-                    Visibility::Exported,
-                    Some("Result<Config,Box<dyn std::error::Error>>"),
-                ),
-                function("fetch", Visibility::Exported, Some("Result<Config>")),
-            ],
-            vec![import("anyhow", "Result", None)],
-        );
-        assert_eq!(found.len(), 2);
-    }
-
-    #[test]
-    fn aliased_result_and_typed_zig_stay_silent_while_inferred_set_flags() {
-        let rule = TypedErrorBoundary;
-        let found = lines(
-            &rule,
-            Lang::Rust,
-            vec![function(
-                "load",
-                Visibility::Exported,
-                Some("Result<Config,ApplyError>"),
-            )],
-            vec![import("anyhow", "Result", Some("AnyhowResult"))],
-        );
-        assert!(found.is_empty());
-        let found = lines(
-            &rule,
-            Lang::Zig,
-            vec![
-                function("ok", Visibility::Exported, Some("LoadError!Config")),
-                function("load", Visibility::Exported, Some("!Config")),
-            ],
-            Vec::new(),
-        );
-        assert_eq!(found.len(), 1);
-    }
-
-    #[test]
-    fn tuple_argument_and_aliased_head_flag() {
-        let rule = TypedErrorBoundary;
-        let found = lines(
-            &rule,
-            Lang::Rust,
-            vec![function(
-                "parse",
-                Visibility::Exported,
-                Some("Result<(String, usize)>"),
-            )],
-            vec![import("anyhow", "Result", None)],
-        );
-        assert_eq!(found.len(), 1);
-        let found = lines(
-            &rule,
-            Lang::Rust,
-            vec![function(
-                "load",
-                Visibility::Exported,
-                Some("AnyhowResult<Config>"),
-            )],
-            vec![import("anyhow", "Result", Some("AnyhowResult"))],
-        );
-        assert_eq!(found.len(), 1);
-        let found = lines(
-            &rule,
-            Lang::Rust,
-            vec![function(
-                "load",
-                Visibility::Exported,
-                Some("Result<Config>"),
-            )],
-            vec![Import {
-                pos: Pos { line: 1, byte: 0 },
-                module: Cow::Borrowed("anyhow"),
-                name: "*",
-                alias: None,
-                kind: crate::facts::ImportKind::Wildcard,
-                scope: crate::facts::ImportScope::Module,
-                in_test: false,
-                is_reexport: false,
-                external_root: Some("anyhow"),
-            }],
-        );
-        assert_eq!(found.len(), 1);
-    }
-
-    #[test]
-    fn qualified_typed_head_ignores_anyhow_import() {
-        let rule = TypedErrorBoundary;
-        let anyhow = import("anyhow", "Result", None);
-        let mut out = Vec::new();
-        rule.check(
-            &facts(
-                Lang::Rust,
-                "fn f() {}\n",
-                vec![function(
-                    "load",
-                    Visibility::Exported,
-                    Some("domain::Result<Config>"),
-                )],
-                vec![anyhow],
-            ),
-            &mut out,
-        );
-        assert!(out.is_empty());
-        let found = lines(
-            &rule,
-            Lang::Rust,
-            vec![
-                function("save", Visibility::Exported, Some("Result<()>")),
-                function("run", Visibility::Exported, Some("anyhow::Result<()>")),
-                function(
-                    "boxed",
-                    Visibility::Exported,
-                    Some("std::io::Result<String>"),
-                ),
-            ],
-            vec![import("anyhow", "Result", None)],
-        );
-        assert_eq!(found.len(), 2);
-        assert!(found.iter().any(|m| m.contains("`save`")));
-        assert!(found.iter().any(|m| m.contains("`run`")));
-    }
-
-    #[test]
-    fn self_qualified_head_resolves_through_imports() {
-        let rule = TypedErrorBoundary;
-        let found = lines(
-            &rule,
-            Lang::Rust,
-            vec![function(
-                "run",
-                Visibility::Exported,
-                Some("self::Result<()>"),
-            )],
-            vec![import("anyhow", "Result", None)],
-        );
-        assert_eq!(found.len(), 1);
-        let silent = lines(
-            &rule,
-            Lang::Rust,
-            vec![
-                function("load", Visibility::Exported, Some("domain::Result<Config>")),
-                function("walk", Visibility::Exported, Some("self::sub::Result<()>")),
-            ],
-            vec![import("anyhow", "Result", None)],
-        );
-        assert!(silent.is_empty());
+        let mut entry = function("main", Visibility::Exported, Some("Fallible<()>"));
+        entry.untyped_throws = true;
+        entry.entry_point = true;
+        assert!(findings(Lang::Rust, vec![entry]).is_empty());
     }
 
     #[test]
     fn support_region_functions_flag_for_role_lowering() {
-        let rule = TypedErrorBoundary;
-        let mut load = function(
-            "load",
-            Visibility::Exported,
-            Some("Result<Config,Box<dyn std::error::Error>>"),
-        );
+        let mut load = function("load", Visibility::Exported, Some("Fallible<Config>"));
+        load.untyped_throws = true;
         load.in_test = true;
-        let found = lines(&rule, Lang::Rust, vec![load], Vec::new());
-        assert_eq!(found.len(), 1);
+        assert_eq!(findings(Lang::Rust, vec![load]).len(), 1);
     }
+
+    #[test]
+    fn java_uses_the_declared_exception_instead_of_the_return_type() {
+        let mut load = function("load", Visibility::Exported, Some("String"));
+        assert!(untyped_boundary(Lang::Java, &load).is_none());
+        load.untyped_throws = true;
+        assert_eq!(
+            untyped_boundary(Lang::Java, &load),
+            Some(("public `load` throws an untyped error".into(), JAVA_FIX))
+        );
+    }
+
+    #[test]
+    fn swift_reports_untyped_throws_without_a_return_type() {
+        let mut load = function("load", Visibility::Exported, None);
+        load.untyped_throws = true;
+        let typed = function("typed", Visibility::Exported, None);
+        let found = findings(Lang::Swift, vec![load, typed]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].message, "public `load` throws an untyped error");
+        assert_eq!(found[0].fix, SWIFT_FIX);
+    }
+
+    #[test]
+    fn zig_reports_inferred_and_unbounded_but_not_typed_error_sets() {
+        for ty in ["!Config", "anyerror!Config", "anyerror"] {
+            let typed = function("typed", Visibility::Exported, Some("LoadError!Config"));
+            let load = function("load", Visibility::Exported, Some(ty));
+            let found = findings(Lang::Zig, vec![typed, load]);
+            assert_eq!(found.len(), 1);
+            assert_eq!(
+                found[0].message,
+                format!("public `load` returns an untyped error (`{ty}`)")
+            );
+            assert_eq!(found[0].fix, ZIG_FIX);
+        }
+    }
+
     #[test]
     fn preset_pins_off_at_standard_and_info_at_strict() {
         assert_eq!(
@@ -522,16 +312,10 @@ mod tests {
         );
         let rule =
             build(strict_preset.options, &Settings::default()).expect("strict preset builds");
-        let load = function(
-            "load",
-            Visibility::Exported,
-            Some("Result<Config,Box<dyn std::error::Error>>"),
-        );
+        let mut load = function("load", Visibility::Exported, Some("Fallible<Config>"));
+        load.untyped_throws = true;
         let mut out = Vec::new();
-        rule.check(
-            &facts(Lang::Rust, "fn f() {}\n", vec![load], Vec::new()),
-            &mut out,
-        );
+        rule.check(&facts(Lang::Rust, vec![load]), &mut out);
         assert_eq!(
             out.len(),
             1,

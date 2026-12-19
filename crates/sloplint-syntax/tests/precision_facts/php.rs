@@ -298,6 +298,163 @@ fn assertions_shape_and_test_marking() {
     assert!(!plain_fn.in_test, "plain class method is not in test");
 }
 
+#[test]
+fn assertion_messages_require_more_than_blank_quotes() {
+    use AssertShape::{BareName, TopEqNe};
+
+    let custom = CustomRules::compile(&[]).expect("empty custom rules compile");
+    let mut parsers = Parsers::new();
+    for (source, shape, has_message) in [
+        (r#"<?php assert($ready, "");"#, BareName, false),
+        (r#"<?php assert($ready, "   ");"#, BareName, false),
+        ("<?php assert($ready, '');", BareName, false),
+        (r#"<?php Assert::assertSame($a, $b, "");"#, TopEqNe, false),
+        (r#"<?php assert($ready, "not ready");"#, BareName, true),
+        (r#"<?php assert($ready, "$reason");"#, BareName, true),
+        (
+            "<?php Assert::assertSame($a, $b, 'mismatch');",
+            TopEqNe,
+            true,
+        ),
+        (
+            "<?php assert(assertion: $ready, description: 'unavailable');",
+            BareName,
+            true,
+        ),
+        (
+            "<?php assert(description: '', assertion: $ready);",
+            BareName,
+            false,
+        ),
+        (
+            "<?php assert(description: 'unavailable', assertion: $ready);",
+            BareName,
+            true,
+        ),
+        (
+            "<?php $this->assertSame(message: 'mismatch', expected: $a, actual: $b);",
+            TopEqNe,
+            true,
+        ),
+        (
+            "<?php $this->assertSame(message: ' ', expected: $a, actual: 'value');",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertEqualsCanonicalizing('a', 'b', '');",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertEqualsCanonicalizing('a', 'b');",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertEqualsIgnoringCase('a', 'b');",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertEqualsIgnoringCase('a', 'b', '   ');",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertEqualsWithDelta(1.0, 1.2, 0.1);",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertEqualsWithDelta(1.0, 1.2, 0.1, 'reason');",
+            TopEqNe,
+            true,
+        ),
+        (
+            "<?php $this->assertEqualsWithDelta(1.0, 1.2, 0.1, ' ');",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertEqualsWithDelta(message: 'reason', expected: 1, actual: 2, delta: 0.1);",
+            TopEqNe,
+            true,
+        ),
+        (
+            "<?php $this->assertEqualsWithDelta(message: '', expected: 1, actual: 2, delta: 0.1);",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertNotEqualsCanonicalizing('a', 'b');",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertNotEqualsCanonicalizing('a', 'b', 'reason');",
+            TopEqNe,
+            true,
+        ),
+        (
+            "<?php $this->assertNotEqualsIgnoringCase('a', 'b', ' ');",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertNotEqualsIgnoringCase('a', 'b', 'reason');",
+            TopEqNe,
+            true,
+        ),
+        (
+            "<?php $this->assertNotEqualsWithDelta(1.0, 1.2, 0.1);",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertNotEqualsWithDelta(1.0, 1.2, 0.1, 'reason');",
+            TopEqNe,
+            true,
+        ),
+        (
+            "<?php assert($ready, <<<MSG\nnot ready\nMSG);",
+            BareName,
+            true,
+        ),
+        (
+            "<?php assert($ready, <<<'MSG'\nnot ready\nMSG);",
+            BareName,
+            true,
+        ),
+        (
+            "<?php assert($ready, 'not ready: '.$detail);",
+            BareName,
+            true,
+        ),
+        ("<?php assert($ready, '  '. '');", BareName, false),
+        (r#"<?php assert($ready, "{''}");"#, BareName, true),
+        (
+            "<?php $this->assertStringEndsWith('.php', $path);",
+            TopEqNe,
+            false,
+        ),
+        (
+            "<?php $this->assertStringEndsWith('.php', 'a.php');",
+            TopEqNe,
+            false,
+        ),
+        ("<?php $this->assertNotCount(0, $items);", TopEqNe, false),
+    ] {
+        let analysis = analyze_src(&mut parsers, &custom, source, "tests/ReadyTest.php");
+        assert!(analysis.parse_error.is_none(), "failed to parse {source}");
+        let [assertion] = &analysis.facts.assertions[..] else {
+            panic!("expected one assertion in {source}");
+        };
+        assert_eq!(assertion.shape, shape, "{source}");
+        assert_eq!(assertion.has_message, has_message, "{source}");
+    }
+}
+
 const CHAINED_FETCH: &str = r#"<?php
 $a->b()->c->d($x);
 $a->b->c($x);

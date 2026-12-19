@@ -1,0 +1,2 @@
+# Positive: dynamic-require resolves an export named by a runtime string.
+src/handlers.rkt:5 info grep/no-dynamic-symbol

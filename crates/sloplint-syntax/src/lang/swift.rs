@@ -1,14 +1,22 @@
-use sloplint_core::facts::{AmbientKind, Assertion, FieldCopy, Handler, Import, Pos, WildcardArm};
+use sloplint_core::facts::{
+    AmbientKind, Assertion, Barrel, FieldCopy, Handler, Import, Pos, WildcardArm,
+};
 use tree_sitter::Node;
 
 use crate::hooks::{CallHead, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead};
 use crate::spec::Role;
 
+mod barrel;
 mod binds;
 mod calls;
+mod flow;
 mod funcs;
 mod items;
+mod protocols;
+mod sleeps;
 mod syntax;
+
+pub(crate) use protocols::qualify_protocols;
 
 #[rustfmt::skip]
 pub(crate) static TABLE: crate::lang::Table = &[
@@ -68,6 +76,14 @@ impl LangHooks for SwiftHooks {
         funcs::untyped_throws(n, cx)
     }
 
+    fn redundant_else(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        flow::redundant_else(n, cx)
+    }
+
+    fn blocking_sleep(&self, n: Node<'_>, cx: &Cx<'_, '_>) -> Option<Pos> {
+        sleeps::blocking_sleep(n, cx)
+    }
+
     fn is_else_if(&self, _n: Node<'_>, parent: Option<Node<'_>>) -> bool {
         funcs::is_else_if(_n, parent)
     }
@@ -85,7 +101,11 @@ impl LangHooks for SwiftHooks {
     }
 
     fn imports<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<Import<'s>>) {
-        items::imports(cx, n, out);
+        out.extend(items::import(cx, n));
+    }
+
+    fn barrel(&self, root: Node<'_>, cx: &Cx<'_, '_>) -> Option<Barrel> {
+        barrel::barrel(cx, root)
     }
 
     fn typedef<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<TypeHead<'s>> {

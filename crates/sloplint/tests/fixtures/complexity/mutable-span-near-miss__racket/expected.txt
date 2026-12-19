@@ -1,0 +1,1 @@
+# Near miss: writes at lines 6 and 20 span 14; the later set! targets the inner let binding and the quoted set! is data.

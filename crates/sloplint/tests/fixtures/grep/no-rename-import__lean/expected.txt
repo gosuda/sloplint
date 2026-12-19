@@ -1,0 +1,2 @@
+# s hides `succ` at its use site
+a.lean:1 info grep/no-rename-import

@@ -16,6 +16,7 @@ fn world_facts(role: CodeRole) -> WorldFacts {
         definitions: Vec::new(),
         abstractions: Vec::new(),
         impls: Vec::new(),
+        type_module: None,
         barrel: None,
         imports: Vec::new(),
         reexports: Vec::new(),
@@ -104,7 +105,8 @@ fn world_findings_shift_by_file_role() {
             "f".to_string(),
         ),
     ];
-    set.finish_world_findings(&info, &files, &mut found);
+    let index = files.iter().map(|file| (file.path, file.facts)).collect();
+    set.finish_world_findings(&info, &index, &mut found);
     let mut got: Vec<(&str, Severity)> = found
         .iter()
         .map(|finding| (&*finding.path, finding.severity))
@@ -134,6 +136,9 @@ fn nesting_drops_only_for_the_same_function_after_suppression() {
         is_generated: false,
         functions: vec![Function {
             name: "reconcile_ledger",
+            body_start_byte: 0,
+            end_byte: u32::MAX,
+            shadow_params: Vec::new(),
             pos: Pos { line: 1, byte: 3 },
             doc: vec![],
             doc_pos: None,
@@ -165,6 +170,8 @@ fn nesting_drops_only_for_the_same_function_after_suppression() {
         impls: vec![],
         wildcard_arms: vec![],
         handlers: vec![],
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         redundant_elses: Vec::new(),
         blocking_sleeps: Vec::new(),
         assertions: vec![],
@@ -172,6 +179,7 @@ fn nesting_drops_only_for_the_same_function_after_suppression() {
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
+        type_module: None,
         barrel: None,
         has_inline_tests: false,
     };
@@ -276,6 +284,8 @@ fn oversized_facts(source: &str, role: CodeRole, regions: Vec<RoleRegion>) -> Fi
         impls: vec![],
         wildcard_arms: vec![],
         handlers: vec![],
+        closure_scopes: Vec::new(),
+        function_symbols: Default::default(),
         redundant_elses: Vec::new(),
         blocking_sleeps: Vec::new(),
         assertions: vec![],
@@ -283,6 +293,7 @@ fn oversized_facts(source: &str, role: CodeRole, regions: Vec<RoleRegion>) -> Fi
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
+        type_module: None,
         barrel: None,
         has_inline_tests: false,
     }
@@ -350,23 +361,25 @@ fn file_budget_still_drops_for_whole_test_files() {
 #[test]
 fn barrel_finding_survives_a_leading_test_region() {
     let mut library = world_facts(CodeRole::Library);
+    library.lang = Lang::TypeScript;
     library.regions = vec![RoleRegion {
         start_line: 1,
         end_line: 3,
         role: CodeRole::Test,
     }];
-    library.barrel = Some(vec![vec!["src/prelude.rs".to_string()]]);
+    library.barrel = Some(vec![vec!["src/prelude.ts".to_string()]]);
     let mut prelude = world_facts(CodeRole::Library);
-    prelude.barrel = Some(vec![vec!["external".to_string()]]);
+    prelude.lang = Lang::TypeScript;
+    prelude.barrel = Some(vec![vec!["src/leaf.ts".to_string()]]);
     let files = [
         WorldFile {
             parsed: true,
-            path: "src/lib.rs",
+            path: "src/lib.ts",
             facts: &library,
         },
         WorldFile {
             parsed: true,
-            path: "src/prelude.rs",
+            path: "src/prelude.ts",
             facts: &prelude,
         },
     ];

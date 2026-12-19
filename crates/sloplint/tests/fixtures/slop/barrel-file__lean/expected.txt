@@ -1,0 +1,2 @@
+Front.lean:1 minor slop/barrel-file
+Kit/Front.lean:1 minor slop/barrel-file

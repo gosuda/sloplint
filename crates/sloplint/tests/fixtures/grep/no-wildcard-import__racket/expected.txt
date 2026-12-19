@@ -1,0 +1,2 @@
+# Positive: an unfiltered require binds every provided name.
+src/client.rkt:2 info grep/no-wildcard-import

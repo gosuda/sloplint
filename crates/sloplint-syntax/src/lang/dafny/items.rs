@@ -2,20 +2,22 @@
 //! imports, type definitions, wildcard match arms, and assertions.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use sloplint_core::facts::{
-    AssertShape, Assertion, Import, ImportKind, ImportScope, Pos, ScrutineeKind, TypeDef,
+    AssertShape, Assertion, Barrel, Import, ImportKind, ImportScope, Pos, ScrutineeKind, TypeDef,
     WildcardArm,
 };
 use tree_sitter::Node;
 
 use super::funcs::{dafny_visibility, is_bool_literal};
 use super::shapes::{
-    leftmost_ident, pattern_names, scrutinee_kind, strip_string_quotes, unwrap_expr,
-    wildcard_pattern,
+    COMMENT_KINDS, last_ident, leftmost_ident, pattern_names, scrutinee_kind, strip_string_quotes,
+    unwrap_expr, wildcard_pattern,
 };
 use crate::hooks::{
-    Cx, TypeHead, child_by_field, first_named_child_matching, named_children, pos_of, text, trimmed,
+    Cx, TypeHead, child_by_field, first_named_child_matching, has_child_kind, named_children,
+    only_named_child_matching, pos_of, text, trimmed,
 };
 
 pub(crate) fn decl_names_for<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
@@ -66,14 +68,13 @@ pub(crate) fn write_roots_for<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&
 }
 
 pub(crate) fn imports_for<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Import<'s>>) {
-    let pos = pos_of(n);
     match n.kind() {
         "include_directive" => {
             let Some(literal) = first_named_child_matching(n, &["string_literal"]) else {
                 return;
             };
             out.push(Import {
-                pos,
+                pos: pos_of(n),
                 module: Cow::Borrowed(strip_string_quotes(trimmed(cx, literal))),
                 name: "",
                 alias: None,
@@ -84,30 +85,112 @@ pub(crate) fn imports_for<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<Import
                 external_root: None,
             });
         }
-        "module_import" => {
-            let path = first_named_child_matching(n, &["qualified_name"])
-                .map(|q| text(cx, q))
-                .unwrap_or("");
-            if path.is_empty() {
-                return;
-            }
-            let local = child_by_field(n, "name")
-                .map(|name| trimmed(cx, name))
-                .unwrap_or("");
-            out.push(Import {
-                pos,
-                module: Cow::Borrowed(path),
-                name: local,
-                alias: None,
-                kind: ImportKind::Namespace,
-                scope: ImportScope::Module,
-                in_test: false,
-                is_reexport: false,
-                external_root: None,
-            });
-        }
+        "module_import" => out.extend(module_import(cx, n)),
         _ => {}
     }
+}
+
+fn module_import<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Import<'s>> {
+    let path = first_named_child_matching(n, &["qualified_name"])?;
+    let original = last_ident(cx, path)?;
+    let local = child_by_field(n, "name").map(|name| text(cx, name));
+    let (name, alias) = if has_child_kind(n, "=") {
+        (original, local)
+    } else {
+        (local.unwrap_or(original), None)
+    };
+    let kind = if has_child_kind(n, "opened") {
+        ImportKind::Wildcard
+    } else if alias.is_some() {
+        ImportKind::Named
+    } else {
+        ImportKind::Namespace
+    };
+    Some(Import {
+        pos: pos_of(n),
+        module: Cow::Borrowed(text(cx, path)),
+        name,
+        alias,
+        kind,
+        scope: ImportScope::Module,
+        in_test: false,
+        is_reexport: false,
+        external_root: None,
+    })
+}
+
+pub(super) fn barrel(cx: &Cx<'_, '_>, root: Node<'_>) -> Option<Barrel> {
+    let (dir, file) = cx.path.rsplit_once('/').unwrap_or(("", cx.path));
+    let module = only_named_child_matching(root, |n| {
+        n.kind() != "include_directive" && !COMMENT_KINDS.contains(&n.kind())
+    })?;
+    if module.kind() != "module_definition"
+        || text(cx, child_by_field(module, "name")?) != file.strip_suffix(".dfy")?
+        || has_child_kind(module, "refines_clause")
+        || has_child_kind(module, "replaces_clause")
+    {
+        return None;
+    }
+    let mut includes = HashMap::new();
+    let mut cursor = root.walk();
+    for include in root
+        .named_children(&mut cursor)
+        .filter(|n| n.kind() == "include_directive")
+    {
+        let literal = first_named_child_matching(include, &["string_literal"])?;
+        let path = strip_string_quotes(text(cx, literal));
+        let stem = path.rsplit('/').next()?.strip_suffix(".dfy")?;
+        if path.starts_with('/') || path.contains('\\') || includes.insert(stem, path).is_some() {
+            return None;
+        }
+    }
+    if includes.is_empty() {
+        return None;
+    }
+    let body = first_named_child_matching(module, &["module_body"])?;
+    let mut imports = HashMap::new();
+    let mut exports = Vec::new();
+    for item in body.named_children(&mut cursor) {
+        match item.kind() {
+            "module_import" if !has_child_kind(item, ":") && !has_child_kind(item, "`") => {
+                let import = module_import(cx, item)?;
+                if import.name == import.module.as_ref() {
+                    imports.insert(import.alias.unwrap_or(import.name), import.name);
+                }
+            }
+            "module_export"
+                if has_child_kind(item, "provides")
+                    && !has_child_kind(item, "extends")
+                    && !has_child_kind(item, "reveals")
+                    && child_by_field(item, "name").is_none() =>
+            {
+                let mut ids = item.walk();
+                exports.extend(
+                    item.named_children(&mut ids)
+                        .filter(|n| n.kind() == "export_id")
+                        .map(|id| text(cx, id)),
+                );
+            }
+            kind if COMMENT_KINDS.contains(&kind) => {}
+            _ => return None,
+        }
+    }
+    let mut targets = Vec::new();
+    for alias in exports {
+        let path = includes.get(imports.get(alias)?)?;
+        let mut parts: Vec<_> = dir.split('/').filter(|s| !s.is_empty()).collect();
+        for segment in path.split('/') {
+            match segment {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                _ => parts.push(segment),
+            }
+        }
+        targets.push(vec![parts.join("/")]);
+    }
+    (!targets.is_empty()).then_some(Barrel { targets })
 }
 
 pub(crate) fn typedef_for<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'s>> {
@@ -123,7 +206,7 @@ pub(crate) fn typedef_for<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<TypeHead<'
         def: Some(TypeDef {
             name,
             pos: pos_of(name_node),
-            visibility: dafny_visibility(name),
+            visibility: dafny_visibility(cx, n, name),
             abstraction: n.kind() == "trait_decl",
         }),
         impls: Vec::new(),
@@ -180,7 +263,10 @@ pub(crate) fn match_arm_for(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<WildcardArm>
 }
 
 pub(crate) fn assertion_for(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
-    if n.kind() == "assert_statement" || n.kind() == "fn_assert_expression" {
+    if matches!(
+        n.kind(),
+        "assert_statement" | "fn_assert_expression" | "assert_expression"
+    ) {
         // Dafny `assert` takes no message by design; flagging it would
         // demand syntax the language has no form for.
         return Some(Assertion {
@@ -192,7 +278,10 @@ pub(crate) fn assertion_for(cx: &Cx<'_, '_>, n: Node<'_>) -> Option<Assertion> {
             value_is_bool_literal: false,
         });
     }
-    if n.kind() != "expect_statement" && n.kind() != "fn_expect_expression" {
+    if !matches!(
+        n.kind(),
+        "expect_statement" | "fn_expect_expression" | "expect_expression"
+    ) {
         return None;
     }
     // The message is the expression after `,`; anything after `;` is the

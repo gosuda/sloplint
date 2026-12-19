@@ -1,0 +1,166 @@
+================================================================================
+predeclared spellings in label declarations and branches
+================================================================================
+
+package p
+
+func f() {
+    true: for { continue true; break true }
+    goto false
+    false: nil: iota:
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (labeled_statement
+          label: (label_name)
+          (for_statement
+            body: (block
+              (statement_list
+                (continue_statement (label_name))
+                (break_statement (label_name))))))
+        (goto_statement (label_name))
+        (labeled_statement
+          label: (label_name)
+          (labeled_statement
+            label: (label_name)
+            (labeled_statement label: (label_name))))))))
+
+================================================================================
+predeclared names in package, import, selector and type positions
+================================================================================
+
+package false
+
+import true "example.org/p"
+
+type nil struct{ iota int }
+var x = []any{true.Box[nil]{}, nil{}}
+var y = x.true
+var z = []false(nil)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (import_declaration
+    (import_spec
+      name: (package_identifier)
+      path: (interpreted_string_literal (interpreted_string_literal_content))))
+  (type_declaration
+    (type_spec
+      name: (type_identifier)
+      type: (struct_type
+        (field_declaration_list
+          (field_declaration name: (field_identifier) type: (type_identifier))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (composite_literal
+          type: (slice_type element: (type_identifier))
+          body: (literal_value
+            (literal_element
+              (composite_literal
+                type: (generic_type
+                  type: (qualified_type package: (package_identifier) name: (type_identifier))
+                  type_arguments: (type_arguments (type_elem (type_identifier))))
+                body: (literal_value)))
+            (literal_element
+              (composite_literal type: (type_identifier) body: (literal_value))))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (selector_expression operand: (identifier) field: (field_identifier)))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (type_conversion_expression type: (slice_type element: (type_identifier)) operand: (nil))))))
+
+================================================================================
+predeclared short declarations keep identifier bindings and expression values
+================================================================================
+
+package p
+
+func f() {
+    true, false := false, true
+    for nil := range xs {}
+    select { case iota, ok := <-ch: }
+    switch nil := x.(type) { case T: }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (function_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (statement_list
+        (short_var_declaration
+          left: (expression_list (identifier) (identifier))
+          right: (expression_list (false) (true)))
+        (for_statement
+          (range_clause left: (expression_list (identifier)) right: (identifier))
+          body: (block))
+        (select_statement
+          (communication_case
+            communication: (receive_statement
+              left: (expression_list (identifier) (identifier))
+              right: (unary_expression operand: (identifier)))))
+        (type_switch_statement
+          alias: (expression_list (identifier))
+          value: (identifier)
+          (type_case type: (type_identifier)))))))
+
+================================================================================
+predeclared expressions retain literal facts and ambiguous call shapes
+================================================================================
+
+package p
+
+const v = iota
+var a = new(true)
+var b = new(nil[index])
+var c = false(x)
+var d = f(true, false, nil)
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (package_clause (package_identifier))
+  (const_declaration
+    (const_spec name: (identifier) value: (expression_list (iota))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (call_expression function: (identifier) arguments: (argument_list (true))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (call_expression
+          function: (identifier)
+          arguments: (argument_list (index_expression operand: (nil) index: (identifier)))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (call_expression function: (false) arguments: (argument_list (identifier))))))
+  (var_declaration
+    (var_spec
+      name: (identifier)
+      value: (expression_list
+        (call_expression function: (identifier) arguments: (argument_list (true) (false) (nil)))))))
