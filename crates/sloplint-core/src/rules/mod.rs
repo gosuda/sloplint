@@ -240,6 +240,7 @@ pub static CATALOG: &[RuleInfo] = &[
     meta::PARSE_ERROR,
     meta::UNUSED_SUPPRESSION,
     slop::barrel_file::INFO,
+    slop::comment_noise::INFO,
     slop::echo_comment::INFO,
     slop::field_copy::INFO,
     slop::passthrough_wrapper::INFO,

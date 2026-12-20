@@ -110,3 +110,39 @@ export function cacheLimitBytes(availableBytes: number): number {
   // 32MB
   return 32_000_000;
 }
+
+export function memoryBytes(environment: "staging" | "production"): number {
+  // Use 1 GiB for staging
+  if (environment === "staging") return 2 ** 30;
+  // Use 2 GiB for production
+  return 2 ** 31;
+}
+
+export function writtenPlan(): string[] {
+  // 1. Prepare the build
+
+  // 2. Upload the archive
+  return ["build", "upload"];
+}
+
+export function bundle(names: string[]): string {
+  // Step 1: Trim the names
+  // Step 2: Discard empty entries
+  const active = names.map(name => name.trim()).filter(Boolean);
+  // Step 3: Join the names
+  return active.join(",");
+}
+
+export function routeKey(path: string): string {
+  // Step 1: Decode because clients escape reserved characters.
+  const decoded = decodeURIComponent(path);
+  // Step 2: Fold case because routes are case insensitive.
+  return decoded.toLowerCase();
+}
+
+export function initials(first: string, last: string): string {
+  // A
+  const given = first.charAt(0);
+  // B
+  return given + last.charAt(0);
+}

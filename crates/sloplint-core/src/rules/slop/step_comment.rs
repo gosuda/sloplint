@@ -1,20 +1,21 @@
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{Hash, Hasher};
 
+use super::comments;
 use crate::config::Strictness;
-use crate::facts::FileFacts;
+use crate::facts::{BodyComment, FileFacts, Pos};
 use crate::finding::{Confidence, Finding, Level, Severity};
 use crate::role::{RolePolicy, Shift};
 use crate::rules::{
     Build, EmptyOptions, Family, FileRule, Preset, RuleInfo, Settings, parse_options,
 };
-use crate::suppress;
+
+mod ordinal;
 
 pub(crate) const INFO: RuleInfo = RuleInfo {
     id: "slop/step-comment",
     family: Family::Slop,
-    summary: "numbered step comments inside a function body",
-    why: "Adding or removing a step renumbers every later step, so a small edit touches unrelated lines.",
+    summary: "ordered step comments inside a function body",
+    why: "Step labels repeat the order of the code and can go stale when operations move.",
     confidence: Confidence::Low,
     roles: RolePolicy {
         entry: Shift::Keep,
@@ -48,29 +49,27 @@ impl FileRule for StepComment {
     fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
         let mut series = HashMap::new();
         let mut steps = BTreeMap::new();
-        let mut comments = facts
-            .body_comments
-            .iter()
-            .rev()
-            .filter(|comment| !comment.text.contains(suppress::MARKER))
-            .peekable();
-        while let Some(comment) = comments.next() {
-            if comments.peek().is_some_and(|previous| {
-                previous.function == comment.function
-                    && previous.end_line.checked_add(1) == Some(comment.pos.line)
-            }) {
-                continue;
-            }
-            let Some((label, ordinal)) = heading(comment.text) else {
+        let mut groups = comments::groups(facts).rev().peekable();
+        while let Some(mut group) = groups.next() {
+            let Some(function) = group.first().and_then(|comment| comment.function) else {
                 continue;
             };
-            let lengths = series
-                .entry((comment.function, label))
-                .or_insert([0u8; 100]);
-            let count = 1 + lengths[ordinal + 1..].iter().copied().max().unwrap_or(0);
-            lengths[ordinal] = count;
+            let mut run = Run::default();
+            run.include(group);
+            while let Some(previous) = groups.next_if(|prev| adjacent(facts.source, prev, group)) {
+                run.include(previous);
+                group = previous;
+            }
+            let Some((pos, heading)) = run.single() else {
+                continue;
+            };
+            let mut count = 1;
+            for (key, rank) in heading.readings() {
+                let starts = series.entry((function, key)).or_insert_with(Vec::new);
+                count = count.max(prepend(starts, rank));
+            }
             if count >= 2 {
-                steps.insert(comment.function, (comment.pos, count));
+                steps.insert(function, (pos, count));
             }
         }
         for (pos, count) in steps.into_values() {
@@ -79,82 +78,75 @@ impl FileRule for StepComment {
                 pos,
                 INFO.id,
                 Severity::Minor,
-                format!("function body has {count} numbered step comments"),
-                "remove the step numbers, or extract each step into a well-named function"
+                format!("function body has {count} ordered step comments"),
+                "remove the ordering labels or name the operations; keep explanations of why"
                     .to_string(),
             ));
         }
     }
 }
 
-#[derive(Eq)]
-struct Label<'a> {
-    prefix: &'a str,
-    suffix: &'a str,
-}
-
-impl PartialEq for Label<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.prefix.eq_ignore_ascii_case(other.prefix)
-            && self.suffix.eq_ignore_ascii_case(other.suffix)
+fn prepend(starts: &mut Vec<u8>, rank: u8) -> usize {
+    let longer = starts.partition_point(|&start| start > rank);
+    if let Some(start) = starts.get_mut(longer) {
+        *start = rank;
+    } else {
+        starts.push(rank);
     }
+    longer + 1
 }
 
-impl Hash for Label<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        for word in [self.prefix, self.suffix] {
-            word.len().hash(state);
-            for byte in word.bytes() {
-                state.write_u8(byte.to_ascii_lowercase());
+fn adjacent(source: &str, before: &[BodyComment<'_>], after: &[BodyComment<'_>]) -> bool {
+    let (Some(left), Some(right)) = (before.last(), after.first()) else {
+        return false;
+    };
+    let end = left.pos.byte as usize + left.text.len();
+    left.function == right.function && source[end..right.pos.byte as usize].trim().is_empty()
+}
+
+#[derive(Default)]
+struct Run<'s> {
+    candidate: Option<(Pos, ordinal::Heading<'s>)>,
+    headings: usize,
+}
+
+impl<'s> Run<'s> {
+    fn include(&mut self, group: &[BodyComment<'s>]) {
+        if group
+            .first()
+            .is_some_and(|c| comments::is_directive(c.text))
+        {
+            return;
+        }
+        for paragraph in group.chunk_by(|left, right| {
+            left.end_line.saturating_add(1) == right.pos.line
+                && comments::lines(left.text).next().is_some()
+                && comments::lines(right.text).next().is_some()
+        }) {
+            self.paragraph(paragraph);
+        }
+    }
+
+    fn paragraph(&mut self, paragraph: &[BodyComment<'s>]) {
+        let lines = paragraph
+            .iter()
+            .flat_map(|comment| comments::lines(comment.text).map(move |line| (comment.pos, line)));
+        for (index, (pos, line)) in lines.enumerate() {
+            let Some(heading) = ordinal::parse(line) else {
+                continue;
+            };
+            self.headings += 1;
+            if index == 0 && !comments::protected(line) && !comments::decoration(line) {
+                self.candidate = Some((pos, heading));
             }
         }
     }
-}
 
-fn heading(comment: &str) -> Option<(Label<'_>, usize)> {
-    let line = comment
-        .lines()
-        .map(|line| line.trim_matches(|c: char| !c.is_alphanumeric()))
-        .find(|line| !line.is_empty())?;
-    let (prefix, after_prefix) = word(line);
-    let rest = after_prefix.trim_start();
-    let rest = rest.strip_prefix('#').unwrap_or(rest).trim_start();
-    let digits = rest.bytes().take(3).take_while(u8::is_ascii_digit).count();
-    if !(1..=2).contains(&digits) {
-        return None;
+    fn single(self) -> Option<(Pos, ordinal::Heading<'s>)> {
+        self.candidate.filter(|_| self.headings == 1)
     }
-    let (number, after_number) = rest.split_at(digits);
-    let (suffix, tail) = word(after_number);
-    let title = tail.trim_start();
-    let prefixed = !prefix.is_empty() && (suffix.is_empty() || after_prefix.len() == rest.len());
-    let spaced_title = title.len() < tail.len() && starts_like_title(title);
-    let weak_heading = prefixed && (tail.is_empty() || spaced_title);
-    if weak_heading || has_delimited_title(title) {
-        return Some((Label { prefix, suffix }, number.parse().ok()?));
-    }
-    None
 }
 
-fn starts_like_title(title: &str) -> bool {
-    let mut chars = title.chars();
-    chars.next().is_some_and(|first| {
-        first.is_alphabetic()
-            && !first.is_lowercase()
-            && (!first.is_uppercase() || chars.next().is_some_and(char::is_lowercase))
-    })
-}
-
-fn word(text: &str) -> (&str, &str) {
-    let rest = text.trim_start_matches(char::is_alphabetic);
-    text.split_at(text.len() - rest.len())
-}
-
-fn has_delimited_title(title: &str) -> bool {
-    let mut chars = title.chars();
-    match chars.next() {
-        Some('.' | '-') if chars.as_str().starts_with(char::is_whitespace) => {}
-        Some(')' | ']' | ':' | '：' | '、' | '。' | '–' | '—') => {}
-        _ => return false,
-    }
-    chars.as_str().trim_start().starts_with(char::is_alphabetic)
+pub(super) fn is_heading(text: &str) -> bool {
+    ordinal::parse(text).is_some()
 }

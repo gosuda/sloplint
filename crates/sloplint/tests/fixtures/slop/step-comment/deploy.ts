@@ -54,3 +54,38 @@ export function parseKorean(text: string) {
   // 1단계: 단어 분리
   return trimmed ? trimmed.split(/\s+/) : [];
 }
+
+export function transfer(load: () => string, save: (text: string) => void): void {
+  // Step 1: `load()`
+  const text = load();
+  // Step 2: `save()`
+  save(text);
+}
+
+export function canonicalName(name: string): string {
+  // A) **Trim**
+  const trimmed = name.trim();
+  // B) "Lowercase"
+  return trimmed.toLowerCase();
+}
+
+export function sortedNames(names: string[]): string[] {
+  // I. Copy the names
+  const copy = names.slice();
+  // II. Sort the copy
+  return copy.sort((a, b) => a.localeCompare(b));
+}
+
+export function encodePath(path: string): string {
+  // First, split the path
+  const segments = path.split("/");
+  // Finally, encode each segment
+  return segments.map(encodeURIComponent).join("/");
+}
+
+export function totalBytes(sizes: number[]): number {
+  // Phase one: Remove invalid sizes
+  const valid = sizes.filter(size => size >= 0);
+  // Phase two: Sum the sizes
+  return valid.reduce((total, size) => total + size, 0);
+}

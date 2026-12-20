@@ -1,4 +1,6 @@
 pub(crate) mod barrel_file;
+pub(crate) mod comment_noise;
+mod comments;
 pub(crate) mod echo_comment;
 pub(crate) mod field_copy;
 pub(crate) mod passthrough_wrapper;

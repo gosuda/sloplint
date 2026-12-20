@@ -4,6 +4,10 @@
 mod callback_identity;
 #[path = "rule_boundaries/colocation_rust_index.rs"]
 mod colocation_rust_index;
+#[path = "rule_boundaries/comment_languages.rs"]
+mod comment_languages;
+#[path = "rule_boundaries/comment_noise.rs"]
+mod comment_noise;
 #[path = "rule_boundaries/log_missing_message.rs"]
 mod log_missing_message;
 #[path = "rule_boundaries/patch_anchor_windows.rs"]

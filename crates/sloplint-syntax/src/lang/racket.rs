@@ -39,7 +39,7 @@ use crate::hooks::{
 };
 use crate::spec::Role;
 
-use context::in_non_code;
+pub(crate) use context::{comment_body_start, comment_in_non_code, in_non_code};
 use head::{Head, lookup_head};
 use imports::{provide_names, push_require_spec};
 

@@ -34,7 +34,7 @@ enum Escape {
 /// decide. A `hash` key is datum; the value after a dotted-pair
 /// separator is template content, transparent like a vector; a hash
 /// with no matching quasi pairing stays datum.
-pub(super) fn in_non_code(cx: &Cx<'_, '_>) -> bool {
+pub(crate) fn in_non_code(cx: &Cx<'_, '_>) -> bool {
     // Pending escapes, innermost at index 0. A quasi form pairs with the
     // topmost pending escape of its own family; a literal form is
     // transparent while it sits inside a pending escape's body — a quasi
@@ -100,7 +100,7 @@ pub(super) fn in_non_code(cx: &Cx<'_, '_>) -> bool {
             _ => continue,
         };
         match head {
-            "quote" | "syntax" => {
+            "quote" | "quote-syntax" | "syntax" => {
                 if escapes.is_empty() {
                     return true;
                 }
@@ -196,12 +196,11 @@ enum Place {
 /// Code-child index of the innermost node of a walker level, capped:
 /// every positional rule below distinguishes only the first few slots.
 fn slot(level: &[Node<'_>]) -> usize {
-    level
+    level[..level.len().saturating_sub(1)]
         .iter()
         .filter(|node| node.is_named() && !is_comment(node.kind()))
-        .take(5)
+        .take(4)
         .count()
-        .saturating_sub(1)
 }
 
 /// The code sibling right before the innermost node of a walker level.
@@ -319,6 +318,14 @@ fn place(cx: &Cx<'_, '_>) -> Place {
     place_in(cx, cx.levels)
 }
 
+pub(crate) fn comment_in_non_code(cx: &Cx<'_, '_>) -> bool {
+    in_non_code(cx)
+        || matches!(
+            place(cx),
+            Place::Syntax | Place::Signature | Place::Formals | Place::Formal
+        )
+}
+
 pub(super) fn role(cx: &Cx<'_, '_>, n: Node<'_>) -> Role {
     if in_non_code(cx) {
         return Role::None;
@@ -423,6 +430,11 @@ pub(super) fn body_start(cx: &Cx<'_, '_>, owner: Node<'_>) -> Option<usize> {
             .get(start)
             .is_some_and(|node| node.kind() == "symbol" && text(cx, *node) == ":");
     Some(if annotated { start + 2 } else { start })
+}
+
+pub(crate) fn comment_body_start(cx: &Cx<'_, '_>, owner: Node<'_>) -> Option<usize> {
+    let first = body_start(cx, owner)?;
+    Some(code_child(owner, first - 1)?.end_byte())
 }
 
 /// The innermost node is a body form whose value the sequence discards.
