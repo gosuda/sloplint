@@ -200,6 +200,80 @@ fn narration_distinguishes_continuations_from_independent_statements() {
 }
 
 #[test]
+fn narration_requires_the_whole_python_condition_not_just_a_parenthesized_prefix() {
+    let source = "def classify(ready, enabled):
+    # If ready
+    if (ready) is False:
+        return 0
+    # If ready
+    if (ready) and enabled:
+        return 1
+    # If ready
+    if (ready):
+        return 2
+
+def active(ready):
+    # If ready
+    if ready:
+        return True
+    return False";
+    assert_findings(
+        Strictness::Strict,
+        &[("state.py", source)],
+        &[("state.py", 8, NOISE), ("state.py", 13, NOISE)],
+    );
+}
+
+#[test]
+fn narration_requires_the_whole_return_even_when_the_operator_starts_a_later_line() {
+    let rust = "fn identity(token: &str) -> &str {
+    // Return the token
+    return token;
+}
+fn length(token: &str) -> usize {
+    // Return the token
+    return token
+        .len();
+}
+fn total(token: fn() -> usize, size: usize) -> usize {
+    if size == 0 {
+        // Return token
+        return token();
+    }
+    // Return token
+    return token()
+        + size;
+}";
+    let java = "abstract class Counter {
+    abstract int token();
+    int total(int size) {
+        if (size == 0) {
+            // Return token
+            return token();
+        }
+        // Return token
+        return token()
+            + size;
+    }
+    int padded(int size) {
+        // Return token
+        return token()
+            // Include the frame header.
+            + size;
+    }
+}";
+    assert_findings(
+        Strictness::Strict,
+        &[("counter.rs", rust), ("Counter.java", java)],
+        &[
+            ("Counter.java", 5, NOISE),
+            ("counter.rs", 2, NOISE),
+            ("counter.rs", 12, NOISE),
+        ],
+    );
+}
+
+#[test]
 fn narration_matches_the_whole_call_not_a_prefix_of_the_return_value() {
     let source = r#"export function read() {
   // Return token

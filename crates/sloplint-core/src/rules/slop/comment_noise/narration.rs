@@ -17,7 +17,13 @@ pub(super) fn restates(facts: &FileFacts<'_>, comment: &BodyComment<'_>, text: &
         .next()
         .unwrap_or_default();
     let mut code = line.trim();
-    if facts.lang.namespace() == Lang::JavaScript
+    let returning = matches!(
+        facts.lang,
+        Lang::Rust | Lang::Java | Lang::C | Lang::Cpp | Lang::ObjC | Lang::CSharp | Lang::Dart
+    ) && code
+        .strip_prefix("return")
+        .is_some_and(|tail| tail.is_empty() || tail.starts_with([' ', '\t', '(', ';']));
+    if (facts.lang.namespace() == Lang::JavaScript || returning)
         && let Some(i) = code.find(['/', '\'', '"', '`'])
         && (code[i..].starts_with("//")
             || code[i..].strip_prefix("/*").is_some_and(|block| {
@@ -25,12 +31,15 @@ pub(super) fn restates(facts: &FileFacts<'_>, comment: &BodyComment<'_>, text: &
                     .split_once("*/")
                     .is_none_or(|(_, tail)| tail.trim().is_empty())
             }))
-        && code[..i].trim_end().trim_end_matches(';').ends_with(')')
+        && (returning || code[..i].trim_end().trim_end_matches(';').ends_with(')'))
     {
         code = code[..i].trim_end();
     }
     let code = code.trim_end_matches(';');
-    if code.is_empty() {
+    let end = start as usize + (line.len() - line.trim_start().len()) + code.len();
+    if code.is_empty()
+        || (returning && !after_comments(&facts.source[end..]).starts_with([';', '}']))
+    {
         return false;
     }
     let tokens: Vec<_> = identifier_words(text).collect();
@@ -43,7 +52,6 @@ pub(super) fn restates(facts: &FileFacts<'_>, comment: &BodyComment<'_>, text: &
     {
         words = rest;
     }
-    let end = start as usize + (line.len() - line.trim_start().len()) + code.len();
     statement(facts, code, end, (text, words))
 }
 
@@ -57,6 +65,12 @@ fn statement(facts: &FileFacts<'_>, code: &str, end: usize, narration: (&str, &[
     if facts.lang.namespace() == Lang::JavaScript
         && !matches!(head, "if" | "while" | "for")
         && continues_expression(&facts.source[end..])
+    {
+        return false;
+    }
+    if facts.lang == Lang::Python
+        && matches!(head, "if" | "while" | "elif" | "for")
+        && !tail.contains(':')
     {
         return false;
     }
@@ -78,8 +92,10 @@ fn statement(facts: &FileFacts<'_>, code: &str, end: usize, narration: (&str, &[
         return false;
     }
     match head {
-        "if" | "while" | "unless" | "elif" => condition(verb, object, head, header(tail)),
-        "for" | "foreach" => iteration(verb, object, header(tail)),
+        "if" | "while" | "unless" | "elif" => {
+            condition(verb, object, head, header(facts.lang, tail))
+        }
+        "for" | "foreach" => iteration(verb, object, header(facts.lang, tail)),
         "return" | "yield" | "throw" | "raise" if inflected(verb, head) => {
             let value = tail.strip_prefix("new ").unwrap_or(tail);
             same(object, value) || single_call(value).is_some_and(|(name, _)| same(object, name))
@@ -95,23 +111,27 @@ fn statement(facts: &FileFacts<'_>, code: &str, end: usize, narration: (&str, &[
     }
 }
 
-fn continues_expression(rest: &str) -> bool {
+fn after_comments(rest: &str) -> &str {
     let mut next = rest.trim_start();
     loop {
         if let Some(line) = next.strip_prefix("//") {
             let Some((_, tail)) = line.split_once(['\n', '\r', '\u{2028}', '\u{2029}']) else {
-                return false;
+                return "";
             };
             next = tail.trim_start();
         } else if let Some(block) = next.strip_prefix("/*") {
             let Some((_, tail)) = block.split_once("*/") else {
-                return true;
+                return next;
             };
             next = tail.trim_start();
         } else {
-            break;
+            return next;
         }
     }
+}
+
+fn continues_expression(rest: &str) -> bool {
+    let next = after_comments(rest);
     if next.starts_with("++") || next.starts_with("--") {
         return false;
     }
@@ -125,7 +145,27 @@ fn continues_expression(rest: &str) -> bool {
         )
 }
 
-fn header(code: &str) -> &str {
+fn ends_header(lang: Lang, rest: &str) -> bool {
+    if lang == Lang::Python {
+        return rest.starts_with(':');
+    }
+    if rest.is_empty() || rest.starts_with(['{', ':', ';']) {
+        return true;
+    }
+    matches!(
+        lang.namespace(),
+        Lang::JavaScript
+            | Lang::Java
+            | Lang::C
+            | Lang::CSharp
+            | Lang::Php
+            | Lang::Dart
+            | Lang::Zig
+            | Lang::R
+    ) && rest.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '$'))
+}
+
+fn header(lang: Lang, code: &str) -> &str {
     let Some(inner) = code.strip_prefix('(') else {
         return code
             .split(['{', ';'])
@@ -140,10 +180,10 @@ fn header(code: &str) -> &str {
             '(' => depth += 1,
             ')' if depth == 0 => {
                 let rest = inner[i + 1..].trim_start();
-                return match rest.chars().next() {
-                    None | Some('{' | ':' | ';' | '_' | '$') => inner[..i].trim(),
-                    Some(c) if c.is_alphabetic() => inner[..i].trim(),
-                    _ => "",
+                return if ends_header(lang, rest) {
+                    inner[..i].trim()
+                } else {
+                    ""
                 };
             }
             ')' => depth -= 1,
