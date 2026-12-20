@@ -17,29 +17,23 @@ pub(super) fn restates(facts: &FileFacts<'_>, comment: &BodyComment<'_>, text: &
         .next()
         .unwrap_or_default();
     let mut code = line.trim();
-    let returning = matches!(
-        facts.lang,
-        Lang::Rust | Lang::Java | Lang::C | Lang::Cpp | Lang::ObjC | Lang::CSharp | Lang::Dart
-    ) && code
-        .strip_prefix("return")
-        .is_some_and(|tail| tail.is_empty() || tail.starts_with([' ', '\t', '(', ';']));
-    if (facts.lang.namespace() == Lang::JavaScript || returning)
+    let mandatory = requires_terminator(facts.lang);
+    if (mandatory || facts.lang.namespace() == Lang::JavaScript)
         && let Some(i) = code.find(['/', '\'', '"', '`'])
         && (code[i..].starts_with("//")
             || code[i..].strip_prefix("/*").is_some_and(|block| {
-                block
-                    .split_once("*/")
-                    .is_none_or(|(_, tail)| tail.trim().is_empty())
+                mandatory
+                    || block
+                        .split_once("*/")
+                        .is_none_or(|(_, tail)| tail.trim().is_empty())
             }))
-        && (returning || code[..i].trim_end().trim_end_matches(';').ends_with(')'))
+        && (mandatory || code[..i].trim_end().trim_end_matches(';').ends_with(')'))
     {
         code = code[..i].trim_end();
     }
-    let code = code.trim_end_matches(';');
+    let code = code.trim_end_matches(';').trim_end();
     let end = start as usize + (line.len() - line.trim_start().len()) + code.len();
-    if code.is_empty()
-        || (returning && !after_comments(&facts.source[end..]).starts_with([';', '}']))
-    {
+    if code.is_empty() {
         return false;
     }
     let tokens: Vec<_> = identifier_words(text).collect();
@@ -62,9 +56,8 @@ fn statement(facts: &FileFacts<'_>, code: &str, end: usize, narration: (&str, &[
     };
     let (head, tail) = code.split_at(code.find([' ', '\t', '(']).unwrap_or(code.len()));
     let tail = tail.trim_start();
-    if facts.lang.namespace() == Lang::JavaScript
-        && !matches!(head, "if" | "while" | "for")
-        && continues_expression(&facts.source[end..])
+    if !matches!(head, "if" | "while" | "for" | "foreach" | "unless" | "elif")
+        && continues_expression(facts.lang, &facts.source[end..])
     {
         return false;
     }
@@ -93,9 +86,9 @@ fn statement(facts: &FileFacts<'_>, code: &str, end: usize, narration: (&str, &[
     }
     match head {
         "if" | "while" | "unless" | "elif" => {
-            condition(verb, object, head, header(facts.lang, tail))
+            condition(verb, object, head, header(facts.lang, head, tail))
         }
-        "for" | "foreach" => iteration(verb, object, header(facts.lang, tail)),
+        "for" | "foreach" => iteration(verb, object, header(facts.lang, head, tail)),
         "return" | "yield" | "throw" | "raise" if inflected(verb, head) => {
             let value = tail.strip_prefix("new ").unwrap_or(tail);
             same(object, value) || single_call(value).is_some_and(|(name, _)| same(object, name))
@@ -130,7 +123,34 @@ fn after_comments(rest: &str) -> &str {
     }
 }
 
-fn continues_expression(rest: &str) -> bool {
+fn requires_terminator(lang: Lang) -> bool {
+    matches!(
+        lang,
+        Lang::Rust | Lang::Java | Lang::C | Lang::Cpp | Lang::ObjC | Lang::CSharp | Lang::Dart
+    )
+}
+
+fn continues_expression(lang: Lang, rest: &str) -> bool {
+    if lang == Lang::Ruby {
+        let next = rest.trim_start();
+        return next.starts_with('.') || next.starts_with("&.");
+    }
+    if requires_terminator(lang) {
+        let next = after_comments(rest);
+        return !(next.starts_with(';') || lang == Lang::Rust && next.starts_with('}'));
+    }
+    if matches!(lang, Lang::Kotlin | Lang::Scala | Lang::Swift) {
+        let next = after_comments(rest);
+        return next.starts_with('.')
+            || next.starts_with("?.")
+            || (lang != Lang::Kotlin
+                && next
+                    .strip_prefix(['+', '-', '*', '/', '%'])
+                    .is_some_and(|tail| tail.starts_with(char::is_whitespace)));
+    }
+    if lang.namespace() != Lang::JavaScript {
+        return false;
+    }
     let next = after_comments(rest);
     if next.starts_with("++") || next.starts_with("--") {
         return false;
@@ -145,11 +165,36 @@ fn continues_expression(rest: &str) -> bool {
         )
 }
 
-fn ends_header(lang: Lang, rest: &str) -> bool {
+fn clause_separator(lang: Lang, head: &str, rest: &str) -> bool {
+    let keyword = match (lang, head) {
+        (
+            Lang::Ruby
+            | Lang::Ocaml
+            | Lang::OcamlInterface
+            | Lang::Scala
+            | Lang::Lean
+            | Lang::Dafny,
+            "if",
+        )
+        | (Lang::Ruby, "unless") => "then",
+        (Lang::Ruby | Lang::Ocaml | Lang::OcamlInterface | Lang::Scala, "while") => "do",
+        _ => return false,
+    };
+    rest.strip_prefix(keyword).is_some_and(|body| {
+        body.is_empty()
+            || body.starts_with(char::is_whitespace)
+            || body.starts_with(['(', '[', '{', ';', '"'])
+    })
+}
+
+fn ends_header(lang: Lang, head: &str, rest: &str) -> bool {
     if lang == Lang::Python {
         return rest.starts_with(':');
     }
     if rest.is_empty() || rest.starts_with(['{', ':', ';']) {
+        return true;
+    }
+    if clause_separator(lang, head, rest) {
         return true;
     }
     matches!(
@@ -165,8 +210,13 @@ fn ends_header(lang: Lang, rest: &str) -> bool {
     ) && rest.starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '$'))
 }
 
-fn header(lang: Lang, code: &str) -> &str {
+fn header<'a>(lang: Lang, head: &str, code: &'a str) -> &'a str {
     let Some(inner) = code.strip_prefix('(') else {
+        if let Some((predicate, rest)) = code.split_once(char::is_whitespace)
+            && clause_separator(lang, head, rest.trim_start())
+        {
+            return predicate;
+        }
         return code
             .split(['{', ';'])
             .next()
@@ -180,7 +230,7 @@ fn header(lang: Lang, code: &str) -> &str {
             '(' => depth += 1,
             ')' if depth == 0 => {
                 let rest = inner[i + 1..].trim_start();
-                return if ends_header(lang, rest) {
+                return if ends_header(lang, head, rest) {
                     inner[..i].trim()
                 } else {
                     ""

@@ -225,6 +225,49 @@ def active(ready):
 }
 
 #[test]
+fn narration_matches_the_whole_condition_before_then_or_do_in_ruby_and_ocaml() {
+    let ruby = "def process(ready, enabled, ready_now)
+  # If ready
+  if (ready) then puts 1 end
+  # If ready
+  if ready then puts 2 end
+  # If ready
+  if (ready) and enabled then puts 3 end
+  # If ready
+  if ready_now then puts 4 end
+  # While ready
+  while (ready) do break end
+  # While ready
+  while (ready) and enabled do break end
+end";
+    let ocaml = "let process ready enabled ready_now =
+  (* If ready *)
+  if (ready) then print_int 1;
+  (* If ready *)
+  if ready then print_int 2;
+  (* If ready *)
+  if (ready) && enabled then print_int 3;
+  (* If ready *)
+  if ready_now then print_int 4;
+  (* While ready *)
+  while (ready) do raise Exit done;
+  (* While ready *)
+  while (ready) && enabled do raise Exit done";
+    assert_findings(
+        Strictness::Strict,
+        &[("state.ml", ocaml), ("state.rb", ruby)],
+        &[
+            ("state.ml", 2, NOISE),
+            ("state.ml", 4, NOISE),
+            ("state.ml", 10, NOISE),
+            ("state.rb", 2, NOISE),
+            ("state.rb", 4, NOISE),
+            ("state.rb", 10, NOISE),
+        ],
+    );
+}
+
+#[test]
 fn narration_requires_the_whole_return_even_when_the_operator_starts_a_later_line() {
     let rust = "fn identity(token: &str) -> &str {
     // Return the token
@@ -302,6 +345,57 @@ fn narration_matches_the_whole_call_not_a_prefix_of_the_return_value() {
             ("read.ts", 2, NOISE),
             ("read.ts", 4, NOISE),
             ("read.ts", 16, NOISE),
+        ],
+    );
+}
+
+#[test]
+fn narration_requires_a_complete_call_before_a_chain_or_index_on_the_next_line() {
+    let rust = "struct Config;
+impl Config {
+    fn apply(self) -> Self { self }
+}
+fn boot(load_config: fn() -> Config) {
+    // load_config()
+    load_config()
+        .apply();
+    // let active = load_config()
+    let active = load_config()
+        .apply();
+    // load_config()
+    load_config();
+    active.apply();
+}
+fn read(load_config: fn() -> [u8; 2]) {
+    // Load the config
+    load_config()
+        [0];
+    // Load the config
+    load_config();
+    [0].len();
+}";
+    let java = "abstract class Config {
+    abstract Config loadConfig();
+    abstract Config apply();
+    void boot() {
+        // loadConfig()
+        loadConfig()
+            .apply();
+        // Config active = loadConfig()
+        Config active = loadConfig()
+            .apply();
+        // loadConfig()
+        loadConfig();
+        active.apply();
+    }
+}";
+    assert_findings(
+        Strictness::Strict,
+        &[("boot.rs", rust), ("Config.java", java)],
+        &[
+            ("Config.java", 11, NOISE),
+            ("boot.rs", 12, NOISE),
+            ("boot.rs", 20, NOISE),
         ],
     );
 }
