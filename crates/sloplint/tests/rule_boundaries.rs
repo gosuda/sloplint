@@ -12,3 +12,5 @@ mod patch_anchor_windows;
 mod single_impl_applicability;
 #[path = "rule_boundaries/single_impl_impl_index.rs"]
 mod single_impl_impl_index;
+#[path = "rule_boundaries/step_comment.rs"]
+mod step_comment;

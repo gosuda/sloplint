@@ -22,3 +22,35 @@ export function report(result: string) {
   // 2. Deliver the result
   handler(200, result);
 }
+
+export function configLines(text: string) {
+  /*
+   * 第1步：按行拆分配置
+   */
+  const lines = text.split(/\r?\n/);
+  /* 第2步：过滤空行 */
+  return lines.filter(line => line.trim() !== "");
+}
+
+export function releaseTag(version: string) {
+  // Phase #1: Strip the version prefix
+  const number = version.replace(/^v/, "");
+  // phase 2 - Add the release namespace
+  return `release/${number}`;
+}
+
+export function formatTargets(names: string[]) {
+  // [4] Trim each target
+  const targets = names.map(name => name.trim());
+  // Note 7: Empty entries are optional targets
+  const active = targets.filter(Boolean);
+  // (6) Join the remaining targets
+  return active.join(", ");
+}
+
+export function parseKorean(text: string) {
+  // 0단계: 앞뒤 공백 제거
+  const trimmed = text.trim();
+  // 1단계: 단어 분리
+  return trimmed ? trimmed.split(/\s+/) : [];
+}
