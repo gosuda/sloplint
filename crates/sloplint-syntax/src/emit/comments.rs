@@ -1,8 +1,8 @@
-use sloplint_core::facts::BodyComment;
+use sloplint_core::facts::{BodyComment, CommentTarget};
 use sloplint_core::lang::Lang;
 use tree_sitter::Node;
 
-use crate::hooks::{narrow, pos_of, slice};
+use crate::hooks::{Cx, child_by_field, narrow, pos_of, slice};
 use crate::spec::Role;
 use crate::walk::WalkState;
 
@@ -38,13 +38,46 @@ impl WalkState<'_, '_, '_> {
         {
             return;
         }
+        let end_line = narrow(end.row) + u32::from(end.column > 0);
+        let target = comment_target(&cx, node, end_line);
         self.facts.body_comments.push(BodyComment {
             pos: pos_of(node),
-            end_line: narrow(end.row) + u32::from(end.column > 0),
+            end_line,
             text: slice(self.src, start, node.end_byte()),
             function: frame.map(|frame| narrow(frame.index)),
+            target,
         });
     }
+}
+
+fn comment_target(cx: &Cx<'_, '_>, comment: Node<'_>, end_line: u32) -> Option<CommentTarget> {
+    let argument = matches!(cx.parent()?.kind(), "arguments" | "argument_list");
+    if !argument && cx.lang != Lang::Rust {
+        return None;
+    }
+    let next = comment.next_named_sibling()?;
+    if next.is_extra()
+        || next.has_error()
+        || next.start_byte() == next.end_byte()
+        || narrow(next.start_position().row) != end_line
+        || !slice(cx.src, comment.end_byte(), next.start_byte())
+            .trim()
+            .is_empty()
+    {
+        return None;
+    }
+    if cx.lang == Lang::Rust {
+        let expression = if next.kind() == "expression_statement" {
+            next.named_child(0)?
+        } else {
+            next
+        };
+        if matches!(expression.kind(), "if_expression" | "while_expression") {
+            let condition = child_by_field(expression, "condition")?;
+            return Some(CommentTarget::Predicate(narrow(condition.end_byte())));
+        }
+    }
+    argument.then(|| CommentTarget::Argument(narrow(next.end_byte())))
 }
 
 fn is_type_or_signature(kind: &str) -> bool {

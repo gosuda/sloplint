@@ -1,4 +1,4 @@
-use crate::facts::{BodyComment, FileFacts};
+use crate::facts::{BodyComment, CommentTarget, FileFacts};
 use crate::lang::Lang;
 use crate::text::identifier_words;
 
@@ -12,27 +12,19 @@ pub(super) fn restates(facts: &FileFacts<'_>, comment: &BodyComment<'_>, text: &
     {
         return false;
     }
-    let line = facts.source[start as usize..]
-        .lines()
-        .next()
-        .unwrap_or_default();
-    let mut code = line.trim();
-    let mandatory = requires_terminator(facts.lang);
-    if (mandatory || facts.lang.namespace() == Lang::JavaScript)
-        && let Some(i) = code.find(['/', '\'', '"', '`'])
-        && (code[i..].starts_with("//")
-            || code[i..].strip_prefix("/*").is_some_and(|block| {
-                mandatory
-                    || block
-                        .split_once("*/")
-                        .is_none_or(|(_, tail)| tail.trim().is_empty())
-            }))
-        && (mandatory || code[..i].trim_end().trim_end_matches(';').ends_with(')'))
-    {
-        code = code[..i].trim_end();
-    }
-    let code = code.trim_end_matches(';').trim_end();
-    let end = start as usize + (line.len() - line.trim_start().len()) + code.len();
+    let start = start as usize;
+    let (code, end) = match comment.target {
+        Some(CommentTarget::Predicate(end) | CommentTarget::Argument(end)) => {
+            let end = end as usize;
+            (facts.source[start..end].trim_start(), end)
+        }
+        None => {
+            let line = facts.source[start..].lines().next().unwrap_or_default();
+            let trimmed = line.trim_start();
+            let code = line_statement(facts.lang, trimmed);
+            (code, start + (line.len() - trimmed.len()) + code.len())
+        }
+    };
     if code.is_empty() {
         return false;
     }
@@ -46,25 +38,45 @@ pub(super) fn restates(facts: &FileFacts<'_>, comment: &BodyComment<'_>, text: &
     {
         words = rest;
     }
-    statement(facts, code, end, (text, words))
+    statement(facts, (code, end), comment.target, (text, words))
 }
 
-fn statement(facts: &FileFacts<'_>, code: &str, end: usize, narration: (&str, &[String])) -> bool {
+fn line_statement(lang: Lang, line: &str) -> &str {
+    let mut code = line.trim_end();
+    let mandatory = requires_terminator(lang);
+    if (mandatory || lang.namespace() == Lang::JavaScript)
+        && let Some(i) = code.find(['/', '\'', '"', '`'])
+        && (code[i..].starts_with("//")
+            || code[i..].strip_prefix("/*").is_some_and(|block| {
+                mandatory
+                    || block
+                        .split_once("*/")
+                        .is_none_or(|(_, tail)| tail.trim().is_empty())
+            }))
+        && (mandatory || code[..i].trim_end().trim_end_matches(';').ends_with(')'))
+    {
+        code = code[..i].trim_end();
+    }
+    code.trim_end_matches(';').trim_end()
+}
+
+fn statement(
+    facts: &FileFacts<'_>,
+    operation: (&str, usize),
+    target: Option<CommentTarget>,
+    narration: (&str, &[String]),
+) -> bool {
+    let (code, end) = operation;
     let (text, words) = narration;
     let [verb, object @ ..] = words else {
         return false;
     };
-    let (head, tail) = code.split_at(code.find([' ', '\t', '(']).unwrap_or(code.len()));
+    let (head, tail) = code.split_at(
+        code.find([' ', '\t', '\n', '\r', '('])
+            .unwrap_or(code.len()),
+    );
     let tail = tail.trim_start();
-    if !matches!(head, "if" | "while" | "for" | "foreach" | "unless" | "elif")
-        && continues_expression(facts.lang, &facts.source[end..])
-    {
-        return false;
-    }
-    if facts.lang == Lang::Python
-        && matches!(head, "if" | "while" | "elif" | "for")
-        && !tail.contains(':')
-    {
+    if target.is_none() && !complete_line(facts.lang, head, tail, &facts.source[end..]) {
         return false;
     }
     let object = article(object);
@@ -86,7 +98,14 @@ fn statement(facts: &FileFacts<'_>, code: &str, end: usize, narration: (&str, &[
     }
     match head {
         "if" | "while" | "unless" | "elif" => {
-            condition(verb, object, head, header(facts.lang, head, tail))
+            let predicate = if matches!(target, Some(CommentTarget::Predicate(_))) {
+                tail.strip_prefix('(')
+                    .and_then(|inner| inner.strip_suffix(')'))
+                    .map_or(tail, str::trim)
+            } else {
+                header(facts.lang, head, tail)
+            };
+            condition(verb, object, head, predicate)
         }
         "for" | "foreach" => iteration(verb, object, header(facts.lang, head, tail)),
         "return" | "yield" | "throw" | "raise" if inflected(verb, head) => {
@@ -101,6 +120,15 @@ fn statement(facts: &FileFacts<'_>, code: &str, end: usize, narration: (&str, &[
                 call(facts, end, code, words)
             }
         }
+    }
+}
+
+fn complete_line(lang: Lang, head: &str, tail: &str, rest: &str) -> bool {
+    match head {
+        "if" | "while" if lang == Lang::Rust => false,
+        "if" | "while" | "elif" | "for" if lang == Lang::Python => tail.contains(':'),
+        "if" | "while" | "for" | "foreach" | "unless" | "elif" => true,
+        _ => !continues_expression(lang, rest),
     }
 }
 

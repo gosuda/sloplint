@@ -200,6 +200,52 @@ fn narration_distinguishes_continuations_from_independent_statements() {
 }
 
 #[test]
+fn narration_requires_the_whole_rust_predicate_across_comments_and_line_breaks() {
+    let rust = "fn dispatch(ready: bool, enabled: bool) -> usize {
+    // Check if ready
+    if ready
+        && enabled { return 1; }
+    // If ready
+    if (ready) /* local state */ && enabled { return 2; }
+    // Check if ready
+    if ready /* local state */ && enabled { return 3; }
+    // if (ready)
+    if (ready) // local state
+        && enabled { return 4; }
+    // While ready
+    while ready
+        && enabled { break; }
+    let priority =
+        // If ready
+        if ready /* local state */
+            && enabled { 5 } else { 0 };
+    // Check if ready
+    if ready /* local state */ { return priority; }
+    // While ready
+    while ready // local state
+    { break; }
+    // if (ready)
+    if (ready)
+    { return 6; }
+    let fallback =
+        // If ready
+        if ready // local state
+        { 7 } else { 8 };
+    fallback
+}";
+    assert_findings(
+        Strictness::Strict,
+        &[("dispatch.rs", rust)],
+        &[
+            ("dispatch.rs", 19, NOISE),
+            ("dispatch.rs", 21, NOISE),
+            ("dispatch.rs", 24, NOISE),
+            ("dispatch.rs", 28, NOISE),
+        ],
+    );
+}
+
+#[test]
 fn narration_requires_the_whole_python_condition_not_just_a_parenthesized_prefix() {
     let source = "def classify(ready, enabled):
     # If ready
@@ -396,6 +442,52 @@ fn read(load_config: fn() -> [u8; 2]) {
             ("Config.java", 11, NOISE),
             ("boot.rs", 12, NOISE),
             ("boot.rs", 20, NOISE),
+        ],
+    );
+}
+
+#[test]
+fn narration_matches_a_whole_java_argument_but_not_a_call_continued_within_it() {
+    let java = "abstract class Settings {
+    abstract String loadConfig();
+    abstract int[] loadPorts();
+    abstract int loadTimeout();
+    abstract boolean validate(Object... values);
+    boolean valid() {
+        return validate(
+            // Load the config
+            loadConfig()
+        );
+    }
+    boolean validWithDefaults() {
+        return validate(
+            // Load the config
+            loadConfig()
+            , true
+        );
+    }
+    boolean validAfterChanges() {
+        return validate(
+            // Load the config
+            loadConfig()
+                .trim(),
+            // Load the ports
+            loadPorts()
+                [0],
+            // Load the timeout
+            loadTimeout()
+                + 1,
+            // Load the config
+            loadConfig());
+    }
+}";
+    assert_findings(
+        Strictness::Strict,
+        &[("Settings.java", java)],
+        &[
+            ("Settings.java", 8, NOISE),
+            ("Settings.java", 14, NOISE),
+            ("Settings.java", 30, NOISE),
         ],
     );
 }

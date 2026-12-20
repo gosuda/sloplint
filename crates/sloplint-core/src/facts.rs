@@ -12,7 +12,7 @@ pub mod implementation;
 pub mod logos;
 mod type_module;
 
-pub use body_comment::BodyComment;
+pub use body_comment::{BodyComment, CommentTarget};
 pub use type_module::{TypeDeclaration, TypeModule, TypeSource, TypeTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
