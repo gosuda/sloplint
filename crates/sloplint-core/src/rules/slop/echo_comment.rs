@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::config::Strictness;
-use crate::facts::FileFacts;
+use crate::facts::{FileFacts, Function};
 use crate::finding::{Confidence, Finding, Level, Severity};
 use crate::lang::Lang;
 use crate::role::{RolePolicy, Shift};
@@ -53,22 +53,8 @@ struct EchoComment;
 
 impl FileRule for EchoComment {
     fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
-        // TLA+ documents operators with banner titles and spec sentences
-        // that share every word with the operator name; no signal separates
-        // a title from an echo, so every firing is noise.
-        if matches!(facts.lang, Lang::Tlaplus | Lang::Racket) {
-            return;
-        }
         for function in &facts.functions {
-            if function.doc.is_empty() || function.in_test {
-                continue;
-            }
-            if first_ident(function.doc[0]).is_some_and(|lead| lead == function.name) {
-                continue;
-            }
-            let doc_words = word_set(function.doc.iter().copied());
-            let name_words = word_set([function.name]);
-            if doc_words != name_words || doc_words.is_empty() {
+            if !is_echo(facts.lang, function) {
                 continue;
             }
             out.push(Finding::at(
@@ -84,6 +70,18 @@ impl FileRule for EchoComment {
             ));
         }
     }
+}
+
+pub(super) fn is_echo(lang: Lang, function: &Function<'_>) -> bool {
+    if matches!(lang, Lang::Tlaplus | Lang::Racket)
+        || function.in_test
+        || function.doc.is_empty()
+        || first_ident(function.doc[0]) == Some(function.name)
+    {
+        return false;
+    }
+    let doc_words = word_set(function.doc.iter().copied());
+    !doc_words.is_empty() && doc_words == word_set([function.name])
 }
 
 fn word_set<'a>(texts: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {

@@ -1,0 +1,11 @@
+noise.ts:1 info slop/comment-noise
+noise.ts:13 info slop/comment-noise
+noise.ts:18 info slop/comment-noise
+noise.ts:21 info slop/comment-noise
+noise.ts:23 info slop/comment-noise
+noise.ts:27 info slop/comment-noise
+noise.ts:3 info slop/comment-noise
+noise.ts:31 info slop/comment-noise
+noise.ts:35 info slop/comment-noise
+noise.ts:5 info slop/comment-noise
+noise.ts:9 info slop/comment-noise

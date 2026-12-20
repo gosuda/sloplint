@@ -1,14 +1,14 @@
+mod comments;
+
 use std::collections::{HashMap, HashSet};
 
 use sloplint_core::facts::{
-    Ambient, AmbientKind, BodyComment, Call, ClosureScope, DynamicSymbol, Function, Pos,
+    Ambient, AmbientKind, Call, ClosureScope, DynamicSymbol, Function, Pos,
 };
 use sloplint_core::lang::Lang;
 use sloplint_core::role::{CodeRole, RoleRegion};
 
-use crate::hooks::{
-    Container, FunctionHead, ShadowKind, is_directive_segment, narrow, pos_of, slice,
-};
+use crate::hooks::{Container, FunctionHead, ShadowKind, is_directive_segment, narrow, pos_of};
 use crate::shadow::{FnFrame, Mark, ScopedShadow};
 use crate::spec::Role;
 use crate::walk::WalkState;
@@ -95,6 +95,12 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         role: Role,
     ) {
         let body_start = body
+            .or_else(|| match (self.lang, node.kind()) {
+                (Lang::Tlaplus, "operator_definition" | "function_definition") => {
+                    node.child_by_field_name("definition")
+                }
+                _ => None,
+            })
             .or_else(|| {
                 node.named_children(&mut node.walk()).find(|child| {
                     matches!(
@@ -115,6 +121,13 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                     None => Self::head_end(node, body),
                 },
             )
+            .or_else(|| {
+                if self.lang == Lang::Racket {
+                    crate::lang::racket::comment_body_start(&self.make_cx(), node)
+                } else {
+                    None
+                }
+            })
             .or_else(|| {
                 // Kotlin and Swift lambdas have no body node.
                 (role == Role::Closure).then(|| {
@@ -385,6 +398,10 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
 
     pub(crate) fn on_comment(&mut self, node: tree_sitter::Node<'_>) {
         self.push_body_comment(node);
+        self.collect_directives(node);
+    }
+
+    fn collect_directives(&mut self, node: tree_sitter::Node<'_>) {
         let comments = {
             let cx = self.make_cx();
             self.hooks.comment_texts(node, &cx)
@@ -396,53 +413,6 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         }
     }
 
-    fn in_nested_signature(&self, body_start: usize) -> bool {
-        self.make_cx()
-            .ancestors()
-            .take_while(|ancestor| ancestor.start_byte() >= body_start)
-            .any(|ancestor| {
-                matches!(
-                    ancestor.kind(),
-                    "formal_parameters"
-                        | "parameters"
-                        | "parameter_list"
-                        | "type_parameters"
-                        | "type_parameter_list"
-                        | "function_value_parameters"
-                        | "lambda_parameters"
-                        | "function_type"
-                        | "function_signature"
-                        | "method_signature"
-                        | "call_signature"
-                        | "construct_signature"
-                )
-            })
-    }
-
-    fn push_body_comment(&mut self, node: tree_sitter::Node<'_>) {
-        let Some(frame) = self.fn_stack.last().filter(|_| self.collect_facts) else {
-            return;
-        };
-        let Some(body_start) = frame.body_start else {
-            return;
-        };
-        let start = node.start_byte();
-        if start < body_start || self.in_nested_signature(body_start) {
-            return;
-        }
-        let line_start = slice(self.src, 0, start).rfind('\n').map_or(0, |i| i + 1);
-        if !slice(self.src, line_start, start).trim().is_empty() {
-            return;
-        }
-        let end = node.end_position();
-        self.facts.body_comments.push(BodyComment {
-            pos: pos_of(node),
-            end_line: narrow(end.row) + u32::from(end.column > 0),
-            text: slice(self.src, start, node.end_byte()),
-            function: narrow(frame.index),
-        });
-    }
-
     /// Emits directive comments inside a skipped subtree: `skip_subtree`
     /// keeps the cursor from descending, but suppression markers buried
     /// there must still register.
@@ -450,7 +420,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         let mut stack = vec![node];
         while let Some(n) = stack.pop() {
             if self.spec.role_for(n.kind_id()) == Role::Comment {
-                self.on_comment(n);
+                self.collect_directives(n);
             }
             let mut kids: Vec<_> = n.children(&mut n.walk()).collect();
             kids.reverse();

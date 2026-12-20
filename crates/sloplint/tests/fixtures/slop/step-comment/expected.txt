@@ -3,6 +3,15 @@ Sync.kt:10 info slop/step-comment
 Sync.kt:2 info slop/step-comment
 build.py:2 info slop/step-comment
 deploy.ts:2 info slop/step-comment
+deploy.ts:20 info slop/step-comment
+deploy.ts:27 info slop/step-comment
+deploy.ts:36 info slop/step-comment
+deploy.ts:43 info slop/step-comment
+deploy.ts:52 info slop/step-comment
+deploy.ts:59 info slop/step-comment
+deploy.ts:66 info slop/step-comment
+deploy.ts:73 info slop/step-comment
+deploy.ts:80 info slop/step-comment
+deploy.ts:87 info slop/step-comment
 model.als:3 info slop/step-comment
 sync.ps1:3 info slop/step-comment
-deploy.ts:20 info slop/step-comment
