@@ -151,6 +151,81 @@ fn an_existing_source_file_named_as_the_baseline_is_refused_and_left_alone() {
 }
 
 #[test]
+fn a_json_check_report_is_never_a_replacement_target() {
+    let (_tmp, root) = project("report.json");
+    let report = cli(
+        &root,
+        &[
+            "check",
+            "--no-cache",
+            "--format",
+            "json",
+            "--fail-on",
+            "never",
+        ],
+    );
+    assert!(
+        report.status.success(),
+        "{}",
+        String::from_utf8_lossy(&report.stderr)
+    );
+    put(&root, "report.json", &report.stdout);
+    assert_refused(&root, "report.json", &report.stdout, "JSON report");
+}
+
+#[test]
+fn extra_fields_are_readable_but_block_replacement() {
+    for (case, prior) in [
+        ("document", r#"{"version":1,"findings":[],"summary":{}}"#),
+        (
+            "finding",
+            r#"{"version":1,"findings":[{"path":"a","rule":"r","fingerprint":"f","note":true}]}"#,
+        ),
+        (
+            "skip",
+            r#"{"version":1,"findings":[],"skipped":[{"path":"a","reason":"r","note":true}]}"#,
+        ),
+    ] {
+        let (_tmp, root) = project(BASELINE);
+        put(&root, BASELINE, prior.as_bytes());
+        run_ok(&gating(&root));
+        assert_refused(&root, BASELINE, prior.as_bytes(), case);
+    }
+}
+
+#[test]
+fn positional_arrays_cannot_stand_in_for_baseline_objects() {
+    for (case, prior) in [
+        ("document", r#"[1,[],[]]"#),
+        ("finding", r#"{"version":1,"findings":[["a","r","f"]]}"#),
+        (
+            "skip",
+            r#"{"version":1,"findings":[],"skipped":[["a","r"]]}"#,
+        ),
+    ] {
+        let (_tmp, root) = project(BASELINE);
+        put(&root, BASELINE, prior.as_bytes());
+        assert_refused(&root, BASELINE, prior.as_bytes(), case);
+    }
+}
+
+#[test]
+fn reordered_v1_fields_and_escaped_strings_permit_repeatable_recording() {
+    let (_tmp, root) = project(BASELINE);
+    let prior = br#"{
+        "skipped":[{"reason":"old\nreason","path":"a"}],
+        "findings":[{"rule":"retired","fingerprint":"f","path":"a\\b"}],
+        "version":1
+    }"#;
+    put(&root, BASELINE, prior);
+    run_ok(&recording(&root));
+    let first = read(&root.join(BASELINE));
+    assert_ne!(first, prior);
+    run_ok(&recording(&root));
+    assert_eq!(read(&root.join(BASELINE)), first);
+}
+
+#[test]
 fn a_prior_baseline_is_replaced_by_a_fresh_one() {
     let (_tmp, root) = project(BASELINE);
     run_ok(&recording(&root));
@@ -203,6 +278,18 @@ fn an_existing_file_that_is_not_a_baseline_is_refused_and_left_alone() {
         ("empty", Vec::new()),
         ("corrupt JSON", b"{not json".to_vec()),
         ("plain text", b"hello\n".to_vec()),
+        (
+            "duplicate list",
+            br#"{"version":1,"findings":[],"findings":[]}"#.to_vec(),
+        ),
+        (
+            "non-string reason",
+            br#"{"version":1,"findings":[],"skipped":[{"path":"a","reason":false}]}"#.to_vec(),
+        ),
+        (
+            "missing fingerprint",
+            br#"{"version":1,"findings":[{"path":"a","rule":"r"}]}"#.to_vec(),
+        ),
         (
             "unsupported version",
             br#"{"version":2,"findings":[]}"#.to_vec(),
