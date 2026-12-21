@@ -1,5 +1,6 @@
 fn main() {
     let src_dir = std::path::Path::new("src");
+    println!("cargo:rerun-if-changed=src");
     let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
 
     let mut c_config = cc::Build::new();
@@ -27,12 +28,9 @@ fn main() {
         out
     };
     c_config.file(&parser_path);
-    println!("cargo:rerun-if-changed={}", parser_path.to_str().unwrap());
-    println!("cargo:rerun-if-changed={}", parser_zst.to_str().unwrap());
 
     let scanner_path = src_dir.join("scanner.c");
     c_config.file(&scanner_path);
-    println!("cargo:rerun-if-changed={}", scanner_path.to_str().unwrap());
 
     c_config.compile("tree-sitter-cpp");
 }
