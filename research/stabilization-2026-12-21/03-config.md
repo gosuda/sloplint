@@ -13,7 +13,7 @@ fix = "use the replacement"
 query = "(call_expression) @match"
 ```
 
-## C1 · P1 · Keep cap diagnostics for selected custom rules
+## C1 · P1 · Keep cap diagnostics for selected custom rules · [#180](https://github.com/gosuda/sloplint/issues/180)
 
 **Reproduced.** In `fn main()`, repeat `fetch();` on 1,025 lines. Run `sloplint check --no-cache --rule custom/find --format json`, then repeat with `--rule meta/custom-cap` appended. The first run exited 0 with 1,024 Minor hits. A family-only selector produced the same result. Explicitly requesting the cap added one Major diagnostic and changed the exit to 1. A control with exactly 1,024 calls exited 0 in the combined run. The [documented default gate](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/README.md#L112-L124) uses Major for a cap because the query returned only some results.
 
@@ -21,7 +21,7 @@ query = "(call_expression) @match"
 
 **Change and acceptance.** Treat a cap as part of the selected query's result. Carry the owning rule ID through the filter and use it during baseline selection. Keep raw cached results independent of CLI selectors. A run selecting only `custom/find` or `custom/*` must return 1,024 hits plus one Major cap and exit 1. Exactly 1,024 hits must exit 0. Exercise both query orders, an unrelated capped rule, an excluded file and an explicit `meta/custom-cap` level of `off`. Keep explicit meta-only selection working. Document the expanded selector behavior.
 
-## C2 · P1 · Reject predicates the query runner cannot evaluate
+## C2 · P1 · Reject predicates the query runner cannot evaluate · [#181](https://github.com/gosuda/sloplint/issues/181)
 
 **Reproduced.** Use `query = '(call_expression function: (identifier) @match (#eq? @match "send"))'`. Run `sloplint check --rule custom/find --no-cache`, then change `#eq?` to `#equal?`. The original matched only `send`. The typo matched both `send` and `read`, and `rules` accepted it. Changing the valid predicate's target to `unknown` returned zero matches.
 
@@ -29,7 +29,7 @@ query = "(call_expression) @match"
 
 **Change and acceptance.** Inspect [general and property predicates](https://github.com/tree-sitter/tree-sitter/blob/3fb7be49145acfb07e33b61ed5689e2b6771b2e9/lib/binding_rust/lib.rs#L2963-L2989) for each compiled pattern. Reject unsupported conditions with the rule ID, pattern index and operation. Avoid guessing operator names from the query text. Require the typo to exit 2 in `rules` and `check`, including when disabled or filtered. Keep the valid form at one hit. Add a no-match control with `#eq?` and an absent name, and check existing `#match?` rules.
 
-## C3 · P1 · Require one location per query pattern
+## C3 · P1 · Require one location per query pattern · [#181](https://github.com/gosuda/sloplint/issues/181)
 
 **Reproduced.** Set `query = '(call_expression function: (identifier) @match arguments: (arguments (identifier) @match))'`. The first call has two different anchors, `send` and `item`. A second case uses two top-level patterns, `(call_expression) @match` followed on the next line by `(function_item) @name`. The first query printed `found send` at column 18, which points to `item`. The function name begins at column 13. The second query returned two hits. Changing `@name` to `@match` restored the third hit on the function declaration.
 
@@ -37,7 +37,7 @@ query = "(call_expression) @match"
 
 **Change and acceptance.** Resolve the `match` capture index once. Require [its quantifier](https://github.com/tree-sitter/tree-sitter/blob/3fb7be49145acfb07e33b61ed5689e2b6771b2e9/lib/binding_rust/lib.rs#L2945-L2960) to be `One` in every pattern. Reject both cases above with exit 2 and identify the offending pattern. Preserve multiple patterns when each supplies one anchor. Keep [optional message captures](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-core/src/rules/custom.rs#L262-L279) valid. For a corrected query anchoring the function name, require the reported span to start on the same name that appears in the message. Document this tightening for existing custom rules.
 
-## C4 · P2 · Merge parsed rule specifications before validation
+## C4 · P2 · Merge parsed rule specifications before validation · [#194](https://github.com/gosuda/sloplint/issues/194)
 
 **Reproduced.** Put the example rule in `extra.toml`. In `sloplint.toml`, set `[project]` and `custom_rule_files = ["extra.toml"]`. Repeat the check after prepending `custom_rules = []` at the document root. The original check returned two hits. The three-line configuration with the empty array exited 2 and reported a duplicate key at line 5, column 3.
 
@@ -45,13 +45,13 @@ query = "(call_expression) @match"
 
 **Change and acceptance.** Parse each document once, append the typed specifications in deterministic path order, then [validate the complete rule namespace](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-core/src/config.rs#L365-L405). Keep each spec's source path for diagnostics. Compare `check` and `rules` with an omitted key, an empty array, an inline array with another rule and the equivalent array of tables. Require equivalent listings for equivalent inputs. Keep duplicate IDs across files invalid and verify that a main-file level override can reference an external rule.
 
-## C5 · P2 · Let a custom rule specify its grammar when a language has variants
+## C5 · P2 · Let a custom rule specify its grammar when a language has variants · [#211](https://github.com/gosuda/sloplint/issues/211)
 
 **Reproduced.** Use `language = "typescript"`, `include = ["**/*.tsx"]`, and `query = "(jsx_element) @match"` with `src/cell.tsx` containing `const row = <td>{1}</td>;`. The query failed with exit 2 and `NodeType`. Replacing `jsx_element` with `lexical_declaration` yielded one hit. This is a feature limitation. [TypeScript and TSX share a configuration key](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-core/src/lang.rs#L29-L33), but only [the TSX grammar defines this node](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/vendor/tree-sitter-typescript/tsx/src/node-types.json#L3378-L3386). The [compiler](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-syntax/src/custom.rs#L27-L49) requires every associated grammar to accept the query before any path checks.
 
 **Change and acceptance.** Add an optional grammar qualifier to the custom rule, validated against its language. Preserve the [shared-key default](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/tests/configuration/language_tables.rs#L64-L107). Require one hit for the TSX-qualified rule, no hits in plain TypeScript, an exit 2 error for incompatible grammar and language, and a diagnostic naming the rejecting grammar when no qualifier is supplied. Keep OCaml implementation and interface coverage. Avoid inferring a grammar from glob syntax.
 
-## C6 · P2 · Decide custom rule eligibility once and expose it in the rule listing
+## C6 · P2 · Decide custom rule eligibility once and expose it in the rule listing · [#212](https://github.com/gosuda/sloplint/issues/212)
 
 **Reproduced.** Append `include = ["support/**"]` to the example rule. Compare `sloplint rules custom/find --format json` with `sloplint check --rule custom/find --no-cache --format json`. The check returned zero hits. The listing showed `level` as `minor` and `options` as `{}`, omitting the path constraint. The [listing](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/rules_cmd.rs#L213-L228) constructs an empty options table for every custom rule. The [query loop](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-syntax/src/custom.rs#L52-L72) selects solely by grammar. [The core](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-core/src/rules/ruleset.rs#L191-L215) checks eligibility only after collecting captures. It [scans entries again for caps](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-core/src/rules/ruleset.rs#L241-L253). This is a source-level finding about work per file. No throughput gain is assumed.
 
@@ -59,7 +59,7 @@ query = "(call_expression) @match"
 
 Use a counter in a test build to require zero cursor starts for an off rule or an excluded path and one for an included path. Require an invalid query to exit 2 even when off. Compare cold and warm output in each case. Include one eligible and one ineligible rule in both orders. Count executions directly so CI does not depend on elapsed time.
 
-## C7 · P3 · Specify which profile validates partial thresholds
+## C7 · P3 · Specify which profile validates partial thresholds · [#213](https://github.com/gosuda/sloplint/issues/213)
 
 **Reproduced.** Set `[project]` to `strictness = "standard"` and under `[rules."complexity/cognitive-depth"]` set only `minor_at = 21`. Compare `sloplint rules complexity/cognitive-depth` with the same command plus `--strictness minimal`. I observed exit 2 without an override and 0 with minimal. A filtered `check --rule grep/generic-name` returned 0 for minimal and basic, and 2 for standard and strict. The [standard preset](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-core/src/rules/complexity/cognitive_depth.rs#L41-L62) supplies `major_at = 20`, and minimal supplies `30`. The [override](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/project.rs#L155-L168) takes effect before [preset merging](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-core/src/rules/ruleset.rs#L44-L62). [The current documentation](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/README.md#L150-L154) promises that changing strictness cannot hide an error.
 

@@ -2,7 +2,7 @@
 
 I ran `bash scripts/selftest-install.sh` and `bash scripts/selftest-release-scripts.sh` against [7e64618](https://github.com/gosuda/sloplint/commit/7e6461835d90a62b37b6890ade6237a013daa5b4). All 17 installer checks and 95 release checks passed. The release suite used a local PyYAML reader for its single `yq` expression. Each experiment below used a scratch directory, the checked-in scripts and local fixtures. No live release, registry or runner was changed. These results describe what the scripts permit. They do not establish that any published release is affected.
 
-## REL-1 · P1 · Require the requested version before replacing an installation
+## REL-1 · P1 · Require the requested version before replacing an installation · [#188](https://github.com/gosuda/sloplint/issues/188)
 
 **Reproduced on Linux.** I added a release to [the installer fixture](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/selftest-install.sh#L124-L154) with a matching archive checksum and a binary that prints `sloplint 1.2.3` and exits successfully. I requested `1.2.6` and seeded the destination with a previous file. The installer printed `Installed sloplint`, returned zero and replaced that file with the version reporting `1.2.3`. [Bash](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/install.sh#L87-L96) and [PowerShell](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/install.ps1#L78-L90) check the exit status alone. The [Windows success fixture](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/selftest-install.ps1#L32-L50) even uses a renamed Node executable. I inspected the Windows code without running it.
 
@@ -12,7 +12,7 @@ Use the [updater’s existing version rule](https://github.com/gosuda/sloplint/b
 
 **Related help correction.** The debug binary confirmed this with `sloplint update --help`. [CLI help](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/cli.rs#L47-L53) promises a `.sha256` check for `update`. [The entry point](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/main.rs#L48-L56) selects [`gh attestation verify`](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/update.rs#L192-L209). Keep the two installation paths distinct in help, as the [README](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/README.md#L59-L73) already does. Test `sloplint update --help` for the GitHub CLI requirement and absence of the checksum promise. The standalone installers should retain their checksum check.
 
-## REL-2 · P1 · Validate the whole draft before upload and again before publication
+## REL-2 · P1 · Validate the whole draft before upload and again before publication · [#189](https://github.com/gosuda/sloplint/issues/189)
 
 **Reproduced with the repository’s GitHub stub.** The [publication step](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/.github/workflows/release.yml#L340-L385) checks for extra assets once, then classifies and modifies each asset in turn. After reloading the draft it checks only the local names. The [current tests](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/selftest-release-scripts.sh#L371-L386) cover a conflict on the first file. They also cover [an extra asset present from the start](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/selftest-release-scripts.sh#L454-L460).
 
@@ -22,7 +22,7 @@ Move classification into a read-only pass over the complete local and remote set
 
 **Acceptance test.** Run both cases above. The first must make zero write calls. The second must leave the draft unpublished, report `old.txt` and preserve it for review. The existing partial-resume and identical-published-release tests must continue to pass.
 
-## REL-3 · P1 · Validate every package version before creating a release tag
+## REL-3 · P1 · Validate every package version before creating a release tag · [#190](https://github.com/gosuda/sloplint/issues/190)
 
 **Reproduced with synthetic Cargo metadata.** The [release procedure](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/docs/ci.md#L29-L40) uses a single version for the entire release. [Tag validation](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/verify-release.sh#L23-L33) checks only the CLI, and [the self-test](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/selftest-release-scripts.sh#L198-L201) explicitly accepts a different core version. [The publisher](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/publish-crates.sh#L50-L71) checks grammar versions but discards workspace member versions. It then [queries and reports the CLI version for every package](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/publish-crates.sh#L110-L145).
 
@@ -32,7 +32,7 @@ Build one validated package list for both commands. Compare each publishable mem
 
 **Acceptance test.** Change the mixed-version fixture to require a failure identifying the crate, expected version and actual version. Repeat with one outdated grammar. Assert zero tag writes and zero registry requests for both cases. A consistent set must still produce the complete ordered dry run.
 
-## REL-4 · P2 · Check the binaries inside the release archives
+## REL-4 · P2 · Check the binaries inside the release archives · [#195](https://github.com/gosuda/sloplint/issues/195)
 
 **Reproduced with both archive formats.** The [workflow](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/.github/workflows/release.yml#L102-L128) runs the compiled binary before packaging. [Distribution verification](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/verify-release.sh#L35-L60) checks checksums and member names. The [existing archive tests](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/selftest-release-scripts.sh#L249-L292) catch incorrect names and missing members. They do not establish that the archived executable matches the one tested.
 
@@ -42,7 +42,7 @@ Verify that the packaged executable is a nonempty regular file and the Unix memb
 
 **Acceptance test.** Reject empty members and a Unix binary without execute permission even with fresh checksums. Repack a different nonempty binary under the expected name and require the build job to fail the byte comparison. A correct archive must pass without a second self-lint run.
 
-## REL-5 · P2 · Refuse a directory at the executable destination
+## REL-5 · P2 · Refuse a directory at the executable destination · [#188](https://github.com/gosuda/sloplint/issues/188)
 
 **Reproduced on Linux.** In the [installer self-test](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/scripts/selftest-install.sh#L143-L154), create `$work/dest-dir/sloplint/` as a directory and install the existing valid `1.2.3` release into `$work/dest-dir`. [The final move](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/install.sh#L87-L96) treated that directory as a container and placed the file at `sloplint/.sloplint.<pid>`. [The installer](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/install.sh#L118-L127) returned zero and printed the directory as the installed executable.
 
@@ -50,7 +50,7 @@ Reject a directory at the final path before staging. Keep temporary files owned 
 
 **Acceptance test.** Seed a directory holding a sentinel file and rerun the valid install. Require a nonzero exit, an error naming the destination and an unchanged directory listing. Repeat for an ordinary existing executable and an empty destination. Both must end with the requested executable at the exact advertised path.
 
-## REL-6 · P2 · Install native test targets for the selected Rust toolchain
+## REL-6 · P2 · Install native test targets for the selected Rust toolchain · [#210](https://github.com/gosuda/sloplint/issues/210)
 
 **Reproduced with a synthetic toolchain directory.** [Native CI](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/.github/workflows/ci.yml#L137-L156) searches every toolchain under `$HOME/.rustup/toolchains`. The project [pins Rust 1.100.0](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/rust-toolchain.toml#L1-L3). I ran the extracted setup step with the x64 macOS target, a temporary home containing only `.rustup/toolchains/old/lib/rustlib/x86_64-apple-darwin` and a logging `rustup` stub. It exited zero without calling `rustup`. That leaves the active compiler without the cross-target standard library in this scenario.
 
@@ -58,10 +58,18 @@ Delete the directory scan and use the same `rustup target add` command as [the r
 
 **Acceptance test.** With the target present only in an inactive toolchain, require installation for the selected toolchain before Clippy. Rerun with the target already installed and require success. With a failing installation, stop before Clippy and report the setup error.
 
-## REL-7 · P3 · Distinguish unavailable Unix sockets from failed file checks
+## REL-7 · P3 · Distinguish unavailable Unix sockets from failed file checks · [#218](https://github.com/gosuda/sloplint/issues/218)
 
 **Local limitation.** The [unit test](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/fileio.rs#L223-L239) and [integration test](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/tests/pipeline/nofollow_sources.rs#L188-L210) both failed at `UnixListener::bind` with `EPERM` in a restricted Linux environment. Neither reached the source reader. This leaves the actual behavior on socket paths unverified here.
 
 **Change and acceptance.** Follow the [existing filesystem capability policy](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/tests/pipeline/nofollow_sources.rs#L54-L61) for fixture creation. Report the failed capability explicitly. Limit an optional local skip to known setup restrictions on a fresh temporary directory. Keep all other setup errors and all assertions after a successful bind fatal. Both [Linux CI jobs](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/.github/workflows/ci.yml#L81-L91) set `SLOPLINT_REQUIRE_FS_CAPS=1` and must continue to fail if the fixture cannot run.
 
 Inject a denied bind into the setup helper and assert both local and required modes. Retain the regular-file control on every Unix run. On a capable host, run `cargo test --locked -p sloplint socket` and require both socket assertions to execute.
+
+## REL-8 · P2 · Stop unchanged C++ grammar rebuilds · [#200](https://github.com/gosuda/sloplint/issues/200)
+
+The [build script](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/vendor/tree-sitter-cpp/bindings/rust/build.rs#L13-L37) extracts a packed parser into `OUT_DIR` when the plain parser is absent. It then registers the generated file as an input. The extraction makes that file newer than the build start. In a reduced fixture, Cargo 1.100.0 marked two unchanged builds dirty and named `out/parser.c` both times.
+
+**Change.** [PR #201](https://github.com/gosuda/sloplint/pull/201) watches the source directory so Cargo tracks the optional parser, packed parser, scanner and headers. The tradeoff is that an unrelated edit inside `src` can also cause a rebuild. The plain parser still takes precedence.
+
+**Test.** With the patch applied to the full grammar, I ran `cargo build --offline --locked -p sloplint-grammar-cpp -vv` three times on Linux. Cargo rebuilt once in 2m 53s, then reported `Fresh` in 1.68s and 0.33s. Test freshness directly and avoid timing thresholds. The reduced fixture still rebuilt after editing the packed parser or scanner, and after adding, editing or removing the plain parser.

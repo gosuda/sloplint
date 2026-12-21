@@ -4,7 +4,9 @@
 
 **Protect existing files first.** A JSON report from `sloplint check` can pass the test for replacing a baseline. A broken configuration in a nested package can also send a baseline write to its parent project. Fix those two paths before changing the snapshot format. Next, keep gates consistent when users change rule selectors.
 
-This directory describes 48 proposals. It changes no product behavior. The observations include documented limitations and proposed policy changes. The priority reflects the consequence of each scenario. Frequency in production is unknown.
+This review links 49 proposals to 41 issues. Related proposals share an issue when one implementation and its regression tests address both. The review changes no product behavior. The observations include documented limitations and proposed policy changes. The priority reflects the consequence of each scenario. Frequency in production is unknown.
+
+[PR #191](https://github.com/gosuda/sloplint/pull/191) proposes the two baseline write fixes. Follow with [#192](https://github.com/gosuda/sloplint/issues/192) to keep incomplete analysis out of snapshots. [PR #201](https://github.com/gosuda/sloplint/pull/201) addresses C++ grammar rebuilds independently.
 
 ## Where to start
 
@@ -29,9 +31,9 @@ P1 covers wrong writes, incorrect gate results and release decisions. P2 covers 
 | [Configuration and queries](03-config.md) | 3 | 3 | 1 | External rules, grammar variants, eligibility, effective settings and partial thresholds. |
 | [Built-in rules](04-rules.md) | 3 | 4 | 0 | Test regions, Rust imports, Go copies, repeated blocks and PHP return expressions. |
 | [Parsing and adapters](05-parsing.md) | 2 | 4 | 0 | Lean normalization and recovery, Rust binding scopes and destructuring, Python target order. |
-| [Releases and CI](06-release.md) | 3 | 3 | 1 | Package versions, archive contents, destination collisions, Rust targets and local socket fixtures. |
+| [Build, releases and CI](06-release.md) | 3 | 4 | 1 | Grammar rebuilds, package versions, archive contents, destination collisions, Rust targets and local socket fixtures. |
 | [Reports and worker limits](07-output.md) | 1 | 6 | 0 | Clipped source identity, worsening grades, suppression audits, filenames, gate evidence, cache hashing and stale snippets. |
-| **Total** | **19** | **26** | **3** | **48 proposals** |
+| **Total** | **19** | **27** | **3** | **49 proposals** |
 
 ## Implementation order
 
@@ -63,6 +65,6 @@ The scripts create temporary projects. They never record a baseline in the repos
 
 The default runs describe existing behavior. The ratchet script checks observed statuses on the pinned revision and stops when they change. Run `bash replay-rules.sh "$binary" --verify` separately to check proposed rule behavior. It intentionally returns 1 on the reviewed revision. Port the cases to the normal Rust suites as each change lands.
 
-**Evidence boundaries.** The CLI exercises 33 proposals, including behaviors that need a policy decision. S3 through S6 and O7 use focused Rust probes. REL-1 through REL-6 use local release fixtures and test doubles. REL-7 records a local fixture setup failure. B7 uses a controlled filesystem interleaving. B4 and B6 rely on source inspection. No timings or defect rates are extrapolated to other machines or corpora. Windows and macOS runtime behavior remains unverified here.
+**Evidence boundaries.** The CLI exercises 33 proposals, including behaviors that need a policy decision. S3 through S6 and O7 use focused Rust probes. REL-1 through REL-6 use local release fixtures and test doubles. REL-7 records a local fixture setup failure. B7 uses a controlled filesystem interleaving. B4 uses fault injection. B6 relies on source inspection. REL-8 combines a reduced fixture with full grammar builds. No timings or defect rates are extrapolated to other machines or corpora. Windows and macOS runtime behavior remains unverified here.
 
 Keep the existing workspace tests and release checks as independent controls. On this host the socket fixtures described in REL-7 require a capable runner. The earlier [coverage study](../technical-sloplint-coverage-2026-12-13.md) explains why positive examples and near misses should be paired.

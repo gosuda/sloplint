@@ -4,7 +4,7 @@ This review covers [7e64618](https://github.com/gosuda/sloplint/commit/7e6461835
 
 I ran the debug CLI in fresh temporary projects on Linux with Git 2.56.1 and Rust 1.100.0. All 22 commands used `--no-cache`. The output and exit codes matched at `--jobs 1` and `--jobs 4` after replacing random temporary paths. The acceptance tests describe the proposed behavior.
 
-## D3 · P1 · Stop at an invalid nested configuration before selecting a parent baseline
+## D3 · P1 · Stop at an invalid nested configuration before selecting a parent baseline · [#177](https://github.com/gosuda/sloplint/issues/177)
 
 An invalid package configuration can redirect a baseline write to a different project. [Root discovery](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/project.rs#L232-L237) checks `is_file()`, which returns false for both a missing file and a dangling symlink. [Loading a selected root](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/project.rs#L116-L146) explicitly rejects the dangling link. [Baseline writes](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/lib.rs#L197-L206) use the selected root for the whole snapshot.
 
@@ -12,7 +12,7 @@ An invalid package configuration can redirect a baseline write to a different pr
 
 **Change and acceptance.** Read marker metadata without following the last component. Continue upwards only when it is absent. Return other lookup errors with their path and keep the existing loader responsible for rejecting unusable config entries. Cover a directory named `sloplint.toml` as well. Both checks and the baseline command must return 3, name the package config, and leave any outer snapshot byte-identical. Removing the marker must restore parent selection. Preserve explicit config selection and the [Git boundary tests](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/tests/pipeline/root_resolution.rs#L49-L118).
 
-## D1 · P1 · Gate an explicitly selected source link under its own name
+## D1 · P1 · Gate an explicitly selected source link under its own name · [#182](https://github.com/gosuda/sloplint/issues/182)
 
 [Scope resolution](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/scopes.rs#L31-L66) canonicalizes the complete argument. [Discovery](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/discover.rs#L112-L129) retains the link path and records a symlink skip. [Skip filtering](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/skips.rs#L7-L25) then looks for the link among the resolved target names. The existing [link test](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/tests/pipeline/skipped_names.rs#L211-L248) checks directory scopes.
 
@@ -20,7 +20,7 @@ An invalid package configuration can redirect a baseline write to a different pr
 
 **Change and acceptance.** Resolve the parent for a source link, validate its containment and retain the leaf name for matching. Keep canonical directory resolution and existing outside-root errors. A direct in-root source link and its containing directory must both yield zero analyzed files, one `symlink` skip and exit 1. Selecting the real file alone must produce one analyzed file and zero skips. Selecting both must report each once. Retain the missing-path error for absent files.
 
-## D5 · P1 · Treat a leading dot component consistently in custom rule paths
+## D5 · P1 · Treat a leading dot component consistently in custom rule paths · [#179](https://github.com/gosuda/sloplint/issues/179)
 
 The [matcher](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/project.rs#L270-L285) receives the original patterns. The [walk roots](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/project.rs#L323-L340) use filesystem paths. The [final match](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/project.rs#L419-L427) compares a [component-normalized candidate](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-core/src/text.rs#L1-L7) against the unmodified pattern. A valid file can disappear from the rule set while the check succeeds.
 
@@ -28,7 +28,7 @@ The [matcher](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade
 
 **Change and acceptance.** Validate the relative pattern first. Remove redundant leading `./` components once and use that same value for root selection and matching. Preserve hidden names such as `.rules`. All four spellings must produce the same rule ID, path, location and exit 1. Combining all four must still load the file exactly once. Preserve [optional empty glob matches](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/tests/invariants/custom_files.rs#L86-L115).
 
-## D2 · P2 · Keep native path bytes when an explicit source name is invalid UTF-8
+## D2 · P2 · Keep native path bytes when an explicit source name is invalid UTF-8 · [#182](https://github.com/gosuda/sloplint/issues/182)
 
 A non-UTF-8 source name is a [documented skip](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/README.md#L253-L257). [Discovery records it](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/discover.rs#L175-L190), yet [explicit scope construction](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/scopes.rs#L49-L61) requires a UTF-8 string solely to determine whether the relative path is empty. The scope set already uses native paths.
 
@@ -36,7 +36,7 @@ A non-UTF-8 source name is a [documented skip](https://github.com/gosuda/sloplin
 
 **Change and acceptance.** Test `relative.as_os_str().is_empty()` after root validation. Retain the native key and use the existing [skip encoder](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/skips.rs#L35-L58) at the output boundary. Both commands must report exactly one `non-utf8-name` skip and exit 1. With the skip gate off, both must exit 0. Add a valid sibling containing the replacement character and a second invalid byte name. Verify all three scopes separately on filesystems that support them.
 
-## D4 · P2 · Recognize the outer end of a nested Rust header comment
+## D4 · P2 · Recognize the outer end of a nested Rust header comment · [#196](https://github.com/gosuda/sloplint/issues/196)
 
 The generated-file scanner [selects a flat block for Rust](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-syntax/src/generated.rs#L42-L73). Its [block reader](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-syntax/src/generated.rs#L337-L374) already tracks nested delimiters for other languages. [The Rust grammar](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/vendor/tree-sitter-rust/src/scanner.c#L210-L234) also counts depth. The [pipeline](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/pipeline.rs#L157-L165) decides whether to skip before parsing.
 
@@ -44,7 +44,7 @@ The generated-file scanner [selects a flat block for Rust](https://github.com/go
 
 **Change and acceptance.** Select the existing nesting behavior for Rust slash blocks alone. Add same-line and multiline cases to the [nested comment tests](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-syntax/src/generated.rs#L635-L678). The example must produce a single `generated` skip and exit 1 with `--fail-on-skipped`. A marker inside a string after the outer closer must stay ordinary code. Keep the 2,048-byte scan limit and flat C comment behavior.
 
-## D7 · P2 · Report partially parsed ignore files
+## D7 · P2 · Report partially parsed ignore files · [#197](https://github.com/gosuda/sloplint/issues/197)
 
 [The parallel visitor](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/discover.rs#L233-L243) handles traversal failures, but an entry returned successfully can carry an ignore-file error. [Directory handling](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/discover.rs#L91-L100) returns without reading it. The [locked ignore dependency](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/Cargo.lock#L463-L472) exposes that diagnostic on `DirEntry::error()`.
 
@@ -52,7 +52,7 @@ The generated-file scanner [selects a flat block for Rust](https://github.com/go
 
 **Change and acceptance.** Inspect `entry.error()` before dropping directory entries. Collect parse warnings separately from fatal traversal errors, sort and deduplicate them using the source path and line, and report them on stderr. Retain the valid patterns and existing exit status. Check that the malformed file produces one warning naming line 1 while the control stays silent. Repeat with one and four jobs and validate JSON stdout independently. A valid `.gitignore` entry for an explicitly selected tracked file gave zero analyzed files, zero skips and exit 0 in a separate control. Keep intentional exclusions separate from parse warnings.
 
-## D6 · P3 · Assign data matching to discovery alone and pin wildcard behavior
+## D6 · P3 · Assign data matching to discovery alone and pin wildcard behavior · [#214](https://github.com/gosuda/sloplint/issues/214)
 
 [Discovery](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/discover.rs#L37-L42) compiles `data_globs` with separators that a single star can cross. It also checks [directory prefixes](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/discover.rs#L193-L204). [Role selection](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/roles.rs#L39-L71) recompiles those same patterns using literal separators and maps a match to library. A data skip has already left the pipeline before [role assignment](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/src/pipeline.rs#L210-L224).
 

@@ -4,7 +4,7 @@ I reproduced all seven findings with the Linux debug build of [7e64618](https://
 
 Run `bash replay-rules.sh /path/to/sloplint` with Bash and jq to inspect the nine projects. Add `--verify` after the binary path to compare file, line, rule and exit code with the proposed behavior. On the reviewed commit the observer exited 0 and the stricter check exited 1, identifying all nine differences. Additional acceptance cases below are proposed tests.
 
-## R1 · P1 · Keep inline test roles inside the actual item
+## R1 · P1 · Keep inline test roles inside the actual item · [#184](https://github.com/gosuda/sloplint/issues/184)
 
 **Observed.** In separate standard checks the single-line file passed with exit 0. The split file reported `handle` at line 2, column 8 and exited 1.
 
@@ -14,7 +14,7 @@ Resolve roles by the source location of each declaration. Preserve half-open byt
 
 **Acceptance test.** Both files must report exactly one `grep/generic-name` at `handle` and fail a minor gate in isolation. Reverse the declaration order and repeat with a multibyte identifier. A function wholly inside a test region must remain exempt. Require identical decisions from a warm cache.
 
-## R2 · P1 · Keep comments out of Rust import counts and visit every group
+## R2 · P1 · Keep comments out of Rust import counts and visit every group · [#185](https://github.com/gosuda/sloplint/issues/185)
 
 **Observed.** With the standard profile, the file containing 15 comments and only standard library imports reported 15 distinct external packages. The same imports without comments produced zero findings. In strict mode, a leading `::` also caused the wildcard finding in a grouped import to disappear.
 
@@ -24,7 +24,7 @@ Resolve roles by the source location of each declaration. Preserve half-open byt
 
 Always descend into the list, even when the optional prefix is absent. Keep absolute qualification explicit. Skip extras before dispatch and lower only grammar-supported leaves. Extend [the Rust import fact tests](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-syntax/tests/rust_web_boundaries/rust_import_facts.rs#L94-L123) to compare semantic facts independently of source offsets.
 
-## R3 · P1 · Distinguish Go rebuilds, conversions and captured receivers
+## R3 · P1 · Distinguish Go rebuilds, conversions and captured receivers · [#186](https://github.com/gosuda/sloplint/issues/186)
 
 **Observed.** The standard check reported the same-type rebuild at line 7 and the conversion at line 10. It missed the shadowing closure at line 17. Renaming only the closure parameter and references from `r` to `p` restored the finding at line 17. Both forms of the actual receiver copy stayed quiet.
 
@@ -34,7 +34,7 @@ Use `type Row struct { A, B, C, D, E, F, Temp int }` and `type Copy struct { A, 
 
 **Acceptance test.** Only the different-type free function and the closure with its own parameter should report `slop/field-copy`. Renaming the parameter and its uses must preserve the decision. Direct and captured receiver copies stay quiet. Resolve the nearest binding during lowering. Reuse [Go’s existing lookup](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint-syntax/src/lang/go/dispatch.rs#L39-L81) for simple declared types, retaining the binding origin. Avoid equating distinct generic instantiations or qualified names by their last component. Keep language syntax in the adapter.
 
-## R4 · P2 · Look up Rust child modules in the importing scope
+## R4 · P2 · Look up Rust child modules in the importing scope · [#185](https://github.com/gosuda/sloplint/issues/185)
 
 **Observed.** The unqualified child import below produced a wildcard finding and one external root at line 3. Adding `self::` removed both.
 
@@ -50,7 +50,7 @@ mod outer {
 
 **Acceptance test.** In strict mode set the fan-out minor cutoff to 1. Replacing `inner::*` with `self::inner::*` must yield the same zero findings for both `grep/no-wildcard-import` and `complexity/import-fan-out`. Test a sibling scope without that child and an explicitly external path. Cache the direct children by declaring scope. Resolve `crate` from the root and `self` from the current module. Share this lookup between named and wildcard imports.
 
-## R5 · P2 · Keep valid repeated blocks when adjacent code leaves a function
+## R5 · P2 · Keep valid repeated blocks when adjacent code leaves a function · [#198](https://github.com/gosuda/sloplint/issues/198)
 
 **Observed.** Distinct top-level calls produced one finding spanning six lines in each body. Repeating the same top-level call removed that finding even though all three bodies were unchanged.
 
@@ -60,7 +60,7 @@ The [anchor rule](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b689
 
 Partition the source at function boundaries before grouping, or check each candidate’s allowed span before accepting it. Reuse the [existing shorter-span fallback](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/tests/rule_boundaries/patch_anchor_windows.rs#L301-L318) for the case where a longer match loses eligible copies. Test nested bodies and the existing periodic-input fixture.
 
-## R6 · P2 · Make every accepted anchor window capable of matching
+## R6 · P2 · Make every accepted anchor window capable of matching · [#198](https://github.com/gosuda/sloplint/issues/198)
 
 **Observed.** With the configured two-line window the positive control from R5 passed with no findings and exit 0. The default strict window found a six-line match.
 
@@ -70,7 +70,7 @@ Keep the accepted option and require `min(window, MIN_STRONG_LINES)` strong line
 
 **Acceptance test.** Use R5’s three bodies with different top-level calls. In strict mode, set `window = 2` under `[rules."agent/unique-patch-anchors"]`. Require the same single six-line match as the default window. Confirm that one strong line plus one weak line does not qualify, window 1 fails configuration validation and [the six-line precision controls](https://github.com/gosuda/sloplint/blob/7e6461835d90a62b37b6890ade6237a013daa5b4/crates/sloplint/tests/rule_boundaries/patch_anchor_windows.rs#L320-L341) stay green.
 
-## R7 · P2 · Match PHP narration against the complete return expression
+## R7 · P2 · Match PHP narration against the complete return expression · [#199](https://github.com/gosuda/sloplint/issues/199)
 
 **Observed.** The rule flagged both the simple return and the wrapped addition below. Keeping `+ 1` on the same line as `token()` removed the addition’s diagnostic.
 
