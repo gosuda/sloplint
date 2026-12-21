@@ -147,7 +147,9 @@ Each finding carries `low < medium < high`. `project.min_confidence` (default `l
 
 ### Configuration
 
-`--config FILE` names a file that must exist; without `--config`, the root's `sloplint.toml` applies when present and defaults apply otherwise. Configuration and custom rule files are capped at 1 MiB per file (16 MiB total for custom rules); baselines are capped at 512 MiB and 1,000,000 entries total across findings and skipped paths.
+`--config FILE` names a file that must exist. Without `--config`, the root's `sloplint.toml` applies when present and defaults apply otherwise. An unusable `sloplint.toml` still stops the search for a project root. For example, a directory or dangling symlink at that path makes the command exit 3 and leaves any parent baseline untouched.
+
+Configuration and custom rule files are capped at 1 MiB per file (16 MiB total for custom rules). Baselines are capped at 512 MiB and 1,000,000 entries total across findings and skipped paths.
 
 Rule option names and values are validated even when a rule is disabled or filtered out. An invalid threshold or unknown option fails with exit `2`; changing strictness cannot hide the error.
 
@@ -179,7 +181,9 @@ sloplint check --mode ratchet   # reports only findings absent from the baseline
 
 `project.baseline` is relative to the project root. Paths that resolve outside the root are rejected. A baseline written before the skipped set existed records no skipped paths, so enabling `fail_on_skipped` with such a baseline reports every skipped file as newly skipped until `sloplint baseline` is rerun. The recorded skipped set is a snapshot like the findings: a path stays known until the baseline is rewritten, even if the file was analyzed in between.
 
-`sloplint baseline` refuses to replace an existing regular file that is not a sloplint baseline, such as `sloplint.toml` or a source file: it exits 2 and leaves the file untouched; delete the file to record a baseline there.
+`sloplint baseline` replaces an existing regular file only if it matches the v1 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read v1 baselines with extra fields.
+
+The v1 format has no producer identifier. A file with exactly the same structure as a baseline, including `{"version":1,"findings":[]}`, qualifies for replacement regardless of its origin.
 
 ### What sloplint writes
 

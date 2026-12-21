@@ -22,7 +22,7 @@ pub enum RunError {
     BaselineOutsideRoot { path: PathBuf },
     #[error("baseline {}: {message}", path.display())]
     BaselineCorrupt { path: PathBuf, message: String },
-    #[error("{} exists and is not a sloplint baseline; refusing to overwrite it (delete the file to record a new baseline)", path.display())]
+    #[error("{} exists and is not a sloplint baseline that can be replaced; refusing to overwrite it (choose a different project.baseline path)", path.display())]
     NotABaseline { path: PathBuf },
     #[error("{} already exists", path.display())]
     ConfigExists { path: PathBuf },

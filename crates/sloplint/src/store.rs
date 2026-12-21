@@ -1,3 +1,5 @@
+mod prior;
+
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -124,7 +126,7 @@ fn ensure_prior_baseline(path: &Path) -> Result<(), RunError> {
         };
     let parses = std::str::from_utf8(&bytes)
         .map(|text| text.strip_prefix('\u{feff}').unwrap_or(text))
-        .is_ok_and(|text| Baseline::from_json(text).is_ok());
+        .is_ok_and(prior::can_replace);
     if parses { Ok(()) } else { Err(refused()) }
 }
 
