@@ -1,12 +1,26 @@
 #!/usr/bin/env bash
-set -eu
+set -euo pipefail
 sloplint="$(realpath "${1:?pass path to sloplint}")"
 test -x "$sloplint" || { printf 'sloplint is missing\n' >&2; exit 2; }
 base="$(mktemp -d)"
+base="$(realpath "$base")"
 trap 'rm -rf -- "$base"' EXIT
 export HOME="$base/home" USERPROFILE="$base/home" XDG_CONFIG_HOME="$base/xdg"
+# Git wrappers and hooks can export paths into the caller's repository.
+unset "${!GIT_@}"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 mkdir -p "$base/home" "$base/xdg"
+stage_fixture() {
+    git -c init.defaultbranch=main init -q
+    git add -- "$1"
+    git diff --cached --name-only -z > "$base/staged"
+    mapfile -d '' staged < "$base/staged"
+    [[ ${#staged[@]} == 1 && ${staged[0]} == "$1" ]] || {
+        printf 'Expected the fixture index to contain only %s\n' "$1" >&2
+        exit 1
+    }
+}
+
 probe_sloplint() {
     local title="$1" status=0
     shift
@@ -19,17 +33,13 @@ cd "$base/link"
 : > sloplint.toml
 printf 'pub fn handle() {}\n' > shared/lib.rs
 ln -s ../shared/lib.rs src/lib.rs
-git -c init.defaultbranch=main init -q
-git add src/lib.rs
-mapfile -d '' staged < <(git diff --cached --name-only -z)
+stage_fixture src/lib.rs
 probe_sloplint 'D1 staged source symlink' check --fail-on never --fail-on-skipped -- "${staged[@]}"
 probe_sloplint 'D1 directory' check --fail-on never --fail-on-skipped src
 cd "$base/bytes"
 : > sloplint.toml
 printf 'pub fn handle() {}\n' > $'src/bad\xff.rs'
-git -c init.defaultbranch=main init -q
-git add src/
-mapfile -d '' staged < <(git diff --cached --name-only -z)
+stage_fixture $'src/bad\xff.rs'
 probe_sloplint 'D2 staged non-UTF-8 name' check --fail-on never --fail-on-skipped "${staged[@]}"
 probe_sloplint 'D2 directory' check --fail-on never --fail-on-skipped src
 mkdir -p "$base/project/pkg/src"
@@ -79,12 +89,10 @@ for key in test_globs data_globs; do
 done
 mkdir -p "$base/ignored"
 cd "$base/ignored"
-git -c init.defaultbranch=main init -q
 printf 'pub fn handle() {}\n' > omitted.rs
 printf 'pub fn open_file() {}\n' > selected.rs
-git add omitted.rs
+stage_fixture omitted.rs
 printf 'omitted.rs\n' > .gitignore
-mapfile -d '' staged < <(git diff --cached --name-only -z)
 probe_sloplint 'Control: scoped tracked file, ignored by .gitignore' check --fail-on minor --fail-on-skipped "${staged[@]}"
 probe_sloplint 'Control: full project control' check --fail-on minor --fail-on-skipped
 mkdir -p "$base/partial"
