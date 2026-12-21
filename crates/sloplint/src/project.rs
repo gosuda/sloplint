@@ -88,7 +88,7 @@ pub fn locate(
             config_path: Some(config_path),
         },
         (None, None) => Location {
-            root: find_root(cwd),
+            root: find_root(cwd)?,
             config_path: None,
         },
     };
@@ -113,9 +113,8 @@ pub fn locate(
     })
 }
 
-/// Config files are read once with no preceding existence probe, so a symlink swap cannot slip
-/// between check and read. The default config is opened no-follow and any symlink there is
-/// refused, like a custom rule file, while an explicit `-c` path is read as given.
+/// Load the config without relying on metadata from root discovery. The default config
+/// is opened no-follow, like a custom rule file. An explicit `-c` path is read as given.
 pub fn load(location: &Location, overrides: Overrides) -> Result<Loaded, RunError> {
     let (main, origin) = match &location.config_path {
         Some(path) => (read_required(path)?, origin_name(path)),
@@ -229,11 +228,20 @@ pub fn resolve_within_root(root: &Path, name: &str) -> Result<PathBuf, RunError>
     }
 }
 
-fn find_root(cwd: &Path) -> PathBuf {
-    cwd.ancestors()
-        .find(|dir| dir.join(CONFIG_FILE).is_file() || dir.join(".git").exists())
-        .unwrap_or(cwd)
-        .to_path_buf()
+fn find_root(cwd: &Path) -> Result<PathBuf, RunError> {
+    for dir in cwd.ancestors() {
+        let path = dir.join(CONFIG_FILE);
+        // Even an unusable config marks the project. Let load report it at this root.
+        match fs::symlink_metadata(&path) {
+            Ok(_) => return Ok(dir.to_path_buf()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => return Err(RunError::Io { path, source }),
+        }
+        if dir.join(".git").exists() {
+            return Ok(dir.to_path_buf());
+        }
+    }
+    Ok(cwd.to_path_buf())
 }
 
 fn read_required(path: &Path) -> Result<String, RunError> {
