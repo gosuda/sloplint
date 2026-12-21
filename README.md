@@ -147,7 +147,9 @@ Each finding carries `low < medium < high`. `project.min_confidence` (default `l
 
 ### Configuration
 
-`--config FILE` names a file that must exist; without `--config`, the root's `sloplint.toml` applies when present and defaults apply otherwise. Configuration and custom rule files are capped at 1 MiB per file (16 MiB total for custom rules); baselines are capped at 512 MiB and 1,000,000 entries total across findings and skipped paths.
+`--config FILE` names a file that must exist. Without `--config`, the root's `sloplint.toml` applies when present and defaults apply otherwise. An unusable `sloplint.toml` still stops the search for a project root. For example, a directory or dangling symlink at that path makes the command exit 3 and leaves any parent baseline untouched.
+
+Configuration and custom rule files are capped at 1 MiB per file (16 MiB total for custom rules). Baselines are capped at 512 MiB and 1,000,000 entries total across findings and skipped paths.
 
 Rule option names and values are validated even when a rule is disabled or filtered out. An invalid threshold or unknown option fails with exit `2`; changing strictness cannot hide the error.
 

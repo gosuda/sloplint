@@ -130,6 +130,77 @@ fn an_ancestor_config_is_used_when_no_git_boundary_intervenes() {
     );
 }
 
+fn assert_broken_package_boundary(plant: impl FnOnce(&Path)) {
+    let (_tmp, root) = base();
+    put(
+        &root,
+        "sloplint.toml",
+        "[project]\nbaseline = \"outer.json\"\n",
+    );
+    put(&root, "outer.rs", SAMPLE);
+    put(&root, "pkg/src/lib.rs", SAMPLE);
+    let cwd = root.join("pkg/src");
+    let marker = root.join("pkg").join("sloplint.toml");
+    let snapshot = root.join("outer.json");
+    plant(&marker);
+
+    let assert_refused = |args: &[&str]| {
+        let out = cli(&cwd, args);
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {stderr}");
+        assert!(
+            stderr.contains(&marker.display().to_string()),
+            "{args:?}: {stderr}"
+        );
+    };
+    for command in ["check", "baseline"] {
+        assert_refused(&[command, "--no-cache", "--root", ".."]);
+        assert_refused(&[command, "--no-cache"]);
+    }
+    assert!(!snapshot.exists());
+    let prior = "{\"version\":1,\"findings\":[]}\n";
+    put(&root, "outer.json", prior);
+    assert_refused(&["baseline", "--no-cache"]);
+    assert_eq!(
+        std::fs::read(&snapshot).expect("parent baseline"),
+        prior.as_bytes()
+    );
+
+    let explicit = cli(
+        &cwd,
+        &[
+            "check",
+            "--no-cache",
+            "--config",
+            "../../sloplint.toml",
+            "--fail-on",
+            "never",
+        ],
+    );
+    assert!(explicit.status.success(), "{}", text(&explicit.stderr));
+    std::fs::rename(&marker, root.join("parked")).expect("move broken marker");
+    let inherited = cli(&cwd, &["baseline", "--no-cache"]);
+    assert!(inherited.status.success(), "{}", text(&inherited.stderr));
+    assert!(
+        std::fs::read_to_string(snapshot)
+            .expect("new parent baseline")
+            .contains("outer.rs")
+    );
+}
+
+#[test]
+fn a_directory_at_the_package_config_stops_discovery() {
+    assert_broken_package_boundary(|path| std::fs::create_dir(path).expect("config directory"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_package_config_stops_discovery() {
+    assert_broken_package_boundary(|path| {
+        std::os::unix::fs::symlink("removed.toml", path).expect("dangling config")
+    });
+}
+
 #[test]
 fn an_explicit_config_overrides_discovery() {
     let (_tmp, base) = base();
