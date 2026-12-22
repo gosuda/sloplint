@@ -1,1 +1,2 @@
 # near-miss: the comment adds error-contract detail the name cannot say.
+# near-miss: in Camera.java `lens` is not `len`, and the setter comment adds a precondition.
