@@ -205,6 +205,51 @@ fn switch_two_constants_count_two_variants() {
 }
 
 #[test]
+fn switch_counts_constants_and_not_type_patterns() {
+    for (labels, variants) in [
+        (["case Long l", "case String s", "case Kind k"], 0),
+        (["case Long _, Integer _", "case String _", "case null"], 0),
+        (
+            [
+                "case Point(int x, int y)",
+                "case Line(var a, var b)",
+                "case Box b",
+            ],
+            0,
+        ),
+        (
+            [
+                "case Long l when l > MAX",
+                "case String s when s.isEmpty()",
+                "case 1",
+            ],
+            0,
+        ),
+        (["case Kind.ONE", "case Long l", "case String s"], 1),
+        (["case Kind.ONE", "case a.b.Kind.TWO", "case String s"], 2),
+        (["case ONE, TWO", "case THREE", "case null"], 3),
+    ] {
+        let [first, second, third] = labels;
+        for source in [
+            format!(
+                "class A {{ int run(Object o) {{ return switch (o) {{ {first} -> 1; {second} -> 2; {third} -> 3; default -> 0; }}; }} }}"
+            ),
+            format!(
+                "class A {{ int run(Object o) {{ switch (o) {{ {first}: return 1; {second}: return 2; {third}: return 3; default: return 0; }} }} }}"
+            ),
+        ] {
+            let analysis = run("Case.java", &source);
+            assert!(analysis.parse_error.is_none(), "parses: {source}");
+            let [arm] = analysis.facts.wildcard_arms[..] else {
+                panic!("one default arm: {source}");
+            };
+            assert_eq!(arm.variant_count, variants, "{source}");
+            assert_eq!(arm.enum_like, variants >= 2, "{source}");
+        }
+    }
+}
+
+#[test]
 fn guarded_switch_when_variable_lowers_guard_and_arm_calls() {
     let analysis = run(
         "Case.java",

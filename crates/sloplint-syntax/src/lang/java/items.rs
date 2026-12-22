@@ -384,12 +384,7 @@ fn enum_variant_count(label: Node<'_>) -> usize {
         .filter(|child| {
             matches!(
                 child.kind(),
-                "pattern"
-                    | "type_pattern"
-                    | "record_pattern"
-                    | "identifier"
-                    | "field_access"
-                    | "scoped_identifier"
+                "identifier" | "field_access" | "scoped_identifier"
             )
         })
         .count()

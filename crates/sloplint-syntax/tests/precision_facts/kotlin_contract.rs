@@ -294,3 +294,24 @@ fn parenthesized_and_triple_quoted_operands_count() {
         },
     );
 }
+
+#[test]
+fn when_counts_constants_and_not_type_tests() {
+    for (conditions, variants) in [
+        ("is Long -> 1\nis String, is Char -> 2\n!is Number -> 3", 0),
+        ("is Long if o > 1 -> 1\nis String if o.isEmpty() -> 2", 0),
+        ("Kind.ONE -> 1\nis Long -> 2\nis String -> 3", 1),
+        ("Kind.ONE -> 1\nTWO -> 2\nis String -> 3", 2),
+    ] {
+        let source = format!(
+            "fun run(o: Any): Int {{\nreturn when (o) {{\n{conditions}\nelse -> 0\n}}\n}}\n"
+        );
+        with_facts(&source, "case.kt", |facts| {
+            let [arm] = facts.wildcard_arms[..] else {
+                panic!("one else arm: {source}");
+            };
+            assert_eq!(arm.variant_count, variants, "{source}");
+            assert_eq!(arm.enum_like, variants >= 2, "{source}");
+        });
+    }
+}

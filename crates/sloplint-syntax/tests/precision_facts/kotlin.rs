@@ -45,7 +45,7 @@ fun checkIt(flag: Boolean) {
 
 fun decide(x: Any): Int {
     return when (x) {
-        is String -> 1
+        Kind.ONE -> 1
         else -> 0
     }
 }

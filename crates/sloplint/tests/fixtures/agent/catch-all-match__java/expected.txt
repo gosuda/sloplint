@@ -1,1 +1,6 @@
 src/Classifier.java:10 info agent/catch-all-match
+# Constants.java: qualified constants and old-style groups count, and a type
+# pattern beside two constants does not hide them.
+src/Constants.java:6 info agent/catch-all-match
+src/Constants.java:15 info agent/catch-all-match
+src/Constants.java:25 info agent/catch-all-match
