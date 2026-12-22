@@ -94,17 +94,25 @@ fn word_set<'a>(texts: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
         .collect()
 }
 
+const SHORT_LEADING_VERBS: [&str; 4] = ["adds", "gets", "sets", "uses"];
+
 // `stem` leaves short words alone because `news` is not `new`.
-// Only a leading verb is safe to shorten.
+// Only a leading verb is safe to shorten, and only its first occurrence.
 fn doc_word_set(doc: &[&str], name_words: &BTreeSet<String>) -> BTreeSet<String> {
     let mut words = word_set(doc.iter().copied());
-    if let Some(lead) = doc.iter().copied().flat_map(identifier_words).next()
+    let mut doc_words = doc.iter().copied().flat_map(identifier_words);
+    if let Some(lead) = doc_words.next()
+        && SHORT_LEADING_VERBS.contains(&lead.as_str())
         && let Some(verb) = lead.strip_suffix('s')
-        && verb.chars().count() == 3
         && name_words.contains(verb)
     {
+        let verb = verb.to_string();
+        let repeated = doc_words.any(|word| word == lead);
         words.remove(&lead);
-        words.insert(verb.to_string());
+        if repeated {
+            words.insert(lead);
+        }
+        words.insert(verb);
     }
     words
 }
@@ -301,6 +309,8 @@ mod tests {
         for (name, doc) in [
             ("getLen", "Gets the lens."),
             ("addNew", "Adds news."),
+            ("newFeed", "News feed."),
+            ("setSize", "Sets the size of the sets."),
             ("getKeys", "Gets the key."),
             ("ha", "Has."),
             ("getName", "Returns the name."),
