@@ -80,8 +80,9 @@ pub(super) fn is_echo(lang: Lang, function: &Function<'_>) -> bool {
     {
         return false;
     }
-    let doc_words = word_set(function.doc.iter().copied());
-    !doc_words.is_empty() && doc_words == word_set([function.name])
+    let name_words = word_set([function.name]);
+    let doc_words = doc_word_set(&function.doc, &name_words);
+    !doc_words.is_empty() && doc_words == name_words
 }
 
 fn word_set<'a>(texts: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
@@ -92,6 +93,22 @@ fn word_set<'a>(texts: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
         .map(|word| stem(&word))
         .collect()
 }
+
+// `stem` leaves short words alone because `news` is not `new`.
+// Only a leading verb is safe to shorten.
+fn doc_word_set(doc: &[&str], name_words: &BTreeSet<String>) -> BTreeSet<String> {
+    let mut words = word_set(doc.iter().copied());
+    if let Some(lead) = doc.iter().copied().flat_map(identifier_words).next()
+        && let Some(verb) = lead.strip_suffix('s')
+        && verb.chars().count() == 3
+        && name_words.contains(verb)
+    {
+        words.remove(&lead);
+        words.insert(verb.to_string());
+    }
+    words
+}
+
 fn stem(word: &str) -> String {
     for suffix in ["ing", "ed", "s", "es"] {
         if let Some(base) = word.strip_suffix(suffix)
@@ -262,6 +279,37 @@ mod tests {
             )],
         );
         assert_eq!(count, 0, "string must not stem to str");
+    }
+
+    #[test]
+    fn short_leading_verb_matches_its_third_person_form() {
+        let rule = EchoComment;
+        for (name, doc) in [
+            ("getName", "/** Gets the name. */"),
+            ("setName", "/**\n * Sets the name.\n */"),
+            ("list_add", "Adds to the list."),
+            ("runs", "Runs."),
+        ] {
+            let count = flagged(&rule, "", vec![function(name, vec![doc])]);
+            assert_eq!(count, 1, "`{doc}` restates `{name}`");
+        }
+    }
+
+    #[test]
+    fn other_short_words_and_sentences_stay_silent() {
+        let rule = EchoComment;
+        for (name, doc) in [
+            ("getLen", "Gets the lens."),
+            ("addNew", "Adds news."),
+            ("getKeys", "Gets the key."),
+            ("ha", "Has."),
+            ("getName", "Returns the name."),
+            ("getName", "Sets the name."),
+            ("getName", "Gets the name or null."),
+        ] {
+            let count = flagged(&rule, "", vec![function(name, vec![doc])]);
+            assert_eq!(count, 0, "`{doc}` does not restate `{name}`");
+        }
     }
 
     #[test]
