@@ -1,1 +1,3 @@
 src/color.kt:11 info agent/catch-all-match
+# signal.kt: a type test beside two constants does not hide them.
+src/signal.kt:6 info agent/catch-all-match

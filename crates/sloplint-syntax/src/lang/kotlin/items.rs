@@ -231,7 +231,7 @@ pub(crate) fn handler_site<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Handler<'
 
 fn enum_condition(cx: &Cx<'_, '_>, condition: Node<'_>) -> bool {
     match condition.kind() {
-        "navigation_expression" | "type_test" => true,
+        "navigation_expression" => true,
         "identifier" => !matches!(text(cx, condition), "true" | "false"),
         _ => false,
     }

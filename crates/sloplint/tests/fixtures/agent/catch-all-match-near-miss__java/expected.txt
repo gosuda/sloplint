@@ -1,1 +1,2 @@
 # near-miss: default over integer literals is not enum-like; nothing to exhaust.
+# near-miss: Events.java switches on an open type, so Java requires the default.
