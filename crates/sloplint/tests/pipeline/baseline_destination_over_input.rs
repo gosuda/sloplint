@@ -47,10 +47,9 @@ fn options(root: &Path, write_baseline: bool) -> RunOptions {
 
 #[test]
 fn recording_onto_a_source_input_is_refused() {
-    let (_tmp, root) = project("testdata/ledger.rs");
-    fs::create_dir_all(root.join("testdata")).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let (_tmp, root) = project("src/ledger.rs");
     let original = "pub fn ledger(flag: bool) {}\n";
-    fs::write(root.join("testdata/ledger.rs"), original).unwrap_or_else(|e| panic!("write: {e}"));
+    fs::write(root.join("src/ledger.rs"), original).unwrap_or_else(|e| panic!("write: {e}"));
 
     let Err(error) = run(&record_options(&root)) else {
         panic!("recording a baseline onto an analyzed source must fail");
@@ -59,7 +58,7 @@ fn recording_onto_a_source_input_is_refused() {
         panic!("expected the analyzed-input refusal, got: {error}");
     };
     assert_eq!(role, "source");
-    let after = fs::read_to_string(root.join("testdata/ledger.rs"))
+    let after = fs::read_to_string(root.join("src/ledger.rs"))
         .unwrap_or_else(|e| panic!("read back: {e}"));
     assert_eq!(after, original, "the analyzed source is untouched");
 }
@@ -99,6 +98,91 @@ fn a_data_destination_is_excluded_from_the_run() {
     assert_eq!(second.summary.skipped, 1, "the baseline does not count as skipped");
     let checked = run(&check_options(&root)).unwrap_or_else(|e| panic!("check: {e}"));
     assert_eq!(checked.summary.skipped, 1);
+}
+
+#[test]
+fn a_missing_data_destination_with_a_source_extension_is_allowed() {
+    let (_tmp, root) = project("testdata/ledger.rs");
+    fs::create_dir_all(root.join("testdata")).unwrap_or_else(|e| panic!("mkdir: {e}"));
+
+    run(&record_options(&root)).unwrap_or_else(|e| panic!("first record: {e}"));
+    run(&record_options(&root)).unwrap_or_else(|e| panic!("second record: {e}"));
+    assert!(
+        root.join("testdata/ledger.rs").exists(),
+        "the data destination is written even though its extension looks like a source"
+    );
+}
+
+#[test]
+fn a_missing_excluded_destination_with_a_source_extension_is_allowed() {
+    let (_tmp, root) = project("excluded/ledger.rs");
+    fs::write(
+        root.join("sloplint.toml"),
+        "[project]\nbaseline = \"excluded/ledger.rs\"\nexclude = [\"excluded/**\"]\n",
+    )
+    .unwrap_or_else(|e| panic!("write config: {e}"));
+    fs::create_dir_all(root.join("excluded")).unwrap_or_else(|e| panic!("mkdir excluded: {e}"));
+
+    run(&record_options(&root)).unwrap_or_else(|e| panic!("first record: {e}"));
+    run(&record_options(&root)).unwrap_or_else(|e| panic!("second record: {e}"));
+    assert!(
+        root.join("excluded/ledger.rs").exists(),
+        "the excluded destination is written even though its extension looks like a source"
+    );
+}
+
+/// Prints the capability skip, or fails when SLOPLINT_REQUIRE_FS_CAPS demands it.
+fn skip_unless_fs_caps_required(context: &str, error: &std::io::Error) {
+    if std::env::var_os("SLOPLINT_REQUIRE_FS_CAPS").is_some_and(|value| !value.is_empty()) {
+        panic!("SLOPLINT_REQUIRE_FS_CAPS is set but the capability is missing: {context}: {error}");
+    }
+    eprintln!("SKIP (capability unavailable) {context}: {error}");
+}
+
+#[cfg(unix)]
+fn plant_file_link(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn plant_file_link(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(target, link)
+}
+
+#[cfg(unix)]
+fn link_privilege_missing(_error: &std::io::Error) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn link_privilege_missing(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(1314)
+}
+
+#[test]
+fn a_destination_linked_to_a_source_input_is_refused() {
+    let (_tmp, root) = project("alias.json");
+    let target = root.join("src/lib.rs");
+    let prior = "{\"version\":1,\"findings\":[],\"skipped\":[]}\n";
+    fs::write(&target, prior).unwrap_or_else(|e| panic!("write target: {e}"));
+    let link = root.join("alias.json");
+    if let Err(error) = plant_file_link(&target, &link) {
+        if link_privilege_missing(&error) {
+            skip_unless_fs_caps_required("create a file symlink", &error);
+            return;
+        }
+        panic!("symlink: {error}");
+    }
+
+    let Err(RunError::BaselineIsInput { role, .. }) = run(&record_options(&root)) else {
+        panic!("a baseline link whose target the run analyzes must fail");
+    };
+    assert_eq!(role, "source");
+    assert_eq!(
+        fs::read_to_string(&target).unwrap_or_else(|e| panic!("read target: {e}")),
+        prior,
+        "the analyzed link target is untouched"
+    );
 }
 
 #[test]
