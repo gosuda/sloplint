@@ -10,6 +10,8 @@ mod baseline_target;
 mod cache_location;
 #[path = "pipeline/custom_rule_cap.rs"]
 mod custom_rule_cap;
+#[path = "pipeline/clipped_identity.rs"]
+mod clipped_identity;
 #[path = "pipeline/gitignore_boundary.rs"]
 mod gitignore_boundary;
 #[path = "pipeline/header_fallbacks.rs"]

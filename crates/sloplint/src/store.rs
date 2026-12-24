@@ -321,6 +321,7 @@ mod tests {
             message: "rename handle".to_string(),
             fix: String::new(),
             context: "fn handle".into(),
+            identity: Box::from(""),
             fingerprint: "0123456789abcdef0123456789abcdef".into(),
             context_pending: false,
             file_wide: false,

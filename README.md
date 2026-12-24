@@ -183,6 +183,8 @@ sloplint check --mode ratchet   # reports only findings absent from the baseline
 
 `sloplint baseline` replaces an existing regular file only if it matches the v1 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read v1 baselines with extra fields.
 
+A finding on a line longer than the 160-character preview is identified by the whole line, not the preview, so a rename past the preview counts as new debt. Baselines recorded before this rule can hold one ambiguous entry for two different names; rerun `sloplint baseline` to replace it. Entries for lines that fit the preview keep their fingerprints, so an unaffected baseline stays valid.
+
 The v1 format has no producer identifier. A file with exactly the same structure as a baseline, including `{"version":1,"findings":[]}`, qualifies for replacement regardless of its origin.
 
 ### What sloplint writes

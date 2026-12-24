@@ -253,11 +253,7 @@ impl Baseline {
         let mut seen: HashMap<(&str, &str, Cow<'_, str>), u32> =
             HashMap::with_capacity(findings.len());
         for finding in findings.iter() {
-            let key = (
-                &*finding.rule,
-                &*finding.path,
-                normalized_context(&finding.context),
-            );
+            let key = (&*finding.rule, &*finding.path, identity_of(finding));
             assigned.push(match seen.entry(key) {
                 Entry::Occupied(mut slot) => {
                     let occurrence = *slot.get();
@@ -308,6 +304,17 @@ impl Baseline {
         )
         .unwrap_or(u32::MAX);
         (kept, baselined, stale)
+    }
+}
+
+/// The preview identifies an unclipped site. A clipped line carries its own
+/// normalized full-line hash, so a rename past the preview still changes the
+/// fingerprint.
+fn identity_of(finding: &Finding) -> Cow<'_, str> {
+    if finding.identity.is_empty() {
+        normalized_context(&finding.context)
+    } else {
+        Cow::Borrowed(&*finding.identity)
     }
 }
 
@@ -387,6 +394,7 @@ mod tests {
                 message: String::new(),
                 fix: String::new(),
                 context: context.into_boxed_str(),
+                identity: Box::from(""),
                 fingerprint: Box::from(""),
                 context_pending: false,
                 file_wide: false,

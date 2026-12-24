@@ -168,6 +168,10 @@ pub struct Finding {
     pub message: String,
     pub fix: String,
     pub context: Box<str>,
+    /// Set when the preview cannot identify the site: the hash of the
+    /// normalized full line. Empty means the preview is the whole line.
+    #[serde(default)]
+    pub identity: Box<str>,
     pub fingerprint: Box<str>,
     #[serde(skip)]
     pub context_pending: bool,
@@ -240,6 +244,7 @@ impl Finding {
             message,
             fix,
             context: Box::from(""),
+            identity: Box::from(""),
             fingerprint: Box::from(""),
             context_pending: false,
             file_wide: true,
@@ -255,6 +260,7 @@ impl Finding {
         fix: String,
     ) -> Finding {
         let (column, context) = source_site_indexed(text.line_starts, text.source, pos);
+        let identity = site_identity(text.line_starts, text.source, pos.line, &context);
         Finding {
             rule: rule.into(),
             severity,
@@ -265,6 +271,7 @@ impl Finding {
             message,
             fix,
             context,
+            identity,
             fingerprint: Box::from(""),
             context_pending: false,
             file_wide: false,
@@ -313,6 +320,55 @@ pub fn line_context(starts: &[u32], source: &str, line: u32) -> Box<str> {
     };
     let text = source.get(start..end).unwrap_or("");
     Box::from(context_of(text))
+}
+
+/// A preview shorter than its line cannot identify the site, so a clipped line
+/// contributes its normalized full text instead. Two sites on the same clipped
+/// line share that identity and are told apart by occurrence numbering.
+fn site_identity(starts: &[u32], source: &str, line: u32, context: &str) -> Box<str> {
+    let Some((start, end)) = line_span(starts, source, line) else {
+        return Box::from("");
+    };
+    let text = source.get(start..end).unwrap_or("");
+    let full = normalize_line(text);
+    if full == normalize_line(context) {
+        return Box::from("");
+    }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(full.as_bytes());
+    Box::from(hasher.finalize().to_hex().as_str())
+}
+
+/// Collapse every whitespace run to one space, matching the preview's own
+/// normalization so an unclipped line keeps the identity it had before.
+pub fn normalize_line(text: &str) -> Cow<'_, str> {
+    let trimmed = text.trim_start();
+    if is_whitespace_normalized(trimmed) {
+        return Cow::Borrowed(trimmed);
+    }
+    let mut joined = String::with_capacity(trimmed.len());
+    for (index, word) in trimmed.split_whitespace().enumerate() {
+        if index > 0 {
+            joined.push(' ');
+        }
+        joined.push_str(word);
+    }
+    Cow::Owned(joined)
+}
+
+fn is_whitespace_normalized(text: &str) -> bool {
+    let mut after_space = true;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            if ch != ' ' || after_space {
+                return false;
+            }
+            after_space = true;
+        } else {
+            after_space = false;
+        }
+    }
+    text.is_empty() || !after_space
 }
 
 fn line_span(starts: &[u32], source: &str, line: u32) -> Option<(usize, usize)> {
@@ -562,6 +618,95 @@ mod tests {
             context.as_ref(),
             expected_inside.as_str(),
             "CR inside the window must be stripped from context {context:?}"
+        );
+    }
+
+    #[test]
+    fn an_unclipped_line_has_no_identity_override() {
+        let source = "pub fn handle(flag: bool) {}\n";
+        let text = SourceText {
+            path: "src/lib.rs",
+            source,
+            line_starts: &line_starts(source),
+        };
+        let finding = Finding::at_source(
+            &text,
+            Pos { line: 1, byte: 8 },
+            "grep/generic-name",
+            Severity::Minor,
+            String::from("handle"),
+            String::new(),
+        );
+        assert!(
+            finding.identity.is_empty(),
+            "a preview that holds the whole line keeps the context identity: {finding:?}"
+        );
+    }
+
+    #[test]
+    fn a_clipped_line_identifies_its_sites_by_full_text() {
+        let zeros = "0".repeat(170);
+        let first = format!("/*{zeros}*/ pub fn handle() {{}}\n");
+        let second = format!("/*{zeros}*/ pub fn process() {{}}\n");
+        let identity = |source: &str| {
+            let starts = line_starts(source);
+            let text = SourceText {
+                path: "src/lib.rs",
+                source,
+                line_starts: &starts,
+            };
+            Finding::at_source(
+                &text,
+                Pos {
+                    line: 1,
+                    byte: u32::try_from(source.find("fn ").map_or(0, |at| at + 3)).unwrap_or(0),
+                },
+                "grep/generic-name",
+                Severity::Minor,
+                String::from("name"),
+                String::new(),
+            )
+            .identity
+        };
+        let handle = identity(&first);
+        let process = identity(&second);
+        assert!(!handle.is_empty(), "a clipped line carries an identity");
+        assert_ne!(
+            handle, process,
+            "a rename past the preview must change the identity"
+        );
+    }
+
+    #[test]
+    fn two_sites_on_one_clipped_line_share_an_identity() {
+        let zeros = "0".repeat(170);
+        let source = format!("/*{zeros}*/ pub fn handle() {{ handle(); }}\n");
+        let starts = line_starts(&source);
+        let text = SourceText {
+            path: "src/lib.rs",
+            source: &source,
+            line_starts: &starts,
+        };
+        let at = |byte: u32| {
+            Finding::at_source(
+                &text,
+                Pos { line: 1, byte },
+                "grep/generic-name",
+                Severity::Minor,
+                String::from("name"),
+                String::new(),
+            )
+            .identity
+        };
+        let first = at(29);
+        let second = at(50);
+        assert!(
+            !first.is_empty(),
+            "the line is clipped, so an identity exists"
+        );
+        assert_eq!(
+            first, second,
+            "occurrence numbering, not the identity, tells the sites apart"
         );
     }
 }

@@ -14,6 +14,7 @@ fn finding(rule: &str, path: &str, line: u32, context: &str) -> Finding {
         message: String::new(),
         fix: String::new(),
         context: context.into(),
+        identity: Box::from(""),
         fingerprint: Box::from(""),
         context_pending: false,
         file_wide: false,
@@ -346,4 +347,27 @@ proptest! {
         prop_assert_eq!(baselined, expected_baselined);
         prop_assert_eq!(stale as usize, expected_stale);
     }
+}
+
+#[test]
+fn a_clipped_identity_separates_sites_that_share_a_preview() {
+    let rule = "grep/generic-name";
+    let preview = "0".repeat(160);
+    let renamed = |name: &str| {
+        let mut finding = finding(rule, "src/lib.rs", 1, &preview);
+        finding.identity = format!("full-line:{name}").into();
+        finding
+    };
+    let handle = assigned(vec![renamed("handle")]).remove(0);
+    let process = assigned(vec![renamed("process")]).remove(0);
+    assert_ne!(
+        handle.fingerprint, process.fingerprint,
+        "a rename the preview cannot show must still change the fingerprint"
+    );
+
+    let repeated = assigned(vec![renamed("handle"), renamed("handle")]);
+    assert_ne!(
+        repeated[0].fingerprint, repeated[1].fingerprint,
+        "identical identities are told apart by occurrence numbering"
+    );
 }
