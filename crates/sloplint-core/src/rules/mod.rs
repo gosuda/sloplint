@@ -241,6 +241,7 @@ pub static CATALOG: &[RuleInfo] = &[
     meta::UNUSED_SUPPRESSION,
     slop::barrel_file::INFO,
     slop::comment_noise::INFO,
+    slop::deferral_comment::INFO,
     slop::echo_comment::INFO,
     slop::field_copy::INFO,
     slop::passthrough_wrapper::INFO,
