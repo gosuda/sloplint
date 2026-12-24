@@ -60,9 +60,12 @@ impl<'s> ModuleChildren<'s> {
             let mut cursor = node.walk();
             for child in node.named_children(&mut cursor) {
                 if child.kind() != "mod_item" {
+                    pending.push((child, scope));
                     continue;
                 }
-                if let Some(name) = child_by_field(child, "name") {
+                if matches!(node.kind(), "source_file" | "declaration_list")
+                    && let Some(name) = child_by_field(child, "name")
+                {
                     out.children.entry(scope).or_default().push(text(cx, name));
                 }
                 if let Some(body) = child_by_field(child, "body") {

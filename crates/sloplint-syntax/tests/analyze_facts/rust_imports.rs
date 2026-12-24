@@ -158,6 +158,26 @@ fn absolute_external_wildcards_do_not_match_local_modules() {
     );
 }
 
+
+#[test]
+fn modules_inside_blocks_are_indexed_without_becoming_siblings() {
+    let found = imports(
+        "const _: () = {
+    mod outer {
+        mod inner {}
+        use inner::*;
+    }
+};
+",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].0, found[0].1),
+        (ImportKind::Named, None),
+        "inner is a child of the block module even though outer is block-local: {found:?}"
+    );
+}
+
 #[test]
 fn repeated_super_segments_resolve_in_their_parent_scope() {
     let found = imports(
