@@ -156,6 +156,14 @@ fn lossy_equal_file_names_do_not_share_an_explicit_scope() {
         (1, 2),
         "the parent scope includes the invalid name and the link"
     );
+    let invalid = root
+        .join("other")
+        .join(std::ffi::OsStr::from_bytes(b"bad\xff.rs"));
+    assert_eq!(
+        counts(&run_ok(&scoped(&root, vec![invalid]))),
+        (0, 1),
+        "an explicit invalid name is a skip in its own scope, not a usage error"
+    );
 }
 
 #[cfg(unix)]
@@ -244,6 +252,67 @@ fn a_symlinked_source_is_a_counted_skip_and_never_followed() {
         counts(&in_shared),
         (1, 0),
         "the real file is analyzed and no link lies inside shared"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_explicit_source_link_keeps_the_skip_identity_its_directory_reports() {
+    use std::os::unix::fs::symlink;
+    let (_tmp, root) = project();
+    put(
+        &root,
+        "sloplint.toml",
+        "[project]\nfail_on = \"never\"\nfail_on_skipped = true\n",
+    );
+    put(&root, "shared/lib.rs", SAMPLE);
+    std::fs::create_dir_all(root.join("src")).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    symlink("../shared/lib.rs", root.join("src/lib.rs"))
+        .unwrap_or_else(|e| panic!("symlink failed: {e}"));
+
+    for (context, paths) in [
+        ("the link", vec![root.join("src/lib.rs")]),
+        ("its directory", vec![root.join("src")]),
+    ] {
+        let execution = sloplint::execute(&scoped(&root, paths))
+            .unwrap_or_else(|e| panic!("{context}: run failed: {e}"));
+        assert!(
+            execution.failed,
+            "{context}: a skipped source must fail the opted-in gate"
+        );
+        assert_eq!(
+            counts(&execution.report),
+            (0, 1),
+            "{context}: one link skip and no analyzed file"
+        );
+        assert_eq!(
+            execution
+                .report
+                .skipped_gate
+                .iter()
+                .map(|entry| entry.path.to_string())
+                .collect::<Vec<_>>(),
+            vec!["src/lib.rs".to_string()],
+            "{context}: the gate names the link by the name discovery reports"
+        );
+    }
+
+    let real = sloplint::execute(&scoped(&root, vec![root.join("shared/lib.rs")]))
+        .unwrap_or_else(|e| panic!("the real file: run failed: {e}"));
+    assert!(
+        !real.failed,
+        "the real file alone reports no skip and passes"
+    );
+    assert_eq!(counts(&real.report), (1, 0), "the real file is analyzed");
+
+    let both = run_ok(&scoped(
+        &root,
+        vec![root.join("src/lib.rs"), root.join("shared/lib.rs")],
+    ));
+    assert_eq!(
+        counts(&both),
+        (1, 1),
+        "the link and its target are each counted once"
     );
 }
 

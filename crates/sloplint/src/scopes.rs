@@ -3,8 +3,6 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use sloplint_core::text::normalize_rel_path;
-
 use crate::error::RunError;
 
 #[derive(Debug, Default)]
@@ -47,23 +45,40 @@ pub fn scopes(root: &Path, cwd: &Path, paths: &[PathBuf]) -> Result<Scopes, RunE
                 }
             }
         })?;
-        let relative = canonical
+        let inside = canonical
             .strip_prefix(root)
             .map_err(|_| RunError::PathOutsideRoot { path: path.clone() })?;
-        let rel = normalize_rel_path(relative).ok_or_else(|| RunError::Io {
-            path: path.clone(),
-            source: io::Error::new(io::ErrorKind::InvalidData, "path is not UTF-8"),
-        })?;
-        if rel.is_empty() {
+        let key = scope_key(root, &absolute, &canonical, inside);
+        if key.as_os_str().is_empty() {
             whole_root = true;
         } else {
-            resolved.insert(relative.to_path_buf());
+            resolved.insert(key);
         }
     }
     if whole_root {
         resolved.clear();
     }
     Ok(Scopes { paths: resolved })
+}
+
+/// The canonical target resolves directory symlinks and proves containment.
+/// A file keeps the leaf name the caller selected, so a source link and its
+/// directory agree on the skip identity that discovery reports.
+fn scope_key(root: &Path, absolute: &Path, canonical: &Path, inside: &Path) -> PathBuf {
+    if inside.as_os_str().is_empty() || !canonical.is_file() {
+        return inside.to_path_buf();
+    }
+    let Some(name) = absolute.file_name() else {
+        return inside.to_path_buf();
+    };
+    let Some(directory) = absolute
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+        .and_then(|parent| parent.strip_prefix(root).ok().map(Path::to_path_buf))
+    else {
+        return inside.to_path_buf();
+    };
+    directory.join(name)
 }
 
 #[cfg(test)]
