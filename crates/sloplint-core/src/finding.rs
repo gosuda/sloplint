@@ -325,7 +325,7 @@ pub fn line_context(starts: &[u32], source: &str, line: u32) -> Box<str> {
 /// A preview shorter than its line cannot identify the site, so a clipped line
 /// contributes its normalized full text instead. Two sites on the same clipped
 /// line share that identity and are told apart by occurrence numbering.
-fn site_identity(starts: &[u32], source: &str, line: u32, context: &str) -> Box<str> {
+pub fn site_identity(starts: &[u32], source: &str, line: u32, context: &str) -> Box<str> {
     let Some((start, end)) = line_span(starts, source, line) else {
         return Box::from("");
     };

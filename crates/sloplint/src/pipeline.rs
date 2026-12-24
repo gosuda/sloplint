@@ -19,7 +19,7 @@ use sloplint_syntax::{
 
 use sloplint_core::baseline::Baseline;
 use sloplint_core::facts::{ManifestKind, package_scope};
-use sloplint_core::finding::{SourceText, line_context, line_starts};
+use sloplint_core::finding::{SourceText, line_context, line_starts, site_identity};
 use sloplint_core::lang::Lang;
 use sloplint_core::rules::{CATALOG, RuleSet};
 use sloplint_core::suppress::{self, RulePattern, Suppression};
@@ -435,6 +435,7 @@ fn fill_site_context(
     let starts = line_starts(&text);
     for finding in group.iter_mut().filter(|finding| finding.context_pending) {
         finding.context = line_context(&starts, &text, finding.line);
+        finding.identity = site_identity(&starts, &text, finding.line, &finding.context);
         finding.context_pending = false;
     }
 }
@@ -574,6 +575,38 @@ mod tests {
         assert!(
             !group[0].context_pending,
             "a filled site finding must clear its pending flag"
+        );
+    }
+
+    #[test]
+    fn a_pending_site_on_a_clipped_line_receives_its_full_line_identity() {
+        use sloplint_core::baseline::Baseline;
+
+        let zeros = "0".repeat(170);
+        let handle = format!("/*{zeros}*/ pub fn handle() {{}}\n");
+        let process = format!("/*{zeros}*/ pub fn process() {{}}\n");
+        let fingerprints = |body: &str| {
+            let (_tmp, root) = root_for(Some(body));
+            let mut group = vec![site_finding()];
+            group[0].path = "sample.rs".into();
+            fill_site_context(
+                &root,
+                u64::MAX,
+                false,
+                crate::cache::source_hash(body),
+                &mut group,
+            );
+            assert!(
+                !group[0].identity.is_empty(),
+                "a clipped site must carry an identity: {group:?}"
+            );
+            Baseline::assign_fingerprints(&mut group);
+            group[0].fingerprint.to_string()
+        };
+        assert_ne!(
+            fingerprints(&handle),
+            fingerprints(&process),
+            "a rename past the preview must change a site finding's fingerprint"
         );
     }
 
