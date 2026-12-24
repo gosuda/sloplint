@@ -42,9 +42,10 @@ impl FileRule for DeferralComment {
                     }
                     tracks |= tracked(line);
                     opens = line
-                        .trim_end()
-                        .trim_end_matches("*/")
-                        .trim_end()
+                        .trim_end_matches(|c: char| {
+                            c.is_whitespace()
+                                || matches!(c, '*' | '/' | ')' | '-' | '#' | '>' | '|' | ']')
+                        })
                         .ends_with(['.', '!', '?', ':']);
                 }
             }
