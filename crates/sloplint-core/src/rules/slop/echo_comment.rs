@@ -101,18 +101,19 @@ const SHORT_LEADING_VERBS: [&str; 4] = ["adds", "gets", "sets", "uses"];
 fn doc_word_set(doc: &[&str], name_words: &BTreeSet<String>) -> BTreeSet<String> {
     let mut words = word_set(doc.iter().copied());
     let mut doc_words = doc.iter().copied().flat_map(identifier_words);
-    if let Some(lead) = doc_words.next()
-        && SHORT_LEADING_VERBS.contains(&lead.as_str())
+    let Some(lead) = doc_words.next() else {
+        return words;
+    };
+    if matches!(lead.as_str(), "return" | "returns") && name_words.contains("get") {
+        words.insert("get".to_string());
+    } else if SHORT_LEADING_VERBS.contains(&lead.as_str())
         && let Some(verb) = lead.strip_suffix('s')
         && name_words.contains(verb)
     {
-        let verb = verb.to_string();
-        let repeated = doc_words.any(|word| word == lead);
-        words.remove(&lead);
-        if repeated {
-            words.insert(lead);
+        if !doc_words.any(|word| word == lead) {
+            words.remove(&lead);
         }
-        words.insert(verb);
+        words.insert(verb.to_string());
     }
     words
 }
@@ -276,6 +277,30 @@ mod tests {
     }
 
     #[test]
+    fn returns_on_a_getter_flags() {
+        let rule = EchoComment;
+        let count = flagged(
+            &rule,
+            "fn get_name() {}\n",
+            vec![function("get_name", vec!["Returns the name."])],
+        );
+        assert_eq!(count, 1, "`Returns the name.` restates `get_name`");
+    }
+
+    #[test]
+    fn returns_with_more_detail_stays_silent() {
+        let rule = EchoComment;
+        for (name, doc) in [
+            ("get_name", "Returns the display name."),
+            ("get_name", "Returns the name or null."),
+            ("set_name", "Returns the name."),
+        ] {
+            let count = flagged(&rule, "", vec![function(name, vec![doc])]);
+            assert_eq!(count, 0, "`{doc}` does not restate `{name}`");
+        }
+    }
+
+    #[test]
     fn short_stem_source_stays_silent() {
         let rule = EchoComment;
         let count = flagged(
@@ -313,7 +338,6 @@ mod tests {
             ("setSize", "Sets the size of the sets."),
             ("getKeys", "Gets the key."),
             ("ha", "Has."),
-            ("getName", "Returns the name."),
             ("getName", "Sets the name."),
             ("getName", "Gets the name or null."),
         ] {
