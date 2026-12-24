@@ -228,6 +228,7 @@ pub static CATALOG: &[RuleInfo] = &[
     complexity::import_fan_out::INFO,
     complexity::mutable_span::INFO,
     complexity::nesting_depth::INFO,
+    complexity::param_count::INFO,
     grep::contiguous_log_literal::INFO,
     grep::generic_name::INFO,
     grep::homonym_definitions::INFO,
