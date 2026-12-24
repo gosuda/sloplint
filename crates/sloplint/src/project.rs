@@ -275,6 +275,16 @@ fn custom_rule_patterns(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Validation runs on the pattern as written so errors keep the author's spelling;
+/// stripping `./`/`.\` prefixes is only for matching and root discovery.
+fn normalize_custom_pattern(pattern: &str) -> String {
+    let mut rest = pattern;
+    while let Some(stripped) = rest.strip_prefix("./").or_else(|| rest.strip_prefix(".\\")) {
+        rest = stripped;
+    }
+    rest.to_string()
+}
+
 fn read_custom_sources(
     root: &Path,
     patterns: &[String],
@@ -282,8 +292,13 @@ fn read_custom_sources(
     if patterns.is_empty() {
         return Ok(Vec::new());
     }
-    let matcher = glob_set(patterns, "project.custom_rule_files", Separators::Any)?;
-    let roots = custom_source_roots(root, patterns)?;
+    let mut normalized = Vec::with_capacity(patterns.len());
+    for pattern in patterns {
+        custom_selection(pattern)?;
+        normalized.push(normalize_custom_pattern(pattern));
+    }
+    let matcher = glob_set(&normalized, "project.custom_rule_files", Separators::Any)?;
+    let roots = custom_source_roots(root, &normalized)?;
     let mut sources: BTreeMap<String, String> = BTreeMap::new();
     let mut total_bytes: u64 = 0;
     for base in &roots {
