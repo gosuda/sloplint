@@ -73,9 +73,10 @@ pub fn discover(
     if let Some(destination) = destination {
         let normalized = normalize_rel_path(Path::new(destination));
         let destination_rel = normalized.as_deref().unwrap_or(destination);
-        skipped.retain(|(path, _)| {
-            normalize_rel_path(path).as_deref() != Some(destination_rel)
-                && path.as_path() != Path::new(destination)
+        skipped.retain(|(path, reason)| {
+            *reason != "data"
+                || (normalize_rel_path(path).as_deref() != Some(destination_rel)
+                    && path.as_path() != Path::new(destination))
         });
     }
     Ok(Discovery {

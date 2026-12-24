@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sloplint::{RunError, RunOptions, run};
+use sloplint_core::FailOn;
 use sloplint_core::config::{Mode, Strictness};
 
 fn project(baseline: &str) -> (tempfile::TempDir, PathBuf) {
@@ -202,6 +203,38 @@ fn a_destination_linked_to_a_source_input_is_refused() {
         fs::read_to_string(&target).unwrap_or_else(|e| panic!("read target: {e}")),
         prior,
         "the analyzed link target is untouched"
+    );
+}
+
+#[test]
+fn a_check_run_keeps_a_non_data_skip_at_the_baseline_path_visible() {
+    let (_tmp, root) = project("src/app.rs");
+    let target = root.join("src/lib.rs");
+    let link = root.join("src/app.rs");
+    if let Err(error) = plant_file_link(&target, &link) {
+        if link_privilege_missing(&error) {
+            skip_unless_fs_caps_required("create a file symlink", &error);
+            return;
+        }
+        panic!("symlink: {error}");
+    }
+
+    let mut check = check_options(&root);
+    check.fail_on = Some(FailOn::Never);
+    check.fail_on_skipped = true;
+    let checked = sloplint::execute(&check).unwrap_or_else(|e| panic!("check: {e}"));
+    assert!(
+        checked.failed,
+        "a symlink at the baseline path must still fail the skip gate"
+    );
+    assert!(
+        checked
+            .report
+            .skipped_gate
+            .iter()
+            .any(|entry| entry.path.as_ref() == "src/app.rs" && entry.reason.as_ref() == "symlink"),
+        "the gate names the non-data skip at the baseline path: {:?}",
+        checked.report.skipped_gate
     );
 }
 
