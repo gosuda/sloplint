@@ -26,6 +26,8 @@ pub enum RunError {
     NotABaseline { path: PathBuf },
     #[error("{} already exists", path.display())]
     ConfigExists { path: PathBuf },
+    #[error("cannot record a baseline: {} {reason}; repair the run and retry", path.display())]
+    BaselineIncomplete { path: PathBuf, reason: &'static str },
 }
 
 impl RunError {

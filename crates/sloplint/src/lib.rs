@@ -176,6 +176,14 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
         active_rules: OnceLock::new(),
     };
     let (analyzed, pipe_skipped) = pipeline::run(&discovery.entries, &pipe, &pool)?;
+    if opts.write_baseline
+        && let Some(path) = pipeline::first_timeout(&analyzed)
+    {
+        return Err(RunError::BaselineIncomplete {
+            path: PathBuf::from(path),
+            reason: "timed out while parsing",
+        });
+    }
     let files = pipeline::count_in_scope(&analyzed, &scopes);
     if let Some(cache) = &cache {
         pool.install(|| pipeline::store_if_touched(cache, &analyzed, &loaded));
@@ -195,6 +203,14 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     let skipped_entries = skips::collect(pipe_skipped, &discovery.skipped, &scopes);
     let skipped = count(skipped_entries.len());
     all.retain(|finding| scopes.contains(Path::new(&*finding.path)));
+    if opts.write_baseline
+        && let Some(path) = first_pending(&all)
+    {
+        return Err(RunError::BaselineIncomplete {
+            path: PathBuf::from(path),
+            reason: "changed while its context was being resolved",
+        });
+    }
     let (reported, baselined, stale, baseline) = if opts.write_baseline {
         (all, 0, 0, Baseline::empty())
     } else {
@@ -292,13 +308,49 @@ fn jobs(requested: usize) -> usize {
     }
 }
 
+fn first_pending(findings: &[Finding]) -> Option<&str> {
+    findings
+        .iter()
+        .find(|finding| finding.context_pending)
+        .map(|finding| &*finding.path)
+}
+
 fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_JOBS, jobs};
+    use super::{MAX_JOBS, first_pending, jobs};
+    use sloplint_core::finding::{Confidence, Finding, Severity};
+
+    fn finding(path: &str, context_pending: bool) -> Finding {
+        Finding {
+            rule: "grep/generic-name".into(),
+            severity: Severity::Minor,
+            confidence: Confidence::High,
+            path: path.into(),
+            line: 1,
+            column: 1,
+            message: String::new(),
+            fix: String::new(),
+            context: "pub fn handle() {}".into(),
+            fingerprint: "f".into(),
+            context_pending,
+            file_wide: false,
+        }
+    }
+
+    #[test]
+    fn a_settled_finding_does_not_block_a_baseline() {
+        assert_eq!(first_pending(&[finding("a.rs", false)]), None);
+    }
+
+    #[test]
+    fn a_finding_whose_context_stayed_pending_blocks_the_baseline() {
+        let findings = [finding("a.rs", false), finding("b.rs", true)];
+        assert_eq!(first_pending(&findings), Some("b.rs"));
+    }
 
     #[test]
     fn absurd_job_requests_clamp_to_the_documented_ceiling() {

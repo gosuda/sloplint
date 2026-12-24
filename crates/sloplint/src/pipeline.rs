@@ -107,6 +107,13 @@ struct Probe<'a> {
 
 pub(crate) type SkippedFile = (String, &'static str);
 
+pub(crate) fn first_timeout(analyzed: &[Analyzed]) -> Option<&str> {
+    analyzed
+        .iter()
+        .find(|file| file.output.timed_out)
+        .map(|file| file.rel.as_str())
+}
+
 pub(crate) fn run(
     entries: &[Entry],
     pipe: &Pipeline<'_>,
