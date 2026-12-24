@@ -118,3 +118,55 @@ fn sibling_modules_do_not_lend_their_children() {
         "a sibling's module must not become a local child: {found:?}"
     );
 }
+
+#[test]
+fn crate_prefixed_paths_resolve_at_the_root() {
+    let found = imports(
+        "mod shared {\n    pub struct Item;\n}\nmod client {\n    use crate::shared::*;\n}\n",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found[0],
+        (ImportKind::Named, None, "crate::shared".to_string()),
+        "crate::shared is the root module, not a child of client: {found:?}"
+    );
+}
+
+#[test]
+fn absolute_external_wildcards_do_not_match_local_modules() {
+    let direct = imports("mod client {\n    mod ext {}\n    use ::ext::*;\n    use ::ext::Thing;\n}\n");
+    assert_eq!(direct.len(), 2, "{direct:?}");
+    assert!(
+        direct
+            .iter()
+            .any(|(kind, root, _)| *kind == ImportKind::Wildcard && *root == Some("ext")),
+        "the leading-colon wildcard names the external crate: {direct:?}"
+    );
+    assert!(
+        direct
+            .iter()
+            .any(|(kind, root, _)| *kind == ImportKind::Named && *root == Some("ext")),
+        "the leading-colon named leaf keeps the external fan-out root: {direct:?}"
+    );
+
+    let grouped = imports("mod client {\n    mod ext {}\n    use ::{ext::*};\n}\n");
+    assert_eq!(grouped.len(), 1, "{grouped:?}");
+    assert_eq!(
+        (grouped[0].0, grouped[0].1),
+        (ImportKind::Wildcard, Some("ext")),
+        "an absolute list keeps the same external meaning: {grouped:?}"
+    );
+}
+
+#[test]
+fn repeated_super_segments_resolve_in_their_parent_scope() {
+    let found = imports(
+        "mod shared {}\nmod outer {\n    mod inner {\n        use super::super::shared::*;\n    }\n}\n",
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (found[0].0, found[0].1),
+        (ImportKind::Named, None),
+        "super::super reaches the root scope that declares shared: {found:?}"
+    );
+}
