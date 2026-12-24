@@ -4,6 +4,7 @@ mod comments;
 pub(crate) mod deferral_comment;
 pub(crate) mod echo_comment;
 pub(crate) mod field_copy;
+pub(crate) mod hedging_comment;
 pub(crate) mod passthrough_wrapper;
 pub(crate) mod redundant_else;
 pub(crate) mod single_impl_abstraction;
