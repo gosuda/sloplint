@@ -170,16 +170,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
             }
         }
     }
-    let discovery = discover::discover(
-        &root,
-        &config,
-        workers,
-        if opts.write_baseline {
-            destination.as_deref()
-        } else {
-            None
-        },
-    )?;
+    let discovery = discover::discover(&root, &config, workers, destination.as_deref())?;
     let cache = if opts.use_cache {
         cache::open(
             opts.cache_root.clone(),

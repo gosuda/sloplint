@@ -114,6 +114,26 @@ fn a_missing_data_destination_with_a_source_extension_is_allowed() {
 }
 
 #[test]
+fn a_data_baseline_does_not_fail_its_own_ratchet_skip_gate() {
+    let (_tmp, root) = project("testdata/ledger.rs");
+    fs::create_dir_all(root.join("testdata")).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let mut record = record_options(&root);
+    record.mode = Some(Mode::Ratchet);
+    record.fail_on_skipped = true;
+    run(&record).unwrap_or_else(|e| panic!("record: {e}"));
+
+    let mut check = check_options(&root);
+    check.mode = Some(Mode::Ratchet);
+    check.fail_on_skipped = true;
+    let checked = sloplint::execute(&check).unwrap_or_else(|e| panic!("check: {e}"));
+    assert!(
+        !checked.failed,
+        "the baseline must not report itself as newly skipped: {:?}",
+        checked.report.skipped_gate
+    );
+}
+
+#[test]
 fn a_missing_excluded_destination_with_a_source_extension_is_allowed() {
     let (_tmp, root) = project("excluded/ledger.rs");
     fs::write(
