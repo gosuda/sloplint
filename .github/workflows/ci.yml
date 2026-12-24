@@ -97,8 +97,12 @@ jobs:
         run: TZ=UTC find vendor -exec touch -t 200001010000 {} +
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ${{ matrix.target }}-${{ github.ref }}-vendor-${{ hashFiles('vendor/**') }}-lock-${{ hashFiles('Cargo.lock') }}
+          # Caches are branch-scoped. Keep the ref out of the key so pull requests
+          # can restore the default-branch entry, and save only when the workflow
+          # itself is running on main; merge-queue and pull-request refs are ephemeral.
+          shared-key: ${{ matrix.target }}-vendor-${{ hashFiles('vendor/**') }}-lock-${{ hashFiles('Cargo.lock') }}
           workspaces: crates -> ../target
+          save-if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
       - run: cargo clippy --workspace --all-targets --locked --target ${{ matrix.target }} -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast --target ${{ matrix.target }}
         if: ${{ !cancelled() && steps.vendor.outcome == 'success' }}
@@ -150,8 +154,12 @@ jobs:
         run: TZ=UTC find vendor -exec touch -t 200001010000 {} +
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: ${{ matrix.target }}-${{ github.ref }}-vendor-${{ hashFiles('vendor/**') }}-lock-${{ hashFiles('Cargo.lock') }}
+          # Caches are branch-scoped. Keep the ref out of the key so pull requests
+          # can restore the default-branch entry, and save only when the workflow
+          # itself is running on main; merge-queue and pull-request refs are ephemeral.
+          shared-key: ${{ matrix.target }}-vendor-${{ hashFiles('vendor/**') }}-lock-${{ hashFiles('Cargo.lock') }}
           workspaces: crates -> ../target
+          save-if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
       - name: Clippy for the target
         run: cargo clippy --workspace --all-targets --locked --target ${{ matrix.target }} -- -D warnings
       - name: Verify Windows installer with local release files
