@@ -57,8 +57,23 @@ fn two_location_captures_in_one_pattern_are_rejected() {
     let text = message(query);
     assert!(text.contains("pattern 1"), "names the pattern: {text}");
     assert!(
-        text.contains("captures @match one or more times"),
-        "names the anchor multiplicity: {text}"
+        text.contains("captures @match 2 times"),
+        "names the anchor count: {text}"
+    );
+}
+
+#[test]
+fn predicate_and_comment_text_does_not_inflate_the_static_count() {
+    let query = concat!(
+        "((call_expression function: (identifier) @match arguments: (arguments (identifier) @match))
+",
+        " (; @match \"@match\"\n",
+        " #eq? @match \"@match\"))"
+    );
+    let text = message(query);
+    assert!(
+        text.contains("captures @match 2 times"),
+        "only capture operators count: {text}"
     );
 }
 

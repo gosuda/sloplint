@@ -147,6 +147,123 @@ fn compile_query(lang: Lang, rule: &CustomRuleSpec) -> Result<Query, ConfigError
     Ok(query)
 }
 
+struct PatternScan {
+    match_captures: usize,
+    quantified: bool,
+}
+
+fn pattern_source<'s>(query: &Query, rule: &'s CustomRuleSpec, index: usize) -> &'s str {
+    let start = query.start_byte_for_pattern(index);
+    let end = query.end_byte_for_pattern(index);
+    rule.query.get(start..end).unwrap_or("")
+}
+
+// scan_pattern counts capture operators in one compiled pattern. Tree-sitter's
+// quantifier metadata intentionally cannot distinguish two static captures
+// from `+` repetition, so the exact user-facing count needs the pattern text.
+// Comments, strings and predicate arguments are not capture operators.
+fn scan_pattern(text: &str) -> PatternScan {
+    let bytes = text.as_bytes();
+    let mut scan = PatternScan {
+        match_captures: 0,
+        quantified: false,
+    };
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b';' => at = skip_comment(bytes, at),
+            b'"' => at = skip_string(bytes, at),
+            b'(' => {
+                let next = after_trivia(bytes, at + 1);
+                if next < bytes.len() && bytes[next] == b'#' {
+                    at = skip_parentheses(bytes, at);
+                } else {
+                    at += 1;
+                }
+            }
+            b'@' => {
+                let end = capture_end(bytes, at + 1);
+                if &bytes[at + 1..end] == b"match" {
+                    scan.match_captures += 1;
+                }
+                at = end;
+            }
+            b'+' | b'*' | b'?' => {
+                scan.quantified = true;
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    scan
+}
+
+fn skip_comment(bytes: &[u8], mut at: usize) -> usize {
+    while at < bytes.len() && bytes[at] != b'\n' {
+        at += 1;
+    }
+    at
+}
+
+fn skip_string(bytes: &[u8], mut at: usize) -> usize {
+    at += 1;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'"' => return at + 1,
+            _ => at += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn after_trivia(bytes: &[u8], mut at: usize) -> usize {
+    loop {
+        while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+            at += 1;
+        }
+        if at < bytes.len() && bytes[at] == b';' {
+            at = skip_comment(bytes, at);
+        } else {
+            return at;
+        }
+    }
+}
+
+fn skip_parentheses(bytes: &[u8], mut at: usize) -> usize {
+    let mut depth = 0usize;
+    while at < bytes.len() {
+        match bytes[at] {
+            b';' => at = skip_comment(bytes, at),
+            b'"' => at = skip_string(bytes, at),
+            b'(' => {
+                depth += 1;
+                at += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                at += 1;
+                if depth == 0 {
+                    return at;
+                }
+            }
+            _ => at += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn capture_end(bytes: &[u8], mut at: usize) -> usize {
+    while at < bytes.len()
+        && (bytes[at].is_ascii_alphanumeric()
+            || bytes[at] >= 0x80
+            || matches!(bytes[at], b'_' | b'-' | b'.'))
+    {
+        at += 1;
+    }
+    at
+}
+
 fn validate_shape(query: &Query, rule: &CustomRuleSpec) -> Result<(), ConfigError> {
     if query.pattern_count() == 0 {
         return Err(custom_error(
@@ -190,9 +307,16 @@ fn validate_shape(query: &Query, rule: &CustomRuleSpec) -> Result<(), ConfigErro
             | CaptureQuantifier::ZeroOrMore
             | CaptureQuantifier::OneOrMore => {
                 let times = match quantifier {
-                    CaptureQuantifier::ZeroOrOne => "zero or one",
-                    CaptureQuantifier::ZeroOrMore => "zero or more",
-                    CaptureQuantifier::OneOrMore => "one or more",
+                    CaptureQuantifier::ZeroOrOne => "zero or one".to_string(),
+                    CaptureQuantifier::ZeroOrMore => "zero or more".to_string(),
+                    CaptureQuantifier::OneOrMore => {
+                        let scan = scan_pattern(pattern_source(query, rule, index));
+                        if scan.match_captures > 1 && !scan.quantified {
+                            scan.match_captures.to_string()
+                        } else {
+                            "one or more".to_string()
+                        }
+                    }
                     CaptureQuantifier::Zero | CaptureQuantifier::One => unreachable!(),
                 };
                 return Err(custom_error(
