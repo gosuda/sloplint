@@ -32,12 +32,20 @@ impl FileRule for DeferralComment {
                 opens |=
                     previous_end.is_some_and(|end: u32| end.saturating_add(1) < comment.pos.line);
                 previous_end = Some(comment.end_line);
-                for line in comments::lines(comment.text) {
+                for line in comment.text.lines() {
+                    if !line.contains(char::is_alphanumeric) {
+                        opens = true;
+                        continue;
+                    }
                     if deferral.is_none() && defers(line, opens) {
                         deferral = Some(comment.pos);
                     }
                     tracks |= tracked(line);
-                    opens = line.ends_with(['.', '!', '?', ':']);
+                    opens = line
+                        .trim_end()
+                        .trim_end_matches("*/")
+                        .trim_end()
+                        .ends_with(['.', '!', '?', ':']);
                 }
             }
             let tracked = tracks;

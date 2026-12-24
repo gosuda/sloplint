@@ -28,3 +28,12 @@ export function round(amount: number): number {
   // For now, round half up.
   return Math.round(amount);
 }
+
+/*
+ * Keep the existing format
+ *
+ * For now, return zero.
+ */
+export function fallback(): number {
+  return 0;
+}

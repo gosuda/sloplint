@@ -2,4 +2,5 @@ deferred.ts:11 info slop/deferral-comment
 deferred.ts:2 info slop/deferral-comment
 deferred.ts:22 info slop/deferral-comment
 deferred.ts:28 info slop/deferral-comment
+deferred.ts:32 info slop/deferral-comment
 deferred.ts:7 info slop/deferral-comment
