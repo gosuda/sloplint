@@ -13,6 +13,9 @@ if (-not $IsWindows) {
 }
 
 function New-Stub([string]$Path, [string]$Version) {
+    $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
+    $sourcePath = [IO.Path]::ChangeExtension($Path, '.cs')
     $source = @"
 public static class Stub {
     public static int Main(string[] args) {
@@ -21,7 +24,9 @@ public static class Stub {
     }
 }
 "@
-    Add-Type -TypeDefinition $source -OutputAssembly $Path -OutputType ConsoleApplication
+    Set-Content -Path $sourcePath -Value $source -Encoding ascii
+    & $csc /nologo /target:exe "/out:$Path" $sourcePath | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $Path)) { throw "csc.exe failed for $Path" }
 }
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
