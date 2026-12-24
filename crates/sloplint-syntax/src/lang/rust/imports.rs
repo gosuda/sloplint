@@ -4,7 +4,7 @@ use sloplint_core::facts::{Import, ImportKind, ImportScope};
 use tree_sitter::Node;
 
 use super::attrs::{has_bench_attr, has_test_attr, mod_is_test};
-use crate::hooks::{Cx, FileSetKind, child_by_field, has_child_kind, named_children, pos_of, text};
+use crate::hooks::{Cx, child_by_field, has_child_kind, named_children, pos_of, text};
 
 pub(super) struct UseFacts {
     pub scope: ImportScope,
@@ -53,6 +53,31 @@ fn file_mods<'s>(cx: &Cx<'_, 's>) -> Vec<&'s str> {
         .filter_map(|m| child_by_field(m, "name"))
         .map(|name| text(cx, name))
         .collect()
+}
+
+fn scope_mods<'s>(cx: &Cx<'_, 's>) -> Vec<&'s str> {
+    for ancestor in cx.ancestors() {
+        match ancestor.kind() {
+            "mod_item" => {
+                return named_children(ancestor)
+                    .into_iter()
+                    .flat_map(|c| {
+                        if c.kind() == "declaration_list" {
+                            named_children(c)
+                        } else {
+                            vec![c]
+                        }
+                    })
+                    .filter(|c| c.kind() == "mod_item")
+                    .filter_map(|m| child_by_field(m, "name"))
+                    .map(|name| text(cx, name))
+                    .collect();
+            }
+            "source_file" => return file_mods(cx),
+            _ => {}
+        }
+    }
+    file_mods(cx)
 }
 
 pub(super) fn use_facts<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> UseFacts {
@@ -127,11 +152,7 @@ fn wildcard_kind<'s>(
     facts: &UseFacts,
 ) -> (ImportKind, bool, Option<&'s str>) {
     let root = external_root_of(root_first(parts, path));
-    if same_file_child(
-        parts,
-        path,
-        cx.file_names(FileSetKind::Module, || file_mods(cx)),
-    ) {
+    if same_file_child(parts, path, &scope_mods(cx)) {
         return (ImportKind::Named, false, None);
     }
     if starts_with_super(parts, path) && !enclosing_mod_public(cx) {
@@ -199,8 +220,8 @@ fn push_leaf<'s>(
     let name = last_segment(path);
     let head = path[..path.len() - name.len()].trim_end_matches(':');
     let module = joined_module(&base, head, name);
-    let mods = cx.file_names(FileSetKind::Module, || file_mods(cx));
-    let external_root = if same_file_child(&base, path, mods) {
+    let mods = scope_mods(cx);
+    let external_root = if same_file_child(&base, path, &mods) {
         None
     } else {
         external_root_of(root_first(&base, path))
@@ -276,11 +297,14 @@ fn visit_use<'s, 't>(
                 let base = parts.len();
                 parts.push(text(cx, path));
                 steps.push(UseStep::Restore(base));
-                steps.extend(child_by_field(n, "list").map(UseStep::Visit));
             }
+            steps.extend(child_by_field(n, "list").map(UseStep::Visit));
         }
         "use_list" => steps.extend(named_children(n).into_iter().rev().map(UseStep::Visit)),
         "use_wildcard" => push_wildcard(cx, n, parts, facts, out),
-        _ => push_leaf(cx, n, parts, facts, out),
+        "identifier" | "scoped_identifier" | "use_as_clause" | "self" | "crate" | "super" => {
+            push_leaf(cx, n, parts, facts, out)
+        }
+        _ => {}
     }
 }

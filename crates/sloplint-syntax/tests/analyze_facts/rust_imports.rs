@@ -1,0 +1,120 @@
+//! Rust import lowering: comment-insensitive leaves, absolute lists, and
+//! current-module children resolved from the importing scope.
+
+use sloplint_core::facts::ImportKind;
+use sloplint_core::lang::Lang;
+
+use super::support::run_clean;
+
+fn imports(source: &str) -> Vec<(ImportKind, Option<&str>, String)> {
+    let analysis = run_clean(Lang::Rust, "case.rs", source);
+    analysis
+        .facts
+        .imports
+        .iter()
+        .map(|import| (import.kind, import.external_root, import.module.to_string()))
+        .collect()
+}
+
+#[test]
+fn comments_between_standard_modules_are_not_packages() {
+    let mods = [
+        "mem",
+        "io",
+        "fmt",
+        "fs",
+        "path",
+        "env",
+        "process",
+        "time",
+        "thread",
+        "sync",
+        "collections",
+        "cmp",
+        "ops",
+        "ptr",
+        "str",
+    ];
+    let mut source = String::from("use {\n");
+    for name in mods {
+        source.push_str(&format!("    // {name}\n    std::{name},\n"));
+    }
+    source.push_str("};\n");
+    let found = imports(&source);
+    assert_eq!(found.len(), mods.len(), "one import per module: {found:?}");
+    assert!(
+        found
+            .iter()
+            .all(|(kind, root, _)| *kind == ImportKind::Named && root.is_none()),
+        "comments must not become roots: {found:?}"
+    );
+}
+
+#[test]
+fn a_comment_inside_a_scoped_list_is_not_a_leaf() {
+    let found = imports("use { /* memory */ std::mem, };\n");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].1, None);
+}
+
+#[test]
+fn absolute_lists_keep_wildcards_and_named_leaves() {
+    let found = imports("use ::{std::io::*, std::fmt::Display};\n");
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(
+        found.iter().any(|(kind, root, module)| *kind == ImportKind::Wildcard
+            && root.is_none()
+            && module.as_str() == "std::io"),
+        "the absolute std wildcard must survive: {found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|(kind, root, _)| *kind == ImportKind::Named && root.is_none()),
+        "the absolute named leaf must survive: {found:?}"
+    );
+}
+
+#[test]
+fn external_wildcards_survive_absolute_and_nested_lists() {
+    let found = imports("use ext::*;\nuse ::{ext::*};\nuse ext::{a::{b::*, c}};\n");
+    let wildcards: Vec<_> = found
+        .iter()
+        .filter(|(kind, _, _)| *kind == ImportKind::Wildcard)
+        .collect();
+    assert_eq!(wildcards.len(), 3, "{found:?}");
+    assert!(
+        wildcards.iter().all(|(_, root, _)| *root == Some("ext")),
+        "every external wildcard must keep its root: {found:?}"
+    );
+}
+
+#[test]
+fn current_module_children_resolve_from_the_importing_scope() {
+    let source =
+        "mod outer {\n    mod inner {}\n    use inner::*;\n    use self::inner::*;\n    use ext::*;\n}\n";
+    let found = imports(source);
+    assert_eq!(found.len(), 3, "{found:?}");
+    let local = found.iter().filter(|(_, root, _)| root.is_none()).count();
+    let external = found
+        .iter()
+        .filter(|(_, root, _)| *root == Some("ext"))
+        .count();
+    assert_eq!((local, external), (2, 1), "{found:?}");
+}
+
+#[test]
+fn sibling_modules_do_not_lend_their_children() {
+    let source =
+        "mod left {\n    mod inner {}\n    use ext::*;\n}\nmod right {\n    use inner::*;\n}\n";
+    let found = imports(source);
+    let right = found
+        .iter()
+        .find(|(_, _, module)| module.as_str() == "inner")
+        .unwrap_or_else(|| panic!("no right-hand import in {found:?}"));
+    assert_eq!(
+        right.1,
+        Some("inner"),
+        "a sibling's module must not become a local child: {found:?}"
+    );
+}
