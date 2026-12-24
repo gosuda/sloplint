@@ -168,12 +168,12 @@ expect_ok "binary that does not run leaves no file behind" test -z "$(ls -A "$wo
 mkdir -p "$work/dest-wrong"
 printf '#!/usr/bin/env bash\nprintf "sloplint 1.2.2\\n"\n' >"$work/dest-wrong/sloplint"
 chmod 0755 "$work/dest-wrong/sloplint"
-before="$(sha256sum "$work/dest-wrong/sloplint" | cut -d ' ' -f 1)"
+before="$("${checksum[@]}" "$work/dest-wrong/sloplint" | cut -d ' ' -f 1)"
 expect_fail "binary reporting another version is rejected with the wanted version" \
   "want 'sloplint 1.2.6'" \
   run_install SLOPLINT_VERSION=1.2.6 SLOPLINT_BASE_URL="$base" SLOPLINT_INSTALL_DIR="$work/dest-wrong"
 expect_ok "wrong-version binary preserves the previous file" \
-  test "$(sha256sum "$work/dest-wrong/sloplint" | cut -d ' ' -f 1)" = "$before"
+  test "$("${checksum[@]}" "$work/dest-wrong/sloplint" | cut -d ' ' -f 1)" = "$before"
 mkdir -p "$work/dest-dir/sloplint"
 printf '%s\n' sentinel >"$work/dest-dir/sloplint/keep"
 expect_fail "a directory at the destination is refused" "is a directory" \
