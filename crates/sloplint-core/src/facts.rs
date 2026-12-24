@@ -97,6 +97,8 @@ pub struct FileFacts<'s> {
     pub path: &'s str,
     pub source: &'s str,
     pub line_starts: Vec<u32>,
+    /// Full-line identities for clipped lines; empty means compute on demand.
+    pub line_identities: HashMap<u32, Box<str>>,
     pub role: CodeRole,
     pub regions: Vec<RoleRegion>,
     pub line_count: u32,

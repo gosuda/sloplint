@@ -66,6 +66,7 @@ fn facts<'s>(source: &'s str, functions: Vec<Function<'s>>) -> FileFacts<'s> {
         path: "src/lib.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: crate::role::CodeRole::Library,
         regions: Vec::new(),
         line_count: 0,

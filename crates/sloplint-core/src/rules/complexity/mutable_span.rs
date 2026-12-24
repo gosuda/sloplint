@@ -137,6 +137,7 @@ mod tests {
             path: "src/lib.rs",
             source,
             line_starts: line_starts(source),
+            line_identities: std::collections::HashMap::new(),
             role: CodeRole::Library,
             regions: Vec::new(),
             line_count: 1,

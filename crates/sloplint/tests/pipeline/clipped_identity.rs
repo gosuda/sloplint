@@ -130,7 +130,14 @@ fn a_suppressed_duplicate_keeps_the_surviving_identity() {
     let (_tmp, root) = project();
     put(&root, "src/lib.rs", &long_line(&zeros, "handle"));
     record(&root);
-    let survivor = fingerprints(&run_ok(&options(&root, Mode::Ratchet)));
+    let survivor_report = run_ok(&options(&root, Mode::Threshold));
+    assert_eq!(
+        survivor_report.findings.len(),
+        1,
+        "{:?}",
+        survivor_report.findings
+    );
+    let survivor = fingerprints(&survivor_report);
 
     put(
         &root,
@@ -147,9 +154,16 @@ fn a_suppressed_duplicate_keeps_the_surviving_identity() {
         "the surviving site keeps its identity: {:?}",
         ratchet.summary
     );
+    let threshold = run_ok(&options(&root, Mode::Threshold));
+    assert!(!survivor[0].is_empty(), "the baseline fingerprint exists");
+    assert!(
+        !fingerprint_of(&threshold, "handle").is_empty(),
+        "the survivor is present in a threshold report: {:?}",
+        threshold.findings
+    );
     assert_eq!(
-        fingerprint_of(&ratchet, "handle"),
-        survivor.first().cloned().unwrap_or_default(),
+        fingerprint_of(&threshold, "handle"),
+        survivor[0],
         "the survivor's fingerprint must not move"
     );
 }
