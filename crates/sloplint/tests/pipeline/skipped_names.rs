@@ -318,6 +318,55 @@ fn an_explicit_source_link_keeps_the_skip_identity_its_directory_reports() {
 
 #[cfg(unix)]
 #[test]
+fn an_explicit_link_to_a_non_regular_target_keeps_the_skip_identity() {
+    use std::os::unix::fs::symlink;
+    let (_tmp, root) = project();
+    put(
+        &root,
+        "sloplint.toml",
+        "[project]\nfail_on = \"never\"\nfail_on_skipped = true\n",
+    );
+    std::fs::create_dir_all(root.join("shared")).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    std::fs::create_dir_all(root.join("src")).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    let fifo = root.join("shared/pipe");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap_or_else(|e| panic!("spawn mkfifo: {e}"));
+    assert!(status.success(), "mkfifo {} failed: {status}", fifo.display());
+    symlink("../shared/pipe", root.join("src/lib.rs"))
+        .unwrap_or_else(|e| panic!("symlink failed: {e}"));
+
+    for (context, paths) in [
+        ("the link", vec![root.join("src/lib.rs")]),
+        ("its directory", vec![root.join("src")]),
+    ] {
+        let execution = sloplint::execute(&scoped(&root, paths))
+            .unwrap_or_else(|e| panic!("{context}: run failed: {e}"));
+        assert!(
+            execution.failed,
+            "{context}: a skipped source must fail the opted-in gate"
+        );
+        assert_eq!(
+            counts(&execution.report),
+            (0, 1),
+            "{context}: one link skip and no analyzed file"
+        );
+        assert_eq!(
+            execution
+                .report
+                .skipped_gate
+                .iter()
+                .map(|entry| entry.path.to_string())
+                .collect::<Vec<_>>(),
+            vec!["src/lib.rs".to_string()],
+            "{context}: the gate names the link by the name discovery reports"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_fifo_with_a_source_name_is_a_counted_skip_and_never_opened() {
     let (_tmp, root) = project();
     put(&root, "sample.rs", SAMPLE);

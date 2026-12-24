@@ -62,10 +62,17 @@ pub fn scopes(root: &Path, cwd: &Path, paths: &[PathBuf]) -> Result<Scopes, RunE
 }
 
 /// The canonical target resolves directory symlinks and proves containment.
-/// A file keeps the leaf name the caller selected, so a source link and its
-/// directory agree on the skip identity that discovery reports.
+/// A non-directory link keeps the leaf name the caller selected, so a source
+/// link and its directory agree on the skip identity that discovery reports.
+/// Ordinary files keep the canonical leaf, including its stored capitalization.
 fn scope_key(root: &Path, absolute: &Path, canonical: &Path, inside: &Path) -> PathBuf {
-    if inside.as_os_str().is_empty() || !canonical.is_file() {
+    if inside.as_os_str().is_empty() || canonical.is_dir() {
+        return inside.to_path_buf();
+    }
+    let selected_is_link = fs::symlink_metadata(absolute)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false);
+    if !selected_is_link {
         return inside.to_path_buf();
     }
     let Some(name) = absolute.file_name() else {
