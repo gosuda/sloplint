@@ -100,7 +100,7 @@ fn statement(line: &str) -> bool {
                 body.ends_with(')')
                     && body
                         .split_once('(')
-                        .is_some_and(|(head, _)| code_head(head))
+                        .is_some_and(|(head, _)| head.is_empty() || code_head(head))
             }
         };
     }

@@ -22,3 +22,8 @@ export function next(queue: number[]): number | undefined {
   // throw new Error(queue.join(","));
   return queue.shift();
 }
+
+export function notify(callback: (a: number, b: number) => void): void {
+  // (callback)(1, 2);
+  callback(0, 0);
+}
