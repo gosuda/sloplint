@@ -8,6 +8,8 @@ mod baseline_replace;
 mod baseline_target;
 #[path = "pipeline/cache_location.rs"]
 mod cache_location;
+#[path = "pipeline/custom_query_anchor.rs"]
+mod custom_query_anchor;
 #[path = "pipeline/custom_rule_cap.rs"]
 mod custom_rule_cap;
 #[path = "pipeline/gitignore_boundary.rs"]
