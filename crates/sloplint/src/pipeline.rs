@@ -458,7 +458,6 @@ fn finalize(pipe: &Pipeline<'_>, file: Analyzed) -> Result<Vec<Finding>, RunErro
         ..
     } = file.output;
     suppress::apply(&mut findings, &mut suppressions);
-    pipe.rules.drop_shadowed_nesting(&mut findings);
     if parsed && pipe.reports_unused() {
         findings.extend(unused_findings(
             pipe,

@@ -195,7 +195,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     let skipped_entries = skips::collect(pipe_skipped, &discovery.skipped, &scopes);
     let skipped = count(skipped_entries.len());
     all.retain(|finding| scopes.contains(Path::new(&*finding.path)));
-    let (reported, baselined, stale, baseline) = if opts.write_baseline {
+    let (mut reported, baselined, stale, baseline) = if opts.write_baseline {
         (all, 0, 0, Baseline::empty())
     } else {
         apply_gate(&pipe, &scopes, all)?
@@ -207,6 +207,9 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     } else {
         None
     };
+    if !opts.write_baseline {
+        pipe.rules.collapse_overlapping_depth(&mut reported);
+    }
     let rung = |severity: Severity| {
         count(
             reported
