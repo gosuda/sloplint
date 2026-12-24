@@ -313,6 +313,7 @@ mod tests {
         use sloplint_core::finding::{Confidence, Finding, Severity};
         let finding = Finding {
             rule: "generic-name".into(),
+            owner: None,
             severity: Severity::Minor,
             confidence: Confidence::Medium,
             path: "first.rs".into(),

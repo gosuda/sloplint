@@ -26,11 +26,16 @@ pub struct SkippedEntry {
     pub reason: Box<str>,
 }
 
+/// Identity tuple keyed for fingerprint occurrence counting.
+type SeenKey<'a> = (&'a str, Option<&'a str>, &'a str, Cow<'a, str>);
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct BaselineEntry {
     /// Repo-relative path with `/` separators.
     pub path: Box<str>,
     pub rule: Box<str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Box<str>>,
     pub fingerprint: Box<str>,
 }
 
@@ -240,6 +245,7 @@ impl Baseline {
                 .map(|finding| BaselineEntry {
                     path: finding.path.clone(),
                     rule: finding.rule.clone(),
+                    owner: finding.owner.clone(),
                     fingerprint: finding.fingerprint.clone(),
                 })
                 .collect(),
@@ -250,11 +256,11 @@ impl Baseline {
     /// Input must be sorted by path then line, so equal findings get ascending occurrence numbers.
     pub fn assign_fingerprints(findings: &mut [Finding]) {
         let mut assigned: Vec<Box<str>> = Vec::with_capacity(findings.len());
-        let mut seen: HashMap<(&str, &str, Cow<'_, str>), u32> =
-            HashMap::with_capacity(findings.len());
+        let mut seen: HashMap<SeenKey<'_>, u32> = HashMap::with_capacity(findings.len());
         for finding in findings.iter() {
             let key = (
                 &*finding.rule,
+                finding.owner.as_deref(),
                 &*finding.path,
                 normalized_context(&finding.context),
             );
@@ -262,10 +268,22 @@ impl Baseline {
                 Entry::Occupied(mut slot) => {
                     let occurrence = *slot.get();
                     *slot.get_mut() += 1;
-                    fingerprint(&finding.rule, &finding.path, &slot.key().2, occurrence)
+                    fingerprint(
+                        &finding.rule,
+                        finding.owner.as_deref(),
+                        &finding.path,
+                        &slot.key().3,
+                        occurrence,
+                    )
                 }
                 Entry::Vacant(slot) => {
-                    let hex = fingerprint(&finding.rule, &finding.path, &slot.key().2, 0);
+                    let hex = fingerprint(
+                        &finding.rule,
+                        finding.owner.as_deref(),
+                        &finding.path,
+                        &slot.key().3,
+                        0,
+                    );
                     slot.insert(1);
                     hex
                 }
@@ -287,9 +305,20 @@ impl Baseline {
         let mut kept = Vec::new();
         let mut baselined = 0u32;
         for finding in findings {
-            let identity = (&*finding.path, &*finding.rule, &*finding.fingerprint);
+            let identity = (
+                &*finding.path,
+                &*finding.rule,
+                finding.owner.as_deref(),
+                &*finding.fingerprint,
+            );
             let position = ordered.binary_search_by(|entry| {
-                (&*entry.path, &*entry.rule, &*entry.fingerprint).cmp(&identity)
+                (
+                    &*entry.path,
+                    &*entry.rule,
+                    entry.owner.as_deref(),
+                    &*entry.fingerprint,
+                )
+                    .cmp(&identity)
             });
             match position {
                 Ok(index) => {
@@ -349,7 +378,13 @@ impl fmt::Write for HashSink<'_> {
     }
 }
 
-fn fingerprint(rule: &str, path: &str, normalized: &str, occurrence: u32) -> Box<str> {
+fn fingerprint(
+    rule: &str,
+    owner: Option<&str>,
+    path: &str,
+    normalized: &str,
+    occurrence: u32,
+) -> Box<str> {
     let mut hasher = blake3::Hasher::new();
     hasher.update(rule.as_bytes());
     hasher.update(&[0]);
@@ -358,6 +393,10 @@ fn fingerprint(rule: &str, path: &str, normalized: &str, occurrence: u32) -> Box
     hasher.update(normalized.as_bytes());
     hasher.update(&[0]);
     let _ = write!(HashSink(&mut hasher), "{occurrence}");
+    if let Some(owner) = owner {
+        hasher.update(owner.as_bytes());
+        hasher.update(&[0]);
+    }
     let hex = hasher.finalize().to_hex();
     Box::from(&hex.as_str()[..32])
 }
@@ -379,6 +418,7 @@ mod tests {
         )
             .prop_map(|(rule, path, context, line)| Finding {
                 rule: rule.into_boxed_str(),
+                owner: None,
                 severity: Severity::Minor,
                 confidence: Confidence::Medium,
                 path: path.into_boxed_str(),
@@ -401,8 +441,8 @@ mod tests {
             context in "[ -~]{0,80}",
             occurrence in 0u32..1000,
         ) {
-            let first = fingerprint(&rule, &path, &context, occurrence);
-            let second = fingerprint(&rule, &path, &context, occurrence);
+            let first = fingerprint(&rule, None, &path, &context, occurrence);
+            let second = fingerprint(&rule, None, &path, &context, occurrence);
             prop_assert_eq!(first, second);
         }
 
@@ -413,11 +453,12 @@ mod tests {
             context in "[ -~]{1,40}",
             occurrence in 0u32..100,
         ) {
-            let base = fingerprint(&rule, &path, &context, occurrence);
-            prop_assert_ne!(&base, &fingerprint("zz-other-rule", &path, &context, occurrence));
-            prop_assert_ne!(&base, &fingerprint(&rule, "zz/other/path.rs", &context, occurrence));
-            prop_assert_ne!(&base, &fingerprint(&rule, &path, "zz other context", occurrence));
-            prop_assert_ne!(&base, &fingerprint(&rule, &path, &context, occurrence + 1));
+            let base = fingerprint(&rule, None, &path, &context, occurrence);
+            prop_assert_ne!(&base, &fingerprint("zz-other-rule", None, &path, &context, occurrence));
+            prop_assert_ne!(&base, &fingerprint(&rule, None, "zz/other/path.rs", &context, occurrence));
+            prop_assert_ne!(&base, &fingerprint(&rule, None, &path, "zz other context", occurrence));
+            prop_assert_ne!(&base, &fingerprint(&rule, Some("zz-owner"), &path, &context, occurrence));
+            prop_assert_ne!(&base, &fingerprint(&rule, None, &path, &context, occurrence + 1));
         }
 
         #[test]

@@ -385,7 +385,7 @@ pub(crate) fn merge<'a>(
         all.extend(findings?);
     }
     all.extend(orphans);
-    all.retain(|finding| pipe.rules.selects(&finding.rule));
+    all.retain(|finding| pipe.rules.finding_selected(finding));
     pool.install(|| all.par_sort_by(report_order));
     Ok(all)
 }
