@@ -247,6 +247,7 @@ pub static CATALOG: &[RuleInfo] = &[
     slop::echo_comment::INFO,
     slop::field_copy::INFO,
     slop::hedging_comment::INFO,
+    slop::not_implemented_stub::INFO,
     slop::passthrough_wrapper::INFO,
     slop::redundant_else::INFO,
     slop::single_impl_abstraction::INFO,
