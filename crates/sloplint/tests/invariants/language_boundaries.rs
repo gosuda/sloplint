@@ -314,7 +314,7 @@ fn used_crlf_suppression_leaves_only_second_mark_in_every_language() {
     for ext in [
         "mts", "cts", "h", "jsx", "hpp", "mjs", "r", "kts", "pyi", "psm1", "nims", "sc", "bazel",
     ] {
-        paths.push(format!("{ext}/Scale.{ext}"));
+        paths.push(format!("extra-{ext}/Scale.{ext}"));
     }
     let mut expected: BTreeSet<(String, u32, String, Severity)> = BTreeSet::new();
     for path in &paths {

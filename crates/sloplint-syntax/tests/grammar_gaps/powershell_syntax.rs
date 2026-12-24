@@ -390,6 +390,7 @@ fn a_method_may_take_a_script_block_with_no_parentheses() {
         "ForEach({{ }}) keeps its one argument"
     );
     run_clean("$commands.ForEach{ $_.Name }\n$x = $a::Create{ 1 }\n");
+    run_clean("$commands.ΩΩ٢{ $_.Name }\n");
 }
 
 /// Cluster PS-CIN: `-cin @(...)` and the other case-sensitive membership operators.

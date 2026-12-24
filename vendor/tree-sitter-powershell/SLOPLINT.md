@@ -233,6 +233,10 @@ share a run. Single-quoted backticks and dollar signs remain literal; expandable
 and bare escapes end a run. Named subexpressions retain their AST boundaries.
 Variable names follow PowerShell's UTF-16 letter and decimal-digit categories,
 including the distinction between decimal digits and other numeric characters.
+The adapter owns that Unicode classification. The scanner's variable probe is
+ASCII-only like the generated unbraced-variable token, because libc wide-character
+classification differs between Linux, macOS, and Windows. Method-block names use
+a fixed UTF-16 letter table rather than the host locale.
 
 ## Comment continuation and interpolated word escapes
 
