@@ -7,5 +7,6 @@ pub(crate) mod informative_assertions;
 pub(crate) mod no_sleep_in_tests;
 pub(crate) mod stringly_api;
 pub(crate) mod typed_error_boundary;
+pub(crate) mod unexplained_suppression;
 pub(crate) mod unique_patch_anchors;
 pub(crate) mod unique_patch_lines;

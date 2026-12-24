@@ -13,7 +13,7 @@ pub(super) fn groups<'a, 's>(
     })
 }
 
-pub(super) fn lines(raw: &str) -> impl Iterator<Item = &str> {
+pub(in crate::rules) fn lines(raw: &str) -> impl Iterator<Item = &str> {
     let raw = raw.trim();
     let blocks = [
         ("/*", "*/"),
@@ -102,7 +102,7 @@ fn editor_modeline(rest: &str) -> bool {
         || options.ends_with(':')
 }
 
-fn directive_line(text: &str) -> bool {
+pub(in crate::rules) fn directive_line(text: &str) -> bool {
     if region(text) {
         return true;
     }

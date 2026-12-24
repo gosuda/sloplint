@@ -1,0 +1,375 @@
+use crate::config::Strictness;
+use crate::facts::{BodyComment, FileFacts};
+use crate::finding::{Confidence, Finding, Level, Severity};
+use crate::lang::Lang;
+use crate::role::{RolePolicy, Shift};
+use crate::rules::slop::comments;
+use crate::rules::{
+    Build, EmptyOptions, Family, FileRule, Preset, RuleInfo, Settings, parse_options,
+};
+
+pub(crate) const INFO: RuleInfo = RuleInfo {
+    id: "agent/unexplained-suppression",
+    family: Family::Agent,
+    summary: "comments that silence a linter or type checker without a reason",
+    why: "Without a reason nobody can tell whether the silenced check is still wrong here.",
+    confidence: Confidence::Low,
+    roles: RolePolicy {
+        entry: Shift::Keep,
+        // An invalid call under test often is the reason.
+        test: Shift::Lower1,
+        support: Shift::Keep,
+        bench: Shift::Off,
+        example: Shift::Off,
+    },
+    preset,
+    build: Build::File(build),
+};
+
+fn preset(strictness: Strictness) -> Preset {
+    Preset {
+        level: match strictness {
+            Strictness::Minimal | Strictness::Basic | Strictness::Standard => Level::Off,
+            Strictness::Strict => Level::At(Severity::Info),
+        },
+        options: toml::Table::new(),
+    }
+}
+
+fn build(options: toml::Table, _settings: &Settings) -> Result<Box<dyn FileRule>, String> {
+    parse_options::<EmptyOptions>(options)?;
+    Ok(Box::new(UnexplainedSuppression))
+}
+
+struct UnexplainedSuppression;
+
+impl FileRule for UnexplainedSuppression {
+    fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
+        let adjacent =
+            |left: &BodyComment<'_>, right: &BodyComment<'_>| right.pos.line == left.end_line + 1;
+        for run in facts.body_comments.chunk_by(adjacent) {
+            let Some((comment, name)) = unexplained(facts.lang, run) else {
+                continue;
+            };
+            out.push(Finding::at(
+                facts,
+                comment.pos,
+                INFO.id,
+                Severity::Info,
+                format!("`{name}` gives no reason"),
+                "say why the check is wrong here, on the comment or in one next to it, or fix the code and remove the comment"
+                    .to_owned(),
+            ));
+        }
+    }
+}
+
+/// The first suppression of a run of adjacent comments in which no line gives a reason.
+fn unexplained<'a, 's>(
+    lang: Lang,
+    run: &'a [BodyComment<'s>],
+) -> Option<(&'a BodyComment<'s>, &'s str)> {
+    let mut first = None;
+    for comment in run {
+        for line in comments::lines(comment.text) {
+            match suppression(lang, line) {
+                Some(found) if found.reason => return None,
+                Some(found) => first = first.or(Some((comment, found.name))),
+                None if reasons(line) => return None,
+                None => {}
+            }
+        }
+    }
+    first
+}
+
+struct Suppression<'s> {
+    name: &'s str,
+    reason: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Reason {
+    /// Any text after the directive.
+    Text,
+    /// Text after an optional parenthesized check list.
+    AfterChecks,
+    /// Text after the colon that ends the category.
+    AfterColon,
+    /// Text after a separator that ends the check list.
+    AfterSeparator,
+}
+
+fn suppression(lang: Lang, line: &str) -> Option<Suppression<'_>> {
+    let text = line.strip_prefix('#').unwrap_or(line).trim_start();
+    let (name, rest) = text.split_at(text.find([':', '=', '(', ' ', '\t']).unwrap_or(text.len()));
+    let (style, command) = match name {
+        "@ts-ignore" | "@ts-expect-error" | "@ts-nocheck" => (Reason::Text, 0),
+        "NOLINT" | "NOLINTNEXTLINE" | "NOLINTBEGIN" => (Reason::AfterChecks, 0),
+        "biome-ignore" | "biome-ignore-all" | "biome-ignore-start" => (Reason::AfterColon, 0),
+        "eslint-disable" | "eslint-disable-next-line" | "noinspection" => {
+            (Reason::AfterSeparator, 0)
+        }
+        "nolint" | "noqa" | "NOQA" | "nosec" if bare(rest) => (Reason::AfterSeparator, 0),
+        _ => (Reason::AfterSeparator, keyed(lang, name, rest)?),
+    };
+    let reason = match style {
+        Reason::Text => Some(rest),
+        Reason::AfterChecks => Some(after_checks(rest)),
+        Reason::AfterColon => rest.split_once(':').map(|(_, reason)| reason),
+        Reason::AfterSeparator => separated(rest),
+    };
+    Some(Suppression {
+        name: &text[..name.len() + command],
+        reason: reason.is_some_and(reasons),
+    })
+}
+
+/// A bare tool name is a directive only when a check list, a separator or nothing follows it.
+fn bare(rest: &str) -> bool {
+    let Some(first) = rest.split_whitespace().next() else {
+        return true;
+    };
+    rest.starts_with(':') || separator(first) || first.contains(|c: char| c.is_ascii_digit())
+}
+
+/// Length in `rest` of the command that makes the tool comment `name` a suppression.
+fn keyed(lang: Lang, name: &str, rest: &str) -> Option<usize> {
+    let commands: &[&str] = match name {
+        "type" if lang == Lang::Python => &["ignore"],
+        "ignore" | "ignore_for_file" if lang == Lang::Dart => {
+            return rest.starts_with(':').then_some(1);
+        }
+        "mypy" => &["ignore-errors", "disable-error-code"],
+        "pyright" => &["ignore"],
+        "pylint" => &["disable", "disable-next", "skip-file"],
+        "ruff" | "flake8" => &["noqa"],
+        "rubocop" => &["disable", "todo"],
+        "swiftlint" | "shellcheck" => &["disable"],
+        _ => return None,
+    };
+    let lead = if name == "shellcheck" { ' ' } else { ':' };
+    let command = rest.strip_prefix(lead)?.trim_start();
+    let end = command
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .unwrap_or(command.len());
+    commands
+        .contains(&&command[..end])
+        .then_some(rest.len() - command.len() + end)
+}
+
+fn after_checks(rest: &str) -> &str {
+    rest.strip_prefix('(')
+        .and_then(|list| list.split_once(')'))
+        .map_or(rest, |(_, reason)| reason)
+}
+
+fn separator(token: &str) -> bool {
+    matches!(token, "//" | "#" | "-" | "–" | "—")
+        || (token.len() >= 2 && token.bytes().all(|byte| byte == b'-'))
+}
+
+/// The text after the first separator that stands alone or opens a token.
+fn separated(rest: &str) -> Option<&str> {
+    let mut offset = 0;
+    for token in rest.split_whitespace() {
+        let start = offset + rest[offset..].find(token)?;
+        offset = start + token.len();
+        if separator(token) {
+            return Some(&rest[offset..]);
+        }
+        let opener = ["--", "//", "#"]
+            .into_iter()
+            .find(|opener| token.starts_with(opener));
+        if let Some(opener) = opener {
+            return Some(&rest[start + opener.len()..]);
+        }
+    }
+    None
+}
+
+/// A second directive after the separator is not a reason.
+fn reasons(text: &str) -> bool {
+    worded(text) && !comments::directive_line(text.trim())
+}
+
+/// Three letters in a row, or any letter outside ASCII. A template slot such as `<explanation>` is not a word.
+fn worded(text: &str) -> bool {
+    text.split_whitespace()
+        .filter(|token| !(token.starts_with('<') && token.ends_with('>')))
+        .any(|token| {
+            let mut letters = 0;
+            token.chars().any(|c| {
+                letters = if c.is_alphabetic() { letters + 1 } else { 0 };
+                letters == 3 || (c.is_alphabetic() && !c.is_ascii())
+            })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reason(lang: Lang, line: &str) -> Option<bool> {
+        suppression(lang, line).map(|found| found.reason)
+    }
+
+    fn name(lang: Lang, line: &str) -> Option<&str> {
+        suppression(lang, line).map(|found| found.name)
+    }
+
+    #[test]
+    fn the_name_includes_the_command_of_a_tool_comment() {
+        assert_eq!(
+            name(Lang::Python, "type: ignore[arg-type]"),
+            Some("type: ignore")
+        );
+        assert_eq!(
+            name(Lang::Swift, "swiftlint:disable:next force_cast"),
+            Some("swiftlint:disable")
+        );
+        assert_eq!(
+            name(Lang::Bash, "shellcheck disable=SC2086"),
+            Some("shellcheck disable")
+        );
+        assert_eq!(name(Lang::Dart, "ignore: avoid_print"), Some("ignore:"));
+        assert_eq!(name(Lang::Go, "nolint:errcheck"), Some("nolint"));
+        assert_eq!(
+            name(Lang::Cpp, "NOLINTNEXTLINE(bugprone-branch-clone)"),
+            Some("NOLINTNEXTLINE")
+        );
+        assert_eq!(name(Lang::Go, "#nosec G404"), Some("nosec"));
+    }
+
+    #[test]
+    fn a_directive_without_text_has_no_reason() {
+        for line in [
+            "@ts-ignore",
+            "@ts-expect-error",
+            "@ts-expect-error TS2345",
+            "eslint-disable",
+            "eslint-disable-next-line no-console, no-alert",
+            "eslint-disable-next-line @typescript-eslint/no-explicit-any",
+            "biome-ignore lint/suspicious/noExplicitAny: <explanation>",
+            "biome-ignore lint/suspicious/noExplicitAny",
+            "noinspection unchecked",
+            "nolint:errcheck",
+            "nolint",
+            "noqa: E501",
+            "nosec G404",
+            "NOLINT",
+            "NOLINTNEXTLINE(google-explicit-constructor)",
+            "rubocop:disable Metrics/MethodLength",
+            "swiftlint:disable:next force_cast",
+            "pylint: disable=broad-except",
+            "mypy: ignore-errors",
+            "shellcheck disable=SC2086",
+        ] {
+            assert_eq!(reason(Lang::TypeScript, line), Some(false), "{line}");
+        }
+        assert_eq!(reason(Lang::Python, "type: ignore[arg-type]"), Some(false));
+        assert_eq!(
+            reason(Lang::Python, "type: ignore # noqa: E501"),
+            Some(false)
+        );
+        assert_eq!(
+            reason(Lang::Python, "type: ignore # the stub is wrong"),
+            Some(true)
+        );
+        assert_eq!(reason(Lang::Dart, "ignore: avoid_print"), Some(false));
+    }
+
+    #[test]
+    fn text_in_the_place_the_tool_allows_is_a_reason() {
+        for line in [
+            "@ts-ignore the plugin ships no types",
+            "@ts-expect-error -- testing invalid input",
+            "@ts-expect-error: testing invalid input",
+            "eslint-disable-next-line no-console -- the CLI prints its result",
+            "eslint-disable-next-line no-console --the CLI prints its result",
+            "biome-ignore lint/suspicious/noExplicitAny: the SDK returns any",
+            "nolint:gocyclo // legacy parser, split planned",
+            "nolint:gocyclo //legacy parser",
+            "noqa: E402 # the path is set above",
+            "nosec G404 -- not used for secrets",
+            "NOLINTNEXTLINE(google-explicit-constructor): implicit by design",
+            "NOLINT implicit by design",
+            "rubocop:disable Metrics/MethodLength -- one table per case",
+            "swiftlint:disable:next force_cast - the storyboard sets the class",
+            "noinspection unchecked — 型は呼び出し側が保証する",
+            "eslint-disable-next-line no-restricted-syntax -- size < limit holds here",
+        ] {
+            assert_eq!(reason(Lang::TypeScript, line), Some(true), "{line}");
+        }
+    }
+
+    #[test]
+    fn prose_and_other_directives_are_not_suppressions() {
+        for line in [
+            "nolint comments need a linter name",
+            "noqa is honored by ruff",
+            "type: ignore",
+            "ignore: the first byte is a tag",
+            "eslint-enable no-console",
+            "biome-ignore-end lint/suspicious/noDoubleEquals: legacy",
+            "prettier-ignore",
+            "tslint:disable-next-line",
+            "pyright: basic",
+            "rubocop:enable Metrics/MethodLength",
+            "pylint: enable=broad-except",
+            "NOLINTEND",
+            "sloplint-allow slop/echo-comment",
+        ] {
+            assert!(suppression(Lang::TypeScript, line).is_none(), "{line}");
+        }
+    }
+
+    #[test]
+    fn short_codes_and_template_slots_are_not_words() {
+        assert!(!worded("TS2345"));
+        assert!(!worded(": <explanation>"));
+        assert!(!worded("-- ok"));
+        assert!(worded("fix"));
+        assert!(worded("<explanation> the SDK returns any"));
+        assert!(worded("型"));
+    }
+
+    fn comment(text: &'static str, line: u32) -> BodyComment<'static> {
+        let lines = u32::try_from(text.lines().count()).unwrap_or(1);
+        BodyComment {
+            pos: crate::facts::Pos { line, byte: 0 },
+            end_line: line + lines - 1,
+            text,
+            function: None,
+            target: None,
+        }
+    }
+
+    #[test]
+    fn a_neighbor_line_explains_the_run() {
+        let bare = [comment("// @ts-ignore", 3)];
+        assert_eq!(
+            unexplained(Lang::TypeScript, &bare).map(|(_, name)| name),
+            Some("@ts-ignore")
+        );
+        let above = [
+            comment("// The plugin ships no types.", 2),
+            comment("// @ts-ignore", 3),
+        ];
+        assert!(unexplained(Lang::TypeScript, &above).is_none());
+        let block = [comment(
+            "/* eslint-disable-next-line no-console --\n * The CLI prints its result.\n */",
+            2,
+        )];
+        assert!(unexplained(Lang::TypeScript, &block).is_none());
+        let stacked = [
+            comment("// prettier-ignore", 2),
+            comment("// eslint-disable-next-line no-console", 3),
+            comment("// @ts-ignore", 4),
+        ];
+        assert_eq!(
+            unexplained(Lang::TypeScript, &stacked).map(|(found, _)| found.pos.line),
+            Some(3)
+        );
+    }
+}
