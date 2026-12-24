@@ -3,12 +3,17 @@ name = "sloplint-syntax"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+autotests = false
 license.workspace = true
 repository.workspace = true
 description = "Tree-sitter language adapters of the sloplint linter"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
 
 [dependencies]
 regex = { workspace = true }

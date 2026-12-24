@@ -1,7 +1,7 @@
 //! A Dart import without a `show` list names the library, not its file: the final path
 //! segment loses its `.dart` extension. `show` imports name the shown identifiers.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::facts::ImportKind;
 use sloplint_core::lang::Lang;
 

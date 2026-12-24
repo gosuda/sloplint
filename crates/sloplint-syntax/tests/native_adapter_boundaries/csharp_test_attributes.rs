@@ -5,7 +5,7 @@
 //! and every member of a `[TestClass]`/`[TestFixture]` class is a test case
 //! through module containment.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 

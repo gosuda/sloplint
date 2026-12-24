@@ -3,7 +3,7 @@
 use sloplint_core::facts::AmbientKind;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn in_function_writes(lang: Lang, path: &str, source: &str) -> usize {
     run_clean(lang, path, source)

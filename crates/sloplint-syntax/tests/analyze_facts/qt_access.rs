@@ -9,7 +9,7 @@
 use sloplint_core::facts::Visibility;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn function_visibility(source: &str, name: &str) -> Visibility {
     let analysis = run_clean(Lang::Cpp, "widget.cpp", source);

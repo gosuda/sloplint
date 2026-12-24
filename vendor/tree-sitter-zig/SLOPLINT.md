@@ -135,6 +135,6 @@ still compiles but matches nothing; write the argument under
 
 ## Reproduce
 
-- Build the tests: `cargo test -p sloplint-syntax --test grammar_gaps`. The root file `crates/sloplint-syntax/tests/grammar_gaps.rs` is a single `#[path]` module for `grammar_gaps/zig.rs`.
+- Build the tests: `cargo test -p sloplint-syntax --test integration grammar_gaps::zig`. The module `crates/sloplint-syntax/tests/grammar_gaps.rs` links `grammar_gaps/zig.rs` into the shared integration executable.
 - Corpus: `TREE_SITTER_LIBDIR=<fresh dir> tree-sitter test` inside `vendor/tree-sitter-zig`. Use a fresh `TREE_SITTER_LIBDIR`; the CLI caches compiled grammars per language name.
 - Regenerate: `tree-sitter generate` inside `vendor/tree-sitter-zig`.

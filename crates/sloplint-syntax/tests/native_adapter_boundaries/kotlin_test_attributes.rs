@@ -4,7 +4,7 @@
 //! A function opens a Test region when its own annotation list names a test
 //! annotation; a `Benchmark` annotation opens a Bench region instead.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 

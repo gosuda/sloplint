@@ -1,7 +1,7 @@
 use sloplint_core::facts::MutBinding;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn with_ocaml<T>(source: &str, read: impl FnOnce(&[MutBinding<'_>]) -> T) -> T {
     let analysis = run_clean(Lang::Ocaml, "case.ml", source);

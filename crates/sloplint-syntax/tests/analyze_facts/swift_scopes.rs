@@ -5,7 +5,7 @@
 use sloplint_core::facts::{AmbientKind, MutBinding};
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn with_swift_bindings<R>(source: &str, read: impl FnOnce(&[MutBinding<'_>]) -> R) -> R {
     let analysis = run_clean(Lang::Swift, "case.swift", source);

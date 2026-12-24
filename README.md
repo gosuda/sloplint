@@ -15,7 +15,7 @@ sloplint finds code patterns that make changes harder to review and apply: deep 
 It is written for developers and for coding agents. The default `agent` output format is stable, machine-parseable text, so an agent can consume findings directly and apply the `fix:` line attached to each one.
 
 - **31 languages**: Rust, TypeScript/TSX, JavaScript/JSX, Python, Go, LoGOs, Java, Kotlin, C#, C, C++, Objective-C, PHP, Ruby, Bash, PowerShell, Swift, R, Scala, Dart, Zig, OCaml, Odin, Starlark, Lean 4, Quint, TLA+, Alloy, Dafny, Racket, Nim.
-- **31 builtin rules** in four families (`complexity/`, `grep/`, `slop/`, `agent/`), plus custom tree-sitter queries from `[[custom_rules]]` configuration.
+- **32 builtin rules** in four families (`complexity/`, `grep/`, `slop/`, `agent/`), plus custom tree-sitter queries from `[[custom_rules]]` configuration.
 - **4 strictness profiles** (`minimal`, `basic`, `standard`, `strict`), each monotone in coverage and thresholds. A rule stays on at `standard` only when at least 80 percent of sampled findings were judged true after tightening; new rules without measured precision start as strict-only advisories (see [Precision](#precision)).
 - **Ratchet mode** freezes today's findings into a baseline, so only new debt fails the build.
 
@@ -291,7 +291,7 @@ For Swift, the rule follows a lone `@_exported import` through direct local depe
 
 A finding is true when a senior reviewer would ask for a change. The original 27 rules were measured on the same 15 corpora of real open-source code: a sample of their findings was counted as true, noise, or wrong. A rule stays on at `standard` only when at least 80 percent of its sampled findings are true after tightening. A rule below that bar is `Off` at minimal, basic, and standard and runs only at strict, at `info` with `low` confidence. `--min-confidence` and `--fail-on` decide what gates. Counts below are the pre-tightening samples from the per-rule reports.
 
-`slop/comment-noise`, `slop/redundant-else`, `slop/step-comment` and `agent/no-sleep-in-tests` have not yet been sampled on those corpora. All four stay off through standard and report only `info` with `low` confidence at strict. Their regression fixtures establish behavior, not corpus precision.
+`slop/comment-noise`, `slop/deferral-comment`, `slop/redundant-else`, `slop/step-comment` and `agent/no-sleep-in-tests` have not yet been sampled on those corpora. All five stay off through standard and report only `info` with `low` confidence at strict. Their regression fixtures establish behavior, not corpus precision.
 
 | Rule | Sampled | True | Noise | Wrong |
 |---|---|---|---|---|
@@ -372,6 +372,7 @@ Role shifts lower findings by role (K = keep, L1 = lower one rung, L2 = lower tw
 | grep/no-wildcard-import | Off | Off | Off | info | low | K | O | L1 | O | L1 | Flags imports that open names in non-test module scope, including unqualified Alloy `open`, anonymous TLA+ `INSTANCE` and `LOCAL INSTANCE`. Exempts same-file children and Rust globs from `self`, `prelude` or a `*_prelude` module |
 | slop/barrel-file | Off | Off | minor | minor | low | K | O | K | O | O | Flags barrels re-exporting from another barrel with resolvable local candidates. This includes quoted local C header chains and Bash source chains anchored to the current script. |
 | slop/comment-noise | Off | Off | Off | info | low | K | O | K | O | O | Matches unnumbered comments against recognizable patterns for the immediately following operation, comparing normalized words. Also flags bare placeholders such as TODO or FIXME, markers that stand in for omitted code such as `... rest of the code`, empty lead-ins and ornamental dividers. Reports a multiline banner once at its opening frame. Declaration echoes belong to slop/echo-comment |
+| slop/deferral-comment | Off | Off | Off | info | low | K | O | K | O | O | Flags an own-line comment that opens a sentence with `For now` or contains a fixed deferral phrase such as `in a real implementation`, `simplified version` or `replace this with`. Reports once per comment block. Silent when the block links an issue (`#123`, `ABC-123` or a URL) or when the line quotes text |
 | slop/echo-comment | Off | Off | minor | minor | medium | K | L1 | K | L1 | K | Flags comments whose stemmed word set exactly equals the function name set |
 | slop/field-copy | Off | Off | minor | minor | low | K | O | L1 | O | L1 | Flags constructions copying >= 6 fields (4 strict) from one source; method callees, kwargs bags, same-type rebuilds, and copies from the own receiver are excluded. In Java, a `new` expression counts when every argument is a field or a no-argument method of one variable |
 | slop/passthrough-wrapper | Off | Off | Off | info | low | K | O | K | O | L1 | Flags sole-call wrappers to simple-path callees outside the receiver, params, deprecated, trait, test, and referenced uses. The receiver includes `self`, `this`, `cls`, `super`, `base`, `parent`, `static`, and the Go named receiver |

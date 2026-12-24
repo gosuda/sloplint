@@ -6,7 +6,7 @@
 
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 /// The canonical shared-header shape from real C and C++ libraries: prototypes and an
 /// `static inline` definition between the guarded braces.

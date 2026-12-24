@@ -7,7 +7,7 @@
 
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 /// `(cognitive, max_depth)` of the function called `name` in `source`.
 fn metrics(lang: Lang, path: &str, source: &str, name: &str) -> (u32, u32) {

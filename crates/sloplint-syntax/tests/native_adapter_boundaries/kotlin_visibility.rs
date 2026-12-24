@@ -1,7 +1,7 @@
 //! Kotlin visibility boundaries: default public, explicit public/private/protected/internal,
 //! container propagation, and nested function restrictions.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::facts::Visibility;
 use sloplint_core::lang::Lang;
 

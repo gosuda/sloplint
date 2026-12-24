@@ -11,7 +11,7 @@ use sloplint_core::role::CodeRole;
 use sloplint_core::{Confidence, CustomRuleSpec, Pos, Severity};
 use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze};
 
-use crate::support::{run, run_clean};
+use super::support::{run, run_clean};
 
 const CPP_HEADER: &str = "#pragma once
 #include <string>

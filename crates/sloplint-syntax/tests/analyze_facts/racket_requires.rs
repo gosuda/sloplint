@@ -1,7 +1,7 @@
 use sloplint_core::facts::ImportKind;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 const REQUIRE_SHAPES: &str = concat!(
     "#lang racket\n",

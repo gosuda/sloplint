@@ -3,7 +3,7 @@
 //! `char *const p` forbids rebinding `p`; `char *const *pp` and `char *volatile v` do not.
 //! Only the pointer level that directly declares the name decides.
 
-use crate::support::{C_FAMILY, with_facts};
+use super::support::{C_FAMILY, with_facts};
 use sloplint_core::facts::AmbientKind;
 use sloplint_core::lang::Lang;
 

@@ -8,7 +8,7 @@
 use sloplint_core::facts::ArgShape;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 const ZIG_FORWARD: &str = "pub fn greet(name: []const u8) void {\n\trenderGreeting(name);\n}\n";
 

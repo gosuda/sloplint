@@ -1,7 +1,7 @@
 //! The sibling-`.mli` gate: a top-level `let` is public only while no interface
 //! hides it, and the interface-bound marker and regions stay off either way.
 
-use crate::support::{with_lone_facts, with_paired_facts};
+use super::support::{with_lone_facts, with_paired_facts};
 use sloplint_core::facts::Visibility;
 
 const SOURCE: &str = "let handle x = x\n";

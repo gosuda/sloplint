@@ -15,7 +15,7 @@ use sloplint_core::facts::Visibility;
 use sloplint_core::lang::Lang;
 use sloplint_syntax::Analysis;
 
-use crate::support::run;
+use super::support::run;
 
 /// The wall-clock bound each generated input must meet.
 const CAP: Duration = Duration::from_secs(10);
