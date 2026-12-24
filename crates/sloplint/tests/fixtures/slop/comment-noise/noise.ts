@@ -35,3 +35,18 @@ export function formatTotal(total: number): string {
   // Your code goes here
   return total.toFixed(2);
 }
+
+export function mergeTotals(left: number[], right: number[]): number[] {
+  const merged = left.concat(right);
+  // ... rest of the code remains the same
+  return merged;
+}
+
+export function sortTotals(totals: number[]): number[] {
+  // Existing code unchanged
+  return totals;
+}
+
+export class Ledger {
+  // ... other methods ...
+}
