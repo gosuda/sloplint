@@ -5,7 +5,7 @@
 
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn is_method(lang: Lang, path: &str, source: &str, name: &str) -> bool {
     run_clean(lang, path, source)

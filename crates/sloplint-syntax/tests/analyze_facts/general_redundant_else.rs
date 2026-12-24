@@ -1,6 +1,6 @@
 use sloplint_core::lang::Lang;
 
-use crate::redundant_else::else_lines;
+use super::redundant_else::else_lines;
 
 const C_FAMILY: [(Lang, &str); 4] = [
     (Lang::C, "a.c"),

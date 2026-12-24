@@ -1,7 +1,7 @@
 //! A `virtual` method or an `override`/`final` method has a name and signature that its
 //! class hierarchy dictates, so its signature is forced; a non-virtual member's is not.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::lang::Lang;
 
 const SOURCE: &str = "struct Base {

@@ -1,7 +1,7 @@
 //! Objective-C message sends: the selector's keyword identifiers name the call and are
 //! not arguments, so the first argument is the first expression after the first keyword's colon.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::facts::ArgShape;
 use sloplint_core::lang::Lang;
 

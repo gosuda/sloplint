@@ -1,7 +1,7 @@
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn sleep_lines(source: &str) -> Vec<u32> {
     run_clean(Lang::Rust, "src/lib.rs", source)

@@ -3,12 +3,17 @@ name = "sloplint-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+autotests = false
 license.workspace = true
 repository.workspace = true
 description = "Rule engine, configuration, and finding model of the sloplint linter"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
 
 [dependencies]
 blake3 = { workspace = true }

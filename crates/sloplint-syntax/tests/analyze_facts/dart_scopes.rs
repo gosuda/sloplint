@@ -3,7 +3,7 @@
 use sloplint_core::facts::MutBinding;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn with_dart_bindings<R>(source: &str, read: impl FnOnce(&[MutBinding<'_>]) -> R) -> R {
     let analysis = run_clean(Lang::Dart, "case.dart", source);

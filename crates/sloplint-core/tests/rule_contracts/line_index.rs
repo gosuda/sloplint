@@ -8,7 +8,7 @@ use sloplint_core::finding::{
 };
 use sloplint_core::lang::Lang;
 
-use crate::support::{facts_for, function};
+use super::support::{facts_for, function};
 
 const SOURCES: [&str; 8] = [
     "",

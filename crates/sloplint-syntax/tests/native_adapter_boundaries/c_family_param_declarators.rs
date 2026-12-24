@@ -3,7 +3,7 @@
 //! A parameter whose declarator is a function pointer or an unnamed pointer is not its bare
 //! base type: `int (*cmp)(...)` is not an `int`, and an unnamed `void *` is not `void`.
 
-use crate::support::{C_FAMILY, with_facts};
+use super::support::{C_FAMILY, with_facts};
 use sloplint_core::lang::Lang;
 
 /// `(name, type)` of every parameter of the function called `function`.

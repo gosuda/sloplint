@@ -9,7 +9,7 @@
 use sloplint_core::facts::Visibility;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 /// CMSIS/Vulkan/Win32 shapes: macro before the type, around the declarator, and
 /// alone in the type position.

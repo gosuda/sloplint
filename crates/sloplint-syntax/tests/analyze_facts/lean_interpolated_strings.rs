@@ -9,7 +9,7 @@
 use sloplint_core::facts::ArgShape;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 const PARSED: &str = "def main : IO Unit := do\n  IO.println s!\"parsed {r.size} rows of data\"\n";
 

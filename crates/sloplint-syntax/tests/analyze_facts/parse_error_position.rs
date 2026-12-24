@@ -10,7 +10,7 @@
 
 use sloplint_core::lang::Lang;
 
-use crate::support::run;
+use super::support::run;
 
 const SOURCE: &str = "fn ok() {}\n// café\n@\n";
 

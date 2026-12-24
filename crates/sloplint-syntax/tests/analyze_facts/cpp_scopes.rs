@@ -1,7 +1,7 @@
 use sloplint_core::facts::{MutBinding, Visibility};
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn check_cpp_functions(source: &str, expected: &[(&str, Visibility, bool, bool)]) {
     let analysis = run_clean(Lang::Cpp, "case.cpp", source);

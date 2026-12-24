@@ -1,8 +1,7 @@
 use sloplint_core::facts::Visibility;
 use sloplint_core::lang::Lang;
 
-#[path = "analyze_facts/support.rs"]
-mod support;
+use super::analyze_facts::support;
 
 const PRIVATE_QT: &str =
     include_str!("../../sloplint/tests/fixtures/grep/generic-name-near-miss__cpp/src/qt.cpp");

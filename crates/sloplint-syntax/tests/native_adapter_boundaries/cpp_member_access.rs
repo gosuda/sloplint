@@ -5,7 +5,7 @@
 //! members, conditional blocks that leave the field list, statics, anonymous namespaces,
 //! and nested classes, observed through `analyze` only.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::facts::Visibility;
 use sloplint_core::lang::Lang;
 

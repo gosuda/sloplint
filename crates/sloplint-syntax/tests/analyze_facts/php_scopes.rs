@@ -1,7 +1,7 @@
 use sloplint_core::facts::{FunctionReference, FunctionSymbols, MutBinding};
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn with_php_bindings<R>(source: &str, read: impl FnOnce(&[MutBinding<'_>]) -> R) -> R {
     let analysis = run_clean(Lang::Php, "case.php", source);
@@ -578,7 +578,7 @@ fn partial_application_is_a_value_but_malformed_placeholders_are_not() {
         ("render(..., $x)", 0),
     ] {
         let source = format!("<?php\nfunction make($x) {{ return {expression}; }}\n");
-        let analysis = crate::support::run(Lang::Php, "src/page.php", &source);
+        let analysis = super::support::run(Lang::Php, "src/page.php", &source);
         assert_eq!(
             references(&analysis.facts.function_symbols).len(),
             expected,

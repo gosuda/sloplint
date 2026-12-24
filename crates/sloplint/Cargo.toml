@@ -3,6 +3,7 @@ name = "sloplint"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+autotests = false
 license.workspace = true
 repository.workspace = true
 readme = "../../README.md"
@@ -12,6 +13,10 @@ categories = ["command-line-utilities", "development-tools"]
 
 [lints]
 workspace = true
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
 
 [[bin]]
 name = "sloplint"

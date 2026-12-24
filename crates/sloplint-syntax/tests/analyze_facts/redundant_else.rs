@@ -1,6 +1,6 @@
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 pub(super) fn else_lines(lang: Lang, path: &str, source: &str) -> Vec<u32> {
     let analysis = run_clean(lang, path, source);

@@ -6,7 +6,7 @@
 use sloplint_core::facts::Visibility;
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 const GUARDED: &str = "namespace QtWidgets {
 #ifdef PYTHON_BINDINGS

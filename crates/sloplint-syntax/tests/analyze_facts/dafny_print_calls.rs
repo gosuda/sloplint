@@ -10,7 +10,7 @@ use sloplint_core::config::Config;
 use sloplint_core::lang::Lang;
 use sloplint_core::rules::Settings;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 const PRINTER: &str = "method Greet() {\n  print \"hi\";\n  print prefix, name, \"\\n\";\n}\n";
 

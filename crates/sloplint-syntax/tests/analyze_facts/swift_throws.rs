@@ -3,7 +3,7 @@
 
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 const SIGNATURES: &str = "\
 public func load() throws {}
