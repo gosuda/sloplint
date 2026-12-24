@@ -16,8 +16,21 @@ pub enum CodeRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleRegion {
     pub start_line: u32,
+    pub start_column: u32,
     pub end_line: u32,
+    pub end_column: u32,
     pub role: CodeRole,
+}
+
+impl RoleRegion {
+    /// Half-open in both axes: the start position is inside, the end is not.
+    fn covers(&self, line: u32, column: u32) -> bool {
+        let after_start =
+            line > self.start_line || (line == self.start_line && column >= self.start_column);
+        let before_end =
+            line < self.end_line || (line == self.end_line && column < self.end_column);
+        after_start && before_end
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +103,35 @@ pub fn role_at(file_role: CodeRole, regions: &[RoleRegion], line: u32) -> CodeRo
     best.map_or(file_role, |region| region.role)
 }
 
+/// The role of one declaration, resolved from its own position. A line that
+/// mixes a test item with an exported one resolves each by its span, while
+/// `role_at` stays whole-line for budgeting.
+pub fn role_at_position(
+    file_role: CodeRole,
+    regions: &[RoleRegion],
+    line: u32,
+    column: u32,
+) -> CodeRole {
+    let mut best: Option<RoleRegion> = None;
+    for region in regions {
+        if !region.covers(line, column) {
+            continue;
+        }
+        let better = best.is_none_or(|current| {
+            let start = (region.start_line, region.start_column);
+            let current_start = (current.start_line, current.start_column);
+            start > current_start
+                || (start == current_start
+                    && (region.end_line, region.end_column)
+                        <= (current.end_line, current.end_column))
+        });
+        if better {
+            best = Some(*region);
+        }
+    }
+    best.map_or(file_role, |region| region.role)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,8 +186,8 @@ mod tests {
             let inner_start = outer.saturating_add(inner_offset);
             let inner_end = inner_start.saturating_add(2);
             let regions = [
-                RoleRegion { start_line: outer, end_line: outer_end, role: CodeRole::Test },
-                RoleRegion { start_line: inner_start, end_line: inner_end, role: CodeRole::Bench },
+                RoleRegion { start_line: outer, start_column: 1, end_line: outer_end, end_column: u32::MAX, role: CodeRole::Test },
+                RoleRegion { start_line: inner_start, start_column: 1, end_line: inner_end, end_column: u32::MAX, role: CodeRole::Bench },
             ];
             let flipped = [regions[1], regions[0]];
             prop_assert_eq!(role_at(file_role, &regions, inner_start), CodeRole::Bench);
@@ -153,8 +195,8 @@ mod tests {
             prop_assert_eq!(role_at(file_role, &regions, outer), CodeRole::Test);
             prop_assert_eq!(role_at(file_role, &flipped, outer), CodeRole::Test);
             let tied = [
-                RoleRegion { start_line: 10, end_line: 20, role: CodeRole::Test },
-                RoleRegion { start_line: 10, end_line: 20, role: CodeRole::Bench },
+                RoleRegion { start_line: 10, start_column: 1, end_line: 20, end_column: u32::MAX, role: CodeRole::Test },
+                RoleRegion { start_line: 10, start_column: 1, end_line: 20, end_column: u32::MAX, role: CodeRole::Bench },
             ];
             prop_assert_eq!(role_at(file_role, &tied, 15), CodeRole::Bench);
             prop_assert_eq!(role_at(file_role, &[], outer), file_role);

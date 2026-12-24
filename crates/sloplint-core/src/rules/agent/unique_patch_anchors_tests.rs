@@ -237,7 +237,9 @@ fn finding_lines_with_test_lines(test_lines: std::ops::RangeInclusive<u32>) -> V
     let mut file = facts(&source, functions);
     file.regions = vec![crate::role::RoleRegion {
         start_line: *test_lines.start(),
+        start_column: 1,
         end_line: *test_lines.end(),
+        end_column: u32::MAX,
         role: crate::role::CodeRole::Test,
     }];
     let rule = UniquePatchAnchors {

@@ -539,9 +539,13 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
 }
 
 pub(crate) fn region_of(n: tree_sitter::Node<'_>, role: CodeRole) -> RoleRegion {
+    let start = n.start_position();
+    let end = n.end_position();
     RoleRegion {
-        start_line: narrow(n.start_position().row) + 1,
-        end_line: narrow(n.end_position().row) + 1,
+        start_line: narrow(start.row) + 1,
+        start_column: column(start.column),
+        end_line: narrow(end.row) + 1,
+        end_column: column(end.column),
         role,
     }
 }
@@ -550,13 +554,25 @@ pub(crate) fn attributed_region(
     leading: Option<tree_sitter::Node<'_>>,
     role: CodeRole,
 ) -> RoleRegion {
-    let mut start = item.start_position().row;
+    let mut start = item.start_position();
     if let Some(extra) = leading {
-        start = start.min(extra.start_position().row);
+        let at = extra.start_position();
+        if (at.row, at.column) < (start.row, start.column) {
+            start = at;
+        }
     }
+    let end = item.end_position();
     RoleRegion {
-        start_line: narrow(start) + 1,
-        end_line: narrow(item.end_position().row) + 1,
+        start_line: narrow(start.row) + 1,
+        start_column: column(start.column),
+        end_line: narrow(end.row) + 1,
+        end_column: column(end.column),
         role,
     }
+}
+
+/// Tree-sitter columns are byte offsets from the line start; one-based text
+/// columns keep the half-open end comparison consistent with the row.
+fn column(value: usize) -> u32 {
+    u32::try_from(value.saturating_add(1)).unwrap_or(u32::MAX)
 }

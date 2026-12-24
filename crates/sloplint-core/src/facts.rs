@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::finding::source_column;
 use crate::lang::Lang;
-use crate::role::{CodeRole, RoleRegion, role_at};
+use crate::role::{CodeRole, RoleRegion, role_at, role_at_position};
 
 mod body_comment;
 pub mod implementation;
@@ -166,6 +166,11 @@ pub struct FunctionReference<'s> {
 impl<'s> FileFacts<'s> {
     pub fn role_at(&self, line: u32) -> CodeRole {
         role_at(self.role, &self.regions, line)
+    }
+
+    /// The role of the declaration at this exact position, not its line.
+    pub fn role_at_position(&self, line: u32, column: u32) -> CodeRole {
+        role_at_position(self.role, &self.regions, line, column)
     }
 }
 

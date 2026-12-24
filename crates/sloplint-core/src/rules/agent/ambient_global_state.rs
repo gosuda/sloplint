@@ -340,7 +340,9 @@ mod tests {
     fn test_region() -> crate::role::RoleRegion {
         crate::role::RoleRegion {
             start_line: 1,
+            start_column: 1,
             end_line: 10,
+            end_column: u32::MAX,
             role: crate::role::CodeRole::Test,
         }
     }

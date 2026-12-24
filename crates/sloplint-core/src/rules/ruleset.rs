@@ -4,7 +4,7 @@ use rayon::prelude::*;
 
 use super::*;
 use crate::finding::SourceText;
-use crate::role::{CodeRole, role_at};
+use crate::role::{CodeRole, role_at_position};
 
 pub struct RuleSet {
     file_rules: Vec<(&'static RuleInfo, Box<dyn FileRule>)>,
@@ -330,7 +330,7 @@ impl RuleSet {
             let role = if file_wide {
                 facts.role
             } else {
-                facts.role_at(finding.line)
+                facts.role_at_position(finding.line, finding.column)
             };
             let shift = info.roles.shift(role);
             match shift.apply(finding.severity) {
@@ -366,7 +366,9 @@ impl RuleSet {
             let file_wide = finding.file_wide;
             let role = match index.get(&*finding.path) {
                 Some(facts) if file_wide => facts.role,
-                Some(facts) => role_at(facts.role, &facts.regions, finding.line),
+                Some(facts) => {
+                    role_at_position(facts.role, &facts.regions, finding.line, finding.column)
+                }
                 None => CodeRole::Library,
             };
             match info.roles.shift(role).apply(finding.severity) {
