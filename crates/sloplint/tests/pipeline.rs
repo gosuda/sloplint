@@ -10,6 +10,8 @@ mod baseline_target;
 mod cache_location;
 #[path = "pipeline/custom_cap_owner.rs"]
 mod custom_cap_owner;
+#[path = "pipeline/custom_query_anchor.rs"]
+mod custom_query_anchor;
 #[path = "pipeline/custom_rule_cap.rs"]
 mod custom_rule_cap;
 #[path = "pipeline/gitignore_boundary.rs"]
