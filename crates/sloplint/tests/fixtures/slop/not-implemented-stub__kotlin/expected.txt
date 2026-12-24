@@ -1,0 +1,3 @@
+src/Store.kt:1 info slop/not-implemented-stub
+src/Store.kt:3 info slop/not-implemented-stub
+src/Store.kt:8 info slop/not-implemented-stub
