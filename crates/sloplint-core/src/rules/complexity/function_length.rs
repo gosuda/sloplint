@@ -109,8 +109,25 @@ fn body_start(function: &Function<'_>) -> Option<usize> {
     (function.body_start_byte != function.pos.byte).then_some(function.body_start_byte as usize)
 }
 
-/// First and last line of a triple-quoted string that opens the body.
+/// Byte offset of the closing delimiter. A backslash keeps the next character inside the string.
+fn closing(text: &str, quote: &str) -> Option<usize> {
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if text[at..].starts_with(quote) {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// First and last line of the docstring that opens the body.
+/// Elsewhere a leading string is the value the function returns.
 fn docstring(facts: &FileFacts<'_>, function: &Function<'_>) -> Option<(u32, u32)> {
+    if !matches!(facts.lang, Lang::Python | Lang::Starlark) {
+        return None;
+    }
     let start = body_start(function)?;
     let body = facts.source.get(start..function.end_byte as usize)?;
     let prefix = body
@@ -120,7 +137,7 @@ fn docstring(facts: &FileFacts<'_>, function: &Function<'_>) -> Option<(u32, u32
     let quote = ["\"\"\"", "'''"]
         .into_iter()
         .find(|quote| quoted.starts_with(quote))?;
-    let close = quoted[quote.len()..].find(quote)?;
+    let close = closing(&quoted[quote.len()..], quote)?;
     Some((
         line_of(facts, start),
         line_of(facts, start + prefix + quote.len() + close),
@@ -391,6 +408,32 @@ mod tests {
         assigned.body_start_byte = byte_of(source, 2) + 4;
         let lengths = own_lengths(&facts(Lang::Python, source, vec![assigned], Vec::new()));
         assert_eq!(lengths, [4]);
+    }
+
+    #[test]
+    fn an_escaped_delimiter_does_not_end_the_docstring() {
+        let source =
+            "def f():\n    \"\"\"Write \\\"\"\" to quote.\n    More.\n    \"\"\"\n    return 1\n";
+        let mut documented = function(source, "f", 1, 5);
+        documented.body_start_byte = byte_of(source, 2) + 4;
+        let lengths = own_lengths(&facts(Lang::Python, source, vec![documented], Vec::new()));
+        assert_eq!(lengths, [1]);
+    }
+
+    #[test]
+    fn a_leading_string_is_a_value_outside_python_and_starlark() {
+        let source = "def template =\n  \"\"\"a\n    b\n    c\"\"\"\n";
+        let mut template = function(source, "template", 1, 4);
+        template.body_start_byte = byte_of(source, 2) + 2;
+        let lengths = own_lengths(&facts(
+            Lang::Scala,
+            source,
+            vec![template.clone()],
+            Vec::new(),
+        ));
+        assert_eq!(lengths, [3]);
+        let lengths = own_lengths(&facts(Lang::Starlark, source, vec![template], Vec::new()));
+        assert_eq!(lengths, [0]);
     }
 
     #[test]
