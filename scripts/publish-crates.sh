@@ -47,7 +47,7 @@ tag="v$version"
 [ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)" = "$(git rev-parse HEAD)" ] \
   || fail "HEAD is not tagged $tag; publish crates only from the released commit"
 
-# shellcheck disable=SC1091 # sourced next to this script at run time
+# shellcheck disable=SC1091 # resolved from this checkout at run time
 source "$root/scripts/release-units.sh"
 units="$(release_units "$version")" || exit 1
 grammar_manifests=()
