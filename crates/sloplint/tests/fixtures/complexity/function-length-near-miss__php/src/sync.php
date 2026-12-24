@@ -103,5 +103,6 @@ function sync(array $items): int
     // batch 73
     $total += 73;
     $total += 74;
+    $total += 75;
     return $total;
 }

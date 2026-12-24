@@ -78,5 +78,6 @@ function sync(array $items): int
     $total += 73;
     $total += 74;
     $total += 75;
+    $total += 76;
     return $total;
 }

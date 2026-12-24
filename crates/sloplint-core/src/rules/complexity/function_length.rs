@@ -104,37 +104,44 @@ fn line_of(facts: &FileFacts<'_>, byte: usize) -> u32 {
     u32::try_from(line).unwrap_or(u32::MAX)
 }
 
+/// Byte where the body starts. The adapter points a bodiless declaration's body at its name.
+fn body_start(function: &Function<'_>) -> Option<usize> {
+    (function.body_start_byte != function.pos.byte).then_some(function.body_start_byte as usize)
+}
+
 /// First and last line of a triple-quoted string that opens the body.
 fn docstring(facts: &FileFacts<'_>, function: &Function<'_>) -> Option<(u32, u32)> {
-    // The adapter points a bodiless declaration's body at its name.
-    if function.body_start_byte == function.pos.byte {
-        return None;
-    }
-    let start = function.body_start_byte as usize;
+    let start = body_start(function)?;
     let body = facts.source.get(start..function.end_byte as usize)?;
+    let prefix = body
+        .find(|c| !matches!(c, 'r' | 'R' | 'u' | 'U'))
+        .filter(|&length| length <= 1)?;
+    let quoted = &body[prefix..];
     let quote = ["\"\"\"", "'''"]
         .into_iter()
-        .find(|quote| body.starts_with(quote))?;
-    let close = body[quote.len()..].find(quote)?;
+        .find(|quote| quoted.starts_with(quote))?;
+    let close = quoted[quote.len()..].find(quote)?;
     Some((
         line_of(facts, start),
-        line_of(facts, start + quote.len() + close),
+        line_of(facts, start + prefix + quote.len() + close),
     ))
 }
 
-/// Code lines of each function without the lines of the functions nested in it.
+/// Code lines of each function body without the lines of the functions nested in it.
 /// A nested function on a single line shares that line with its parent, so it stays counted.
 fn own_lengths(facts: &FileFacts<'_>) -> Vec<u32> {
     let code = CodeLines::of(facts);
     let functions = &facts.functions;
-    let mut lengths: Vec<u32> = functions
-        .iter()
-        .map(|function| {
-            let all = code.span(function.pos.line, function.end_line);
-            let doc = docstring(facts, function).map_or(0, |(first, last)| code.span(first, last));
-            all.saturating_sub(doc)
-        })
-        .collect();
+    let mut lengths = Vec::with_capacity(functions.len());
+    // Last line of each function that a nested function already took.
+    let mut taken = Vec::with_capacity(functions.len());
+    for function in functions {
+        // A closure without a body node is all body.
+        let first = body_start(function).map_or(function.pos.line, |start| line_of(facts, start));
+        let doc = docstring(facts, function).map_or(0, |(first, last)| code.span(first, last));
+        lengths.push(code.span(first, function.end_line).saturating_sub(doc));
+        taken.push(first.saturating_sub(1));
+    }
     let mut order: Vec<usize> = (0..functions.len()).collect();
     order.sort_by_key(|&index| {
         (
@@ -154,8 +161,11 @@ fn own_lengths(facts: &FileFacts<'_>) -> Vec<u32> {
         if let Some(&outer) = open.last()
             && function.end_line > function.pos.line
         {
-            let nested = code.span(function.pos.line, function.end_line);
-            lengths[outer] = lengths[outer].saturating_sub(nested);
+            // Sibling closures can share a line, which must leave the parent only once.
+            let first = function.pos.line.max(taken[outer] + 1);
+            let last = function.end_line.min(functions[outer].end_line);
+            lengths[outer] = lengths[outer].saturating_sub(code.span(first, last));
+            taken[outer] = taken[outer].max(last);
         }
         open.push(index);
     }
@@ -248,7 +258,7 @@ mod tests {
         line_starts(source)[line as usize - 1]
     }
 
-    /// A function whose name opens `first` and whose body ends with `last`.
+    /// A function whose name and body open on `first` and whose body ends with `last`.
     fn function<'s>(source: &'s str, name: &'s str, first: u32, last: u32) -> Function<'s> {
         let start = byte_of(source, first);
         Function {
@@ -275,7 +285,7 @@ mod tests {
             missing_annotations: Vec::new(),
             cognitive: 0,
             max_depth: 0,
-            body_start_byte: byte_of(source, first + 1),
+            body_start_byte: start + 1,
             end_byte: byte_of(source, last + 1),
             shadow_params: Vec::new(),
             deepest_line: first,
@@ -362,7 +372,53 @@ mod tests {
         let mut documented = function(source, "f", 1, 6);
         documented.body_start_byte = byte_of(source, 2) + 4;
         let lengths = own_lengths(&facts(Lang::Python, source, vec![documented], Vec::new()));
-        assert_eq!(lengths, [2]);
+        assert_eq!(lengths, [1]);
+    }
+
+    #[test]
+    fn a_prefixed_docstring_is_not_code() {
+        for prefix in ["r", "R", "u", "U"] {
+            let source = format!(
+                "def f():\n    {prefix}\"\"\"Summary.\n    Details.\n    \"\"\"\n    return 1\n"
+            );
+            let mut documented = function(&source, "f", 1, 5);
+            documented.body_start_byte = byte_of(&source, 2) + 4;
+            let lengths = own_lengths(&facts(Lang::Python, &source, vec![documented], Vec::new()));
+            assert_eq!(lengths, [1], "{prefix}");
+        }
+        let source = "def f():\n    rows = \"\"\"a\n    b\n    \"\"\"\n    return rows\n";
+        let mut assigned = function(source, "f", 1, 5);
+        assigned.body_start_byte = byte_of(source, 2) + 4;
+        let lengths = own_lengths(&facts(Lang::Python, source, vec![assigned], Vec::new()));
+        assert_eq!(lengths, [4]);
+    }
+
+    #[test]
+    fn signature_lines_and_their_comments_are_not_the_body() {
+        let source = "fn f(\n    // first\n    a: u32,\n    // second\n    b: u32,\n) -> u32 {\n    a + b\n}\n";
+        let mut split = function(source, "f", 1, 8);
+        split.body_start_byte = byte_of(source, 6) + 9;
+        let lengths = own_lengths(&facts(Lang::Rust, source, vec![split], Vec::new()));
+        assert_eq!(lengths, [3]);
+    }
+
+    #[test]
+    fn siblings_that_share_a_line_take_it_once() {
+        let source =
+            "fn outer() {\n    run(|| {\n        a();\n    }, || {\n        b();\n    });\n}\n";
+        let shared = byte_of(source, 4);
+        let mut first = function(source, "", 2, 4);
+        first.end_byte = shared + 5;
+        let mut second = function(source, "", 4, 6);
+        second.pos.byte = shared + 7;
+        second.body_start_byte = shared + 10;
+        let lengths = own_lengths(&facts(
+            Lang::Rust,
+            source,
+            vec![function(source, "outer", 1, 7), first, second],
+            Vec::new(),
+        ));
+        assert_eq!(lengths, [2, 3, 3]);
     }
 
     fn severities(lang: Lang, lines: u32) -> Vec<Severity> {

@@ -76,5 +76,6 @@ def sync(items)
   total += 74
   total += 75
   total += 76
+  total += 77
   total
 end
