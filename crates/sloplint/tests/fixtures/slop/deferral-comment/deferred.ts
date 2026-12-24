@@ -22,3 +22,9 @@ export function price(amount: number): number {
   // TODO: replace this with the tax service
   return amount * 1.1;
 }
+
+export function round(amount: number): number {
+  // Amounts are stored in cents.
+  // For now, round half up.
+  return Math.round(amount);
+}

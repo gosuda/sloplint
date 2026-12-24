@@ -24,3 +24,16 @@ export function label(kind: string): string {
   // The invocation is done for now and continues on a later call.
   return kind === "draft" ? "for now" : "final";
 }
+
+export function encode(value: number): string {
+  // Keep the existing format
+  // for now because older clients require it.
+  return value.toFixed(2);
+}
+
+export function decode(text: string): number {
+  // For now, accept only decimals. See [#482].
+  const value = Number(text);
+  // Temporary solution, tracked as [AUTH-12].
+  return Number.isNaN(value) ? 0 : value;
+}

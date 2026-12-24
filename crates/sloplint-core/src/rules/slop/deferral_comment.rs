@@ -24,16 +24,23 @@ impl FileRule for DeferralComment {
             if comments::is_directive(group[0].text) {
                 continue;
             }
-            let mut lines = group
-                .iter()
-                .flat_map(|comment| comments::lines(comment.text).map(move |line| (comment, line)));
             let mut deferral = None;
-            let tracked = lines.by_ref().any(|(comment, line)| {
-                if deferral.is_none() && defers(line) {
-                    deferral = Some(comment.pos);
+            let mut tracks = false;
+            let mut opens = true;
+            let mut previous_end = None;
+            for comment in group {
+                opens |=
+                    previous_end.is_some_and(|end: u32| end.saturating_add(1) < comment.pos.line);
+                previous_end = Some(comment.end_line);
+                for line in comments::lines(comment.text) {
+                    if deferral.is_none() && defers(line, opens) {
+                        deferral = Some(comment.pos);
+                    }
+                    tracks |= tracked(line);
+                    opens = line.ends_with(['.', '!', '?', ':']);
                 }
-                tracked(line)
-            });
+            }
+            let tracked = tracks;
             if let Some(pos) = deferral.filter(|_| !tracked) {
                 out.push(Finding::at(
                     facts,
@@ -48,7 +55,7 @@ impl FileRule for DeferralComment {
     }
 }
 
-fn defers(line: &str) -> bool {
+fn defers(line: &str, opens: bool) -> bool {
     const PHRASES: &[&[&str]] = &[
         &["in", "a", "real", "implementation"],
         &["in", "a", "real", "app"],
@@ -86,7 +93,7 @@ fn defers(line: &str) -> bool {
         .is_some_and(|(first, second)| {
             first.eq_ignore_ascii_case("for") && second.eq_ignore_ascii_case("now")
         });
-    leads
+    opens && leads
         || line.contains(". For now")
         || PHRASES.iter().any(|phrase| {
             words.windows(phrase.len()).any(|window| {
@@ -101,7 +108,7 @@ fn defers(line: &str) -> bool {
 fn tracked(line: &str) -> bool {
     line.contains("://")
         || line
-            .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ':'))
+            .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | ',' | ':'))
             .any(|token| {
                 let token = token.trim_end_matches(['.', ';']);
                 let number =
