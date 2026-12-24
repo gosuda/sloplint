@@ -225,6 +225,7 @@ pub static CATALOG: &[RuleInfo] = &[
     agent::unique_patch_anchors::INFO,
     complexity::boolean_params::INFO,
     complexity::cognitive_depth::INFO,
+    complexity::function_length::INFO,
     complexity::import_fan_out::INFO,
     complexity::mutable_span::INFO,
     complexity::nesting_depth::INFO,

@@ -1,0 +1,1 @@
+src/Sync.scala:2 info complexity/function-length
