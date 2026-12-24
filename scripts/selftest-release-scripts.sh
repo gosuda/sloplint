@@ -205,8 +205,8 @@ verify_tag() {
   bash "$here/verify-release.sh" tag "$1"
 }
 
-same='{"packages":[{"name":"sloplint","version":"0.1.0"},{"name":"sloplint-core","version":"0.1.0"}]}'
-mixed='{"packages":[{"name":"sloplint","version":"0.1.0"},{"name":"sloplint-core","version":"9.9.9"}]}'
+same='{"packages":[{"name":"sloplint","version":"0.1.0","dependencies":[{"name":"sloplint-core","path":"crates/sloplint-core"}]},{"name":"sloplint-core","version":"0.1.0","dependencies":[]}]}'
+mixed='{"packages":[{"name":"sloplint","version":"0.1.0","dependencies":[{"name":"sloplint-core","path":"crates/sloplint-core"}]},{"name":"sloplint-core","version":"9.9.9","dependencies":[]}]}'
 units="$work/units"
 grammars="$work/vendor"
 export STUB_UNITS="$units"
