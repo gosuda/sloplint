@@ -48,13 +48,17 @@ tag="v$version"
   || fail "HEAD is not tagged $tag; publish crates only from the released commit"
 
 # shellcheck disable=SC1091 # sourced next to this script at run time
-source "$(dirname "$0")/release-units.sh"
+source "$root/scripts/release-units.sh"
 units="$(release_units "$version")" || exit 1
 grammar_manifests=()
+grammar_names=()
 workspace_crates=()
 while IFS=$'\t' read -r kind first rest; do
   case "$kind" in
-    grammar) grammar_manifests+=("$first") ;;
+    grammar)
+      grammar_manifests+=("$first")
+      grammar_names+=("$rest")
+      ;;
     crate) workspace_crates+=("$first") ;;
     *) fail "unexpected release unit '$kind'" ;;
   esac
@@ -84,11 +88,7 @@ require_trusted_owner() {
     || fail "$1 on crates.io is owned by $owners, none of the sloplint owners $trusted_owners"
 }
 
-all_crates=()
-for manifest in "${grammar_manifests[@]}"; do
-  dir="${manifest%/Cargo.toml}"
-  all_crates+=("sloplint-grammar-${dir#vendor/tree-sitter-}")
-done
+all_crates=("${grammar_names[@]}")
 all_crates+=("${workspace_crates[@]}")
 for name in "${all_crates[@]}"; do
   case "$(registry_status "$name")" in
@@ -126,9 +126,8 @@ publish() {
   cargo publish "$@"
 }
 
-for manifest in "${grammar_manifests[@]}"; do
-  dir="${manifest%/Cargo.toml}"
-  publish "sloplint-grammar-${dir#vendor/tree-sitter-}" --manifest-path "$manifest"
+for i in "${!grammar_manifests[@]}"; do
+  publish "${grammar_names[$i]}" --manifest-path "${grammar_manifests[$i]}"
 done
 for name in "${workspace_crates[@]}"; do
   publish "$name" --locked -p "$name"
