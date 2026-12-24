@@ -1,0 +1,3 @@
+src/store.rb:1 info slop/not-implemented-stub
+src/store.rb:11 info slop/not-implemented-stub
+src/store.rb:5 info slop/not-implemented-stub
