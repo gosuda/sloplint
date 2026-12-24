@@ -57,8 +57,8 @@ fn two_location_captures_in_one_pattern_are_rejected() {
     let text = message(query);
     assert!(text.contains("pattern 1"), "names the pattern: {text}");
     assert!(
-        text.contains("captures @match 2 times"),
-        "names the anchor count: {text}"
+        text.contains("captures @match one or more times"),
+        "names the anchor multiplicity: {text}"
     );
 }
 
@@ -127,4 +127,42 @@ fn a_predicate_inside_a_string_is_not_a_predicate() {
 fn a_predicate_in_a_comment_is_not_a_predicate() {
     let query = "((call_expression function: (identifier) @match) ; (#typo? @match \"x\")\n)";
     CustomRules::compile(&[spec(query)]).expect("a commented predicate is data");
+}
+
+#[test]
+fn repeated_location_captures_are_rejected() {
+    let text = message("(arguments (identifier)+ @match)");
+    assert!(text.contains("pattern 1"), "names the pattern: {text}");
+    assert!(
+        text.contains("captures @match one or more times"),
+        "names the repetition: {text}"
+    );
+}
+
+#[test]
+fn optional_location_captures_are_rejected() {
+    let text = message("(arguments (identifier)? @match)");
+    assert!(text.contains("pattern 1"), "names the pattern: {text}");
+    assert!(
+        text.contains("captures @match zero or one times"),
+        "names the option: {text}"
+    );
+}
+
+#[test]
+fn alternatives_may_each_supply_the_single_location_capture() {
+    CustomRules::compile(&[spec("[(identifier) @match (field_identifier) @match]")])
+        .expect("each alternative supplies exactly one anchor");
+}
+
+#[test]
+fn comments_before_a_predicate_do_not_hide_it() {
+    let query = "((call_expression function: (identifier) @match) (; explanation\n #eq? @match \"send\"))";
+    CustomRules::compile(&[spec(query)]).expect("the supported commented predicate compiles");
+}
+
+#[test]
+fn a_comment_only_query_is_rejected() {
+    let text = message("; TODO");
+    assert!(text.contains("query has no patterns"), "names the empty query: {text}");
 }
