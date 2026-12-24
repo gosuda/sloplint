@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Strictness;
 use crate::facts::{Ambient, AmbientKind, FileFacts};
-use crate::finding::{Confidence, Finding, Level, Severity};
+use crate::finding::{Confidence, Finding, Level, Severity, source_column};
 use crate::lang::Lang;
 use crate::role::{RolePolicy, Shift};
 use crate::rules::{Build, Family, FileRule, Preset, RuleInfo, Settings};
@@ -165,9 +165,12 @@ impl FileRule for AmbientGlobalState {
         let mut joins = joins(facts);
         for site in &facts.ambient {
             if site.name == "_"
-                || !INFO
-                    .roles
-                    .eligible(facts.role, &facts.regions, site.pos.line)
+                || !INFO.roles.eligible_at(
+                    facts.role,
+                    &facts.regions,
+                    site.pos.line,
+                    source_column(&facts.line_starts, facts.source, site.pos),
+                )
             {
                 continue;
             }

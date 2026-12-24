@@ -348,7 +348,7 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         }
         let marker = self.hooks.call_marker(node, &self.make_cx());
         if let Some(role) = marker {
-            self.push_region(crate::hooks::region_of(node, role));
+            self.push_region(crate::hooks::region_of(self.src, node, role));
         }
         self.push_call(node);
         let blocking_sleep = self.hooks.blocking_sleep(node, &self.make_cx());

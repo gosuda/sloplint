@@ -330,7 +330,7 @@ impl RuleSet {
             let role = if file_wide {
                 facts.role
             } else {
-                facts.role_at_position(finding.line, finding.column)
+                role_at_position(facts.role, &facts.regions, finding.line, finding.column)
             };
             let shift = info.roles.shift(role);
             match shift.apply(finding.severity) {

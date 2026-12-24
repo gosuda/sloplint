@@ -84,6 +84,16 @@ impl RolePolicy {
     pub fn eligible(self, file_role: CodeRole, regions: &[RoleRegion], line: u32) -> bool {
         self.shift(role_at(file_role, regions, line)) != Shift::Off
     }
+
+    pub fn eligible_at(
+        self,
+        file_role: CodeRole,
+        regions: &[RoleRegion],
+        line: u32,
+        column: u32,
+    ) -> bool {
+        self.shift(role_at_position(file_role, regions, line, column)) != Shift::Off
+    }
 }
 
 pub fn role_at(file_role: CodeRole, regions: &[RoleRegion], line: u32) -> CodeRole {

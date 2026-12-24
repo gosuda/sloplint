@@ -71,7 +71,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             self.push_container(node.id(), container);
         }
         if let Some(role) = region {
-            self.push_region(attributed_region(node, leading, role));
+            self.push_region(attributed_region(self.src, node, leading, role));
         }
     }
 
@@ -538,18 +538,19 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
     }
 }
 
-pub(crate) fn region_of(n: tree_sitter::Node<'_>, role: CodeRole) -> RoleRegion {
+pub(crate) fn region_of(src: &str, n: tree_sitter::Node<'_>, role: CodeRole) -> RoleRegion {
     let start = n.start_position();
     let end = n.end_position();
     RoleRegion {
         start_line: narrow(start.row) + 1,
-        start_column: column(start.column),
+        start_column: column(src, start),
         end_line: narrow(end.row) + 1,
-        end_column: column(end.column),
+        end_column: column(src, end),
         role,
     }
 }
 pub(crate) fn attributed_region(
+    src: &str,
     item: tree_sitter::Node<'_>,
     leading: Option<tree_sitter::Node<'_>>,
     role: CodeRole,
@@ -564,15 +565,23 @@ pub(crate) fn attributed_region(
     let end = item.end_position();
     RoleRegion {
         start_line: narrow(start.row) + 1,
-        start_column: column(start.column),
+        start_column: column(src, start),
         end_line: narrow(end.row) + 1,
-        end_column: column(end.column),
+        end_column: column(src, end),
         role,
     }
 }
 
-/// Tree-sitter columns are byte offsets from the line start; one-based text
-/// columns keep the half-open end comparison consistent with the row.
-fn column(value: usize) -> u32 {
-    u32::try_from(value.saturating_add(1)).unwrap_or(u32::MAX)
+/// Tree-sitter columns are byte offsets from the line start. Regions use the
+/// one-based character columns that findings carry, so Unicode before an item
+/// cannot move its finding into or out of the item's span.
+fn column(src: &str, at: tree_sitter::Point) -> u32 {
+    let line = src.split('\n').nth(at.row).unwrap_or("");
+    let end = at.column.min(line.len());
+    let chars = match line.get(..end) {
+        Some(prefix) if prefix.is_ascii() => end,
+        Some(prefix) => prefix.chars().count(),
+        None => line.chars().count(),
+    };
+    u32::try_from(chars.saturating_add(1)).unwrap_or(u32::MAX)
 }

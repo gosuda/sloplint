@@ -128,7 +128,7 @@ fn abstraction_sites<'a>(files: &[WorldFile<'a>]) -> Sites<'a> {
         for site in &file.facts.abstractions {
             if !INFO
                 .roles
-                .eligible(file.facts.role, &file.facts.regions, site.line)
+                .eligible_at(file.facts.role, &file.facts.regions, site.line, site.column)
             {
                 continue;
             }

@@ -5,14 +5,13 @@
 //! the same declarations split across two lines reported differently.
 
 use sloplint_core::lang::Lang;
-use sloplint_core::role::CodeRole;
+use sloplint_core::role::{CodeRole, role_at_position};
 
 use super::support::run_clean;
 
 fn role(source: &str, line: u32, column: u32) -> CodeRole {
-    run_clean(Lang::Rust, "src/lib.rs", source)
-        .facts
-        .role_at_position(line, column)
+    let facts = run_clean(Lang::Rust, "src/lib.rs", source).facts;
+    role_at_position(facts.role, &facts.regions, line, column)
 }
 
 #[test]

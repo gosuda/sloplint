@@ -99,11 +99,13 @@ fn the_reverse_order_reports_the_exported_item() {
 
 #[test]
 fn a_non_ascii_prefix_keeps_the_site_decision() {
-    let body = "/*\u{e9}*/ #[test] fn ok() {} pub fn handle() {}\n";
+    let body = "/*\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}*/ #[test] fn ok() {} pub fn handle() {}\n";
     let (_tmp, root) = project(body);
-    let found = sites(&root);
-    assert_eq!(found.len(), 1, "one finding: {found:?}");
-    assert_eq!(found[0].0, 1, "on the only line");
+    assert_eq!(
+        sites(&root),
+        vec![expected_site(body)],
+        "Unicode before the items does not move handle into the test region"
+    );
     assert!(execute(&root).failed);
 }
 
@@ -137,4 +139,36 @@ fn cold_and_warm_runs_agree_on_the_site() {
         warm.report.findings, cold.report.findings,
         "a warm run must equal the cold one"
     );
+}
+
+#[test]
+fn a_mixed_line_definition_counts_in_a_world_rule() {
+    const HOMONYM: &str = "grep/homonym-definitions";
+    for (context, mixed) in [
+        ("mixed", "#[test] fn ok() {} pub fn reconcile_ledger() {}
+"),
+        ("split", "#[test] fn ok() {}
+pub fn reconcile_ledger() {}
+"),
+    ] {
+        let (_tmp, root) = project("");
+        for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+            put(&root, name, "pub fn reconcile_ledger() {}
+");
+        }
+        put(&root, "e.rs", mixed);
+        let mut options = options(&root, None);
+        options.strictness = Some(Strictness::Strict);
+        options.rule_filter = sloplint_core::RuleFilter(vec![
+            sloplint_core::RulePattern::parse(HOMONYM).expect("homonym pattern parses"),
+        ]);
+        let report = sloplint::run(&options).unwrap_or_else(|e| panic!("run failed: {e}"));
+        assert_eq!(
+            report.findings.len(),
+            1,
+            "{context}: the production definition beside the test counts toward min_files: {:?}",
+            report.findings
+        );
+        assert_eq!(report.findings[0].rule.as_ref(), HOMONYM, "{context}");
+    }
 }
