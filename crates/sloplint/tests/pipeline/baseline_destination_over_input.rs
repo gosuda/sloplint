@@ -117,3 +117,17 @@ fn a_check_run_still_analyzes_the_named_baseline_path() {
         "a check run still analyzes the named baseline path"
     );
 }
+
+#[test]
+fn a_missing_manifest_destination_is_refused_before_creation() {
+    let (_tmp, root) = project("package.json");
+
+    let Err(RunError::BaselineIsInput { role, .. }) = run(&record_options(&root)) else {
+        panic!("a missing manifest destination must be refused");
+    };
+    assert_eq!(role, "manifest");
+    assert!(
+        !root.join("package.json").exists(),
+        "the refusal creates no file at the destination"
+    );
+}
