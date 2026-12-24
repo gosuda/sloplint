@@ -102,21 +102,23 @@ fn a_data_destination_is_excluded_from_the_run() {
 }
 
 #[test]
-fn a_missing_data_destination_with_a_source_extension_is_allowed() {
+fn a_missing_data_destination_with_a_source_extension_is_refused() {
     let (_tmp, root) = project("testdata/ledger.rs");
     fs::create_dir_all(root.join("testdata")).unwrap_or_else(|e| panic!("mkdir: {e}"));
 
-    run(&record_options(&root)).unwrap_or_else(|e| panic!("first record: {e}"));
-    run(&record_options(&root)).unwrap_or_else(|e| panic!("second record: {e}"));
+    let Err(RunError::BaselineIsInput { role, .. }) = run(&record_options(&root)) else {
+        panic!("a data-glob path that looks like a source must be refused");
+    };
+    assert_eq!(role, "source");
     assert!(
-        root.join("testdata/ledger.rs").exists(),
-        "the data destination is written even though its extension looks like a source"
+        !root.join("testdata/ledger.rs").exists(),
+        "the refusal creates no file at the destination"
     );
 }
 
 #[test]
 fn a_data_baseline_does_not_fail_its_own_ratchet_skip_gate() {
-    let (_tmp, root) = project("testdata/ledger.rs");
+    let (_tmp, root) = project("testdata/ledger.json");
     fs::create_dir_all(root.join("testdata")).unwrap_or_else(|e| panic!("mkdir: {e}"));
     let mut record = record_options(&root);
     record.mode = Some(Mode::Ratchet);
@@ -135,7 +137,7 @@ fn a_data_baseline_does_not_fail_its_own_ratchet_skip_gate() {
 }
 
 #[test]
-fn a_missing_excluded_destination_with_a_source_extension_is_allowed() {
+fn a_missing_excluded_destination_with_a_source_extension_is_refused() {
     let (_tmp, root) = project("excluded/ledger.rs");
     fs::write(
         root.join("sloplint.toml"),
@@ -144,11 +146,13 @@ fn a_missing_excluded_destination_with_a_source_extension_is_allowed() {
     .unwrap_or_else(|e| panic!("write config: {e}"));
     fs::create_dir_all(root.join("excluded")).unwrap_or_else(|e| panic!("mkdir excluded: {e}"));
 
-    run(&record_options(&root)).unwrap_or_else(|e| panic!("first record: {e}"));
-    run(&record_options(&root)).unwrap_or_else(|e| panic!("second record: {e}"));
+    let Err(RunError::BaselineIsInput { role, .. }) = run(&record_options(&root)) else {
+        panic!("an excluded path that looks like a source must be refused");
+    };
+    assert_eq!(role, "source");
     assert!(
-        root.join("excluded/ledger.rs").exists(),
-        "the excluded destination is written even though its extension looks like a source"
+        !root.join("excluded/ledger.rs").exists(),
+        "the refusal creates no file at the destination"
     );
 }
 

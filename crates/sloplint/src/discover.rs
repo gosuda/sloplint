@@ -94,17 +94,6 @@ pub(crate) fn destination_role(
     let Some(rel) = normalize_rel_path(relative) else {
         return Ok(None);
     };
-    let pruned: Vec<String> = config
-        .project
-        .exclude
-        .iter()
-        .chain(&config.project.extend_exclude)
-        .cloned()
-        .collect();
-    let excludes = glob_set(&pruned, "project.exclude", Separators::Any)?;
-    if is_excluded_path(&rel, &excludes) {
-        return Ok(None);
-    }
     let data = glob_set(
         &config.project.data_globs,
         "project.data_globs",
@@ -113,20 +102,7 @@ pub(crate) fn destination_role(
     if manifest_boundary(relative, &data).is_some() {
         return Ok(Some("manifest"));
     }
-    Ok(match decide_file_name(relative, config, &data) {
-        NameDecision::Analyze { .. } => Some("source"),
-        NameDecision::Skipped(_) | NameDecision::Ignored => None,
-    })
-}
-
-fn is_excluded_path(rel: &str, excludes: &GlobSet) -> bool {
-    if excludes.is_match(rel) {
-        return true;
-    }
-    rel.bytes()
-        .enumerate()
-        .filter(|(_, byte)| *byte == b'/')
-        .any(|(index, _)| excludes.is_match(&rel[..index]))
+    Ok(enabled_lang(&rel, config).map(|_| "source"))
 }
 
 #[derive(Default)]
