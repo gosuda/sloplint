@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::Strictness;
 use crate::facts::{FileFacts, Function};
 use crate::finding::{Confidence, Finding, Level, Severity};
+use crate::lang::Lang;
 use crate::role::{RolePolicy, Shift};
 use crate::rules::{Build, Family, FileRule, Preset, RuleInfo, Settings, Thresholds};
 use crate::rules::{parse_options, threshold_options};
@@ -71,19 +72,28 @@ fn owns_signature(function: &Function<'_>) -> bool {
         && (!declared_only || function.is_trait_item)
 }
 
+/// Declared parameters that a caller can pass by position.
+fn declared(lang: Lang, function: &Function<'_>) -> usize {
+    let mut count = 0;
+    let mut pattern: Option<&str> = None;
+    // A keyword-only parameter cannot be passed in the wrong position.
+    for param in function.params.iter().filter(|param| !param.keyword_only) {
+        // The Rust adapter emits one entry per name a pattern binds, all with the pattern's type slice.
+        let same_pattern = lang == Lang::Rust
+            && matches!((pattern, param.ty), (Some(seen), Some(ty)) if std::ptr::eq(seen, ty));
+        count += usize::from(!same_pattern);
+        pattern = param.ty;
+    }
+    count
+}
+
 impl FileRule for ParamCount {
     fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
         for function in &facts.functions {
             if !owns_signature(function) {
                 continue;
             }
-            // A keyword-only parameter cannot be passed in the wrong position.
-            let positional = function
-                .params
-                .iter()
-                .filter(|param| !param.keyword_only)
-                .count();
-            let count = u32::try_from(positional).unwrap_or(u32::MAX);
+            let count = u32::try_from(declared(facts.lang, function)).unwrap_or(u32::MAX);
             let Some(severity) = self.thresholds.grade(count) else {
                 continue;
             };
@@ -220,6 +230,23 @@ mod tests {
             param.keyword_only = true;
         }
         assert!(severities(vec![named]).is_empty());
+    }
+
+    #[test]
+    fn names_bound_by_one_rust_pattern_are_one_parameter() {
+        let tuple = "(u8, u8, u8, u8, u8, u8, u8, u8)";
+        let mut destructured = taking(8);
+        for param in &mut destructured.params {
+            param.ty = Some(tuple);
+        }
+        assert_eq!(declared(Lang::Rust, &destructured), 1);
+        // Go writes `a, b, c int` for three parameters that share one type.
+        assert_eq!(declared(Lang::Go, &destructured), 8);
+        let types = "u8 u8";
+        let mut plain = taking(2);
+        plain.params[0].ty = Some(&types[..2]);
+        plain.params[1].ty = Some(&types[3..]);
+        assert_eq!(declared(Lang::Rust, &plain), 2);
     }
 
     #[test]

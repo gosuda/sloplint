@@ -2,6 +2,10 @@ pub fn connect(host: &str, port: &str, user: &str, password: &str, database: &st
     host.len() + port.len() + user.len() + password.len() + database.len() + schema.len() + timezone.len()
 }
 
+pub fn open_session((host, port, user, password, database, schema, timezone, region): (u8, u8, u8, u8, u8, u8, u8, u8), retries: u8) -> u8 {
+    host + port + user + password + database + schema + timezone + region + retries
+}
+
 pub struct Remote;
 
 impl Connector for Remote {
