@@ -352,7 +352,7 @@ pub fn site_identity(starts: &[u32], source: &str, line: u32, context: &str) -> 
     Box::from(hasher.finalize().to_hex().as_str())
 }
 
-/// Index the full-line identity of every clipped line once. Rules can create
+/// Index every line whose preview cannot identify it once. Rules can create
 /// many findings on one long line; each lookup then reuses the same identity
 /// instead of scanning the line again.
 pub fn line_identity_index(
@@ -361,10 +361,7 @@ pub fn line_identity_index(
 ) -> std::collections::HashMap<u32, Box<str>> {
     (1..=u32::try_from(starts.len()).unwrap_or(u32::MAX))
         .filter_map(|line| {
-            let (start, end) = line_span(starts, source, line)?;
-            if end.saturating_sub(start) <= MAX_CONTEXT_CHARS {
-                return None;
-            }
+            line_span(starts, source, line)?;
             let context = line_context(starts, source, line);
             let identity = site_identity(starts, source, line, &context);
             (!identity.is_empty()).then_some((line, identity))
@@ -707,6 +704,23 @@ mod tests {
         assert_ne!(
             handle, process,
             "a rename past the preview must change the identity"
+        );
+    }
+
+    #[test]
+    fn the_identity_index_matches_short_control_lines() {
+        let source = "/*a\rb*/ pub fn handle() {}\n";
+        let starts = line_starts(source);
+        let context = line_context(&starts, source, 1);
+        let direct = site_identity(&starts, source, 1, &context);
+        assert!(
+            !direct.is_empty(),
+            "the preview strips the carriage return that normalization keeps as a space"
+        );
+        assert_eq!(
+            line_identity_index(&starts, source).get(&1),
+            Some(&direct),
+            "indexed and on-demand identities must agree"
         );
     }
 
