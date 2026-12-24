@@ -3,7 +3,7 @@
 //! The grammar wraps every top-level `import` and `export` in an `import_or_export` node,
 //! so the barrel check has to look through that wrapper to see the exports.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::lang::Lang;
 
 /// The re-export target candidates of `source` analyzed as `lib/shapes.dart`, or `None` when

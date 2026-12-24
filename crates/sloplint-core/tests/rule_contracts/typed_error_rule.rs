@@ -6,7 +6,7 @@ use sloplint_core::lang::Lang;
 use sloplint_core::suppress::RulePattern;
 use sloplint_core::{Config, FileFacts, Finding, RuleFilter, RuleSet, Strictness};
 
-use crate::support::{facts_for, function, pos_of};
+use super::support::{facts_for, function, pos_of};
 
 const SWIFT: &str = "\
 public func load() throws {}

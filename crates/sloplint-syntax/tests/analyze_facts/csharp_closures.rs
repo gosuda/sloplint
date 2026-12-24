@@ -1,6 +1,6 @@
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 fn closure_param_names(source: &str) -> Vec<&str> {
     let analysis = run_clean(Lang::CSharp, "case.cs", source);

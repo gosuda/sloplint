@@ -4,7 +4,7 @@
 //! The metric formula is the one in `cognitive_depth.rs`: a top-level `if` costs `0`
 //! and opens a level, so an `if` nested in an `if` scores `0 + 2` at depth `2`.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::lang::Lang;
 
 const SOURCE: &str = "struct T {

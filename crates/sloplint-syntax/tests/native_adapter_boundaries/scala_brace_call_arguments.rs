@@ -1,7 +1,7 @@
 //! A Scala call written with braces (`Future { ... }`, `xs.map { case ... }`) has one
 //! argument: the whole block. Its statements and case clauses are not separate arguments.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::facts::ArgShape;
 use sloplint_core::lang::Lang;
 

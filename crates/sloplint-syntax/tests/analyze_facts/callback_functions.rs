@@ -5,7 +5,7 @@
 use sloplint_core::facts::{AmbientKind, Visibility};
 use sloplint_core::lang::Lang;
 
-use crate::support::run_clean;
+use super::support::run_clean;
 
 const NESTED: &str = "function outer() {\nitems.forEach((x) => {\nif (x) {\nfor (const y of x) {\nif (y) {\ny();\n}\n}\n}\n});\n}\n";
 

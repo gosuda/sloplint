@@ -553,7 +553,7 @@ fn fs_capability_skip_fails_when_required() {
         let mut command = std::process::Command::new(&exe);
         command
             .args([
-                "fs_capability_gate_probe",
+                "analysis_boundaries::fs_capability_gate_probe",
                 "--exact",
                 "--ignored",
                 "--test-threads=1",

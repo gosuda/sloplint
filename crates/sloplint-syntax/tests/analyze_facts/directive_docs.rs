@@ -4,7 +4,7 @@
 
 use sloplint_core::lang::Lang;
 
-use crate::support::{run, run_clean};
+use super::support::{run, run_clean};
 
 const DIRECTIVE_ABOVE_DOC: &str = "\
 // sloplint-allow(slop/echo-comment): the name is the contract

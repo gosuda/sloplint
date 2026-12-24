@@ -4,7 +4,7 @@
 //! first position can only be a message, because every delta overload starts with a
 //! floating-point value.
 
-use crate::support::with_facts;
+use super::support::with_facts;
 use sloplint_core::lang::Lang;
 
 const SOURCE: &str = "class T {

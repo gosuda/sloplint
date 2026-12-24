@@ -89,7 +89,7 @@ mod sole_call_forwarding;
 #[path = "analyze_facts/starlark_scopes.rs"]
 mod starlark_scopes;
 #[path = "analyze_facts/support.rs"]
-mod support;
+pub(crate) mod support;
 #[path = "analyze_facts/swift_scopes.rs"]
 mod swift_scopes;
 #[path = "analyze_facts/swift_throws.rs"]
