@@ -7,7 +7,7 @@ use crate::rules::{Build, EmptyOptions, FileRule, RuleInfo, Settings, parse_opti
 
 pub(crate) const INFO: RuleInfo = RuleInfo {
     id: "slop/comment-noise",
-    summary: "decorative dividers, empty comments and narration that repeats the next operation",
+    summary: "decorative dividers, empty comments, markers for omitted code and narration that repeats the next operation",
     why: "Decoration and filler make it harder to find comments that explain a constraint.",
     build: Build::File(build),
     ..step_comment::INFO
@@ -96,6 +96,12 @@ fn classify(
     if lines.next().is_some() || step_comment::is_heading(text) {
         return None;
     }
+    if elision(text) {
+        return Some((
+            "comment stands in for omitted code",
+            "restore the omitted code or remove the marker",
+        ));
+    }
     if filler(text) {
         return Some((
             "empty placeholder or transition",
@@ -106,6 +112,76 @@ fn classify(
         "comment restates the next operation",
         "omit the repetition or explain why the operation is necessary",
     ))
+}
+
+fn elision(text: &str) -> bool {
+    const SUBJECTS: &[&str] = &[
+        "code",
+        "implementation",
+        "logic",
+        "file",
+        "class",
+        "function",
+        "functions",
+        "method",
+        "methods",
+        "imports",
+        "fields",
+        "cases",
+        "handlers",
+        "tests",
+    ];
+    const REMAINDERS: &[&str] = &["rest", "remainder", "remaining", "existing", "previous"];
+    const DOTTED_REMAINDERS: &[&str] = &["other", "more", "same"];
+    const STATES: &[&str] = &[
+        "unchanged",
+        "unmodified",
+        "same",
+        "before",
+        "omitted",
+        "here",
+        "brevity",
+    ];
+    const GLUE: &[&str] = &[
+        "the",
+        "of",
+        "your",
+        "this",
+        "all",
+        "and",
+        "as",
+        "is",
+        "are",
+        "for",
+        "remain",
+        "remains",
+        "stay",
+        "stays",
+        "goes",
+        "go",
+        "continues",
+        "kept",
+    ];
+    let dotted = text.starts_with("...") || text.starts_with('…');
+    let (mut subject, mut remainder, mut state) = (false, false, false);
+    for word in text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        let word = word.to_ascii_lowercase();
+        let word = word.as_str();
+        let names = SUBJECTS.contains(&word);
+        let remains = REMAINDERS.contains(&word) || dotted && DOTTED_REMAINDERS.contains(&word);
+        let settles = STATES.contains(&word);
+        subject |= names;
+        remainder |= remains;
+        state |= settles;
+        let known = names || remains || settles;
+        if !known && !GLUE.contains(&word) {
+            return false;
+        }
+    }
+    subject && remainder && (dotted || state)
 }
 
 fn filler(text: &str) -> bool {

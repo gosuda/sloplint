@@ -7,5 +7,8 @@ noise.ts:27 info slop/comment-noise
 noise.ts:3 info slop/comment-noise
 noise.ts:31 info slop/comment-noise
 noise.ts:35 info slop/comment-noise
+noise.ts:41 info slop/comment-noise
+noise.ts:46 info slop/comment-noise
 noise.ts:5 info slop/comment-noise
+noise.ts:51 info slop/comment-noise
 noise.ts:9 info slop/comment-noise

@@ -40,3 +40,12 @@ export function reset(clearCache: () => void): void {
   clearCache();
   // Load the config
 }
+
+export function trim(totals: number[], limit: number): number[] {
+  // Existing code
+  const kept = totals.slice(0, limit);
+  // ... other callers pass a sorted list
+  // The rest of the list is dropped by design.
+  // Existing code handles null here
+  return kept;
+}
