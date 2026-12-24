@@ -1,0 +1,4 @@
+disabled.ts:10 info slop/commented-out-code
+disabled.ts:14 info slop/commented-out-code
+disabled.ts:2 info slop/commented-out-code
+disabled.ts:5 info slop/commented-out-code

@@ -1,0 +1,2 @@
+src/pricing.py:2 info slop/commented-out-code
+src/pricing.py:6 info slop/commented-out-code
