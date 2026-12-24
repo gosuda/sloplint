@@ -54,7 +54,7 @@ impl FileRule for NotImplementedStub {
             let Some(statement) = statement::sole(facts, function) else {
                 continue;
             };
-            if admits(&statement, abstract_idiom(facts.lang, function)) {
+            if admits(&statement, facts.lang, function.is_method) {
                 out.push(Finding::at(
                     facts,
                     function.pos,
@@ -77,11 +77,6 @@ fn label(function: &Function<'_>) -> String {
     } else {
         format!("`{}`", function.name)
     }
-}
-
-/// Python and Ruby declare an abstract method by raising a bare error class.
-fn abstract_idiom(lang: Lang, function: &Function<'_>) -> bool {
-    matches!(lang, Lang::Python | Lang::Ruby) && function.is_method
 }
 
 const PHRASES: [&[&str]; 7] = [
@@ -127,12 +122,16 @@ fn marks(callee: &str) -> bool {
             .any(|words| identifier_words(last).eq(words.iter().copied()))
 }
 
-/// An unqualified capitalized callee builds a value. A macro such as `Fail!` does not.
-fn constructs(callee: &str) -> bool {
-    callee.starts_with(char::is_uppercase) && !callee.contains(['.', ':', '!'])
+/// A capitalized callee builds a value. A macro such as `Fail!` does not.
+/// Go and C# capitalize functions too, and C# builds only with `new`.
+fn constructs(lang: Lang, callee: &str) -> bool {
+    let last = callee.rsplit(['.', ':']).next().unwrap_or_default();
+    !matches!(lang, Lang::Go | Lang::CSharp)
+        && last.starts_with(char::is_uppercase)
+        && !last.ends_with('!')
 }
 
-fn admits(statement: &str, abstract_idiom: bool) -> bool {
+fn admits(statement: &str, lang: Lang, method: bool) -> bool {
     if statement == "???" {
         return true;
     }
@@ -145,6 +144,8 @@ fn admits(statement: &str, abstract_idiom: bool) -> bool {
     if raises {
         let parts = statement::parts(statement);
         let named = parts.names.iter().any(|name| says(name));
+        // Python and Ruby declare an abstract method by raising a bare error class.
+        let abstract_idiom = method && matches!(lang, Lang::Python | Lang::Ruby);
         return quotes(&parts) || named && !abstract_idiom;
     }
     let returned = statement.strip_prefix("return ").map(statement::last_value);
@@ -152,7 +153,7 @@ fn admits(statement: &str, abstract_idiom: bool) -> bool {
     let Some(callee) = parts.callees.first().filter(|_| parts.call) else {
         return false;
     };
-    let quoted = quotes(&parts) && !constructs(callee);
+    let quoted = quotes(&parts) && !constructs(lang, callee);
     if returned.is_some() {
         // A name beside the literal makes the function a message builder.
         let path = callee.split(['.', ':']).filter(|name| !name.is_empty());
@@ -171,6 +172,11 @@ fn quotes(parts: &statement::Parts<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::admits;
+    use crate::lang::Lang;
+
+    fn stub(statement: &str) -> bool {
+        admits(statement, Lang::Kotlin, false)
+    }
 
     #[test]
     fn raising_forms_admit() {
@@ -185,7 +191,7 @@ mod tests {
             "throw new IllegalStateException(\"Not supported yet.\")",
             "throw logger.notImplementedYet(\"SubjectConfirmationData\")",
         ] {
-            assert!(admits(statement, false), "{statement}");
+            assert!(stub(statement), "{statement}");
         }
     }
 
@@ -202,12 +208,9 @@ mod tests {
             "Box::pin(async { todo!() })",
             "panic!(\"flush is not implemented\")",
             "logger.warn(\"reviewers are not implemented yet\")",
-            "http.Error(w, \"Not implemented\", http.StatusNotImplemented)",
-            "Console.WriteLine(\"not implemented\")",
-            "log.Println(\"TODO: write to disk\")",
             "???",
         ] {
-            assert!(admits(statement, false), "{statement}");
+            assert!(stub(statement), "{statement}");
         }
     }
 
@@ -218,7 +221,7 @@ mod tests {
             "return nil, errors.New(\"not implemented\")",
             "return 0, \"\", fmt.Errorf(\"TODO: implement\")",
         ] {
-            assert!(admits(statement, false), "{statement}");
+            assert!(admits(statement, Lang::Go, false), "{statement}");
         }
         for statement in [
             "return fmt.Errorf(\"%s is not implemented\", feature)",
@@ -226,11 +229,35 @@ mod tests {
             "return \"Rollback is not implemented for \" + type",
             "return \"not implemented\"",
             "return new IllegalStateException(\"not implemented\")",
-            "return IllegalStateException(\"not implemented\")",
             "return NotImplemented",
             "return errors.New(\"not implemented\"), nil",
         ] {
-            assert!(!admits(statement, false), "{statement}");
+            assert!(!admits(statement, Lang::Go, false), "{statement}");
+        }
+    }
+
+    #[test]
+    fn a_capitalized_callee_constructs_outside_go_and_csharp() {
+        for statement in [
+            "IllegalStateException(\"$what is not implemented\")",
+            "return IllegalStateException(\"not implemented\")",
+            "return java.lang.IllegalStateException(\"not implemented\")",
+            "errors.StoreError(\"not implemented\")",
+            "Err(\"flush is not implemented\".to_string())",
+        ] {
+            assert!(!stub(statement), "{statement}");
+        }
+        for (lang, statement) in [
+            (
+                Lang::Go,
+                "http.Error(w, \"Not implemented\", http.StatusNotImplemented)",
+            ),
+            (Lang::Go, "return NewError(\"not implemented\")"),
+            (Lang::Go, "log.Println(\"TODO: write to disk\")"),
+            (Lang::CSharp, "Console.WriteLine(\"not implemented\")"),
+            (Lang::Rust, "Fail!(\"not implemented\")"),
+        ] {
+            assert!(admits(statement, lang, false), "{statement}");
         }
     }
 
@@ -249,23 +276,27 @@ mod tests {
             "throw new Error(\"cannot implement edge cases here\")",
             "raise ArgumentError, \"todo_list is empty\"",
             "lazy { TODO() }",
-            "IllegalStateException(\"$what is not implemented\")",
-            "Err(\"flush is not implemented\".to_string())",
         ] {
-            assert!(!admits(statement, false), "{statement}");
+            assert!(!stub(statement), "{statement}");
         }
     }
 
     #[test]
     fn bare_error_class_is_the_abstract_idiom() {
-        assert!(!admits("raise NotImplementedError", true));
-        assert!(!admits(
-            "raise NotImplementedError, \"The base class is not for direct use\"",
-            true
-        ));
-        assert!(admits(
-            "raise NotImplementedError(\"not implemented yet\")",
-            true
-        ));
+        for lang in [Lang::Python, Lang::Ruby] {
+            assert!(!admits("raise NotImplementedError", lang, true));
+            assert!(admits("raise NotImplementedError", lang, false));
+            assert!(!admits(
+                "raise NotImplementedError, \"The base class is not for direct use\"",
+                lang,
+                true
+            ));
+            assert!(admits(
+                "raise NotImplementedError(\"not implemented yet\")",
+                lang,
+                true
+            ));
+        }
+        assert!(admits("throw NotImplementedError()", Lang::Kotlin, true));
     }
 }

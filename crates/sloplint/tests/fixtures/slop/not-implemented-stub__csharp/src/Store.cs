@@ -8,4 +8,9 @@ public class Store
     }
 
     public void Save(string key, string value) => throw new NotImplementedException("later");
+
+    public void Flush()
+    {
+        Console.WriteLine("Flush is not implemented");
+    }
 }

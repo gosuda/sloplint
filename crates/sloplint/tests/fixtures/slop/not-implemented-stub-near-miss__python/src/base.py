@@ -1,3 +1,6 @@
+from . import errors
+
+
 class Reader:
     def read(self, path):
         """Subclasses return the document at path."""
@@ -9,6 +12,10 @@ class Reader:
 
 def not_implemented(feature):
     return RuntimeError(f"{feature} is not implemented")
+
+
+def store_error():
+    return errors.StoreError("not implemented")
 
 
 def load(path, log):

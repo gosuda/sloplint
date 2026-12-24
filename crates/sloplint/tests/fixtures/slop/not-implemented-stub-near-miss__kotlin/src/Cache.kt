@@ -9,6 +9,8 @@ fun missingFeature(what: String): IllegalStateException =
 
 fun notImplemented(): Nothing = throw NotImplementedError()
 
+fun unsupported(): Exception = java.lang.IllegalStateException("not implemented")
+
 fun remove(key: String) {
     throw UnsupportedOperationException()
 }
