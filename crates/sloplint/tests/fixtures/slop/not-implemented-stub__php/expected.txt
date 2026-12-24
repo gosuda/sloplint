@@ -1,0 +1,2 @@
+src/store.php:3 info slop/not-implemented-stub
+src/store.php:8 info slop/not-implemented-stub

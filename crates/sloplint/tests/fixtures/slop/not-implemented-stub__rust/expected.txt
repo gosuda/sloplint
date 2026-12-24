@@ -1,0 +1,3 @@
+src/store.rs:1 info slop/not-implemented-stub
+src/store.rs:5 info slop/not-implemented-stub
+src/store.rs:9 info slop/not-implemented-stub

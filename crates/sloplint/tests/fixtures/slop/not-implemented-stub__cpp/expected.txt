@@ -1,0 +1,2 @@
+src/store.cpp:4 info slop/not-implemented-stub
+src/store.cpp:8 info slop/not-implemented-stub
