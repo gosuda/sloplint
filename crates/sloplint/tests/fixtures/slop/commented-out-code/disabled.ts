@@ -17,3 +17,8 @@ export function legacyTotal(prices: number[]): number {
 }
 */
 export const version = 2;
+
+export function next(queue: number[]): number | undefined {
+  // throw new Error(queue.join(","));
+  return queue.shift();
+}

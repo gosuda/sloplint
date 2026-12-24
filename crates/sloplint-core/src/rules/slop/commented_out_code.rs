@@ -35,7 +35,10 @@ impl FileRule for CommentedOutCode {
                 .iter()
                 .flat_map(|comment| comments::lines(comment.text))
             {
-                if comments::protected(line) || !(statement(line) || fragment(line)) {
+                if comments::protected(line)
+                    || illustrates(line)
+                    || !(statement(line) || fragment(line))
+                {
                     prose = true;
                     break;
                 }
@@ -69,19 +72,37 @@ fn call(text: &str) -> bool {
     })
 }
 
+fn illustrates(line: &str) -> bool {
+    line.contains("://") || line.contains("...") || line.contains('…')
+}
+
+fn code_head(head: &str) -> bool {
+    const GLUE: &[&str] = &[
+        "a", "an", "the", "to", "as", "of", "is", "or", "and", "in", "on", "like", "with", "see",
+        "same", "use", "uses", "call", "calls",
+    ];
+    let mut tokens = head.split_whitespace().rev();
+    tokens.next().is_some()
+        && tokens.clone().count() <= 2
+        && tokens
+            .all(|token| token.chars().all(|c| c.is_ascii_lowercase()) && !GLUE.contains(&token))
+}
+
 fn statement(line: &str) -> bool {
-    if line.contains("://") || line.contains("...") || line.contains('…') {
-        return false;
-    }
     if let Some(header) = line.strip_suffix('{') {
         return header.trim_end().ends_with(')');
     }
     if let Some(body) = line.strip_suffix(';') {
         let body = body.trim_end();
-        return body.ends_with(')')
-            || body.split_once('=').is_some_and(|(target, value)| {
-                !target.trim().is_empty() && !value.trim().is_empty()
-            });
+        return match body.split_once('=') {
+            Some((target, value)) => !target.trim().is_empty() && !value.trim().is_empty(),
+            None => {
+                body.ends_with(')')
+                    && body
+                        .split_once('(')
+                        .is_some_and(|(head, _)| code_head(head))
+            }
+        };
     }
     if call(line) {
         return true;

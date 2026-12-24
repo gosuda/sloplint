@@ -14,3 +14,12 @@ export function total(prices: number[]): number {
 
 // See https://example.com/pricing?mode=sum;
 export const version = 2;
+
+export function merge(defaults: object, extra: object): object {
+  // Equivalent to assign(defaults, extra);
+
+  // const options = {
+  //   ...defaults,
+  // };
+  return { ...defaults, ...extra };
+}
