@@ -100,3 +100,20 @@ fn a_data_destination_is_excluded_from_the_run() {
     let checked = run(&check_options(&root)).unwrap_or_else(|e| panic!("check: {e}"));
     assert_eq!(checked.summary.skipped, 1);
 }
+
+#[test]
+fn a_check_run_still_analyzes_the_named_baseline_path() {
+    let (_tmp, root) = project("src/app.rs");
+    let app = root.join("src/app.rs");
+    fs::write(&app, "pub fn handle(flag: bool) {}\n")
+        .unwrap_or_else(|e| panic!("write app: {e}"));
+
+    let checked = run(&check_options(&root)).unwrap_or_else(|e| panic!("check: {e}"));
+    assert!(
+        checked
+            .findings
+            .iter()
+            .any(|finding| finding.path.as_ref() == "src/app.rs"),
+        "a check run still analyzes the named baseline path"
+    );
+}
