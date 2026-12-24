@@ -16,6 +16,8 @@ mod custom_rule_cap;
 mod gitignore_boundary;
 #[path = "pipeline/header_fallbacks.rs"]
 mod header_fallbacks;
+#[path = "pipeline/ignore_pattern_warnings.rs"]
+mod ignore_pattern_warnings;
 #[path = "pipeline/implicit_scope.rs"]
 mod implicit_scope;
 #[path = "pipeline/init_default.rs"]

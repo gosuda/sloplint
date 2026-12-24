@@ -190,6 +190,9 @@ fn with_buffered_stdout(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) ->
 }
 
 fn emit(execution: &Execution, format: Format) -> io::Result<()> {
+    for warning in &execution.report.warnings {
+        eprintln!("sloplint: {warning}");
+    }
     match format {
         Format::Agent => with_plain_stdout(|out| write_agent(execution, out)),
         Format::Human => with_buffered_stdout(|out| write_human(execution, out)),

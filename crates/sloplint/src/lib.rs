@@ -80,6 +80,7 @@ pub struct Summary {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub findings: Vec<Finding>,
+    pub warnings: Vec<String>,
     pub rules_fired: BTreeMap<String, String>,
     pub summary: Summary,
     pub skipped_gate: Vec<SkippedEntry>,
@@ -148,6 +149,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
             .map_err(|error| io_error(&root, io::Error::other(error)))?,
     );
     let discovery = discover::discover(&root, &config, workers)?;
+    let warnings = discovery.warnings.clone();
     let cache = if opts.use_cache {
         cache::open(
             opts.cache_root.clone(),
@@ -251,6 +253,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     Ok(Execution {
         report: Report {
             findings: reported,
+            warnings,
             rules_fired,
             summary,
             skipped_gate,
