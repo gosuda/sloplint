@@ -43,6 +43,7 @@ fn file_facts(line_count: u32) -> FileFacts<'static> {
         path: "src/big.rs",
         source: "",
         line_starts: vec![0],
+        line_identities: std::collections::HashMap::new(),
         role: CodeRole::Library,
         regions: Vec::new(),
         line_count,

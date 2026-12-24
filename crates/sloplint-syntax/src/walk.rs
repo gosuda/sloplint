@@ -2,7 +2,7 @@ mod entered;
 mod flow;
 
 use sloplint_core::facts::FileFacts;
-use sloplint_core::finding::line_starts;
+use sloplint_core::finding::{line_identity_index, line_starts};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::{CodeRole, RoleRegion};
 use sloplint_core::suppress::CommentText;
@@ -82,13 +82,16 @@ impl LangSpec {
 
 /// The `lang` field is the grammar that produced the facts.
 pub(crate) fn empty_facts<'s>(input: &crate::FileInput<'s>, lang: Lang) -> FileFacts<'s> {
+    let starts = line_starts(input.source);
+    let identities = line_identity_index(&starts, input.source);
     FileFacts {
         lang,
         path: input.path,
         closure_scopes: Vec::new(),
         function_symbols: Default::default(),
         source: input.source,
-        line_starts: line_starts(input.source),
+        line_starts: starts,
+        line_identities: identities,
         role: input.role,
         regions: Vec::new(),
         line_count: line_count(input.source),

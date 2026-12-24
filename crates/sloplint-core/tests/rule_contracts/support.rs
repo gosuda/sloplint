@@ -11,6 +11,7 @@ pub fn facts_for(lang: Lang, path: &'static str, source: &'static str) -> FileFa
         path,
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: sloplint_core::role::CodeRole::Library,
         regions: Vec::new(),
         line_count: 0,

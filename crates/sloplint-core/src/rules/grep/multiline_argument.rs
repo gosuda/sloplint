@@ -166,6 +166,7 @@ mod tests {
             path: "src/main.rs",
             source: "",
             line_starts: vec![0],
+            line_identities: std::collections::HashMap::new(),
             role: CodeRole::Library,
             regions: Vec::new(),
             line_count: 20,

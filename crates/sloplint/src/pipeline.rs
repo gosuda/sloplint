@@ -7,7 +7,7 @@ mod objc;
 mod swift;
 mod world;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -433,9 +433,16 @@ fn fill_site_context(
         return;
     }
     let starts = line_starts(&text);
+    let mut identities: HashMap<u32, Box<str>> = HashMap::new();
     for finding in group.iter_mut().filter(|finding| finding.context_pending) {
         finding.context = line_context(&starts, &text, finding.line);
-        finding.identity = site_identity(&starts, &text, finding.line, &finding.context);
+        if let Some(identity) = identities.get(&finding.line) {
+            finding.identity = identity.clone();
+        } else {
+            let identity = site_identity(&starts, &text, finding.line, &finding.context);
+            identities.insert(finding.line, identity.clone());
+            finding.identity = identity;
+        }
         finding.context_pending = false;
     }
 }

@@ -197,18 +197,31 @@ impl Finding {
         message: String,
         fix: String,
     ) -> Finding {
-        Self::at_source(
-            &SourceText {
-                path: facts.path,
-                source: facts.source,
-                line_starts: &facts.line_starts,
-            },
-            pos,
-            rule,
+        let (column, context) = source_site_indexed(&facts.line_starts, facts.source, pos);
+        let identity = if facts.line_identities.is_empty() {
+            site_identity(&facts.line_starts, facts.source, pos.line, &context)
+        } else {
+            facts
+                .line_identities
+                .get(&pos.line)
+                .cloned()
+                .unwrap_or_default()
+        };
+        Finding {
+            rule: rule.into(),
             severity,
+            confidence: Confidence::Medium,
+            path: facts.path.into(),
+            line: pos.line,
+            column,
             message,
             fix,
-        )
+            context,
+            identity,
+            fingerprint: Box::from(""),
+            context_pending: false,
+            file_wide: false,
+        }
     }
 
     pub fn at_site(
@@ -337,6 +350,23 @@ pub fn site_identity(starts: &[u32], source: &str, line: u32, context: &str) -> 
     let mut hasher = blake3::Hasher::new();
     hasher.update(full.as_bytes());
     Box::from(hasher.finalize().to_hex().as_str())
+}
+
+/// Index every line whose preview cannot identify it once. Rules can create
+/// many findings on one long line; each lookup then reuses the same identity
+/// instead of scanning the line again.
+pub fn line_identity_index(
+    starts: &[u32],
+    source: &str,
+) -> std::collections::HashMap<u32, Box<str>> {
+    (1..=u32::try_from(starts.len()).unwrap_or(u32::MAX))
+        .filter_map(|line| {
+            line_span(starts, source, line)?;
+            let context = line_context(starts, source, line);
+            let identity = site_identity(starts, source, line, &context);
+            (!identity.is_empty()).then_some((line, identity))
+        })
+        .collect()
 }
 
 /// Collapse every whitespace run to one space, matching the preview's own
@@ -674,6 +704,23 @@ mod tests {
         assert_ne!(
             handle, process,
             "a rename past the preview must change the identity"
+        );
+    }
+
+    #[test]
+    fn the_identity_index_matches_short_control_lines() {
+        let source = "/*a\rb*/ pub fn handle() {}\n";
+        let starts = line_starts(source);
+        let context = line_context(&starts, source, 1);
+        let direct = site_identity(&starts, source, 1, &context);
+        assert!(
+            !direct.is_empty(),
+            "the preview strips the carriage return that normalization keeps as a space"
+        );
+        assert_eq!(
+            line_identity_index(&starts, source).get(&1),
+            Some(&direct),
+            "indexed and on-demand identities must agree"
         );
     }
 
