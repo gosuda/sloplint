@@ -67,7 +67,17 @@ cat >"$bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [ ! -e "$STUB_STATE/cargo-fail" ] || exit 101
-cat "$STUB_STATE/metadata.json"
+manifest=""
+prev=""
+for arg in "$@"; do
+  [ "$prev" = "--manifest-path" ] && manifest="$arg"
+  prev="$arg"
+done
+if [ -n "$manifest" ] && [ -f "${STUB_UNITS:-/nonexistent}/$(basename "$(dirname "$manifest")").json" ]; then
+  cat "${STUB_UNITS}/$(basename "$(dirname "$manifest")").json"
+else
+  cat "$STUB_STATE/metadata.json"
+fi
 STUB
 
 cat >"$bin/gh" <<'STUB'
@@ -195,10 +205,31 @@ verify_tag() {
   bash "$here/verify-release.sh" tag "$1"
 }
 
-one='{"packages":[{"name":"sloplint","version":"0.1.0"},{"name":"sloplint-core","version":"9.9.9"}]}'
-metadata "$one"
-expect_ok "tag matches the sloplint package version while another member differs" verify_tag v0.1.0
-expect_fail "tag with another version is rejected" "does not match sloplint package version" verify_tag v0.2.0
+same='{"packages":[{"name":"sloplint","version":"0.1.0"},{"name":"sloplint-core","version":"0.1.0"}]}'
+mixed='{"packages":[{"name":"sloplint","version":"0.1.0"},{"name":"sloplint-core","version":"9.9.9"}]}'
+units="$work/units"
+grammars="$work/vendor"
+export STUB_UNITS="$units"
+export SLOPLINT_VENDOR_DIR="$grammars"
+mkdir -p "$units" "$grammars/tree-sitter-fake"
+: >"$grammars/tree-sitter-fake/Cargo.toml"
+printf '%s\n' '{"packages":[{"name":"sloplint-grammar-fake","version":"0.1.0"}]}' >"$units/tree-sitter-fake.json"
+metadata "$same"
+expect_ok "a consistent workspace passes the tag check" verify_tag v0.1.0
+metadata "$mixed"
+expect_fail "a workspace member at another version is rejected" "sloplint-core has version 9.9.9, expected 0.1.0" verify_tag v0.1.0
+if [ -s "$state/calls.log" ]; then
+  record bad "a rejected tag wrote to the host"
+else
+  record ok "a rejected tag writes nothing"
+fi
+metadata "$same"
+expect_ok "a matching grammar version passes" verify_tag v0.1.0
+printf '%s\n' '{"packages":[{"name":"sloplint-grammar-fake","version":"0.0.9"}]}' >"$units/tree-sitter-fake.json"
+expect_fail "a grammar at another version is rejected" "sloplint-grammar-fake has version 0.0.9, expected 0.1.0" verify_tag v0.1.0
+printf '%s\n' '{"packages":[{"name":"sloplint-grammar-fake","version":"0.1.0"}]}' >"$units/tree-sitter-fake.json"
+one="$same"
+expect_fail "tag with another version is rejected" "expected 0.2.0" verify_tag v0.2.0
 expect_fail "tag without v prefix is rejected" "must be v followed by" verify_tag 0.1.0
 expect_fail "empty version after v is rejected" "must be v followed by" verify_tag v
 metadata '{"packages":[{"name":"sloplint-core","version":"0.1.0"}]}'
@@ -207,7 +238,7 @@ metadata '{"packages":[{"name":"sloplint","version":"0.1.0"},{"name":"sloplint",
 expect_fail "two sloplint packages are rejected" "expected exactly one sloplint package" verify_tag v0.1.0
 metadata "$one"
 touch "$state/cargo-fail"
-expect_fail "cargo metadata failure is not swallowed" "exiting with status 101" verify_tag v0.1.0
+expect_fail "cargo metadata failure is not swallowed" "release-units: cargo metadata failed" verify_tag v0.1.0
 
 targets=(x86_64-unknown-linux-gnu x86_64-pc-windows-msvc)
 dist="$work/dist"
