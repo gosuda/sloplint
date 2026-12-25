@@ -216,18 +216,50 @@ fn disabled_bool(tail: &str) -> bool {
 fn shellcheck_keyed(rest: &str) -> Option<usize> {
     let command = rest.strip_prefix(' ')?.trim_start();
     let base = rest.len() - command.len();
-    let mut offset = 0;
-    for token in command.split_whitespace() {
-        let start = offset + command[offset..].find(token)?;
-        offset = start + token.len();
-        let Some(end) = token.find('=') else {
+    for (start, end) in shell_token_spans(command) {
+        let token = &command[start..end];
+        let Some(key_end) = token.find('=') else {
             break;
         };
-        if &token[..end] == "disable" {
-            return Some(base + start + end);
+        if &token[..key_end] == "disable" {
+            return Some(base + start + key_end);
         }
     }
     None
+}
+
+fn shell_token_spans(text: &str) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        while index < bytes.len() && bytes[index].is_ascii_whitespace() {
+            index += 1;
+        }
+        if index == bytes.len() || bytes[index] == b'#' {
+            break;
+        }
+        let start = index;
+        let mut quote = None;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            if let Some(mark) = quote {
+                if byte == mark {
+                    quote = None;
+                }
+            } else if byte.is_ascii_whitespace() {
+                break;
+            } else if byte == b'\\' && quote != Some(b'\'') {
+                index = (index + 2).min(bytes.len());
+                continue;
+            } else if matches!(byte, b'\'' | b'"') {
+                quote = Some(byte);
+            }
+            index += 1;
+        }
+        spans.push((start, index));
+    }
+    spans
 }
 
 fn after_checks(rest: &str) -> &str {
@@ -363,6 +395,8 @@ mod tests {
             "mypy: enable-error-code=\"type-arg, valid-type\", ignore-errors",
             "shellcheck disable=SC2086",
             "shellcheck shell=bash disable=SC2086",
+            "shellcheck source='my file' disable=SC2086",
+            "shellcheck source-path=\"my dir\" disable=SC2086",
         ] {
             assert_eq!(reason(Lang::TypeScript, line), Some(false), "{line}");
         }
@@ -513,5 +547,10 @@ mod tests {
             ),
         ];
         assert!(unexplained(Lang::Python, &run).is_none());
+    }
+    #[test]
+    fn shell_tokens_do_not_overrun_a_trailing_escape() {
+        let text = "source=foo\\";
+        assert_eq!(shell_token_spans(text), vec![(0, text.len())]);
     }
 }
