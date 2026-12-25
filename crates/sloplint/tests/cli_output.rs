@@ -6,6 +6,8 @@ mod agent_render_order;
 mod broken_pipe;
 #[path = "cli_output/default_scope.rs"]
 mod default_scope;
+#[path = "cli_output/gate_decision.rs"]
+mod gate_decision;
 #[path = "cli_output/human_source_lines.rs"]
 mod human_source_lines;
 #[path = "cli_output/output_stream.rs"]

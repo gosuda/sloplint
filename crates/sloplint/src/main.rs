@@ -70,6 +70,9 @@ fn self_update() -> ExitCode {
 
 /// Exits in-scope so the run's heap stays reachable for LeakSanitizer; output is flushed first, so bytes match a return.
 fn check(cwd: &Path, args: &CheckArgs) -> ExitCode {
+    if args.json_version != 1 && !matches!(args.format, Format::Json) {
+        return fail("--json-version only applies to --format json", 2);
+    }
     let root = args.run.select.root.as_deref();
     let config = args.run.select.config.as_deref();
     let paths = if args.paths.is_empty() {
@@ -98,8 +101,8 @@ fn check(cwd: &Path, args: &CheckArgs) -> ExitCode {
     };
     match sloplint::execute(&options) {
         Ok(execution) => {
-            let success = if execution.failed { 1 } else { 0 };
-            let status = sink_status(emit(&execution, args.format), success);
+            let success = if execution.decision.failed { 1 } else { 0 };
+            let status = sink_status(emit(&execution, args.format, args.json_version), success);
             std::process::exit(i32::from(status));
         }
         Err(error) => report_error(&error),
@@ -189,11 +192,11 @@ fn with_buffered_stdout(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) ->
     }
 }
 
-fn emit(execution: &Execution, format: Format) -> io::Result<()> {
+fn emit(execution: &Execution, format: Format, json_version: u32) -> io::Result<()> {
     match format {
         Format::Agent => with_plain_stdout(|out| write_agent(execution, out)),
         Format::Human => with_buffered_stdout(|out| write_human(execution, out)),
-        Format::Json => with_plain_stdout(|out| write_json(&execution.report, out)),
+        Format::Json => with_plain_stdout(|out| write_json(execution, out, json_version)),
     }
 }
 
@@ -275,9 +278,10 @@ fn render_findings(findings: &[Finding]) -> io::Result<Vec<u8>> {
     Ok(buffer)
 }
 
-fn write_json(report: &Report, out: &mut dyn Write) -> io::Result<()> {
+fn write_json(execution: &Execution, out: &mut dyn Write, version: u32) -> io::Result<()> {
+    let report = &execution.report;
     let mut record = Vec::with_capacity(RECORD_BUFFER_BYTES);
-    out.write_all(b"{\"version\":1,\n \"findings\":[")?;
+    write!(out, "{{\"version\":{version},\n \"findings\":[")?;
     for (index, finding) in report.findings.iter().enumerate() {
         if index > 0 {
             out.write_all(b",")?;
@@ -291,6 +295,10 @@ fn write_json(report: &Report, out: &mut dyn Write) -> io::Result<()> {
     if !report.skipped_gate.is_empty() {
         out.write_all(b",\n \"skipped_gate\":")?;
         write_record(out, &mut record, &report.skipped_gate)?;
+    }
+    if version >= 2 {
+        out.write_all(b",\n \"decision\":")?;
+        write_record(out, &mut record, &execution.decision)?;
     }
     out.write_all(b"}\n")
 }

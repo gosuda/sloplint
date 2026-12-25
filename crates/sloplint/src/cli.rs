@@ -63,6 +63,9 @@ pub struct CheckArgs {
     /// Output format.
     #[arg(short = 'f', long, value_enum, default_value = "agent")]
     pub format: Format,
+    /// JSON document version for `--format json`; version 2 adds the lint decision record.
+    #[arg(long = "json-version", value_name = "N", value_parser = parse_json_version, default_value_t = 1)]
+    pub json_version: u32,
     /// Gate mode, overriding `project.mode`.
     #[arg(long, value_enum)]
     pub mode: Option<ModeArg>,
@@ -242,6 +245,14 @@ fn parse_jobs(text: &str) -> Result<usize, String> {
     match text.parse::<usize>() {
         Ok(count) if (1..=512).contains(&count) => Ok(count),
         _ => Err(format!("`{text}` is not a job count from 1 to 512")),
+    }
+}
+
+fn parse_json_version(text: &str) -> Result<u32, String> {
+    match text {
+        "1" => Ok(1),
+        "2" => Ok(2),
+        _ => Err(format!("`{text}` is not a JSON document version 1 or 2")),
     }
 }
 

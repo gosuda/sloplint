@@ -102,7 +102,7 @@ fn baseline_duplicates_unknown_rules_and_extra_fields() {
     let stale = gate(baseline_doc("1", &format!("{real},{unknown}"), ""));
     assert_eq!(tally(&stale), (0, n, 1), "unknown rule is stale");
     let execution = execute(&ratchet(&root)).unwrap_or_else(|e| panic!("execute: {e}"));
-    assert!(!execution.failed, "stale entries must not fail the gate");
+    assert!(!execution.decision.failed, "stale entries must not fail the gate");
     let noted = real.replace('}', r#","note":"hand edit"}"#);
     let extra = gate(baseline_doc("1", &noted, r#","generator":"hand","x":[1]"#));
     assert_eq!(tally(&extra), (0, n, 0), "extra fields are ignored");

@@ -27,7 +27,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sloplint_core::baseline::{Baseline, SkippedEntry};
 use sloplint_core::finding::{Confidence, Severity};
 use sloplint_core::rules::{RuleFilter, RuleSet};
@@ -85,12 +85,153 @@ pub struct Report {
     pub skipped_gate: Vec<SkippedEntry>,
 }
 
+/// Which skipped entries, if any, count towards the skipped-files gate.
+///
+/// This records *why* `Report::skipped_gate` holds the entries it does, so
+/// callers can distinguish "the gate is off" from "the gate is on but no
+/// relevant file was skipped" without re-deriving it from the configuration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkippedGate {
+    /// The gate is off: a baseline is being written, or `fail_on_skipped`
+    /// is set in neither the configuration nor the run options.
+    #[default]
+    Off,
+    /// The gate is on outside ratchet mode: every currently skipped entry
+    /// counts towards the failure.
+    All,
+    /// The gate is on in ratchet mode: only entries skipped since the
+    /// baseline was recorded count towards the failure.
+    NewlySkipped,
+}
+
+impl SkippedGate {
+    /// Whether this gate can fail a run.
+    pub fn is_active(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+}
+
+/// The versioned record of the run's failure decision.
+///
+/// This captures every input to the run's failure gates -- the mode, the
+/// severity threshold (`fail_on` together with `min_confidence`), and the
+/// skipped-files policy (`skip_policy`) -- alongside the counts derived
+/// from those inputs and the resulting `failed` flag. Because the inputs
+/// are recorded with the outcome, a serialized decision is self-describing:
+/// `failed` is the verdict of those counts when the gate was enforced,
+/// and consumers never have to re-derive the decision from the
+/// configuration.
+///
+/// The field names and the snake-case spelling of `skip_policy` are the
+/// stable serialized representation. It is serialized as the `decision` member
+/// of JSON report version 2; version 1 reports omit it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Decision {
+    /// The mode in effect for the run.
+    pub mode: Mode,
+    /// The severity threshold a finding must reach to count as qualifying.
+    pub fail_on: FailOn,
+    /// The minimum confidence a qualifying finding must reach.
+    pub min_confidence: Confidence,
+    /// Which skipped entries, if any, count towards the failure.
+    pub skip_policy: SkippedGate,
+    /// How many findings reach `fail_on` at or above `min_confidence`.
+    pub qualifying_findings: u32,
+    /// How many skipped entries count towards the failure under
+    /// `skip_policy` (always zero when the skipped-files gate is off).
+    pub gating_skips: u32,
+    /// Whether the run failed: any qualifying finding, or any gating skip.
+    pub failed: bool,
+}
+
+impl Decision {
+    /// Build the decision for a `check` run: `failed` derives from the qualifying and gating counts.
+    pub fn gated(
+        mode: Mode,
+        fail_on: FailOn,
+        min_confidence: Confidence,
+        skip_policy: SkippedGate,
+        findings: &[Finding],
+        gating_skips: &[SkippedEntry],
+    ) -> Self {
+        Self::build(
+            mode,
+            fail_on,
+            min_confidence,
+            skip_policy,
+            findings,
+            gating_skips,
+            true,
+        )
+    }
+
+    /// Build the decision for a baseline write: the counts are recorded but `failed` stays false.
+    pub fn recorded(
+        mode: Mode,
+        fail_on: FailOn,
+        min_confidence: Confidence,
+        skip_policy: SkippedGate,
+        findings: &[Finding],
+        gating_skips: &[SkippedEntry],
+    ) -> Self {
+        Self::build(
+            mode,
+            fail_on,
+            min_confidence,
+            skip_policy,
+            findings,
+            gating_skips,
+            false,
+        )
+    }
+
+    fn build(
+        mode: Mode,
+        fail_on: FailOn,
+        min_confidence: Confidence,
+        skip_policy: SkippedGate,
+        findings: &[Finding],
+        gating_skips: &[SkippedEntry],
+        enforce: bool,
+    ) -> Self {
+        let qualifying_findings = count(
+            findings
+                .iter()
+                .filter(|finding| {
+                    fail_on.fails(finding.severity) && finding.confidence >= min_confidence
+                })
+                .count(),
+        );
+        let gating_skips = if skip_policy.is_active() {
+            count(gating_skips.len())
+        } else {
+            0
+        };
+        let failed = enforce && (qualifying_findings > 0 || gating_skips > 0);
+        Self {
+            mode,
+            fail_on,
+            min_confidence,
+            skip_policy,
+            qualifying_findings,
+            gating_skips,
+            failed,
+        }
+    }
+
+    /// Whether the run passed every gate.
+    pub fn passed(&self) -> bool {
+        !self.failed
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Execution {
     pub report: Report,
     pub root: PathBuf,
     pub baseline_written: Option<String>,
-    pub failed: bool,
+    pub decision: Decision,
     pub max_file_bytes: u64,
     pool: Arc<rayon::ThreadPool>,
 }
@@ -231,10 +372,32 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     } else {
         baseline.newly_skipped(&skipped_entries)
     };
-    let failed = !opts.write_baseline
-        && (reported.iter().any(|finding| {
-            config.project.fail_on.fails(finding.severity) && finding.confidence >= minimum
-        }) || !skipped_gate.is_empty());
+    let skipped_gate_kind = if !gate_on {
+        SkippedGate::Off
+    } else if pipe.config.project.mode != Mode::Ratchet {
+        SkippedGate::All
+    } else {
+        SkippedGate::NewlySkipped
+    };
+    let decision = if opts.write_baseline {
+        Decision::recorded(
+            config.project.mode,
+            config.project.fail_on,
+            minimum,
+            skipped_gate_kind,
+            &reported,
+            &skipped_gate,
+        )
+    } else {
+        Decision::gated(
+            config.project.mode,
+            config.project.fail_on,
+            minimum,
+            skipped_gate_kind,
+            &reported,
+            &skipped_gate,
+        )
+    };
     let summary = Summary {
         strictness: config.project.strictness,
         files,
@@ -257,7 +420,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
         },
         root,
         baseline_written,
-        failed,
+        decision,
         max_file_bytes: config.project.max_file_bytes,
         pool,
     })

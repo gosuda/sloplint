@@ -90,7 +90,7 @@ fn data_manifests_neither_define_packages_nor_count_as_skips() {
         assert_eq!(excluded.report.summary.files, 2, "{manifest}");
         assert_eq!(excluded.report.summary.skipped, 0, "{manifest}");
         assert!(
-            !excluded.failed,
+            !excluded.decision.failed,
             "a non-source manifest must not trip the skip gate"
         );
 
@@ -202,14 +202,14 @@ fn assert_unreadable_data_directory_is_scoped_skip(directory: &str, config: &str
         (checked.report.summary.files, checked.report.summary.skipped),
         (1, 1)
     );
-    assert!(!checked.failed, "the skip gate is off");
+    assert!(!checked.decision.failed, "the skip gate is off");
 
     let gated = execute(&RunOptions {
         fail_on_skipped: true,
         ..options(&root)
     })
     .expect("a data directory is a gating skip, not an I/O failure");
-    assert!(gated.failed);
+    assert!(gated.decision.failed);
     assert_eq!(gated.report.skipped_gate.len(), 1);
     assert_eq!(&*gated.report.skipped_gate[0].path, directory);
     assert_eq!(&*gated.report.skipped_gate[0].reason, "data");
@@ -222,7 +222,7 @@ fn assert_unreadable_data_directory_is_scoped_skip(directory: &str, config: &str
     .expect("an out-of-scope data directory must not abort lint");
     assert_eq!(scoped.report.summary.skipped, 0);
     assert!(
-        !scoped.failed,
+        !scoped.decision.failed,
         "the data skip lies outside the requested scope"
     );
 }
