@@ -78,7 +78,7 @@ fn build_active_rules(rules: &RuleSet, config: &Config) -> ActiveRules {
             .iter()
             .map(|info| info.id)
             .chain(config.custom_rules.iter().map(|spec| spec.id.as_str()))
-            .any(|id| !id.starts_with("meta/") && rules.is_active(id) && rules.selects(id));
+            .any(|id| !id.starts_with("meta/") && rules.selects(id));
     let all = CATALOG
         .iter()
         .map(|info| info.id)
