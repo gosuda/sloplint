@@ -546,3 +546,27 @@ fn repeated_target_across_lines_keeps_first_and_last() {
         }
     });
 }
+
+#[test]
+fn unpacked_subscripts_write_the_root_on_each_line_once() {
+    let source =
+        "def f(pair):\n    items = [0, 0]\n    items[0], items[1] = pair\n    items[0] = 5\n";
+    with_python_bindings(source, |found| {
+        let targets = named_all(found, "items");
+        assert_eq!(
+            targets.len(),
+            1,
+            "both subscript targets write the items binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                targets[0].pos.line,
+                targets[0].write_lines,
+                targets[0].first_write_line,
+                targets[0].last_write_line
+            ),
+            (2, 2, 3, 4),
+            "line 3 holds two writes to items and counts once, line 4 adds the second: {found:?}"
+        );
+    });
+}
