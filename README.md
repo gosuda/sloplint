@@ -23,8 +23,7 @@ sloplint works from syntax alone: tree-sitter parses each file and per-language 
 
 ## Quick start
 
-Requires the `sloplint` binary (see [Install](#install)). Then, in a new empty directory:
-
+Requires the `sloplint` binary (see [Install](#install)). Then, in a new empty directory:\n
 ```console
 $ sloplint init
 $ mkdir src && printf 'pub fn handle(flag: bool) {}\n' > src/lib.rs
@@ -34,7 +33,8 @@ src/lib.rs:1:8: minor/low: `handle` is a generic name shared by unrelated code [
   fix: name the item after what it holds or does
 
 rules:
-  grep/generic-name: Generic names match unrelated code in every search.\nsummary: strictness=standard files=1 findings=1 blocker=0 critical=0 major=0 minor=1 info=0 baselined=0 stale=0 skipped=0
+  grep/generic-name: Generic names match unrelated code in every search.
+summary: strictness=standard files=1 findings=1 blocker=0 critical=0 major=0 minor=1 info=0 baselined=0 stale=0 skipped=0
 ```
 
 In an existing project, run `sloplint init` once to write the default configuration, then run `sloplint check`.
@@ -104,7 +104,7 @@ Every run analyzes the project root. With no `PATHS`, only findings under the cu
 
 ### Rules
 
-- **complexity/**: nesting-weighted cognitive depth, nesting depth, function length, parameter count, mutable-statement spans, boolean params, import fan-out.
+- **complexity/**: nesting-weighted cognitive depth, nesting depth, function length, mutable-statement spans, boolean params, parameter counts, import fan-out.
 - **grep/**: generic names, homonym definitions across files, renamed and wildcard imports, runtime-built symbols, non-literal log messages, multiline arguments.
 - **slop/**: pass-through wrappers, redundant else blocks, declaration echoes, ordered step headings, redundant narration, filler and decorative dividers, deferral and hedging comments, commented-out code, not-implemented stubs, swallowed or double-reported errors, single-implementation abstractions, barrel files, field-copy literals.
 - **agent/**: file size budgets, stringly-typed APIs, missing boundary annotations, untyped error returns, catch-all matches, ambient global state, message-less assertions, ambiguous patch anchors, missing colocated tests, wall-clock sleeps in tests.
@@ -368,9 +368,9 @@ Role shifts lower findings by role (K = keep, L1 = lower one rung, L2 = lower tw
 | complexity/cognitive-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Scores if/loop/catch with depth weight; flags iff score >= cut and max depth >= 2; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/nesting-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags control nesting depth >= cut; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/function-length | Off | Off | Off | info | low | K | L1 | K | L1 | K | Counts the code lines of a function body, from the line where the body starts to the last line of the function; flags iff the count >= cut. Signature lines above the body, blank lines, own-line comments, a leading Python or Starlark docstring and the lines of nested functions that span more than one line do not count. The strict cuts are 80/120/200/300 |
-| complexity/param-count | Off | Off | Off | info | low | L1 | O | L1 | O | O | Counts formal parameters of a function, excluding receiver bindings; flags iff the count >= cut. Skips forced interface, trait, and override signatures and overloads. The strict cuts are 6/8/11/15 |
 | complexity/mutable-span | Off | Off | Off | info | low | K | L1 | K | O | L1 | Flags bindings written on 2+ lines spanning >= cut lines. Writes count on the innermost binding of a name. In Logos the cutoffs rise to at least 30/45/60/90 lines |
 | complexity/boolean-params | Off | Off | Off | info | low | L1 | O | L1 | O | O | Flags exported functions with at least two boolean or boolean-defaulted parameters. Local Rust and TypeScript aliases count unless a nearer declaration shadows the name. Skips variadic and keyword-only parameters and overloads. |
+| complexity/param-count | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags a named function that declares >= cut parameters. The receiver and keyword-only parameters do not count. Silent for overrides and other forced signatures, for overloads, for unnamed callbacks, and for a declaration without a body unless it is a trait or interface item. That covers Kotlin primary constructors and record headers. The names one Rust pattern binds count as one parameter. Required Rust trait methods and Go interface methods are not function facts, so they are not checked. The strict cuts are 8/10/13/18 |
 | complexity/import-fan-out | Off | Off | minor | major | medium | L1 | L1 | K | L1 | L1 | Counts distinct third-party package roots of module-scope imports; barrel reexport-only files skipped |
 | grep/contiguous-log-literal | Off | Off | Off | info | low | K | O | L1 | O | O | Flags message-bearing log calls with missing, dynamic, or short static messages; a literal, template, interpolation, or concatenation passes only when its longest static run reaches 8 chars. In Bash, option words such as `-n` are arguments like any other word |
 | grep/generic-name | Off | Off | minor | minor | low | L1 | O | K | O | O | Flags exported fns named from the generic denylist |

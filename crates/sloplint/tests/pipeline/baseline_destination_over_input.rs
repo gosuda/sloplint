@@ -88,15 +88,22 @@ fn a_data_destination_is_excluded_from_the_run() {
         .unwrap_or_else(|e| panic!("write flagged: {e}"));
 
     let first = run(&record_options(&root)).unwrap_or_else(|e| panic!("first record: {e}"));
-    assert_eq!(first.summary.skipped, 1, "the fixture beside the baseline is still skipped");
-    let written = fs::read(root.join("testdata/ledger.json")).unwrap_or_else(|e| panic!("read: {e}"));
+    assert_eq!(
+        first.summary.skipped, 1,
+        "the fixture beside the baseline is still skipped"
+    );
+    let written =
+        fs::read(root.join("testdata/ledger.json")).unwrap_or_else(|e| panic!("read: {e}"));
     let second = run(&record_options(&root)).unwrap_or_else(|e| panic!("second record: {e}"));
     assert_eq!(
         fs::read(root.join("testdata/ledger.json")).unwrap_or_else(|e| panic!("read: {e}")),
         written,
         "a repeated record is byte-identical"
     );
-    assert_eq!(second.summary.skipped, 1, "the baseline does not count as skipped");
+    assert_eq!(
+        second.summary.skipped, 1,
+        "the baseline does not count as skipped"
+    );
     let checked = run(&check_options(&root)).unwrap_or_else(|e| panic!("check: {e}"));
     assert_eq!(checked.summary.skipped, 1);
 }
@@ -130,7 +137,7 @@ fn a_data_baseline_does_not_fail_its_own_ratchet_skip_gate() {
     check.fail_on_skipped = true;
     let checked = sloplint::execute(&check).unwrap_or_else(|e| panic!("check: {e}"));
     assert!(
-        !checked.failed,
+        !checked.decision.failed,
         "the baseline must not report itself as newly skipped: {:?}",
         checked.report.skipped_gate
     );
@@ -228,15 +235,13 @@ fn a_check_run_keeps_a_non_data_skip_at_the_baseline_path_visible() {
     check.fail_on_skipped = true;
     let checked = sloplint::execute(&check).unwrap_or_else(|e| panic!("check: {e}"));
     assert!(
-        checked.failed,
+        checked.decision.failed,
         "a symlink at the baseline path must still fail the skip gate"
     );
     assert!(
-        checked
-            .report
-            .skipped_gate
-            .iter()
-            .any(|entry| entry.path.as_ref() == "src/app.rs" && entry.reason.as_ref() == "symlink"),
+        checked.report.skipped_gate.iter().any(|entry| {
+            entry.path.as_ref() == "src/app.rs" && entry.reason.as_ref() == "symlink"
+        }),
         "the gate names the non-data skip at the baseline path: {:?}",
         checked.report.skipped_gate
     );
