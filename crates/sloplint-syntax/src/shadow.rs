@@ -1,8 +1,14 @@
 use std::collections::{HashMap, HashSet};
+#[derive(Clone, Copy)]
+pub(crate) struct ShadowEntry {
+    pub scope: usize,
+    pub order: u64,
+}
+
 pub(crate) struct ScopedShadow<'s> {
     counts: HashMap<&'s str, u32>,
     stack: Vec<(usize, &'s str)>,
-    tops: HashMap<&'s str, Vec<usize>>,
+    tops: HashMap<&'s str, Vec<ShadowEntry>>,
 }
 impl<'s> ScopedShadow<'s> {
     pub(crate) fn new() -> Self {
@@ -12,14 +18,20 @@ impl<'s> ScopedShadow<'s> {
             tops: HashMap::new(),
         }
     }
-    pub(crate) fn register(&mut self, name: &'s str, parent: usize) {
+    pub(crate) fn register(&mut self, name: &'s str, parent: usize, order: u64) {
         let slot = self.counts.entry(name).or_insert(0);
         *slot = slot.saturating_add(1);
         let at = self.stack.partition_point(|(open, _)| *open <= parent);
         self.stack.insert(at, (parent, name));
         let scopes = self.tops.entry(name).or_default();
-        let at = scopes.partition_point(|open| *open <= parent);
-        scopes.insert(at, parent);
+        let at = scopes.partition_point(|open| open.scope <= parent);
+        scopes.insert(
+            at,
+            ShadowEntry {
+                scope: parent,
+                order,
+            },
+        );
     }
     pub(crate) fn release(&mut self, depth: usize) -> Vec<&'s str> {
         let mut freed = Vec::new();
@@ -50,7 +62,7 @@ impl<'s> ScopedShadow<'s> {
     pub(crate) fn contains(&self, name: &str) -> bool {
         self.counts.contains_key(name)
     }
-    pub(crate) fn top_scope(&self, name: &str) -> Option<usize> {
+    pub(crate) fn top_entry(&self, name: &str) -> Option<ShadowEntry> {
         self.tops.get(name).and_then(|vec| vec.last().copied())
     }
 }
@@ -58,6 +70,7 @@ pub(crate) struct FrameDecl {
     pub binding: usize,
     pub frames_at_decl: u32,
     pub scope: usize,
+    pub order: u64,
     pub read_only: bool,
 }
 pub(crate) struct FnFrame<'s> {
@@ -81,8 +94,15 @@ pub(crate) struct FnFrame<'s> {
     pub block_scoped: bool,
     /// None for a signature-only node such as a Kotlin primary constructor.
     pub body_start: Option<usize>,
+    pub next_order: u64,
 }
 impl<'s> FnFrame<'s> {
+    pub(crate) fn take_order(&mut self) -> u64 {
+        let order = self.next_order;
+        self.next_order = self.next_order.saturating_add(1);
+        order
+    }
+
     /// Closes the scope ending at `depth` and returns the fact indexes of
     /// bindings whose declarations it held, so callers can stamp their
     /// `end_line`. Non-block-scoped languages keep their decls and return

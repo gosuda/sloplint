@@ -551,6 +551,30 @@ fn let_chain_binders_reach_later_conditions_and_the_success_block() {
 }
 
 #[test]
+fn later_immutable_chain_binder_hides_earlier_mutable_binder() {
+    let source = "pub struct P { pub total: i32 }\nfn f(input: Option<P>, mut other: Option<P>) {\n    if let Some(mut n) = input\n        && let Some(n) = other.as_mut()\n    {\n        n.total = 1;\n    }\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(
+            write_spans(found, "n"),
+            [(0, 3, 3)],
+            "the later immutable binder hides the earlier mutable binder: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn later_mutable_chain_binder_overrides_earlier_immutable_binder() {
+    let source = "pub struct P { pub total: i32 }\nfn f(input: Option<P>, other: Option<P>) {\n    if let Some(n) = input\n        && let Some(mut n) = other\n    {\n        n.total = 1;\n    }\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(
+            write_spans(found, "n"),
+            [(1, 6, 6)],
+            "the later mutable binder receives the write: {found:?}"
+        );
+    });
+}
+
+#[test]
 fn struct_assignment_writes_each_field_target() {
     let source = "pub struct Pair { pub x: u8, pub y: u8 }\npub fn unpack(pair: Pair) -> (u8, u8) {\n    let mut x = 0;\n    let mut result = 0;\n    std::hint::black_box((x, result));\n    Pair { x, y: result } = pair;\n    (x, result)\n}\n";
     with_rust_bindings(source, |found| {

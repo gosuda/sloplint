@@ -266,8 +266,9 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         let in_function = !self.fn_stack.is_empty();
         if let Some(frame) = self.fn_stack.last_mut() {
             for &name in &names {
-                frame.shadow.register(name, parent);
-                frame.only.register(name, parent);
+                let order = frame.take_order();
+                frame.shadow.register(name, parent, order);
+                frame.only.register(name, parent, order);
             }
         }
         if node.kind() == "catch_clause"

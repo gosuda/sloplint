@@ -212,6 +212,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             scored: vec![false],
             block_scoped: self.hooks.block_scoped_decls(),
             body_start,
+            next_order: 1,
         });
         self.assert_mark_entered(node.id());
         self.marks.push((node.id(), Mark::Fn));
@@ -490,8 +491,9 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         }
         if let Some(frame) = self.fn_stack.last_mut() {
             for &name in &names {
-                frame.shadow.register(name, self.depth);
-                frame.only.register(name, self.depth);
+                let order = frame.take_order();
+                frame.shadow.register(name, self.depth, order);
+                frame.only.register(name, self.depth, order);
             }
         }
         self.facts.closure_scopes.push(ClosureScope {
