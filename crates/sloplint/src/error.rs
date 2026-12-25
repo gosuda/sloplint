@@ -22,6 +22,8 @@ pub enum RunError {
     BaselineOutsideRoot { path: PathBuf },
     #[error("baseline {}: {message}", path.display())]
     BaselineCorrupt { path: PathBuf, message: String },
+    #[error("baseline {} records no severity; run 'sloplint baseline' to refresh it before using ratchet-severity mode", path.display())]
+    BaselineUngraded { path: PathBuf },
     #[error("{} exists and is not a sloplint baseline that can be replaced; refusing to overwrite it (choose a different project.baseline path)", path.display())]
     NotABaseline { path: PathBuf },
     #[error("baseline destination {} is a {role} file that the run analyzes; choose a path outside analysis, such as a JSON file in an excluded or data directory", path.display())]

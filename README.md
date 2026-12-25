@@ -97,7 +97,7 @@ Either command places the `sloplint` binary in `~/.cargo/bin`; make sure that di
 | `sloplint init` | Write a starter `sloplint.toml`; use `sloplint rules` for effective rule settings |
 | `sloplint update` | Replace this binary with the latest GitHub release for its platform |
 
-`check` flags: `--format agent|human|json`, `--strictness`, `--mode threshold|ratchet`, `--fail-on info|minor|major|critical|blocker|never`, `--min-confidence low|medium|high`, `--fail-on-skipped`, `--rule ID` (repeatable, `family/*` allowed), `--root DIR`, `--config FILE`, `--no-cache`, `--jobs N`.
+`check` flags: `--format agent|human|json`, `--strictness`, `--mode threshold|ratchet|ratchet-severity`, `--fail-on info|minor|major|critical|blocker|never`, `--min-confidence low|medium|high`, `--fail-on-skipped`, `--rule ID` (repeatable, `family/*` allowed), `--root DIR`, `--config FILE`, `--no-cache`, `--jobs N`.
 
 Unknown `--rule` selectors fail with exit 2 listing the valid rule ids. `--root DIR` pins the project root for every command; the baseline file and custom rule files still resolve under that root. Without `--root`, the config directory becomes the root when `--config` names a file, else the nearest ancestor holding `sloplint.toml` or `.git` (or the current directory) does. CI should pass `--root` with a trusted `--config` so a checkout cannot redirect the lint at another tree; without the pin, a `check` from a checkout that carries its own `sloplint.toml` lints that checkout under its own rules.
 
@@ -177,15 +177,18 @@ level = "minor"                       # enables a rule the standard profile leav
 ```bash
 sloplint baseline               # writes sloplint-baseline.json
 sloplint check --mode ratchet   # reports only findings absent from the baseline
+sloplint check --mode ratchet-severity   # also reports a recorded finding whose severity rose
 ```
+
+`ratchet` matches identity only. `ratchet-severity`, also settable as `project.mode`, reports a recorded finding again when its current severity exceeds the recorded one, and `fail_on` and `min_confidence` apply to it as to a new finding. `sloplint baseline` writes the v2 format, which records each severity. A v1 baseline records none, so `ratchet-severity` exits 2 until `sloplint baseline` is rerun; `ratchet` still reads it.
 
 `project.baseline` is relative to the project root. Paths that resolve outside the root are rejected. A baseline written before the skipped set existed records no skipped paths, so enabling `fail_on_skipped` with such a baseline reports every skipped file as newly skipped until `sloplint baseline` is rerun. The recorded skipped set is a snapshot like the findings: a path stays known until the baseline is rewritten, even if the file was analyzed in between.
 
 `complexity/nesting-depth` and `complexity/cognitive-depth` report the same site as two separate baseline entries. A snapshot written before both identities were recorded can miss one; rerun `sloplint baseline` to record both. A missing identity is reported as new debt and is never inferred from the recorded one.
 
-`sloplint baseline` replaces an existing regular file only if it matches the v1 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read v1 baselines with extra fields.
+`sloplint baseline` replaces an existing regular file only if it matches the v1 or v2 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read baselines with extra fields.
 
-The v1 format has no producer identifier. A file with exactly the same structure as a baseline, including `{"version":1,"findings":[]}`, qualifies for replacement regardless of its origin.
+The format has no producer identifier. A file with exactly the same structure as a baseline, including `{"version":1,"findings":[]}`, qualifies for replacement regardless of its origin.
 
 ### What sloplint writes
 

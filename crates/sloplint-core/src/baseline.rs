@@ -8,7 +8,7 @@ use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
-use crate::finding::Finding;
+use crate::finding::{Finding, Severity};
 
 /// 2x headroom over the ~502k findings an audit of a 100k-file Go corpus produced.
 pub const MAX_BASELINE_ENTRIES: usize = 1_000_000;
@@ -17,6 +17,8 @@ pub const MAX_BASELINE_ENTRIES: usize = 1_000_000;
 pub struct Baseline {
     pub entries: BTreeSet<BaselineEntry>,
     pub skipped: BTreeSet<SkippedEntry>,
+    /// Every entry records its severity: the v2 format. A v1 baseline records none.
+    pub graded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -37,6 +39,8 @@ pub struct BaselineEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<Box<str>>,
     pub fingerprint: Box<str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
 }
 
 #[derive(Debug, Error)]
@@ -45,6 +49,8 @@ pub enum BaselineError {
     Json(String),
     #[error("unsupported baseline version {0}")]
     Version(u32),
+    #[error("version 2 baseline has a finding without a severity")]
+    MissingSeverity,
     #[error("has {count} entries, more than the limit of {limit}")]
     TooManyEntries { count: usize, limit: usize },
 }
@@ -165,10 +171,12 @@ impl Baseline {
     pub fn from_json(s: &str) -> Result<Baseline, BaselineError> {
         let doc: BaselineDocument =
             sonic_rs::from_str(s).map_err(|error| BaselineError::Json(error.to_string()))?;
-        if doc.version != 1 {
-            return Err(BaselineError::Version(doc.version));
-        }
-        let entries = match doc.findings {
+        let graded = match doc.version {
+            1 => false,
+            2 => true,
+            version => return Err(BaselineError::Version(version)),
+        };
+        let mut entries = match doc.findings {
             Findings::Within(entries) => entries,
             Findings::Over(count) => {
                 return Err(BaselineError::TooManyEntries {
@@ -192,9 +200,17 @@ impl Baseline {
                 limit: MAX_BASELINE_ENTRIES,
             });
         }
+        if !graded {
+            for entry in &mut entries {
+                entry.severity = None;
+            }
+        } else if entries.iter().any(|entry| entry.severity.is_none()) {
+            return Err(BaselineError::MissingSeverity);
+        }
         Ok(Baseline {
             entries: entries.into_iter().collect(),
             skipped: skipped.into_iter().collect(),
+            graded,
         })
     }
 
@@ -219,12 +235,13 @@ impl Baseline {
         Baseline {
             entries: BTreeSet::new(),
             skipped: BTreeSet::new(),
+            graded: true,
         }
     }
 
     pub fn to_json(&self) -> String {
         let doc = BaselineFile {
-            version: 1,
+            version: if self.graded { 2 } else { 1 },
             findings: &self.entries,
             skipped: &self.skipped,
         };
@@ -247,9 +264,11 @@ impl Baseline {
                     rule: finding.rule.clone(),
                     owner: finding.owner.clone(),
                     fingerprint: finding.fingerprint.clone(),
+                    severity: Some(finding.severity),
                 })
                 .collect(),
             skipped: skipped.iter().cloned().collect(),
+            graded: true,
         }
     }
 
@@ -295,10 +314,34 @@ impl Baseline {
         }
     }
 
+    /// Matches on identity alone. Returns the unmatched findings, the baselined count, and the stale count.
     pub fn filter(
         &self,
         findings: Vec<Finding>,
         in_scope: &dyn Fn(&str) -> bool,
+    ) -> (Vec<Finding>, u32, u32) {
+        self.partition(findings, in_scope, |_, _| false)
+    }
+
+    /// Like [`Baseline::filter`], but also returns a matched finding whose severity exceeds the recorded one.
+    /// `None` when the baseline records no severities.
+    pub fn filter_increases(
+        &self,
+        findings: Vec<Finding>,
+        in_scope: &dyn Fn(&str) -> bool,
+    ) -> Option<(Vec<Finding>, u32, u32)> {
+        self.graded.then(|| {
+            self.partition(findings, in_scope, |recorded, current| {
+                recorded.is_some_and(|recorded| current > recorded)
+            })
+        })
+    }
+
+    fn partition(
+        &self,
+        findings: Vec<Finding>,
+        in_scope: &dyn Fn(&str) -> bool,
+        rose: impl Fn(Option<Severity>, Severity) -> bool,
     ) -> (Vec<Finding>, u32, u32) {
         let ordered: Vec<&BaselineEntry> = self.entries.iter().collect();
         let mut matched = vec![false; ordered.len()];
@@ -311,7 +354,7 @@ impl Baseline {
                 finding.owner.as_deref(),
                 &*finding.fingerprint,
             );
-            let position = ordered.binary_search_by(|entry| {
+            let order = |entry: &&BaselineEntry| {
                 (
                     &*entry.path,
                     &*entry.rule,
@@ -319,13 +362,13 @@ impl Baseline {
                     &*entry.fingerprint,
                 )
                     .cmp(&identity)
-            });
-            match position {
-                Ok(index) => {
-                    baselined += 1;
-                    matched[index] = true;
-                }
-                Err(_) => kept.push(finding),
+            };
+            let start = ordered.partition_point(|entry| order(entry).is_lt());
+            let end = start + ordered[start..].partition_point(|entry| order(entry).is_eq());
+            matched[start..end].fill(true);
+            match ordered[start..end].last() {
+                Some(highest) if !rose(highest.severity, finding.severity) => baselined += 1,
+                _ => kept.push(finding),
             }
         }
         let stale = u32::try_from(

@@ -36,6 +36,8 @@ mod parse_failed_world_facts;
 mod path_scope;
 #[path = "pipeline/ratchet_rule_filter.rs"]
 mod ratchet_rule_filter;
+#[path = "pipeline/ratchet_severity.rs"]
+mod ratchet_severity;
 #[path = "pipeline/regular_inputs.rs"]
 mod regular_inputs;
 #[path = "pipeline/root_resolution.rs"]

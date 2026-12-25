@@ -77,8 +77,8 @@ fn baseline_corruption_fails_closed_with_exit_2() {
     corrupt(&root, "no findings key", r#"{"version":1}"#, bad);
     corrupt(&root, "no fingerprint", partial, bad);
     corrupt(&root, "v0", &baseline_doc("0", &real, ""), "version 0");
-    corrupt(&root, "v2", &baseline_doc("2", &real, ""), "version 2");
-    assert_cli_failure(&root, &RATCHET, 2, &["version 2"]);
+    corrupt(&root, "v3", &baseline_doc("3", &real, ""), "version 3");
+    assert_cli_failure(&root, &RATCHET, 2, &["version 3"]);
     put(&root, BASELINE, &baseline_doc("1", "", ""));
     let open = run_ok(&ratchet(&root));
     assert_eq!(tally(&open), (n, 0, 0), "version 1 with no entries");

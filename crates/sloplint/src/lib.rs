@@ -252,7 +252,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     let gate_on = !opts.write_baseline && (config.project.fail_on_skipped || opts.fail_on_skipped);
     let skipped_gate: Vec<SkippedEntry> = if !gate_on {
         Vec::new()
-    } else if pipe.config.project.mode != Mode::Ratchet {
+    } else if pipe.config.project.mode == Mode::Threshold {
         skipped_entries.clone()
     } else {
         baseline.newly_skipped(&skipped_entries)
@@ -294,7 +294,8 @@ fn apply_gate(
     scopes: &Scopes,
     all: Vec<Finding>,
 ) -> Result<(Vec<Finding>, u32, u32, Baseline), RunError> {
-    if pipe.config.project.mode != Mode::Ratchet {
+    let mode = pipe.config.project.mode;
+    if mode == Mode::Threshold {
         return Ok((all, 0, 0, Baseline::empty()));
     }
     let mut baseline = load_baseline(pipe.root, &pipe.config.project.baseline)?;
@@ -305,8 +306,16 @@ fn apply_gate(
                 .as_deref()
                 .is_some_and(|owner| pipe.rules.selects(owner))
     });
-    let (kept, baselined, stale) =
-        baseline.filter(all, &|path: &str| scopes.contains(Path::new(path)));
+    let in_scope = |path: &str| scopes.contains(Path::new(path));
+    let (kept, baselined, stale) = if mode == Mode::RatchetSeverity {
+        baseline
+            .filter_increases(all, &in_scope)
+            .ok_or_else(|| RunError::BaselineUngraded {
+                path: pipe.root.join(&pipe.config.project.baseline),
+            })?
+    } else {
+        baseline.filter(all, &in_scope)
+    };
     Ok((kept, baselined, stale, baseline))
 }
 

@@ -297,7 +297,7 @@ fn an_existing_file_that_is_not_a_baseline_is_refused_and_left_alone() {
         ),
         (
             "unsupported version",
-            br#"{"version":2,"findings":[]}"#.to_vec(),
+            br#"{"version":3,"findings":[]}"#.to_vec(),
         ),
         ("not UTF-8", vec![0xff, 0xfe, 0x00, 0x80]),
     ];
