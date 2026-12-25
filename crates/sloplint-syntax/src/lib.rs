@@ -500,7 +500,7 @@ fn clean_analysis<'s>(
 ) -> Analysis<'s> {
     let hooks = lang::hooks_for(parsed_as, input.path, parsers.ocaml_interfaces);
     let walked = spec(parsed_as).walk(hooks, input, tree.root_node());
-    let CustomHits { hits, capped } = custom.run(tree, input.source, parsed_as);
+    let CustomHits { hits, capped } = custom.run(tree, input.source, parsed_as, input.path);
     Analysis {
         facts: walked.facts,
         comments: walked.comments,

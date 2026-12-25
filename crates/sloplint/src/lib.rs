@@ -134,7 +134,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     )?;
     let config = loaded.config;
     let rules = RuleSet::new(&config, &opts.rule_filter)?;
-    let custom = CustomRules::compile(&config.custom_rules)?;
+    let custom = CustomRules::from_config(&config)?;
     let scopes = scopes(&root, &opts.cwd, &opts.paths)?;
     let scopes = if opts.write_baseline {
         Scopes::default()

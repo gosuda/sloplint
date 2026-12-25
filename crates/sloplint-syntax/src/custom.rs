@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
+use sloplint_core::finding::Level;
 use sloplint_core::lang::{ALL_LANGS, Lang};
-use sloplint_core::rules::custom::message_placeholders;
-use sloplint_core::{ConfigError, CustomHit, CustomRuleSpec};
+use sloplint_core::rules::custom::{CustomPaths, custom_level, message_placeholders};
+use sloplint_core::{Config, ConfigError, CustomHit, CustomRuleSpec};
 use tree_sitter::{CaptureQuantifier, Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::hooks::{narrow, pos_of, slice};
@@ -32,8 +35,10 @@ pub struct CustomRules {
 }
 
 struct CompiledQuery {
+    /// Position in `custom_rules`, so hits keep naming their rule when others are off.
     rule: u32,
     id: Box<str>,
+    paths: Arc<CustomPaths>,
     query: Query,
 }
 
@@ -43,7 +48,23 @@ pub(crate) struct CustomHits<'s> {
 }
 
 impl CustomRules {
+    /// Every rule in `specs`, each limited to its `include` and `exclude` paths.
     pub fn compile(specs: &[CustomRuleSpec]) -> Result<CustomRules, ConfigError> {
+        Self::build(specs, |_| true)
+    }
+
+    /// The rules of a configured run: every query is validated, and one the
+    /// config turns off never starts.
+    pub fn from_config(config: &Config) -> Result<CustomRules, ConfigError> {
+        Self::build(&config.custom_rules, |rule| {
+            custom_level(config, rule) != Level::Off
+        })
+    }
+
+    fn build(
+        specs: &[CustomRuleSpec],
+        enabled: impl Fn(&CustomRuleSpec) -> bool,
+    ) -> Result<CustomRules, ConfigError> {
         let mut entries = Vec::new();
         for (index, rule) in specs.iter().enumerate() {
             let langs = langs_for_key(&rule.language);
@@ -52,38 +73,39 @@ impl CustomRules {
                     value: rule.language.clone(),
                 });
             }
+            let paths = Arc::new(CustomPaths::new(index, rule)?);
             for lang in langs {
                 let query = compile_query(lang, rule)?;
-                entries.push((
-                    lang,
-                    CompiledQuery {
-                        rule: narrow(index),
-                        id: rule.id.as_str().into(),
-                        query,
-                    },
-                ));
+                if enabled(rule) {
+                    entries.push((
+                        lang,
+                        CompiledQuery {
+                            rule: narrow(index),
+                            id: rule.id.as_str().into(),
+                            paths: Arc::clone(&paths),
+                            query,
+                        },
+                    ));
+                }
             }
         }
         Ok(CustomRules { entries })
     }
 
-    pub(crate) fn run<'s>(&'s self, tree: &Tree, source: &'s str, lang: Lang) -> CustomHits<'s> {
-        let mut queries = self
-            .entries
-            .iter()
-            .filter(|(entry_lang, _)| *entry_lang == lang)
-            .map(|(_, entry)| entry)
-            .peekable();
-        if queries.peek().is_none() {
-            return CustomHits {
-                hits: Vec::new(),
-                capped: Vec::new(),
-            };
-        }
+    pub(crate) fn run<'s>(
+        &'s self,
+        tree: &Tree,
+        source: &'s str,
+        lang: Lang,
+        path: &str,
+    ) -> CustomHits<'s> {
         let mut hits = Vec::new();
         let mut capped = Vec::new();
-        for entry in queries {
-            if capped_hits(entry, tree, source, &mut hits) {
+        for (entry_lang, entry) in &self.entries {
+            if *entry_lang == lang
+                && entry.paths.admits(path)
+                && capped_hits(entry, tree, source, &mut hits)
+            {
                 capped.push(&*entry.id);
             }
         }
@@ -99,6 +121,8 @@ fn capped_hits<'s>(
 ) -> bool {
     let names = entry.query.capture_names();
     let start = hits.len();
+    #[cfg(test)]
+    tests::QUERY_STARTS.with(|starts| starts.set(starts.get() + 1));
     let mut cursor = QueryCursor::new();
     cursor.set_match_limit(MATCH_LIMIT);
     let mut matches = cursor.matches(&entry.query, tree.root_node(), source.as_bytes());
@@ -360,4 +384,62 @@ fn hit_from_match<'s>(
         pos: pos?,
         captures: pairs,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use sloplint_core::config::parse_config;
+    use sloplint_core::lang::Lang;
+
+    use super::CustomRules;
+    use crate::{FileInput, Parsers, analyze};
+
+    thread_local! {
+        pub(super) static QUERY_STARTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    const SOURCE: &str = "fn main() {}\n";
+
+    fn rule(id: &str, extra: &str) -> String {
+        format!(
+            "[[custom_rules]]\nid = \"{id}\"\nlanguage = \"rust\"\nseverity = \"minor\"\nmessage = \"fn\"\nwhy = \"w\"\nfix = \"f\"\nquery = \"(function_item) @match\"\n{extra}"
+        )
+    }
+
+    #[test]
+    fn path_filter_and_off_level_keep_a_query_from_starting() {
+        let ineligible = [
+            rule("custom/off", ""),
+            rule("custom/outside", "include = [\"support/**\"]\n"),
+            rule("custom/excluded", "exclude = [\"src/**\"]\n"),
+        ];
+        let included = rule("custom/inside", "include = [\"src/**\"]\n");
+        let off = "[rules.\"custom/off\"]\nlevel = \"off\"\n";
+        for included_first in [false, true] {
+            let mut rules: Vec<&str> = ineligible.iter().map(String::as_str).collect();
+            let position = if included_first { 0 } else { rules.len() };
+            rules.insert(position, &included);
+            let config = parse_config(&format!("{}{off}", rules.concat()), "sloplint.toml")
+                .unwrap_or_else(|e| panic!("config: {e}"));
+            let custom =
+                CustomRules::from_config(&config).unwrap_or_else(|e| panic!("compile: {e}"));
+            let input = FileInput {
+                lang: Lang::Rust,
+                path: "src/lib.rs",
+                source: SOURCE,
+                role: sloplint_core::role::CodeRole::Library,
+            };
+            QUERY_STARTS.set(0);
+            let analysis = analyze(&mut Parsers::new(), &input, &custom);
+            assert_eq!(QUERY_STARTS.get(), 1, "included_first={included_first}");
+            let hit_rules: Vec<u32> = analysis.custom_hits.iter().map(|hit| hit.rule).collect();
+            assert_eq!(
+                hit_rules,
+                [position as u32],
+                "a hit must name its rule's configured position"
+            );
+        }
+    }
 }

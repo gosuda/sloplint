@@ -52,7 +52,16 @@ struct Listed {
     options: toml::Table,
     summary: String,
     why: String,
+    scope: Option<Scope>,
     presets: Option<[Preset; 4]>,
+}
+
+/// Where a custom rule runs, as configured: a file outside it gets no findings.
+#[derive(Serialize)]
+struct Scope {
+    language: String,
+    include: Vec<String>,
+    exclude: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -71,6 +80,8 @@ struct JsonRule<'a> {
     options: &'a toml::Table,
     summary: &'a str,
     why: &'a str,
+    #[serde(flatten)]
+    scope: Option<&'a Scope>,
     #[serde(skip_serializing_if = "Option::is_none")]
     presets: Option<JsonPresets<'a>>,
 }
@@ -142,14 +153,27 @@ fn header(strictness: Strictness) -> String {
 
 fn entry_line(entry: &Listed) -> String {
     format!(
-        "{} level={} confidence={} {}{} | {}",
+        "{} level={} confidence={} {}{}{} | {}",
         entry.id,
         level_name(entry.level),
         entry.confidence.as_str(),
         roles_text(&entry.roles),
         options_text(&entry.options),
+        entry.scope.as_ref().map(scope_text).unwrap_or_default(),
         entry.summary
     )
+}
+
+/// An empty list filters nothing, so it is left out.
+fn scope_text(scope: &Scope) -> String {
+    let mut text = format!(" language={}", scope.language);
+    for (key, patterns) in [("include", &scope.include), ("exclude", &scope.exclude)] {
+        if !patterns.is_empty() {
+            let patterns = toml::Value::from(patterns.clone());
+            text.push_str(&format!(" {key}={patterns}"));
+        }
+    }
+    text
 }
 
 fn preset_lines(presets: &[Preset; 4]) -> Vec<String> {
@@ -203,6 +227,7 @@ fn builtin_entries(rules: &RuleSet) -> Vec<Listed> {
             options: resolved.options.clone(),
             summary: resolved.info.summary.to_string(),
             why: resolved.info.why.to_string(),
+            scope: None,
             presets: Some(PROFILES.map(|profile| (resolved.info.preset)(profile))),
         })
         .collect();
@@ -223,6 +248,11 @@ fn custom_entries(config: &Config) -> Vec<Listed> {
             options: toml::Table::new(),
             summary: spec.message.clone(),
             why: spec.why.clone(),
+            scope: Some(Scope {
+                language: spec.language.clone(),
+                include: spec.include.clone(),
+                exclude: spec.exclude.clone(),
+            }),
             presets: None,
         })
         .collect()
@@ -240,6 +270,7 @@ fn json(strictness: Strictness, shown: &[&Listed]) -> Result<String, sonic_rs::E
             options: &entry.options,
             summary: &entry.summary,
             why: &entry.why,
+            scope: entry.scope.as_ref(),
             presets: entry.presets.as_ref().map(json_presets),
         })
         .collect();

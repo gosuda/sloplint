@@ -113,7 +113,7 @@ impl RuleSet {
             graded,
             active,
             filter: filter.clone(),
-            custom: custom::entries(config)?,
+            custom: custom::entries(config),
         };
         let custom_levels: Vec<(String, Level)> = set
             .custom
@@ -222,7 +222,7 @@ impl RuleSet {
             else {
                 continue;
             };
-            let Some(severity) = entry.severity_at(facts.path) else {
+            let Some(severity) = entry.level.rung() else {
                 continue;
             };
             let message = custom::interpolate(&entry.message, &hit.captures);
@@ -270,11 +270,6 @@ impl RuleSet {
         let mut findings: Vec<Finding> = capped
             .iter()
             .copied()
-            .filter(|rule| {
-                self.custom
-                    .iter()
-                    .any(|entry| &*entry.id == *rule && entry.severity_at(facts.path).is_some())
-            })
             .map(|rule| {
                 let mut finding = Finding::at(
                     facts,
