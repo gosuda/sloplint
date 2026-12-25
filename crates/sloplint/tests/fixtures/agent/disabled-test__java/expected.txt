@@ -1,0 +1,4 @@
+src/test/java/users/LegacyUsersTest.java:10 info agent/disabled-test
+src/test/java/users/LegacyUsersTest.java:15 info agent/disabled-test
+src/test/java/users/UsersTest.java:10 info agent/disabled-test
+src/test/java/users/UsersTest.java:15 info agent/disabled-test

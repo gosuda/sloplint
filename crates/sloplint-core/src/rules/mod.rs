@@ -216,6 +216,7 @@ pub static CATALOG: &[RuleInfo] = &[
     agent::ambient_global_state::INFO,
     agent::catch_all_match::INFO,
     agent::colocated_tests::INFO,
+    agent::disabled_test::INFO,
     agent::explicit_boundary_types::INFO,
     agent::file_token_budget::INFO,
     agent::informative_assertions::INFO,

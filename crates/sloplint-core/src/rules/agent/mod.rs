@@ -1,6 +1,7 @@
 pub(crate) mod ambient_global_state;
 pub(crate) mod catch_all_match;
 pub(crate) mod colocated_tests;
+pub(crate) mod disabled_test;
 pub(crate) mod explicit_boundary_types;
 pub(crate) mod file_token_budget;
 pub(crate) mod informative_assertions;

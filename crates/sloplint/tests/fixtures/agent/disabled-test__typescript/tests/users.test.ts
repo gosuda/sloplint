@@ -1,0 +1,26 @@
+import { describe, expect, it, test } from "vitest";
+import { find } from "../src/users";
+
+describe("find", () => {
+  it("returns the user", () => {
+    expect(find("a")).toBe("a");
+  });
+
+  it.skip("returns nothing for a missing user", () => {
+    expect(find("")).toBeUndefined();
+  });
+
+  xit("trims the id", () => {
+    expect(find(" a ")).toBe("a");
+  });
+});
+
+describe.skip("remove", () => {
+  it("removes the user", () => {
+    expect(find("a")).toBe("a");
+  });
+});
+
+test.fixme("wide layout", () => {
+  expect(find("a")).toBe("a");
+});
