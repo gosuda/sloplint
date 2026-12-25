@@ -54,8 +54,8 @@ impl Pipeline<'_> {
     fn is_operand_active(&self, pattern: &RulePattern) -> bool {
         let active = self.active_rules();
         match pattern {
-            RulePattern::Exact(id) => active.ids.contains(&**id),
-            RulePattern::Family(family) => active.families.contains(&**family),
+            RulePattern::Exact(id) => active.operand_ids.contains(&**id),
+            RulePattern::Family(family) => active.operand_families.contains(&**family),
         }
     }
 
@@ -66,26 +66,38 @@ impl Pipeline<'_> {
 }
 
 pub(crate) struct ActiveRules {
-    ids: HashSet<String>,
-    families: HashSet<String>,
+    /// Operands for the unused-suppression audit. An audit-only selector sees every
+    /// enabled rule, because the directive's operand never runs under that filter.
+    operand_ids: HashSet<String>,
+    operand_families: HashSet<String>,
 }
 
 fn build_active_rules(rules: &RuleSet, config: &Config) -> ActiveRules {
-    let mut ids = HashSet::with_capacity(CATALOG.len() + config.custom_rules.len());
-    let mut families = HashSet::with_capacity(CATALOG.len() + config.custom_rules.len());
-    for id in CATALOG
+    let audit_only = rules.selects("meta/unused-suppression")
+        && !CATALOG
+            .iter()
+            .map(|info| info.id)
+            .chain(config.custom_rules.iter().map(|spec| spec.id.as_str()))
+            .any(|id| !id.starts_with("meta/") && rules.selects(id));
+    let all = CATALOG
         .iter()
         .map(|info| info.id)
-        .chain(config.custom_rules.iter().map(|spec| spec.id.as_str()))
-    {
-        if rules.is_active(id) && rules.selects(id) {
-            for (at, _) in id.match_indices('/') {
-                families.insert(id[..at].to_string());
-            }
-            ids.insert(id.to_string());
+        .chain(config.custom_rules.iter().map(|spec| spec.id.as_str()));
+    let mut operand_ids = HashSet::with_capacity(CATALOG.len() + config.custom_rules.len());
+    let mut operand_families = HashSet::with_capacity(CATALOG.len() + config.custom_rules.len());
+    for id in all {
+        if !rules.is_active(id) || (!audit_only && !rules.selects(id)) {
+            continue;
         }
+        for (at, _) in id.match_indices('/') {
+            operand_families.insert(id[..at].to_string());
+        }
+        operand_ids.insert(id.to_string());
     }
-    ActiveRules { ids, families }
+    ActiveRules {
+        operand_ids,
+        operand_families,
+    }
 }
 
 enum Outcome {
@@ -392,7 +404,7 @@ pub(crate) fn merge<'a>(
         all.extend(findings?);
     }
     all.extend(orphans);
-    all.retain(|finding| pipe.rules.selects(&finding.rule));
+    all.retain(|finding| pipe.rules.finding_selected(finding));
     pool.install(|| all.par_sort_by(report_order));
     Ok(all)
 }
@@ -465,7 +477,6 @@ fn finalize(pipe: &Pipeline<'_>, file: Analyzed) -> Result<Vec<Finding>, RunErro
         ..
     } = file.output;
     suppress::apply(&mut findings, &mut suppressions);
-    pipe.rules.drop_shadowed_nesting(&mut findings);
     if parsed && pipe.reports_unused() {
         findings.extend(unused_findings(
             pipe,

@@ -6,6 +6,7 @@ use sloplint_core::{Baseline, BaselineEntry, Confidence, Finding, Severity};
 fn finding(rule: &str, path: &str, line: u32, context: &str) -> Finding {
     Finding {
         rule: rule.into(),
+        owner: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         path: path.into(),
@@ -193,6 +194,7 @@ fn entry(path: &str, rule: &str, fingerprint: &str) -> BaselineEntry {
     BaselineEntry {
         path: path.into(),
         rule: rule.into(),
+        owner: None,
         fingerprint: fingerprint.into(),
     }
 }
