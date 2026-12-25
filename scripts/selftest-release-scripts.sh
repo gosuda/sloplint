@@ -164,6 +164,10 @@ case "$1" in
       upload)
         file="$4"
         name="${file##*/}"
+        if [ -e "$state/upload-conflict" ] && [ "$(cat "$state/upload-conflict")" = "$name" ]; then
+          printf '%s\n' "HTTP 409: conflict on $name" >&2
+          exit 1
+        fi
         if jq -e --arg t "$tag" --arg n "$name" '.[] | select(.tag_name == $t) | .assets[] | select(.name == $n)' "$state/releases.json" >/dev/null; then
           printf '%s\n' "HTTP 422: already_exists" >&2
           exit 1
@@ -173,6 +177,14 @@ case "$1" in
         cp "$file" "$state/blobs/$id"
         edit --arg t "$tag" --arg n "$name" --arg d "$digest" --argjson id "$id" \
           'map(if .tag_name == $t then .assets += [{id: $id, name: $n, state: "uploaded", digest: $d}] else . end)'
+        if [ -e "$state/upload-add" ] && [ "$(cat "$state/upload-add")" = "$name" ]; then
+          extra="$(cat "$state/upload-add-name")"
+          printf '%s\n' unexpected >"$state/blobs/999"
+          jq -c --arg t "$tag" --arg n "$extra" --arg d "sha256:$(sha256sum "$state/blobs/999" | cut -d' ' -f1)" \
+            'map(if .tag_name == $t then .assets += [{id: 999, name: $n, state: "uploaded", digest: $d}] else . end)' \
+            "$state/releases.json" >"$state/releases.tmp"
+          mv "$state/releases.tmp" "$state/releases.json"
+        fi
         ;;
       delete-asset)
         edit --arg t "$tag" --arg n "$4" \
@@ -488,6 +500,40 @@ if ! called "release edit"; then
   record ok "unexpected asset blocks publication"
 else
   record bad "published with unexpected asset"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 12 b.txt uploaded '"sha256:deadbeef"')]}]"
+expect_fail "a known conflict on a later asset fails before any upload" "with different content" publish
+if ! called "release upload" && ! called "delete-asset" && ! called "release edit"; then
+  record ok "known late conflict produces zero uploads and zero deletions"
+else
+  record bad "known late conflict still mutated the release"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+printf '%s\n' b.txt >"$state/upload-conflict"
+expect_fail "an upload-time conflict aborts the run" "conflict on b.txt" publish
+rm -f "$state/upload-conflict"
+if ! called "release edit"; then
+  record ok "upload-time conflict blocks publication"
+else
+  record bad "published after an upload conflict"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo b.txt >"$state/upload-add"
+echo old.txt >"$state/upload-add-name"
+expect_fail "an asset appearing during upload blocks publication" "holds assets this run did not build after upload: old.txt" publish
+rm -f "$state/upload-add" "$state/upload-add-name"
+if called "release upload v1.0.0 $work/pub/a.txt" && called "release upload v1.0.0 $work/pub/b.txt" && ! called "release edit"; then
+  record ok "unexpected refreshed asset uploads landed without publication"
+else
+  record bad "unexpected refreshed asset was not handled"
+fi
+if jq -e '.[] | select(.tag_name == "v1.0.0") | .assets[].name == "old.txt"' "$state/releases.json" >/dev/null; then
+  record ok "unexpected refreshed asset is preserved on the draft"
+else
+  record bad "unexpected refreshed asset was removed"
 fi
 
 scenario '[{"id":7,"tag_name":"v1.0.0","draft":true,"assets":[]},{"id":8,"tag_name":"v1.0.0","draft":true,"assets":[]}]'

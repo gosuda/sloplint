@@ -349,36 +349,48 @@ jobs:
           unexpected="$(jq -r --argjson names "$names_json" '.assets[].name | select(. as $n | $names | index($n) | not)' <<<"$release")"
           [ -z "$unexpected" ] || die "release $tag holds assets this run did not build: $(tr '\n' ' ' <<<"$unexpected")"
 
+          names=()
+          states=()
           for file in "${files[@]}"; do
-            name="${file##*/}"
-            classify_asset "$name" "$file"
-            case "$asset_state" in
+            names+=("${file##*/}")
+            classify_asset "${file##*/}" "$file"
+            [ "$asset_state" != different ] ||
+              die "${file##*/} exists on release $tag with different content; delete that asset by hand if this build is the intended one"
+            states+=("$asset_state")
+          done
+
+          for ((i = 0; i < ${#files[@]}; i++)); do
+            name="${names[i]}"
+            case "${states[i]}" in
               identical)
                 printf '%s\n' "publish: $name already present and identical"
-                ;;
-              different)
-                die "$name exists on release $tag with different content; delete that asset by hand if this build is the intended one"
                 ;;
               incomplete)
                 [ "$is_draft" = true ] || die "published release $tag holds an incomplete $name"
                 gh release delete-asset "$tag" "$name" --yes
-                gh release upload "$tag" "$file"
+                gh release upload "$tag" "${files[i]}"
                 ;;
               missing)
                 [ "$is_draft" = true ] || die "published release $tag lacks $name; refusing to modify a published release"
-                gh release upload "$tag" "$file"
+                gh release upload "$tag" "${files[i]}"
                 ;;
             esac
           done
 
+          require_tag_at_sha
           reload_release
+          is_draft_after="$(jq -r '.draft' <<<"$release")"
+          [ "$is_draft_after" = "$is_draft" ] ||
+            die "release $tag draft state changed from $is_draft to $is_draft_after during the run; leaving it for review"
+          names_json="$(printf '%s\n' "${names[@]}" | jq -R . | jq -sc .)"
+          unexpected="$(jq -r --argjson names "$names_json" '.assets[].name | select(. as $n | $names | index($n) | not)' <<<"$release")"
+          [ -z "$unexpected" ] || die "release $tag holds assets this run did not build after upload: $(tr '\n' ' ' <<<"$unexpected")"
           for file in "${files[@]}"; do
             classify_asset "${file##*/}" "$file"
             [ "$asset_state" = identical ] || die "${file##*/} is $asset_state on release $tag after upload"
           done
 
           if [ "$is_draft" = true ]; then
-            require_tag_at_sha
             gh release edit "$tag" --draft=false
             printf '%s\n' "publish: published $tag"
           else
