@@ -18,6 +18,21 @@ mod terminal;
 pub mod update;
 pub use error::RunError;
 pub use store::read_source;
+
+/// Re-read `path` normalized like the analysis text and report whether it
+/// still hashes to the digest the file was analyzed from. `None` means the
+/// file could not be read; `Some((_, false))` means it was read but no
+/// longer matches `pin`.
+pub fn verify_source(path: &Path, max_bytes: u64, pin: &SourcePin) -> Option<(String, bool)> {
+    let text = read_source(path, max_bytes).ok()?;
+    let hash = if pin.interface {
+        cache::interface_hash(&text)
+    } else {
+        cache::source_hash(&text)
+    };
+    Some((text, hash == pin.hash))
+}
+
 pub use terminal::{TerminalText, escape_path, next_control, unescape_path};
 
 use std::collections::{BTreeMap, HashSet};
@@ -86,6 +101,17 @@ pub struct Report {
     pub skipped_gate: Vec<SkippedEntry>,
 }
 
+/// The digest of the normalized text a file was analyzed from, plus the
+/// interface-shadow flag that selects which digest the analysis used.
+/// Carried out of the pipeline so the human renderer can prove a re-read
+/// still matches the analyzed source before drawing a snippet from it.
+/// Never serialized: JSON v1 reports findings only.
+#[derive(Debug, Clone, Copy)]
+pub struct SourcePin {
+    pub hash: [u8; 32],
+    pub interface: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Execution {
     pub report: Report,
@@ -93,6 +119,8 @@ pub struct Execution {
     pub baseline_written: Option<String>,
     pub failed: bool,
     pub max_file_bytes: u64,
+    /// Per-file analysis digests keyed by normalized relative path.
+    pub sources: BTreeMap<String, SourcePin>,
     pool: Arc<rayon::ThreadPool>,
 }
 
@@ -214,6 +242,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
                 .filter(|(_, reason)| *reason != "data")
                 .map(|(rel, _)| rel.as_path()),
         );
+    let sources = pipeline::source_pins(&pipe, &analyzed);
     let mut all = pipeline::merge(&pipe, analyzed, &pool, unexamined)?;
     let skipped_entries = skips::collect(pipe_skipped, &discovery.skipped, &scopes);
     let skipped = count(skipped_entries.len());
@@ -285,6 +314,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
         baseline_written,
         failed,
         max_file_bytes: config.project.max_file_bytes,
+        sources,
         pool,
     })
 }
