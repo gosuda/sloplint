@@ -256,6 +256,36 @@ fn audit_custom_files_a_level_override_may_name_an_external_rule() {
 
 #[cfg(unix)]
 #[test]
+fn audit_custom_files_a_duplicate_id_in_an_explicit_config_names_that_config() {
+    let (_tmp, root) = tempdir();
+    write(&root, "src/main.rs", "fn main() { foo(); }\nfn foo() {}\n");
+    write(&root, "extra.toml", &custom_rule("custom/twice"));
+    write(
+        &root,
+        "team.toml",
+        &format!(
+            "[project]\ncustom_rule_files = [\"extra.toml\"]\n\n{}",
+            custom_rule("custom/twice")
+        ),
+    );
+    let options = sloplint::RunOptions {
+        config: Some(std::path::PathBuf::from("team.toml")),
+        ..standard(&root)
+    };
+    let error = run(&options).expect_err("a duplicate id must fail");
+    let text = error.to_string();
+    assert!(
+        text.contains("team.toml") && text.contains("extra.toml"),
+        "the diagnostic must name the explicit config and external file, got {text}"
+    );
+    assert!(
+        !text.contains("sloplint.toml"),
+        "the diagnostic must not invent the default config path, got {text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn audit_custom_files_a_duplicate_id_across_files_names_both_sources() {
     let (_tmp, root) = tempdir();
     write(&root, "src/main.rs", "fn main() { foo(); }\nfn foo() {}\n");

@@ -143,7 +143,7 @@ pub fn load(location: &Location, overrides: Overrides) -> Result<Loaded, RunErro
     };
     let custom_sources = read_custom_sources(&location.root, &custom_rule_patterns(&main))?;
     let mut config = parse_config_deferred(&main, &origin)?;
-    merge_custom_rules(&mut config, &custom_sources)?;
+    merge_custom_rules(&mut config, &custom_sources, &origin)?;
     finish_config(&config, &origin)?;
     if let Some(strictness) = overrides.strictness {
         config.project.strictness = strictness;
@@ -480,11 +480,12 @@ fn has_dir_symlink(root: &Path, candidate: &Path) -> Result<bool, (PathBuf, io::
 fn merge_custom_rules(
     config: &mut Config,
     sources: &[(String, String)],
+    origin: &str,
 ) -> Result<(), ConfigError> {
     let mut origins: BTreeMap<String, String> = config
         .custom_rules
         .iter()
-        .map(|spec| (spec.id.clone(), CONFIG_FILE.to_string()))
+        .map(|spec| (spec.id.clone(), origin.to_string()))
         .collect();
     for (rel, text) in sources {
         let file: CustomRuleFile =
