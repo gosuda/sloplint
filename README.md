@@ -151,7 +151,7 @@ Each finding carries `low < medium < high`. `project.min_confidence` (default `l
 
 Configuration and custom rule files are capped at 1 MiB per file (16 MiB total for custom rules). Baselines are capped at 512 MiB and 1,000,000 entries total across findings and skipped paths.
 
-Rule option names and values are validated even when a rule is disabled or filtered out. An invalid threshold or unknown option fails with exit `2`; changing strictness cannot hide the error.
+Rule option names and values are validated even when a rule is disabled or filtered out. An invalid threshold or unknown option fails with exit `2`; changing strictness cannot hide the error. Rule cut points merge over the selected profile's defaults, so an override that breaks the order is rejected with the profile named in the message; invalid types, unknown keys and a zero cut point are rejected under every profile, including runs filtered to another rule.
 
 Project keys: `strictness`, `languages`, `mode`, `baseline`, `fail_on` (rung or `never`), `min_confidence` (`low|medium|high`), `fail_on_skipped` (default `false`), `exclude`, `extend_exclude`, `test_globs`, `bench_globs`, `example_globs`, `support_globs`, `entry_globs`, `data_globs`, `max_file_bytes`, `custom_rule_files`. Rule tables accept `level = "off"` or a rung, graded cut points `minor_at`, `major_at`, `critical_at`, `blocker_at` (each at least 1, non-decreasing in rung order), and every other option key of that rule's preset. For example, `[rules."grep/generic-name"]` accepts `names` to replace the built-in denylist. Custom rules accept `severity` as a rung and optional `confidence` (default `medium`).
 
