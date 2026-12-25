@@ -148,22 +148,18 @@ pub fn escape_path(text: &str) -> std::borrow::Cow<'_, str> {
         if text.as_bytes()[at] == b'\\' {
             out.push_str("\\\\");
             at += 1;
-            continue;
-        }
-        match next_control(text.as_bytes(), at) {
-            Some((off, len, code)) if off == at => {
-                if len == 1 {
-                    out.push_str(&format!("\\x{code:02x}"));
-                } else {
-                    out.push_str(&format!("\\u{{{code:x}}}"));
-                }
-                at += len;
+        } else if let Some((off, len, code)) = control_at(text.as_bytes(), at) {
+            debug_assert_eq!(off, at);
+            if len == 1 {
+                out.push_str(&format!("\\x{code:02x}"));
+            } else {
+                out.push_str(&format!("\\u{{{code:x}}}"));
             }
-            _ => {
-                let width = text[at..].chars().next().map_or(1, char::len_utf8);
-                out.push_str(&text[at..at + width]);
-                at += width;
-            }
+            at += len;
+        } else {
+            let width = text[at..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&text[at..at + width]);
+            at += width;
         }
     }
     std::borrow::Cow::Owned(out)
@@ -208,7 +204,7 @@ pub fn unescape_path(text: &str) -> Option<String> {
             _ => return None,
         }
     }
-    Some(out)
+    (escape_path(&out) == text).then_some(out)
 }
 
 fn escaped_controls(text: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -455,6 +451,9 @@ mod tests {
             r"a\u{d800}b",
             r"a\u{110000}b",
             r"a\u{fffffffff}b",
+            r"a\x41b",
+            r"a\u{a}b",
+            "a\nb",
         ];
         for encoded in rejected {
             assert_eq!(
