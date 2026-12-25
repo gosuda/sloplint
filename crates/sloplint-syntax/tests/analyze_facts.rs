@@ -80,6 +80,8 @@ mod redundant_else;
 mod ruby_scopes;
 #[path = "analyze_facts/rust_imports.rs"]
 mod rust_imports;
+#[path = "analyze_facts/rust_mixed_line_roles.rs"]
+mod rust_mixed_line_roles;
 #[path = "analyze_facts/rust_scopes.rs"]
 mod rust_scopes;
 #[path = "analyze_facts/rust_test_sleeps.rs"]

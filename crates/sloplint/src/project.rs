@@ -24,7 +24,7 @@ pub const MAX_CONFIG_FILE_BYTES: u64 = 1_048_576;
 /// 16 files at the single-file maximum.
 pub const MAX_CUSTOM_RULES_TOTAL_BYTES: u64 = 16_777_216;
 
-/// Measured ~186-209 bytes per baseline entry; 512 MiB gives 2.5x headroom at the 1,000,000 entry ceiling.
+/// Measured ~186-209 bytes per v1 entry and `severity` adds at most 22; 512 MiB gives 2.3x headroom at the 1,000,000 entry ceiling.
 pub const MAX_BASELINE_BYTES: u64 = 536_870_912;
 
 pub const CONFIG_FILE: &str = "sloplint.toml";
@@ -268,7 +268,7 @@ fn custom_rule_patterns(text: &str) -> Vec<String> {
 }
 
 /// Validation runs on the pattern as written so errors keep the author's spelling;
-/// stripping `./`/`.\` prefixes is only for matching and root discovery.
+/// stripping `./`/`.\\` prefixes is only for matching and root discovery.
 fn normalize_custom_pattern(pattern: &str) -> String {
     let mut rest = pattern;
     while let Some(stripped) = rest.strip_prefix("./").or_else(|| rest.strip_prefix(".\\")) {

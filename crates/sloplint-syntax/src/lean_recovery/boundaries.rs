@@ -8,22 +8,36 @@ use std::ops::Range;
 
 pub(super) struct Boundaries {
     pub(super) declarations: Vec<usize>,
+    /// Disjoint ranges in source order, so both of their ends ascend.
     opaque: Vec<Range<usize>>,
+    #[cfg(test)]
+    comparisons: std::cell::Cell<usize>,
 }
 
 impl Boundaries {
     pub(super) fn is_top_level(&self, at: usize) -> bool {
-        let next = self.opaque.partition_point(|range| range.end <= at);
-        self.opaque.get(next).is_none_or(|range| at < range.start)
+        self.is_top_level_range(at..at + 1)
     }
 
     /// Whether no opaque literal or quotation text overlaps the range, so
     /// byte-precise blanking cannot expose quoted text as recovered code.
     pub(super) fn is_top_level_range(&self, range: Range<usize>) -> bool {
-        !self
-            .opaque
-            .iter()
-            .any(|opaque| opaque.start < range.end && range.start < opaque.end)
+        // Only the first interval ending after the range starts can reach it:
+        // earlier ones end too soon, and later ones start after that one ends.
+        let next = self.opaque.partition_point(|opaque| {
+            self.count_comparison();
+            opaque.end <= range.start
+        });
+        self.opaque.get(next).is_none_or(|opaque| {
+            self.count_comparison();
+            range.end <= opaque.start
+        })
+    }
+
+    /// Test builds count each interval a lookup compares.
+    fn count_comparison(&self) {
+        #[cfg(test)]
+        self.comparisons.set(self.comparisons.get() + 1);
     }
 }
 
@@ -256,10 +270,16 @@ fn scan_impl(source: &str, unclosed: &[usize]) -> (Boundaries, Vec<usize>) {
             _ => None,
         })
         .collect();
+    debug_assert!(
+        opaque.is_sorted_by(|before, after| before.end <= after.start),
+        "lookups binary-search disjoint ordered intervals"
+    );
     (
         Boundaries {
             declarations: starts,
             opaque,
+            #[cfg(test)]
+            comparisons: std::cell::Cell::default(),
         },
         unclosed_here,
     )
@@ -333,4 +353,66 @@ fn is_declaration_head(bytes: &[u8]) -> bool {
             | b"scoped"
             | b"local"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scan;
+
+    /// Quoted and nested forms, touching strings, a quoted declaration, and
+    /// declarations recorded after it and after an unclosed delimiter.
+    const MIXED: &str = "def a := \"x\"\"y\" -- tail\n«q» ⟨(1, [2])⟩ /- c /- n -/ -/\n\
+                         `(command|\ndef ghost := 1\n)\ndef b := (\ndef late := 'c'\n\"open";
+
+    #[test]
+    fn indexed_lookups_agree_with_a_linear_scan() {
+        let found = scan(MIXED);
+        assert!(
+            found
+                .opaque
+                .windows(2)
+                .any(|two| two[0].end == two[1].start)
+        );
+        let at = |head| MIXED.find(head).expect("the fixture names the head");
+        assert!(!found.declarations.contains(&at("def ghost")));
+        assert!(found.declarations.contains(&at("def late")));
+        for (source, found) in [(MIXED, found), ("def a := 1\n", scan("def a := 1\n"))] {
+            for from in 0..=source.len() {
+                let inside = found.opaque.iter().any(|opaque| opaque.contains(&from));
+                assert_eq!(found.is_top_level(from), !inside, "{from}");
+                for to in from..=source.len() {
+                    let overlaps = found
+                        .opaque
+                        .iter()
+                        .any(|opaque| opaque.start < to && from < opaque.end);
+                    assert_eq!(
+                        found.is_top_level_range(from..to),
+                        !overlaps,
+                        "{from}..{to}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lookups_over_256_rows_compare_at_most_ten_intervals() {
+        let source: String = (0..256)
+            .map(|row| format!("; def sample{row} : String := \"ok\"\n"))
+            .collect();
+        let found = scan(&source);
+        assert_eq!(found.opaque.len(), 256);
+        let (mut total, mut worst) = (0, 0);
+        for at in 0..source.len() {
+            found.comparisons.set(0);
+            found.is_top_level_range(at..at + 1);
+            total += found.comparisons.get();
+            worst = worst.max(found.comparisons.get());
+        }
+        println!(
+            "256 intervals: {} queries, {total} comparisons, at most {worst} per query",
+            source.len()
+        );
+        assert!(worst <= 10, "a lookup compared {worst} intervals");
+    }
 }

@@ -10,8 +10,12 @@ mod baseline_replace;
 mod baseline_target;
 #[path = "pipeline/cache_location.rs"]
 mod cache_location;
+#[path = "pipeline/clipped_identity.rs"]
+mod clipped_identity;
 #[path = "pipeline/custom_cap_owner.rs"]
 mod custom_cap_owner;
+#[path = "pipeline/custom_path_filters.rs"]
+mod custom_path_filters;
 #[path = "pipeline/custom_query_anchor.rs"]
 mod custom_query_anchor;
 #[path = "pipeline/custom_rule_cap.rs"]
@@ -20,12 +24,16 @@ mod custom_rule_cap;
 mod gitignore_boundary;
 #[path = "pipeline/header_fallbacks.rs"]
 mod header_fallbacks;
+#[path = "pipeline/ignore_pattern_warnings.rs"]
+mod ignore_pattern_warnings;
 #[path = "pipeline/implicit_scope.rs"]
 mod implicit_scope;
 #[path = "pipeline/init_default.rs"]
 mod init_default;
 #[path = "pipeline/init_failure.rs"]
 mod init_failure;
+#[path = "pipeline/mixed_line_roles.rs"]
+mod mixed_line_roles;
 #[path = "pipeline/nofollow_sources.rs"]
 mod nofollow_sources;
 #[path = "pipeline/parse_failed_suppressions.rs"]
@@ -36,6 +44,8 @@ mod parse_failed_world_facts;
 mod path_scope;
 #[path = "pipeline/ratchet_rule_filter.rs"]
 mod ratchet_rule_filter;
+#[path = "pipeline/ratchet_severity.rs"]
+mod ratchet_severity;
 #[path = "pipeline/regular_inputs.rs"]
 mod regular_inputs;
 #[path = "pipeline/root_resolution.rs"]

@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::config::{Config, ConfigError};
 use crate::finding::{Confidence, Level, Severity};
-use crate::lang::ALL_CONFIG_KEYS;
+use crate::lang::{ALL_CONFIG_KEYS, Lang};
 
 fn default_confidence() -> Confidence {
     Confidence::Medium
@@ -17,6 +17,8 @@ fn default_confidence() -> Confidence {
 pub struct CustomRuleSpec {
     pub id: String,
     pub language: String,
+    #[serde(default)]
+    pub grammar: Option<String>,
     pub severity: Severity,
     #[serde(default = "default_confidence")]
     pub confidence: Confidence,
@@ -45,6 +47,18 @@ pub fn validate_custom_rule_spec(
     }
     if !ALL_CONFIG_KEYS.contains(&spec.language.as_str()) {
         return Err(format!("unknown language `{}`", spec.language));
+    }
+    if let Some(grammar) = spec.grammar.as_deref() {
+        match Lang::from_grammar_key(grammar) {
+            None => return Err(format!("unknown grammar `{grammar}`")),
+            Some(lang) if lang.config_key() != spec.language => {
+                return Err(format!(
+                    "grammar `{grammar}` is not a variant of language `{}`",
+                    spec.language
+                ));
+            }
+            Some(_) => {}
+        }
     }
     for (field, value) in [
         ("message", &spec.message),
@@ -183,12 +197,40 @@ pub(crate) struct CustomEntry {
     pub(crate) fix: String,
     pub(crate) level: Level,
     pub(crate) confidence: Confidence,
+}
+
+pub(crate) fn entries(config: &Config) -> Vec<CustomEntry> {
+    config
+        .custom_rules
+        .iter()
+        .map(|spec| CustomEntry {
+            id: spec.id.as_str().into(),
+            message: spec.message.clone(),
+            why: spec.why.clone(),
+            fix: spec.fix.clone(),
+            level: custom_level(config, spec),
+            confidence: spec.confidence,
+        })
+        .collect()
+}
+
+/// The files one custom rule runs on. The query runner asks before it starts a
+/// query, so every hit it returns is already inside the rule's paths.
+pub struct CustomPaths {
     include: Option<GlobSet>,
     exclude: Option<GlobSet>,
 }
 
-impl CustomEntry {
-    pub(crate) fn matches_path(&self, rel_path: &str) -> bool {
+impl CustomPaths {
+    /// `index` is the rule's position in `custom_rules`, used to name a bad glob.
+    pub fn new(index: usize, spec: &CustomRuleSpec) -> Result<CustomPaths, ConfigError> {
+        Ok(CustomPaths {
+            include: compile(&spec.include, &format!("custom_rules[{index}].include"))?,
+            exclude: compile(&spec.exclude, &format!("custom_rules[{index}].exclude"))?,
+        })
+    }
+
+    pub fn admits(&self, rel_path: &str) -> bool {
         self.include
             .as_ref()
             .is_none_or(|set| set.is_match(rel_path))
@@ -197,30 +239,6 @@ impl CustomEntry {
                 .as_ref()
                 .is_none_or(|set| !set.is_match(rel_path))
     }
-
-    pub(crate) fn severity_at(&self, rel_path: &str) -> Option<Severity> {
-        if !self.matches_path(rel_path) {
-            return None;
-        }
-        self.level.rung()
-    }
-}
-
-pub(crate) fn entries(config: &Config) -> Result<Vec<CustomEntry>, ConfigError> {
-    let mut out = Vec::new();
-    for (index, spec) in config.custom_rules.iter().enumerate() {
-        out.push(CustomEntry {
-            id: spec.id.as_str().into(),
-            message: spec.message.clone(),
-            why: spec.why.clone(),
-            fix: spec.fix.clone(),
-            level: custom_level(config, spec),
-            confidence: spec.confidence,
-            include: compile(&spec.include, &format!("custom_rules[{index}].include"))?,
-            exclude: compile(&spec.exclude, &format!("custom_rules[{index}].exclude"))?,
-        });
-    }
-    Ok(out)
 }
 
 fn compile(patterns: &[String], key: &str) -> Result<Option<GlobSet>, ConfigError> {
@@ -276,5 +294,45 @@ mod tests {
     #[test]
     fn present_capture_substitutes_its_first_line() {
         assert_eq!(interpolate("[{x}]", &[("x", "first\nsecond")]), "[first]");
+    }
+
+    #[test]
+    fn grammar_qualifier_selects_a_variant_of_the_declared_language() {
+        use super::*;
+
+        let spec = |language: &str, grammar: Option<&str>| CustomRuleSpec {
+            id: "custom/grammar-probe".to_string(),
+            language: language.to_string(),
+            grammar: grammar.map(str::to_string),
+            severity: Severity::Minor,
+            confidence: Confidence::Medium,
+            message: "m".to_string(),
+            why: "w".to_string(),
+            fix: "f".to_string(),
+            query: "(_) @match".to_string(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+        };
+        let run = |spec: &CustomRuleSpec| {
+            let mut seen = BTreeSet::new();
+            validate_custom_rule_spec(spec, &mut seen)
+        };
+
+        assert_eq!(run(&spec("typescript", Some("tsx"))), Ok(()));
+        assert_eq!(run(&spec("typescript", Some("typescript"))), Ok(()));
+        assert_eq!(run(&spec("ocaml", Some("ocaml-interface"))), Ok(()));
+        assert_eq!(run(&spec("rust", None)), Ok(()));
+        assert_eq!(
+            run(&spec("rust", Some("tsx"))),
+            Err("grammar `tsx` is not a variant of language `rust`".to_string())
+        );
+        assert_eq!(
+            run(&spec("typescript", Some("definitely-not-a-grammar"))),
+            Err("unknown grammar `definitely-not-a-grammar`".to_string())
+        );
+        assert_eq!(
+            run(&spec("ocaml", Some("typescript"))),
+            Err("grammar `typescript` is not a variant of language `ocaml`".to_string())
+        );
     }
 }

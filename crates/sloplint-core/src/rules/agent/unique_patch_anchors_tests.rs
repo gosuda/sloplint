@@ -66,6 +66,7 @@ fn facts<'s>(source: &'s str, functions: Vec<Function<'s>>) -> FileFacts<'s> {
         path: "src/lib.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: crate::role::CodeRole::Library,
         regions: Vec::new(),
         line_count: 0,
@@ -85,6 +86,7 @@ fn facts<'s>(source: &'s str, functions: Vec<Function<'s>>) -> FileFacts<'s> {
         blocking_sleeps: Vec::new(),
         assertions: Vec::new(),
         field_copies: Vec::new(),
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
         body_comments: Vec::new(),
@@ -237,7 +239,9 @@ fn finding_lines_with_test_lines(test_lines: std::ops::RangeInclusive<u32>) -> V
     let mut file = facts(&source, functions);
     file.regions = vec![crate::role::RoleRegion {
         start_line: *test_lines.start(),
+        start_column: 1,
         end_line: *test_lines.end(),
+        end_column: u32::MAX,
         role: crate::role::CodeRole::Test,
     }];
     let rule = UniquePatchAnchors {

@@ -129,6 +129,7 @@ fn overlapping_depth_collapses_to_one_identity_per_site() {
         path: "src/ledger.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: CodeRole::Library,
         regions: Vec::new(),
         line_count: 1,
@@ -176,6 +177,7 @@ fn overlapping_depth_collapses_to_one_identity_per_site() {
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
@@ -350,6 +352,7 @@ fn oversized_facts(source: &str, role: CodeRole, regions: Vec<RoleRegion>) -> Fi
         path: "src/ledger.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role,
         regions,
         line_count: u32::try_from(source.lines().count()).expect("lines fit u32"),
@@ -369,6 +372,7 @@ fn oversized_facts(source: &str, role: CodeRole, regions: Vec<RoleRegion>) -> Fi
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
@@ -401,7 +405,9 @@ fn file_budget_survives_a_leading_test_region() {
         CodeRole::Library,
         vec![RoleRegion {
             start_line: 1,
+            start_column: 1,
             end_line: 3,
+            end_column: u32::MAX,
             role: CodeRole::Test,
         }],
     );
@@ -443,7 +449,9 @@ fn barrel_finding_survives_a_leading_test_region() {
     library.lang = Lang::TypeScript;
     library.regions = vec![RoleRegion {
         start_line: 1,
+        start_column: 1,
         end_line: 3,
+        end_column: u32::MAX,
         role: CodeRole::Test,
     }];
     library.barrel = Some(vec![vec!["src/prelude.ts".to_string()]]);
@@ -510,7 +518,9 @@ fn fan_out_severity(role: CodeRole, regions: Vec<RoleRegion>) -> Option<Severity
 fn import_fan_out_is_graded_by_the_role_of_the_file() {
     let leading_test = vec![RoleRegion {
         start_line: 1,
+        start_column: 1,
         end_line: 1,
+        end_column: u32::MAX,
         role: CodeRole::Test,
     }];
     let plain = fan_out_severity(CodeRole::Library, Vec::new());

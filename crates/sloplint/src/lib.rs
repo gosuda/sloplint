@@ -3,6 +3,7 @@ pub mod init;
 pub mod rules_cmd;
 
 mod cache;
+mod decision;
 mod discover;
 mod error;
 mod fileio;
@@ -14,10 +15,28 @@ mod scopes;
 pub mod settings;
 mod skips;
 mod store;
+#[cfg(test)]
+mod store_budget_tests;
 mod terminal;
 pub mod update;
+pub use decision::{Decision, GatePolicy, SkippedGate};
 pub use error::RunError;
 pub use store::read_source;
+
+/// Re-read `path` normalized like the analysis text and report whether it
+/// still hashes to the digest the file was analyzed from. `None` means the
+/// file could not be read; `Some((_, false))` means it was read but no
+/// longer matches `pin`.
+pub fn verify_source(path: &Path, max_bytes: u64, pin: &SourcePin) -> Option<(String, bool)> {
+    let text = read_source(path, max_bytes).ok()?;
+    let hash = if pin.interface {
+        cache::interface_hash(&text)
+    } else {
+        cache::source_hash(&text)
+    };
+    Some((text, hash == pin.hash))
+}
+
 pub use terminal::{TerminalText, escape_path, next_control, unescape_path};
 
 use std::collections::{BTreeMap, HashSet};
@@ -42,6 +61,7 @@ use project::Overrides;
 use roles::RoleSets;
 use scopes::{Scopes, scopes};
 use store::{load_baseline, record_baseline};
+
 #[derive(Debug, Clone, Default)]
 pub struct RunOptions {
     /// Working directory used to resolve relative root, config, and input paths.
@@ -81,9 +101,21 @@ pub struct Summary {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub findings: Vec<Finding>,
+    pub warnings: Vec<String>,
     pub rules_fired: BTreeMap<String, String>,
     pub summary: Summary,
     pub skipped_gate: Vec<SkippedEntry>,
+}
+
+/// The digest of the normalized text a file was analyzed from, plus the
+/// interface-shadow flag that selects which digest the analysis used.
+/// Carried out of the pipeline so the human renderer can prove a re-read
+/// still matches the analyzed source before drawing a snippet from it.
+/// Never serialized: JSON v1 reports findings only.
+#[derive(Debug, Clone, Copy)]
+pub struct SourcePin {
+    pub hash: [u8; 32],
+    pub interface: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -91,8 +123,10 @@ pub struct Execution {
     pub report: Report,
     pub root: PathBuf,
     pub baseline_written: Option<String>,
-    pub failed: bool,
+    pub decision: Decision,
     pub max_file_bytes: u64,
+    /// Per-file analysis digests keyed by normalized relative path.
+    pub sources: BTreeMap<String, SourcePin>,
     pool: Arc<rayon::ThreadPool>,
 }
 
@@ -134,7 +168,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     )?;
     let config = loaded.config;
     let rules = RuleSet::new(&config, &opts.rule_filter)?;
-    let custom = CustomRules::compile(&config.custom_rules)?;
+    let custom = CustomRules::from_config(&config)?;
     let scopes = scopes(&root, &opts.cwd, &opts.paths)?;
     let scopes = if opts.write_baseline {
         Scopes::default()
@@ -171,13 +205,16 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
         }
     }
     let discovery = discover::discover(&root, &config, workers, destination.as_deref())?;
+    let warnings = discovery.warnings.clone();
     let cache = if opts.use_cache {
-        cache::open(
-            opts.cache_root.clone(),
-            &root,
-            &config,
-            &loaded.custom_sources,
-        )
+        pool.install(|| {
+            cache::open(
+                opts.cache_root.clone(),
+                &root,
+                &config,
+                &loaded.custom_sources,
+            )
+        })
     } else {
         None
     };
@@ -199,6 +236,14 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
         active_rules: OnceLock::new(),
     };
     let (analyzed, pipe_skipped) = pipeline::run(&discovery.entries, &pipe, &pool)?;
+    if opts.write_baseline
+        && let Some(path) = pipeline::first_timeout(&analyzed)
+    {
+        return Err(RunError::BaselineIncomplete {
+            path: PathBuf::from(path),
+            reason: "timed out while parsing",
+        });
+    }
     let files = pipeline::count_in_scope(&analyzed, &scopes);
     if let Some(cache) = &cache {
         pool.install(|| pipeline::store_if_touched(cache, &analyzed, &loaded));
@@ -214,10 +259,19 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
                 .filter(|(_, reason)| *reason != "data")
                 .map(|(rel, _)| rel.as_path()),
         );
+    let sources = pipeline::source_pins(&pipe, &analyzed);
     let mut all = pipeline::merge(&pipe, analyzed, &pool, unexamined)?;
     let skipped_entries = skips::collect(pipe_skipped, &discovery.skipped, &scopes);
     let skipped = count(skipped_entries.len());
     all.retain(|finding| scopes.contains(Path::new(&*finding.path)));
+    if opts.write_baseline
+        && let Some(path) = first_pending(&all)
+    {
+        return Err(RunError::BaselineIncomplete {
+            path: PathBuf::from(path),
+            reason: "changed while its context was being resolved",
+        });
+    }
     let (mut reported, baselined, stale, baseline) = if opts.write_baseline {
         (all, 0, 0, Baseline::empty())
     } else {
@@ -252,15 +306,29 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     let gate_on = !opts.write_baseline && (config.project.fail_on_skipped || opts.fail_on_skipped);
     let skipped_gate: Vec<SkippedEntry> = if !gate_on {
         Vec::new()
-    } else if pipe.config.project.mode != Mode::Ratchet {
+    } else if pipe.config.project.mode == Mode::Threshold {
         skipped_entries.clone()
     } else {
         baseline.newly_skipped(&skipped_entries)
     };
-    let failed = !opts.write_baseline
-        && (reported.iter().any(|finding| {
-            config.project.fail_on.fails(finding.severity) && finding.confidence >= minimum
-        }) || !skipped_gate.is_empty());
+    let skip_policy = if !gate_on {
+        SkippedGate::Off
+    } else if pipe.config.project.mode == Mode::Threshold {
+        SkippedGate::All
+    } else {
+        SkippedGate::NewlySkipped
+    };
+    let gate_policy = GatePolicy {
+        mode: config.project.mode,
+        fail_on: config.project.fail_on,
+        min_confidence: minimum,
+        skip_policy,
+    };
+    let decision = if opts.write_baseline {
+        Decision::recorded(gate_policy, &reported, &skipped_gate)
+    } else {
+        Decision::gated(gate_policy, &reported, &skipped_gate)
+    };
     let summary = Summary {
         strictness: config.project.strictness,
         files,
@@ -277,14 +345,16 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     Ok(Execution {
         report: Report {
             findings: reported,
+            warnings,
             rules_fired,
             summary,
             skipped_gate,
         },
         root,
         baseline_written,
-        failed,
+        decision,
         max_file_bytes: config.project.max_file_bytes,
+        sources,
         pool,
     })
 }
@@ -294,7 +364,8 @@ fn apply_gate(
     scopes: &Scopes,
     all: Vec<Finding>,
 ) -> Result<(Vec<Finding>, u32, u32, Baseline), RunError> {
-    if pipe.config.project.mode != Mode::Ratchet {
+    let mode = pipe.config.project.mode;
+    if mode == Mode::Threshold {
         return Ok((all, 0, 0, Baseline::empty()));
     }
     let mut baseline = load_baseline(pipe.root, &pipe.config.project.baseline)?;
@@ -305,8 +376,16 @@ fn apply_gate(
                 .as_deref()
                 .is_some_and(|owner| pipe.rules.selects(owner))
     });
-    let (kept, baselined, stale) =
-        baseline.filter(all, &|path: &str| scopes.contains(Path::new(path)));
+    let in_scope = |path: &str| scopes.contains(Path::new(path));
+    let (kept, baselined, stale) = if mode == Mode::RatchetSeverity {
+        baseline
+            .filter_increases(all, &in_scope)
+            .ok_or_else(|| RunError::BaselineUngraded {
+                path: pipe.root.join(&pipe.config.project.baseline),
+            })?
+    } else {
+        baseline.filter(all, &in_scope)
+    };
     Ok((kept, baselined, stale, baseline))
 }
 
@@ -322,13 +401,56 @@ fn jobs(requested: usize) -> usize {
     }
 }
 
-fn count(value: usize) -> u32 {
+fn first_pending(findings: &[Finding]) -> Option<&str> {
+    findings
+        .iter()
+        .find(|finding| finding.context_pending)
+        .map(|finding| &*finding.path)
+}
+
+#[cfg(test)]
+pub fn cache_pool_probe(args: &[String]) {
+    crate::cache::pool_probe(args)
+}
+
+pub(crate) fn count(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_JOBS, jobs};
+    use super::{MAX_JOBS, first_pending, jobs};
+    use sloplint_core::finding::{Confidence, Finding, Severity};
+
+    fn finding(path: &str, context_pending: bool) -> Finding {
+        Finding {
+            rule: "grep/generic-name".into(),
+            owner: None,
+            severity: Severity::Minor,
+            confidence: Confidence::High,
+            path: path.into(),
+            line: 1,
+            column: 1,
+            message: String::new(),
+            fix: String::new(),
+            context: "pub fn handle() {}".into(),
+            identity: Box::from(""),
+            fingerprint: "f".into(),
+            context_pending,
+            file_wide: false,
+        }
+    }
+
+    #[test]
+    fn a_settled_finding_does_not_block_a_baseline() {
+        assert_eq!(first_pending(&[finding("a.rs", false)]), None);
+    }
+
+    #[test]
+    fn a_finding_whose_context_stayed_pending_blocks_the_baseline() {
+        let findings = [finding("a.rs", false), finding("b.rs", true)];
+        assert_eq!(first_pending(&findings), Some("b.rs"));
+    }
 
     #[test]
     fn absurd_job_requests_clamp_to_the_documented_ceiling() {

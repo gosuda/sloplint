@@ -82,7 +82,10 @@ fn skipped_gate_names_the_true_skip_reason() {
     let mut gated = scoped(&root, vec![]);
     gated.fail_on_skipped = true;
     let execution = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
-    assert!(execution.failed, "skips must fail the opted-in gate");
+    assert!(
+        execution.decision.failed,
+        "skips must fail the opted-in gate"
+    );
     assert_eq!(
         execution.report.summary.skipped, 3,
         "link, FIFO, and bad name are three skips"
@@ -132,7 +135,10 @@ fn lossy_equal_skipped_names_stay_distinct() {
     let mut gated = scoped(&root, vec![]);
     gated.fail_on_skipped = true;
     let execution = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
-    assert!(execution.failed, "skips must fail the opted-in gate");
+    assert!(
+        execution.decision.failed,
+        "skips must fail the opted-in gate"
+    );
     assert_eq!(
         execution.report.summary.skipped, 2,
         "two distinct invalid names are two skips: {:?}",
@@ -186,7 +192,7 @@ fn ratchet_gate_sees_a_second_invalid_name() {
     gated.fail_on_skipped = true;
     let execution = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
     assert!(
-        execution.failed,
+        execution.decision.failed,
         "a second invalid name is a newly skipped file"
     );
     assert_eq!(
@@ -231,7 +237,10 @@ fn an_excluded_non_utf8_name_is_not_a_skip() {
         "an excluded name is not counted: {:?}",
         execution.report.summary
     );
-    assert!(!execution.failed, "an excluded file never trips the gate");
+    assert!(
+        !execution.decision.failed,
+        "an excluded file never trips the gate"
+    );
 }
 
 #[cfg(unix)]
@@ -258,7 +267,10 @@ fn a_literal_backslash_name_and_an_invalid_byte_name_stay_distinct() {
     let mut gated = scoped(&root, vec![]);
     gated.fail_on_skipped = true;
     let execution = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
-    assert!(execution.failed, "skips must fail the opted-in gate");
+    assert!(
+        execution.decision.failed,
+        "skips must fail the opted-in gate"
+    );
     assert_eq!(
         execution.report.summary.skipped, 2,
         "backslash text and an invalid byte are two skips: {:?}",
@@ -289,7 +301,7 @@ fn a_scoped_ratchet_run_sees_skips_under_a_backslash_dir() {
     gated.fail_on_skipped = true;
     let execution = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
     assert!(
-        execution.failed,
+        execution.decision.failed,
         "a newly skipped file under an explicit scope must fail the gate"
     );
     assert_eq!(
@@ -320,16 +332,17 @@ fn a_scoped_baseline_write_records_out_of_scope_skips() {
     gated.fail_on_skipped = true;
     let execution = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
     assert!(
-        !execution.failed,
+        !execution.decision.failed,
         "a skip recorded by a scoped baseline write is not new: {:?}",
         execution.report.skipped_gate
     );
     let mut scoped_check = scoped(&root, vec![root.join("src")]);
     scoped_check.mode = Some(Mode::Ratchet);
     scoped_check.fail_on_skipped = true;
-    let scoped_run = sloplint::execute(&scoped_check).unwrap_or_else(|e| panic!("run failed: {e}"));
+    let scoped_run =
+        sloplint::execute(&scoped_check).unwrap_or_else(|e| panic!("run failed: {e}"));
     assert!(
-        !scoped_run.failed,
+        !scoped_run.decision.failed,
         "the scope that wrote the baseline still passes: {:?}",
         scoped_run.report.skipped_gate
     );

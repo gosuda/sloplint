@@ -216,7 +216,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         is_deprecated: false,
         is_decorated: any_named_child(n, |c| c.kind() == "attribute_list"),
         is_trait_item: matches!(cx.innermost_container(), Some(Container::Trait { .. })),
-        region: tested.then(|| region_of(n, CodeRole::Test)),
+        region: tested.then(|| region_of(cx.src, n, CodeRole::Test)),
         receiver: None,
         params,
         return_type: child_by_field(n, "return_type").map(|t| text(cx, t)),
