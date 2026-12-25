@@ -2,7 +2,7 @@ mod entered;
 mod flow;
 
 use sloplint_core::facts::FileFacts;
-use sloplint_core::finding::line_starts;
+use sloplint_core::finding::{line_identity_index, line_starts};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::{CodeRole, RoleRegion};
 use sloplint_core::suppress::CommentText;
@@ -82,13 +82,17 @@ impl LangSpec {
 
 /// The `lang` field is the grammar that produced the facts.
 pub(crate) fn empty_facts<'s>(input: &crate::FileInput<'s>, lang: Lang) -> FileFacts<'s> {
+    let starts = line_starts(input.source);
+    let identities = line_identity_index(&starts, input.source);
     FileFacts {
         lang,
         path: input.path,
         closure_scopes: Vec::new(),
         function_symbols: Default::default(),
         source: input.source,
-        line_starts: line_starts(input.source),
+        line_starts: starts,
+        line_identities: identities,
+        field_copy_origins: Default::default(),
         role: input.role,
         regions: Vec::new(),
         line_count: line_count(input.source),
@@ -348,7 +352,7 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         }
         let marker = self.hooks.call_marker(node, &self.make_cx());
         if let Some(role) = marker {
-            self.push_region(crate::hooks::region_of(node, role));
+            self.push_region(crate::hooks::region_of(self.src, node, role));
         }
         self.push_call(node);
         let blocking_sleep = self.hooks.blocking_sleep(node, &self.make_cx());
@@ -427,19 +431,7 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             self.publish_piece(node);
         }
         self.publish_deferred(node);
-        let end_line = node.end_position().row as u32 + 1;
-        if let Some(frame) = self.fn_stack.last_mut() {
-            for binding in frame.release(self.depth) {
-                let binding = &mut self.facts.bindings[binding];
-                binding.end_line = end_line;
-                let start = match &binding.visibility_bytes {
-                    Some(range) => range.start,
-                    None if self.lang.namespace() == Lang::JavaScript => narrow(node.start_byte()),
-                    None => binding.pos.byte,
-                };
-                binding.visibility_bytes = Some(start..narrow(node.end_byte()));
-            }
-        }
+        self.close_scope(self.depth, node);
         while let Some(&(mark_node, mark)) = self.marks.last() {
             if mark_node != id {
                 break;
@@ -447,6 +439,7 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             self.marks.pop();
             self.apply_mark(mark);
         }
+        self.apply_match_step(node);
     }
 
     fn publish_deferred(&mut self, node: Node<'_>) {

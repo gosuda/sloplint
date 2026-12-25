@@ -1,9 +1,11 @@
 use std::collections::{HashMap, HashSet};
+
 pub(crate) struct ScopedShadow<'s> {
     counts: HashMap<&'s str, u32>,
     stack: Vec<(usize, &'s str)>,
     tops: HashMap<&'s str, Vec<usize>>,
 }
+
 impl<'s> ScopedShadow<'s> {
     pub(crate) fn new() -> Self {
         Self {
@@ -54,12 +56,14 @@ impl<'s> ScopedShadow<'s> {
         self.tops.get(name).and_then(|vec| vec.last().copied())
     }
 }
+
 pub(crate) struct FrameDecl {
     pub binding: usize,
     pub frames_at_decl: u32,
     pub scope: usize,
     pub read_only: bool,
 }
+
 pub(crate) struct FnFrame<'s> {
     pub index: usize,
     pub nest: u32,
@@ -82,6 +86,7 @@ pub(crate) struct FnFrame<'s> {
     /// None for a signature-only node such as a Kotlin primary constructor.
     pub body_start: Option<usize>,
 }
+
 impl<'s> FnFrame<'s> {
     /// Closes the scope ending at `depth` and returns the fact indexes of
     /// bindings whose declarations it held, so callers can stamp their
@@ -120,6 +125,7 @@ impl<'s> FnFrame<'s> {
         closed
     }
 }
+
 #[derive(Clone, Copy)]
 pub(crate) enum Mark {
     Nest,
@@ -128,4 +134,19 @@ pub(crate) enum Mark {
     Fn,
     Closure,
     Container,
+}
+
+/// What leaving a node does to the binders of a conditional pattern.
+pub(crate) enum MatchStep {
+    /// The match is complete: publish the holder's `decl_names` and
+    /// `shadow_names`. Both fields count levels above the node left.
+    Publish {
+        /// The node holding the pattern.
+        holder: usize,
+        /// The node whose scope holds the binders.
+        owner: usize,
+    },
+    /// The success block ended: close its parent's scope before any
+    /// alternative is visited.
+    Close,
 }

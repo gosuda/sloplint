@@ -52,7 +52,7 @@ impl WalkState<'_, '_, '_> {
 
 fn comment_target(cx: &Cx<'_, '_>, comment: Node<'_>, end_line: u32) -> Option<CommentTarget> {
     let argument = matches!(cx.parent()?.kind(), "arguments" | "argument_list");
-    if !argument && cx.lang != Lang::Rust {
+    if !argument && !matches!(cx.lang, Lang::Rust | Lang::Php) {
         return None;
     }
     let next = comment.next_named_sibling()?;
@@ -76,6 +76,12 @@ fn comment_target(cx: &Cx<'_, '_>, comment: Node<'_>, end_line: u32) -> Option<C
             let condition = child_by_field(expression, "condition")?;
             return Some(CommentTarget::Predicate(narrow(condition.end_byte())));
         }
+    }
+    if !argument && cx.lang == Lang::Php && next.kind() == "return_statement" {
+        let value = next
+            .named_children(&mut next.walk())
+            .find(|child| !child.is_extra())?;
+        return Some(CommentTarget::Return(narrow(value.end_byte())));
     }
     argument.then(|| CommentTarget::Argument(narrow(next.end_byte())))
 }

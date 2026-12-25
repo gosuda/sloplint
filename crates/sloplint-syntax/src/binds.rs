@@ -1,7 +1,8 @@
 use sloplint_core::facts::{MutBinding, Pos};
+use sloplint_core::lang::Lang;
 
-use crate::hooks::ShadowKind;
-use crate::shadow::FrameDecl;
+use crate::hooks::{ShadowKind, narrow};
+use crate::shadow::{FrameDecl, MatchStep};
 use crate::walk::WalkState;
 
 impl<'s, 'a> WalkState<'s, 'a, '_> {
@@ -12,6 +13,67 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         {
             self.collect_ambient(node);
             self.apply_bind(node);
+        }
+    }
+
+    pub(crate) fn apply_match_step(&mut self, node: tree_sitter::Node<'_>) {
+        if self.fn_stack.is_empty() {
+            return;
+        }
+        match self.hooks.match_step(node, &self.make_cx()) {
+            Some(MatchStep::Publish { holder, owner }) => self.publish_matched(node, holder, owner),
+            Some(MatchStep::Close) => self.close_scope(self.depth.saturating_sub(1), node),
+            None => {}
+        }
+    }
+
+    /// Ends the bindings declared at `scope`, dating them to the end of `node`.
+    pub(crate) fn close_scope(&mut self, scope: usize, node: tree_sitter::Node<'_>) {
+        let end_line = narrow(node.end_position().row) + 1;
+        if let Some(frame) = self.fn_stack.last_mut() {
+            for binding in frame.release(scope) {
+                let binding = &mut self.facts.bindings[binding];
+                binding.end_line = end_line;
+                let start = match &binding.visibility_bytes {
+                    Some(range) => range.start,
+                    None if self.lang.namespace() == Lang::JavaScript => narrow(node.start_byte()),
+                    None => binding.pos.byte,
+                };
+                binding.visibility_bytes = Some(start..narrow(node.end_byte()));
+            }
+        }
+    }
+
+    /// Declares the binders of a pattern that just matched, so that neither the
+    /// matched expression nor a failed alternative can see them.
+    fn publish_matched(&mut self, node: tree_sitter::Node<'_>, holder_up: usize, owner_up: usize) {
+        let hooks = self.hooks;
+        let mut shadows = Vec::new();
+        let mut names = Vec::new();
+        {
+            let cx = self.make_cx();
+            let mut holder = node;
+            for _ in 0..holder_up {
+                let Some(parent) = cx.parent_of(holder) else {
+                    return;
+                };
+                holder = parent;
+            }
+            hooks.shadow_names(holder, &cx, &mut shadows);
+            hooks.decl_names(holder, &cx, &mut names);
+        }
+        let scope = self.depth.saturating_sub(owner_up);
+        if let Some(frame) = self.fn_stack.last_mut() {
+            for name in shadows {
+                frame.shadow.register(name, scope);
+                frame.only.register(name, scope);
+            }
+        }
+        let first = self.facts.bindings.len();
+        self.insert_decls(names, scope);
+        let start = narrow(node.end_byte());
+        for binding in &mut self.facts.bindings[first..] {
+            binding.visibility_bytes = Some(start..u32::MAX);
         }
     }
 
