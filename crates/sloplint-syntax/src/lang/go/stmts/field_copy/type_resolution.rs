@@ -3,16 +3,16 @@ use tree_sitter::Node;
 use crate::hooks::{Cx, child_by_field, first_named_child, named_children, text};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum TypeResolution {
-    Package,
+pub(super) enum TypeResolution<'s> {
+    Package(&'s str),
     PackageType(usize),
     Local(usize),
     TypeParameter(usize),
 }
 
 #[derive(Clone, Copy)]
-struct TypeBinding<'t> {
-    resolution: TypeResolution,
+struct TypeBinding<'t, 's> {
+    resolution: TypeResolution<'s>,
     spec: Option<Node<'t>>,
 }
 
@@ -115,7 +115,11 @@ fn local_type_declaration<'t>(cx: &Cx<'t, '_>, name: &str, usage: Node<'t>) -> O
     None
 }
 
-fn direct_type_binding<'t>(cx: &Cx<'t, '_>, name: &str, usage: Node<'t>) -> TypeBinding<'t> {
+fn direct_type_binding<'t, 's>(
+    cx: &Cx<'t, 's>,
+    name: &'s str,
+    usage: Node<'t>,
+) -> TypeBinding<'t, 's> {
     if let Some(spec) = local_type_declaration(cx, name, usage) {
         return TypeBinding {
             resolution: TypeResolution::Local(spec.id()),
@@ -135,7 +139,7 @@ fn direct_type_binding<'t>(cx: &Cx<'t, '_>, name: &str, usage: Node<'t>) -> Type
         };
     }
     TypeBinding {
-        resolution: TypeResolution::Package,
+        resolution: TypeResolution::Package(name),
         spec: None,
     }
 }
@@ -147,7 +151,7 @@ fn simple_alias_target(mut target: Node<'_>) -> Option<Node<'_>> {
     (target.kind() == "type_identifier").then_some(target)
 }
 
-fn type_resolution(cx: &Cx<'_, '_>, name: &str, usage: Node<'_>) -> TypeResolution {
+fn type_resolution<'s>(cx: &Cx<'_, 's>, name: &'s str, usage: Node<'_>) -> TypeResolution<'s> {
     let mut binding = direct_type_binding(cx, name, usage);
     let mut seen = Vec::new();
     while let Some(spec) = binding.spec {
@@ -163,10 +167,10 @@ fn type_resolution(cx: &Cx<'_, '_>, name: &str, usage: Node<'_>) -> TypeResoluti
     binding.resolution
 }
 
-pub(super) fn collect_type_resolutions(
-    cx: &Cx<'_, '_>,
+pub(super) fn collect_type_resolutions<'s>(
+    cx: &Cx<'_, 's>,
     node: Node<'_>,
-    resolutions: &mut Vec<TypeResolution>,
+    resolutions: &mut Vec<TypeResolution<'s>>,
 ) {
     if node.kind() == "qualified_type" {
         return;
