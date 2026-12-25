@@ -636,6 +636,12 @@ return pkgB.Row{A: a.A, B: a.B, C: a.C, D: a.D},\n\
 Box[string]{A: b.A, B: b.B, C: b.C, D: b.D},\n\
 pkgA.Row{A: a.A, B: a.B, C: a.C, D: a.D},\n\
 Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
+}\n\
+func LocalTypeShadowsPackage(r Row) {\n\
+if true {\n\
+type Row struct{ A, B, C, D int }\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D}\n\
+}\n\
 }\n";
     let analysis = facts_of(source);
     assert!(
@@ -645,7 +651,7 @@ Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
     );
     assert_eq!(
         analysis.facts.field_copies.len(),
-        4,
+        5,
         "same-type rebuilds are suppressed while cross-type and distinct generic/qualified copies remain: {:?}",
         analysis.facts.field_copies
     );
@@ -667,6 +673,7 @@ Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
             (14, Some(CopyOrigin::Receiver)),
             (17, Some(CopyOrigin::NonReceiver)),
             (18, Some(CopyOrigin::NonReceiver)),
+            (25, Some(CopyOrigin::NonReceiver)),
         ]
     );
 }
@@ -779,5 +786,41 @@ _ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
         analysis.facts.field_copies.len(),
         1,
         "the local alias resolves to Other rather than Original"
+    );
+}
+
+
+#[test]
+fn same_local_type_rebuild_stays_suppressed() {
+    let analysis = facts_of(
+        "package sample\nfunc SameLocalType() {\ntype Row struct{ A, B, C, D, E, F int }\nvar r Row\n_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    assert!(
+        analysis.facts.field_copies.is_empty(),
+        "both types resolve to the same local declaration: {:?}",
+        analysis.facts.field_copies
+    );
+}
+
+#[test]
+fn generic_argument_shadowing_breaks_same_type_suppression() {
+    let analysis = facts_of(
+        "package sample\ntype Row struct{ A, B, C, D, E, F int }\ntype Box[T any] struct{ A, B, C, D, E, F int }\nfunc GenericArgumentShadow(r Box[Row]) {\nif true {\ntype Row int\n_ = Box[Row]{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n}\n}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    assert_eq!(
+        analysis.facts.field_copies.len(),
+        1,
+        "the literal type argument resolves to the local shadow while the parameter uses package Row: {:?}",
+        analysis.facts.field_copies
     );
 }
