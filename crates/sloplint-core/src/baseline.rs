@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt::{self, Write as _};
 
-use serde::de::{IgnoredAny, SeqAccess, Visitor};
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -43,6 +43,116 @@ pub struct BaselineEntry {
     pub severity: Option<Severity>,
 }
 
+/// A severity value as written in a baseline document. Version 1 files predate severities, so
+/// any JSON value is accepted and only the five ladder values survive into [`BaselineEntry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawSeverity {
+    Known(Severity),
+    Other,
+}
+
+macro_rules! raw_severity_other {
+    ($name:ident, $ty:ty) => {
+        fn $name<E>(self, _value: $ty) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(RawSeverity::Other)
+        }
+    };
+}
+
+impl<'de> Deserialize<'de> for RawSeverity {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RawSeverityVisitor;
+
+        impl<'de> Visitor<'de> for RawSeverityVisitor {
+            type Value = RawSeverity;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a severity value")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(match Severity::parse(value) {
+                    Some(severity) => RawSeverity::Known(severity),
+                    None => RawSeverity::Other,
+                })
+            }
+
+            raw_severity_other!(visit_bool, bool);
+            raw_severity_other!(visit_i64, i64);
+            raw_severity_other!(visit_u64, u64);
+            raw_severity_other!(visit_f64, f64);
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RawSeverity::Other)
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RawSeverity::Other)
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(RawSeverity::Other)
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(RawSeverity::Other)
+            }
+        }
+
+        deserializer.deserialize_any(RawSeverityVisitor)
+    }
+}
+
+/// Entry shape used while reading a baseline document; [`BaselineEntry`] is what is kept.
+#[derive(Debug, Deserialize)]
+struct VersionedBaselineEntry {
+    path: Box<str>,
+    rule: Box<str>,
+    #[serde(default)]
+    owner: Option<Box<str>>,
+    fingerprint: Box<str>,
+    #[serde(default)]
+    severity: Option<RawSeverity>,
+}
+
+impl VersionedBaselineEntry {
+    fn into_entry(self) -> BaselineEntry {
+        BaselineEntry {
+            path: self.path,
+            rule: self.rule,
+            owner: self.owner,
+            fingerprint: self.fingerprint,
+            severity: self.severity.and_then(|raw| match raw {
+                RawSeverity::Known(severity) => Some(severity),
+                RawSeverity::Other => None,
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum BaselineError {
     #[error("invalid baseline JSON: {0}")]
@@ -73,7 +183,7 @@ struct BaselineDocument {
 }
 
 enum Findings {
-    Within(Vec<BaselineEntry>),
+    Within(Vec<VersionedBaselineEntry>),
     Over(usize),
 }
 
@@ -108,7 +218,7 @@ where
         {
             let mut entries = Vec::new();
             while entries.len() < MAX_BASELINE_ENTRIES {
-                let Some(entry) = seq.next_element::<BaselineEntry>()? else {
+                let Some(entry) = seq.next_element::<VersionedBaselineEntry>()? else {
                     return Ok(Findings::Within(entries));
                 };
                 entries.push(entry);
@@ -176,7 +286,7 @@ impl Baseline {
             2 => true,
             version => return Err(BaselineError::Version(version)),
         };
-        let mut entries = match doc.findings {
+        let versioned_entries = match doc.findings {
             Findings::Within(entries) => entries,
             Findings::Over(count) => {
                 return Err(BaselineError::TooManyEntries {
@@ -185,6 +295,10 @@ impl Baseline {
                 });
             }
         };
+        let mut entries: Vec<BaselineEntry> = versioned_entries
+            .into_iter()
+            .map(VersionedBaselineEntry::into_entry)
+            .collect();
         let skipped = match doc.skipped {
             SkippedList::Within(entries) => entries,
             SkippedList::Over(count) => {
