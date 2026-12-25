@@ -29,8 +29,10 @@ pub(super) fn rescue<'s>(
     let mut source = RecoveryText::new(input.source);
     let mut tree = first_tree.clone();
     for _ in 0..MAX_ROUNDS {
-        if !source.blank_failed_commands(tree.root_node()) {
-            return None;
+        match source.blank_failed_commands(tree.root_node(), deadline) {
+            Some(true) => {}
+            Some(false) => return None,
+            None => return Some(timeout_analysis(input)),
         }
         let Some(reparsed) = parsers.parse(input.lang, source.as_str(), deadline) else {
             return Some(timeout_analysis(input));
@@ -83,82 +85,83 @@ impl RecoveryText {
         std::str::from_utf8(&self.bytes).expect("blanking complete rows preserves UTF-8")
     }
 
-    fn blank_failed_commands(&mut self, root: Node<'_>) -> bool {
+    /// Run one round of blanking and report whether any byte changed, or
+    /// `None` when the deadline passes between its stages.
+    fn blank_failed_commands(&mut self, root: Node<'_>, deadline: Instant) -> Option<bool> {
         if root.is_error() {
-            return self.blank_error_root(root);
+            return Some(self.blank_error_root(root));
         }
         let mut cursor = root.walk();
         let children: Vec<_> = root.children(&mut cursor).collect();
         // A stray top-level error token sharing its row with a healthy command
         // (for example `;` before `def after ...`) loses only its own bytes.
         // Row blanking would erase the healthy header with it and hide the
-        // body from rules.
-        let mut stray = Vec::new();
-        for (index, child) in children.iter().enumerate() {
-            if self.is_stray_error(*child, &children, index) {
-                stray.push((child.start_byte(), child.end_byte()));
-            }
-        }
-        let mut changed = false;
-        for &(from, to) in &stray {
-            changed |= self.blank_bytes(from, to);
-        }
-        let mut bad: Vec<_> = children
+        // body from rules. Document order keeps these rows sorted.
+        let healthy_rows: Vec<_> = children
             .iter()
             .filter(|child| {
-                !stray
-                    .iter()
-                    .any(|&(from, to)| child.start_byte() == from && child.end_byte() == to)
-                    && (child.has_error()
-                        || (is_command(**child)
-                            && !self.boundaries.is_top_level(child.start_byte())))
+                is_command(**child)
+                    && !child.has_error()
+                    && self.boundaries.is_top_level(child.start_byte())
+            })
+            .map(|child| child.start_position().row)
+            .collect();
+        let (stray, rest): (Vec<_>, Vec<_>) = children
+            .into_iter()
+            .partition(|&child| self.is_stray_error(child, &healthy_rows));
+        within_budget(deadline)?;
+        let mut changed = false;
+        for child in stray {
+            changed |= self.blank_bytes(child.start_byte(), child.end_byte());
+        }
+        let failed: Vec<_> = rest
+            .iter()
+            .filter(|child| {
+                child.has_error()
+                    || (is_command(**child) && !self.boundaries.is_top_level(child.start_byte()))
             })
             .map(|child| row_span(*child))
             .collect();
-        bad.extend(gap_spans(root, &self.bytes, &self.line_starts));
-        if bad.is_empty() {
-            return changed | self.blank_fragments(root, &stray);
+        let gaps = gap_spans(root, &self.bytes, &self.line_starts);
+        if failed.is_empty() && gaps.is_empty() {
+            return Some(changed | self.blank_fragments(&rest));
         }
         let groups = command_groups(root, &self.boundaries);
-        for (start, end) in bad {
-            for &(group_start, group_end) in &groups {
-                if start <= group_end && end >= group_start {
-                    changed |=
-                        self.blank_rows(group_start, self.failed_end(group_start, group_end));
-                }
+        within_budget(deadline)?;
+        changed |= self.blank_spans(&failed, &groups);
+        changed |= self.blank_spans(&gaps, &groups);
+        Some(changed)
+    }
+
+    /// Blank every command group a failed span touches, then the span itself:
+    /// a dropped-token gap may lie between all exposed nodes and overlap no
+    /// group. Spans ascend by start row and groups by both rows, so one
+    /// forward pass reaches each group once.
+    fn blank_spans(&mut self, spans: &[(usize, usize)], groups: &[(usize, usize)]) -> bool {
+        let mut changed = false;
+        let mut groups = groups.iter().copied().peekable();
+        for &(start, end) in spans {
+            while groups.next_if(|&(_, last)| last < start).is_some() {}
+            while let Some((first, last)) = groups.next_if(|&(first, _)| first <= end) {
+                changed |= self.blank_rows(first, self.failed_end(first, last));
             }
-            // A dropped-token gap may lie between all exposed nodes. Its
-            // own rows still need removing even when no group overlaps it.
             changed |= self.blank_rows(start, self.failed_end(start, end));
         }
         changed
     }
 
     /// A stray error token beside a healthy command: a non-empty top-level
-    /// ERROR child with no command descendants that starts on the same row as
-    /// a healthy top-level command sibling. Errors touching opaque text keep
-    /// row blanking so quoted text never becomes recovered code.
-    fn is_stray_error(&self, child: Node<'_>, siblings: &[Node<'_>], index: usize) -> bool {
-        if !child.is_error() || child.byte_range().is_empty() {
-            return false;
-        }
-        if !self
-            .boundaries
-            .is_top_level_range(child.start_byte()..child.end_byte())
-        {
-            return false;
-        }
-        if has_command_descendant(child) {
-            return false;
-        }
-        let row = child.start_position().row;
-        siblings.iter().enumerate().any(|(other, sibling)| {
-            other != index
-                && is_command(*sibling)
-                && !sibling.has_error()
-                && self.boundaries.is_top_level(sibling.start_byte())
-                && sibling.start_position().row == row
-        })
+    /// ERROR child with no command descendants that starts on one of the
+    /// ascending healthy command rows. Errors touching opaque text keep row
+    /// blanking so quoted text never becomes recovered code.
+    fn is_stray_error(&self, child: Node<'_>, healthy_rows: &[usize]) -> bool {
+        child.is_error()
+            && !child.byte_range().is_empty()
+            && healthy_rows
+                .binary_search(&child.start_position().row)
+                .is_ok()
+            && self.boundaries.is_top_level_range(child.byte_range())
+            && !has_command_descendant(child)
     }
 
     /// An error root can fold a later declaration into an expression fragment.
@@ -202,16 +205,9 @@ impl RecoveryText {
         self.blank_rows(start, end)
     }
 
-    fn blank_fragments(&mut self, root: Node<'_>, stray: &[(usize, usize)]) -> bool {
+    fn blank_fragments(&mut self, children: &[Node<'_>]) -> bool {
         let mut changed = false;
-        let mut cursor = root.walk();
-        for child in root.children(&mut cursor) {
-            if stray
-                .iter()
-                .any(|&(from, to)| child.start_byte() == from && child.end_byte() == to)
-            {
-                continue;
-            }
+        for &child in children {
             if is_comment(child)
                 || (is_command(child) && self.boundaries.is_top_level(child.start_byte()))
             {
@@ -447,6 +443,11 @@ fn text_span(
     ))
 }
 
+/// `None` once the shared deadline has passed, so `?` ends the round.
+fn within_budget(deadline: Instant) -> Option<()> {
+    (Instant::now() < deadline).then_some(())
+}
+
 fn row_of(line_starts: &[usize], offset: usize) -> usize {
     line_starts.partition_point(|&start| start <= offset) - 1
 }
@@ -482,7 +483,7 @@ fn error_pos(root: Node<'_>) -> Option<Pos> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use sloplint_core::lang::Lang;
     use sloplint_core::role::CodeRole;
@@ -499,6 +500,26 @@ mod tests {
         parser.parse(source, None).expect("tree")
     }
 
+    fn later() -> Instant {
+        Instant::now() + Duration::from_secs(600)
+    }
+
+    #[test]
+    fn each_of_256_rows_loses_only_its_stray_token() {
+        let source: String = (0..256)
+            .map(|row| format!("; def sample{row} : String := \"ok;\"\n"))
+            .collect();
+        let tree = lean_tree(&source);
+        let mut text = RecoveryText::new(&source);
+        assert_eq!(
+            text.blank_failed_commands(tree.root_node(), later()),
+            Some(true)
+        );
+        assert_eq!(text.as_str(), source.replace("; def", "  def"));
+        let rows: Vec<_> = (1..=256).map(|row| (row, row)).collect();
+        assert_eq!(text.tainted, rows);
+    }
+
     #[test]
     fn gaps_exclude_both_healthy_neighbors_and_trailing_whitespace() {
         let source = "import Lean\n  \nopen Lean Meta\n  \n";
@@ -512,7 +533,10 @@ mod tests {
                 gap_spans(tree.root_node(), &text.bytes, &text.line_starts),
                 [(row, row)],
             );
-            assert!(text.blank_failed_commands(tree.root_node()));
+            assert_eq!(
+                text.blank_failed_commands(tree.root_node(), later()),
+                Some(true)
+            );
             assert_eq!(text.as_str(), source);
             assert_eq!(text.tainted, [(row as u32 + 1, row as u32 + 1)]);
         }
@@ -531,7 +555,7 @@ mod tests {
         };
         let custom = CustomRules::compile(&[]).expect("empty rules compile");
         let analysis = rescue(&mut Parsers::new(), &input, &tree, &custom, Instant::now())
-            .expect("the required reparse reports its spent budget");
+            .expect("recovery reports its spent budget");
         assert!(analysis.timed_out);
         assert!(!analysis.partial);
         assert!(analysis.facts.imports.is_empty());
