@@ -1,13 +1,10 @@
-use std::ops::Range;
-
 use tree_sitter::Node;
 
 use crate::hooks::Cx;
 
-pub(crate) fn rewrite(source: &str) -> Option<(String, Vec<Range<usize>>)> {
+pub(crate) fn rewrite(source: &str) -> Option<String> {
     let bytes = source.as_bytes();
     let mut out = bytes.to_vec();
-    let mut synthetic = Vec::new();
     let mut changed = false;
     let mut index = 0;
     while index < bytes.len() {
@@ -22,7 +19,7 @@ pub(crate) fn rewrite(source: &str) -> Option<(String, Vec<Range<usize>>)> {
         let end = scan_identifier(bytes, index);
         let word = &bytes[index..end];
         if matches!(word, b"let" | b"letI" | b"obtain") {
-            let (next, edited) = rewrite_header(bytes, &mut out, &mut synthetic, end, word);
+            let (next, edited) = rewrite_header(bytes, &mut out, end, word);
             changed |= edited;
             index = next.max(end);
         } else {
@@ -30,19 +27,13 @@ pub(crate) fn rewrite(source: &str) -> Option<(String, Vec<Range<usize>>)> {
         }
     }
     if changed {
-        String::from_utf8(out).ok().map(|text| (text, synthetic))
+        String::from_utf8(out).ok()
     } else {
         None
     }
 }
 
-fn rewrite_header(
-    bytes: &[u8],
-    out: &mut [u8],
-    synthetic: &mut Vec<Range<usize>>,
-    keyword_end: usize,
-    word: &[u8],
-) -> (usize, bool) {
+fn rewrite_header(bytes: &[u8], out: &mut [u8], keyword_end: usize, word: &[u8]) -> (usize, bool) {
     let mut cursor = skip_hspace(bytes, keyword_end);
     if word == b"let"
         && word_at(bytes, cursor, b"mut")
@@ -51,7 +42,7 @@ fn rewrite_header(
         cursor = skip_hspace(bytes, cursor + 3);
     }
     if bytes.get(cursor) == Some(&b':') {
-        return rewrite_colon(bytes, out, synthetic, cursor);
+        return rewrite_colon(bytes, out, cursor);
     }
     if word == b"obtain" {
         return rewrite_pipes(bytes, out, cursor);
@@ -59,18 +50,12 @@ fn rewrite_header(
     (cursor, false)
 }
 
-fn rewrite_colon(
-    bytes: &[u8],
-    out: &mut [u8],
-    synthetic: &mut Vec<Range<usize>>,
-    colon: usize,
-) -> (usize, bool) {
+fn rewrite_colon(bytes: &[u8], out: &mut [u8], colon: usize) -> (usize, bool) {
     if bytes.get(colon + 1) == Some(&b'=') {
         if is_hspace(bytes.get(colon + 2).copied()) {
             out[colon] = b'x';
             out[colon + 1] = b':';
             out[colon + 2] = b'=';
-            synthetic.push(colon..colon + 1);
             return (colon + 3, true);
         }
         return (colon + 2, false);
@@ -78,7 +63,6 @@ fn rewrite_colon(
     if is_hspace(bytes.get(colon + 1).copied()) && type_has_assign(bytes, colon + 2) {
         out[colon] = b'x';
         out[colon + 1] = b':';
-        synthetic.push(colon..colon + 1);
         return (colon + 2, true);
     }
     (colon + 1, false)

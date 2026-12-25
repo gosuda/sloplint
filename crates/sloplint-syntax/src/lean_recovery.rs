@@ -2,6 +2,7 @@
 
 mod boundaries;
 
+use std::ops::Range;
 use std::time::Instant;
 
 use sloplint_core::Pos;
@@ -9,7 +10,6 @@ use tree_sitter::{Node, Tree};
 
 use crate::hooks::{narrow, pos_of};
 use crate::lang::lean::COMMENT_KINDS;
-use crate::tainted::TaintSpan;
 use crate::{
     Analysis, CustomRules, FileInput, Parsers, TaintedLines, clean_analysis, merge_comments,
     timeout_analysis,
@@ -35,7 +35,7 @@ pub(super) fn rescue<'s>(
             Some(false) => return None,
             None => return Some(timeout_analysis(input)),
         }
-        let Some((reparsed, synthetic)) = parsers.parse(input.lang, source.as_str(), deadline)
+        let Some((reparsed, rewritten)) = parsers.parse(input.lang, source.as_str(), deadline)
         else {
             return Some(timeout_analysis(input));
         };
@@ -46,11 +46,11 @@ pub(super) fn rescue<'s>(
         if !has_substantive_command(tree.root_node()) {
             return None;
         }
-        let mut analysis = clean_analysis(parsers, input, input.lang, &tree, &synthetic, custom);
+        let mut analysis = clean_analysis(parsers, input, input.lang, &tree, &rewritten, custom);
         merge_comments(parsers, input, first_tree, &mut analysis);
         analysis.parse_error = Some(first_pos.unwrap_or_else(|| source.first_removed_pos()));
         analysis.partial = true;
-        analysis.tainted = TaintedLines::with_spans(source.tainted, source.tainted_spans);
+        analysis.tainted = TaintedLines::new(source.tainted);
         return Some(analysis);
     }
     None
@@ -59,17 +59,15 @@ pub(super) fn rescue<'s>(
 /// Blanking whole rows preserves UTF-8, byte offsets, and newline positions.
 /// The bytes and taint belong to one recovery attempt, including fragment
 /// recovery after earlier rounds have removed complete commands.
-struct RecoveryText<'s> {
-    original: &'s str,
+struct RecoveryText {
     bytes: Vec<u8>,
     line_starts: Vec<usize>,
     boundaries: boundaries::Boundaries,
     tainted: Vec<(u32, u32)>,
-    tainted_spans: Vec<TaintSpan>,
 }
 
-impl<'s> RecoveryText<'s> {
-    fn new(source: &'s str) -> Self {
+impl RecoveryText {
+    fn new(source: &str) -> Self {
         let mut line_starts = vec![0];
         line_starts.extend(
             source
@@ -78,12 +76,10 @@ impl<'s> RecoveryText<'s> {
                 .filter_map(|(at, byte)| (byte == b'\n').then_some(at + 1)),
         );
         Self {
-            original: source,
             bytes: source.as_bytes().to_vec(),
             line_starts,
             boundaries: boundaries::scan(source),
             tainted: Vec::new(),
-            tainted_spans: Vec::new(),
         }
     }
 
@@ -112,13 +108,26 @@ impl<'s> RecoveryText<'s> {
             })
             .map(|child| child.start_position().row)
             .collect();
-        let (stray, rest): (Vec<_>, Vec<_>) = children
-            .into_iter()
-            .partition(|&child| self.is_stray_error(child, &healthy_rows));
+        let mut stray = Vec::new();
+        let mut rest = Vec::with_capacity(children.len());
+        for (index, &child) in children.iter().enumerate() {
+            if self.is_stray_error(child, &healthy_rows) {
+                let severed = self.may_be_severed_tail(child, &children[..index]);
+                stray.push((child.start_byte(), child.end_byte(), severed));
+            } else {
+                rest.push(child);
+            }
+        }
         within_budget(deadline)?;
         let mut changed = false;
-        for child in stray {
-            changed |= self.blank_bytes(child.start_byte(), child.end_byte());
+        for (from, to, severed) in stray {
+            changed |= self.blank_bytes(from, to);
+            if severed {
+                self.tainted.push((
+                    narrow(row_of(&self.line_starts, from)) + 1,
+                    narrow(row_of(&self.line_starts, to - 1)) + 1,
+                ));
+            }
         }
         let failed: Vec<_> = rest
             .iter()
@@ -156,18 +165,36 @@ impl<'s> RecoveryText<'s> {
         changed
     }
 
-    /// A stray error token beside a healthy command: a non-empty top-level
-    /// ERROR child with no command descendants that starts on one of the
-    /// ascending healthy command rows. Errors touching opaque text keep row
-    /// blanking so quoted text never becomes recovered code.
+    /// A non-empty top-level ERROR child with no command descendants that is a
+    /// run of `;` or starts on one of the ascending healthy command rows.
+    /// Errors touching opaque text keep row blanking so quoted text never
+    /// becomes recovered code.
     fn is_stray_error(&self, child: Node<'_>, healthy_rows: &[usize]) -> bool {
         child.is_error()
             && !child.byte_range().is_empty()
-            && healthy_rows
-                .binary_search(&child.start_position().row)
-                .is_ok()
+            && (self.holds_only_separators(child.byte_range())
+                || healthy_rows
+                    .binary_search(&child.start_position().row)
+                    .is_ok())
             && self.boundaries.is_top_level_range(child.byte_range())
             && !has_command_descendant(child)
+    }
+
+    fn holds_only_separators(&self, bytes: Range<usize>) -> bool {
+        self.bytes[bytes]
+            .iter()
+            .all(|&byte| byte == b';' || byte.is_ascii_whitespace())
+    }
+
+    fn may_be_severed_tail(&self, stray: Node<'_>, before: &[Node<'_>]) -> bool {
+        !self.holds_only_separators(stray.byte_range())
+            && before
+                .iter()
+                .rev()
+                .find(|node| !is_comment(**node))
+                .is_some_and(|node| {
+                    is_command(*node) && row_span(*node).1 == stray.start_position().row
+                })
     }
 
     /// An error root can fold a later declaration into an expression fragment.
@@ -248,10 +275,10 @@ impl<'s> RecoveryText<'s> {
             .map_or(end, |next| next - 1)
     }
 
-    /// Blank an error's own bytes instead of its rows. Newlines survive so row
-    /// numbers hold; every other byte becomes a space, which keeps UTF-8
-    /// intact on token-aligned ranges and leaves the rest of each touched row
-    /// parsable. Callers pass only non-empty ranges.
+    /// Blank an error's own bytes instead of its rows, leaving taint to the caller.
+    /// Newlines survive so row numbers hold; every other byte becomes a space,
+    /// which keeps UTF-8 intact on token-aligned ranges and leaves the rest of
+    /// each touched row parsable. Callers pass only non-empty ranges.
     fn blank_bytes(&mut self, from: usize, to: usize) -> bool {
         let mut changed = false;
         for byte in &mut self.bytes[from..to] {
@@ -260,19 +287,7 @@ impl<'s> RecoveryText<'s> {
                 changed = true;
             }
         }
-        if changed {
-            let start = self.char_coord(from);
-            let end = self.char_coord(to);
-            self.tainted_spans.push((start, end));
-        }
         changed
-    }
-
-    fn char_coord(&self, offset: usize) -> (u32, u32) {
-        let row = row_of(&self.line_starts, offset);
-        let line_start = self.line_starts[row];
-        let col = narrow(self.original[line_start..offset].chars().count()) + 1;
-        (narrow(row) + 1, col)
     }
 
     fn blank_rows(&mut self, start: usize, end: usize) -> bool {
@@ -300,9 +315,8 @@ impl<'s> RecoveryText<'s> {
             .tainted
             .iter()
             .map(|&(start, _)| start)
-            .chain(self.tainted_spans.iter().map(|&((start, _), _)| start))
             .min()
-            .expect("a successful recovery removed at least one token or row");
+            .expect("a successful recovery removed at least one row");
         Pos {
             line,
             byte: narrow(self.line_starts[(line - 1) as usize]),
@@ -530,8 +544,6 @@ mod tests {
         );
         assert_eq!(text.as_str(), source.replace("; def", "  def"));
         assert!(text.tainted.is_empty());
-        let spans: Vec<_> = (1..=256).map(|row| ((row, 1), (row, 2))).collect();
-        assert_eq!(text.tainted_spans, spans);
     }
 
     #[test]
