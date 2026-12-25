@@ -105,7 +105,7 @@ Every run analyzes the project root. With no `PATHS`, only findings under the cu
 
 ### Rules
 
-- **complexity/**: nesting-weighted cognitive depth, nesting depth, mutable-statement spans, boolean params, import fan-out.
+- **complexity/**: nesting-weighted cognitive depth, nesting depth, function length, mutable-statement spans, boolean params, import fan-out.
 - **grep/**: generic names, homonym definitions across files, renamed and wildcard imports, runtime-built symbols, non-literal log messages, multiline arguments.
 - **slop/**: pass-through wrappers, redundant else blocks, declaration echoes, ordered step headings, redundant narration, filler and decorative dividers, deferral and hedging comments, commented-out code, not-implemented stubs, swallowed or double-reported errors, single-implementation abstractions, barrel files, field-copy literals.
 - **agent/**: file size budgets, stringly-typed APIs, missing boundary annotations, untyped error returns, catch-all matches, ambient global state, message-less assertions, ambiguous patch anchors, missing colocated tests, wall-clock sleeps in tests.
@@ -151,7 +151,7 @@ Each finding carries `low < medium < high`. `project.min_confidence` (default `l
 
 Configuration and custom rule files are capped at 1 MiB per file (16 MiB total for custom rules). Baselines are capped at 512 MiB and 1,000,000 entries total across findings and skipped paths.
 
-Rule option names and values are validated even when a rule is disabled or filtered out. An invalid threshold or unknown option fails with exit `2`; changing strictness cannot hide the error.
+Rule option names and values are validated even when a rule is disabled or filtered out. An invalid threshold or unknown option fails with exit `2`; changing strictness cannot hide the error. Rule cut points merge over the selected profile's defaults, so an override that breaks the order is rejected with the profile named in the message; invalid types, unknown keys and a zero cut point are rejected under every profile, including runs filtered to another rule.
 
 Project keys: `strictness`, `languages`, `mode`, `baseline`, `fail_on` (rung or `never`), `min_confidence` (`low|medium|high`), `fail_on_skipped` (default `false`), `exclude`, `extend_exclude`, `test_globs`, `bench_globs`, `example_globs`, `support_globs`, `entry_globs`, `data_globs`, `max_file_bytes`, `custom_rule_files`. Rule tables accept `level = "off"` or a rung, graded cut points `minor_at`, `major_at`, `critical_at`, `blocker_at` (each at least 1, non-decreasing in rung order), and every other option key of that rule's preset. For example, `[rules."grep/generic-name"]` accepts `names` to replace the built-in denylist. Custom rules accept `severity` as a rung and optional `confidence` (default `medium`).
 
@@ -180,6 +180,8 @@ sloplint check --mode ratchet   # reports only findings absent from the baseline
 ```
 
 `project.baseline` is relative to the project root. Paths that resolve outside the root are rejected. A baseline written before the skipped set existed records no skipped paths, so enabling `fail_on_skipped` with such a baseline reports every skipped file as newly skipped until `sloplint baseline` is rerun. The recorded skipped set is a snapshot like the findings: a path stays known until the baseline is rewritten, even if the file was analyzed in between.
+
+`complexity/nesting-depth` and `complexity/cognitive-depth` report the same site as two separate baseline entries. A snapshot written before both identities were recorded can miss one; rerun `sloplint baseline` to record both. A missing identity is reported as new debt and is never inferred from the recorded one.
 
 `sloplint baseline` replaces an existing regular file only if it matches the v1 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read v1 baselines with extra fields.
 
@@ -244,7 +246,7 @@ Suppress inline only where you cannot fix the code yet. A reason is required. A 
 // sloplint-allow(complexity/cognitive-depth): state machine is one place by design
 ```
 
-A directive covers its own comment and the next line. `sloplint-allow-file(rule): reason` covers the whole file.
+A directive covers its own comment and the next line. `sloplint-allow-file(rule): reason` covers the whole file. Selecting only the audit (`--rule meta/unused-suppression` or `--rule meta/*`) inspects every enabled rule, so a directive naming an enabled rule this run did not check is reported and an existing audit command can begin failing; a selector that also names an ordinary rule keeps the filtered behaviour.
 
 When `complexity/cognitive-depth` and `complexity/nesting-depth` report the same function, only the cognitive-depth finding is kept. Suppressing one of the two rules leaves the other in place.
 
@@ -252,7 +254,7 @@ When `complexity/cognitive-depth` and `complexity/nesting-depth` report the same
 
 `--format agent` (default, stable machine-parseable text), `--format human` (annotated snippets with color), `--format json` (one document: findings, rules fired, summary; version 2 adds the lint decision record).
 
-Agent lines read `path:line:col: <rung>/<confidence>: message [rule]`, followed by `context:` and `fix:` lines. The summary reads `summary: strictness=S files=N findings=N blocker=N critical=N major=N minor=N info=N baselined=N stale=N skipped=N`. JSON findings carry `"severity"`, `"confidence"`, and `"fix"`; the JSON summary carries one count per rung. With `--json-version 2` the document is `"version":2` and gains a `"decision"` member recording the gate mode, `fail_on` threshold, `min_confidence`, skip policy, qualifying finding count, gating skip count, and the `failed` verdict that the exit code reports; version 1 output is unchanged. Human output uses one color per rung. `sloplint rules` shows `level`, `confidence`, `roles=entry:..,test:..,support:..,bench:..,example:..`, and cut points for graded rules.
+Agent lines read `path:line:col: <rung>/<confidence>: message [rule]`, followed by `context:` and `fix:` lines. The summary reads `summary: strictness=S files=N findings=N blocker=N critical=N major=N minor=N info=N baselined=N stale=N skipped=N`. JSON findings carry `"severity"`, `"confidence"`, and `"fix"`; the JSON summary carries one count per rung. With `--json-version 2` the document is `"version":2` and gains a `"decision"` member recording the gate mode, `fail_on` threshold, `min_confidence`, skip policy, qualifying finding count, gating skip count, and the `failed` verdict that the exit code reports; version 1 output is unchanged. Agent paths escape terminal and bidi controls as `\xNN` or `\u{...}` and write a literal backslash as `\\`, so a name spelling `\x0a` never reads as a line feed; until a tool decodes this form, open files from the JSON path, which stays raw. Human output uses one color per rung. `sloplint rules` shows `level`, `confidence`, `roles=entry:..,test:..,support:..,bench:..,example:..`, and cut points for graded rules.
 
 ### Skipped files
 
@@ -291,7 +293,7 @@ For Swift, the rule follows a lone `@_exported import` through direct local depe
 
 A finding is true when a senior reviewer would ask for a change. The original 27 rules were measured on the same 15 corpora of real open-source code: a sample of their findings was counted as true, noise, or wrong. A rule stays on at `standard` only when at least 80 percent of its sampled findings are true after tightening. A rule below that bar is `Off` at minimal, basic, and standard and runs only at strict, at `info` with `low` confidence. `--min-confidence` and `--fail-on` decide what gates. Counts below are the pre-tightening samples from the per-rule reports.
 
-`slop/comment-noise`, `slop/commented-out-code`, `slop/deferral-comment`, `slop/hedging-comment`, `slop/not-implemented-stub`, `slop/redundant-else`, `slop/step-comment` and `agent/no-sleep-in-tests` have not yet been sampled on those corpora. All eight stay off through standard and report only `info` with `low` confidence at strict. Their regression fixtures establish behavior, not corpus precision.
+`complexity/function-length`, `slop/comment-noise`, `slop/commented-out-code`, `slop/deferral-comment`, `slop/hedging-comment`, `slop/not-implemented-stub`, `slop/redundant-else`, `slop/step-comment` and `agent/no-sleep-in-tests` have not yet been sampled on those corpora. All nine stay off through standard and report only `info` with `low` confidence at strict. Their regression fixtures establish behavior, not corpus precision.
 
 | Rule | Sampled | True | Noise | Wrong |
 |---|---|---|---|---|
@@ -335,15 +337,15 @@ The rule reference also identifies predicates that apply only to certain languag
 
 | Language | Excluded rules |
 |---|---|
-| Alloy | `complexity/cognitive-depth`, `complexity/nesting-depth`, `grep/homonym-definitions`, `slop/passthrough-wrapper`, `agent/colocated-tests`, `agent/unique-patch-anchors` |
+| Alloy | `complexity/cognitive-depth`, `complexity/function-length`, `complexity/nesting-depth`, `grep/homonym-definitions`, `slop/passthrough-wrapper`, `agent/colocated-tests`, `agent/unique-patch-anchors` |
 | Dafny | `complexity/mutable-span`, `grep/homonym-definitions`, `agent/colocated-tests`, `agent/stringly-api` |
 | Go | `agent/catch-all-match` |
 | Lean | `grep/contiguous-log-literal`, `grep/no-wildcard-import`, `agent/catch-all-match`, `agent/stringly-api` |
 | LoGOs | `grep/homonym-definitions`, `slop/passthrough-wrapper`, `agent/ambient-global-state` |
 | Nim | `grep/homonym-definitions`, `grep/no-wildcard-import` |
-| Quint | `complexity/cognitive-depth`, `complexity/nesting-depth`, `grep/no-rename-import`, `grep/no-wildcard-import`, `agent/ambient-global-state`, `agent/unique-patch-anchors` |
+| Quint | `complexity/cognitive-depth`, `complexity/function-length`, `complexity/nesting-depth`, `grep/no-rename-import`, `grep/no-wildcard-import`, `agent/ambient-global-state`, `agent/unique-patch-anchors` |
 | Racket | `slop/echo-comment`, `agent/file-token-budget` |
-| TLA+ | `complexity/cognitive-depth`, `complexity/nesting-depth`, `grep/contiguous-log-literal`, `grep/generic-name`, `grep/homonym-definitions`, `slop/echo-comment`, `agent/colocated-tests`, `agent/unique-patch-anchors` |
+| TLA+ | `complexity/cognitive-depth`, `complexity/function-length`, `complexity/nesting-depth`, `grep/contiguous-log-literal`, `grep/generic-name`, `grep/homonym-definitions`, `slop/echo-comment`, `agent/colocated-tests`, `agent/unique-patch-anchors` |
 
 For LoGOs, `agent/catch-all-match` checks type switches on a named parameter of a closed union declared in the same file. It skips open interfaces and switch expressions.
 
@@ -360,6 +362,7 @@ Role shifts lower findings by role (K = keep, L1 = lower one rung, L2 = lower tw
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | complexity/cognitive-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Scores if/loop/catch with depth weight; flags iff score >= cut and max depth >= 2; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/nesting-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags control nesting depth >= cut; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
+| complexity/function-length | Off | Off | Off | info | low | K | L1 | K | L1 | K | Counts the code lines of a function body, from the line where the body starts to the last line of the function; flags iff the count >= cut. Signature lines above the body, blank lines, own-line comments, a leading Python or Starlark docstring and the lines of nested functions that span more than one line do not count. The strict cuts are 80/120/200/300 |
 | complexity/mutable-span | Off | Off | Off | info | low | K | L1 | K | O | L1 | Flags bindings written on 2+ lines spanning >= cut lines. Writes count on the innermost binding of a name. In Logos the cutoffs rise to at least 30/45/60/90 lines |
 | complexity/boolean-params | Off | Off | Off | info | low | L1 | O | L1 | O | O | Flags exported functions with at least two boolean or boolean-defaulted parameters. Local Rust and TypeScript aliases count unless a nearer declaration shadows the name. Skips variadic and keyword-only parameters and overloads. |
 | complexity/import-fan-out | Off | Off | minor | major | medium | L1 | L1 | K | L1 | L1 | Counts distinct third-party package roots of module-scope imports; barrel reexport-only files skipped |

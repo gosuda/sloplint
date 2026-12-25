@@ -175,6 +175,10 @@ fn run(tool: &'static str, command: &mut Command) -> Result<String, UpdateError>
         tool,
         message: format!("cannot run it: {error}"),
     })?;
+    finish_run(tool, output)
+}
+
+fn finish_run(tool: &'static str, output: std::process::Output) -> Result<String, UpdateError> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(UpdateError::Tool {
@@ -245,7 +249,24 @@ fn install(exe: &Path, next: &Path, version: &str) -> Result<(), UpdateError> {
 
 fn runs(binary: &Path, version: &str) -> Result<(), UpdateError> {
     let want = format!("sloplint {version}");
-    match run("sloplint", Command::new(binary).arg("--version")) {
+    let mut attempt = 0;
+    let reported = loop {
+        let result = Command::new(binary).arg("--version").output();
+        match result {
+            Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy && attempt < 19 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => {
+                break Err(UpdateError::Tool {
+                    tool: "sloplint",
+                    message: format!("cannot run it: {error}"),
+                });
+            }
+            Ok(output) => break finish_run("sloplint", output),
+        }
+    };
+    match reported {
         Ok(reported) if reported.trim() == want => Ok(()),
         Ok(reported) => Err(UpdateError::Unrunnable {
             message: format!("it reports {:?}, want {want:?}", reported.trim()),

@@ -64,8 +64,8 @@ pub struct CheckArgs {
     #[arg(short = 'f', long, value_enum, default_value = "agent")]
     pub format: Format,
     /// JSON document version for `--format json`; version 2 adds the lint decision record.
-    #[arg(long = "json-version", value_name = "N", value_parser = parse_json_version, default_value_t = 1)]
-    pub json_version: u32,
+    #[arg(long = "json-version", value_name = "N", value_parser = parse_json_version)]
+    pub json_version: Option<u32>,
     /// Gate mode, overriding `project.mode`.
     #[arg(long, value_enum)]
     pub mode: Option<ModeArg>,

@@ -31,6 +31,7 @@ use calls::{
     call_args, callee_root, callee_text, has_paste_syntax, initializes_binding, is_simple_path,
     macro_args,
 };
+pub(crate) use imports::ModuleChildren;
 use imports::{push_use, use_facts};
 use items::{
     call_marker, closure_head, container, function_head, handler, module_leading, module_region,

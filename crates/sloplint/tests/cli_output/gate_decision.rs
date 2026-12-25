@@ -8,9 +8,12 @@
 //! `--fail-on never` interaction plus known versus new skips under ratchet.
 
 use std::fs;
+#[cfg(unix)]
 use std::io::pipe;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+#[cfg(unix)]
+use std::process::Stdio;
+use std::process::{Command, Output};
 
 use serde::Deserialize;
 
@@ -218,18 +221,24 @@ fn json_v2_ratchet_known_skip_passes_new_skip_fails() {
 #[test]
 fn json_version_flag_requires_json_format() {
     let tmp = project(&[("lib.rs", ECHO_LIB.as_bytes())]);
-    let out = sloplint(
-        tmp.path(),
-        &[
-            "check",
-            "--no-cache",
-            "--format",
-            "agent",
-            "--json-version",
-            "2",
-        ],
-    );
-    assert_eq!(exit_code(&out), 2, "a non-JSON format rejects the flag");
+    for version in ["1", "2"] {
+        let out = sloplint(
+            tmp.path(),
+            &[
+                "check",
+                "--no-cache",
+                "--format",
+                "agent",
+                "--json-version",
+                version,
+            ],
+        );
+        assert_eq!(
+            exit_code(&out),
+            2,
+            "a non-JSON format rejects explicit version {version}"
+        );
+    }
 }
 
 #[cfg(unix)]

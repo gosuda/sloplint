@@ -10,7 +10,8 @@ use rayon::prelude::*;
 use sloplint::cli::{BaselineArgs, CheckArgs, Cli, Command, Format, RulesArgs};
 use sloplint::rules_cmd::{self, RulesRequest};
 use sloplint::{
-    Execution, Report, RunError, RunOptions, Summary, TerminalText, init, next_control, update,
+    Execution, Report, RunError, RunOptions, Summary, TerminalText, escape_path, init,
+    next_control, update,
 };
 use sloplint_core::finding::line_starts;
 use sloplint_core::{Finding, RuleFilter};
@@ -70,9 +71,10 @@ fn self_update() -> ExitCode {
 
 /// Exits in-scope so the run's heap stays reachable for LeakSanitizer; output is flushed first, so bytes match a return.
 fn check(cwd: &Path, args: &CheckArgs) -> ExitCode {
-    if args.json_version != 1 && !matches!(args.format, Format::Json) {
+    if args.json_version.is_some() && !matches!(args.format, Format::Json) {
         return fail("--json-version only applies to --format json", 2);
     }
+    let json_version = args.json_version.unwrap_or(1);
     let root = args.run.select.root.as_deref();
     let config = args.run.select.config.as_deref();
     let paths = if args.paths.is_empty() {
@@ -102,7 +104,7 @@ fn check(cwd: &Path, args: &CheckArgs) -> ExitCode {
     match sloplint::execute(&options) {
         Ok(execution) => {
             let success = if execution.decision.failed { 1 } else { 0 };
-            let status = sink_status(emit(&execution, args.format, args.json_version), success);
+            let status = sink_status(emit(&execution, args.format, json_version), success);
             std::process::exit(i32::from(status));
         }
         Err(error) => report_error(&error),
@@ -256,7 +258,7 @@ fn render_findings(findings: &[Finding]) -> io::Result<Vec<u8>> {
     let mut buffer = Vec::new();
     let mut digits = itoa::Buffer::new();
     for finding in findings {
-        TerminalText::line(&finding.path).write_escaped(&mut buffer)?;
+        buffer.write_all(escape_path(&finding.path).as_bytes())?;
         buffer.write_all(b":")?;
         buffer.write_all(digits.format(finding.line).as_bytes())?;
         buffer.write_all(b":")?;
