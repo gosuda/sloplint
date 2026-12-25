@@ -76,32 +76,23 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             let cx = self.make_cx();
             self.hooks.decl_scope_parent(self.depth, node, &cx)
         };
-        let mut fresh: Vec<&str> = Vec::new();
-        for (name, pos) in names {
-            if self.write_or_declare(name, pos, parent) {
-                fresh.push(name);
-            }
-        }
         let mut roots = Vec::new();
         {
             let cx = self.make_cx();
             self.hooks.write_roots(node, &cx, &mut roots);
         }
-        let sorted = fresh.len() > 1;
-        if sorted {
-            fresh.sort_unstable();
-            fresh.dedup();
-        }
-        for (name, pos) in roots {
-            let skip = if sorted {
-                fresh.binary_search(&name).is_ok()
+        let mut events: Vec<(&str, Pos, bool)> = names
+            .into_iter()
+            .map(|(name, pos)| (name, pos, true))
+            .chain(roots.into_iter().map(|(name, pos)| (name, pos, false)))
+            .collect();
+        events.sort_by_key(|(_, pos, declaration)| (pos.byte, !declaration));
+        for (name, pos, declaration) in events {
+            if declaration {
+                self.write_or_declare(name, pos, parent);
             } else {
-                fresh.first().is_some_and(|found| *found == name)
-            };
-            if skip {
-                continue;
+                self.apply_write(name, pos);
             }
-            self.apply_write(name, pos);
         }
     }
 

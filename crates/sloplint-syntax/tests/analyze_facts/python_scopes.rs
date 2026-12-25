@@ -570,3 +570,49 @@ fn unpacked_subscripts_write_the_root_on_each_line_once() {
         );
     });
 }
+
+#[test]
+fn multiline_unpacking_applies_mutation_and_rebinding_in_source_order() {
+    let source = "def f(pair):\n    a = [0]\n    (a[0],\n     a) = pair\n";
+    with_python_bindings(source, |found| {
+        let targets = named_all(found, "a");
+        assert_eq!(
+            targets.len(),
+            1,
+            "multiline unpacking reuses the existing a binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                targets[0].pos.line,
+                targets[0].write_lines,
+                targets[0].first_write_line,
+                targets[0].last_write_line
+            ),
+            (2, 2, 3, 4),
+            "the line 3 mutation precedes the line 4 rebinding: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn unpacking_a_binding_before_its_own_subscript_counts_the_mutation() {
+    let source = "def f(pair):\n    a, a[0] = pair\n";
+    with_python_bindings(source, |found| {
+        let targets = named_all(found, "a");
+        assert_eq!(
+            targets.len(),
+            1,
+            "the unpacking target creates one a binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                targets[0].pos.line,
+                targets[0].write_lines,
+                targets[0].first_write_line,
+                targets[0].last_write_line
+            ),
+            (2, 1, 2, 2),
+            "the binding and same-line subscript mutation both happen in the assignment: {found:?}"
+        );
+    });
+}
