@@ -2,6 +2,7 @@
 
 mod boundaries;
 
+use std::ops::Range;
 use std::time::Instant;
 
 use sloplint_core::Pos;
@@ -32,7 +33,8 @@ pub(super) fn rescue<'s>(
         if !source.blank_failed_commands(tree.root_node()) {
             return None;
         }
-        let Some(reparsed) = parsers.parse(input.lang, source.as_str(), deadline) else {
+        let Some((reparsed, rewritten)) = parsers.parse(input.lang, source.as_str(), deadline)
+        else {
             return Some(timeout_analysis(input));
         };
         tree = reparsed;
@@ -42,7 +44,7 @@ pub(super) fn rescue<'s>(
         if !has_substantive_command(tree.root_node()) {
             return None;
         }
-        let mut analysis = clean_analysis(parsers, input, input.lang, &tree, custom);
+        let mut analysis = clean_analysis(parsers, input, input.lang, &tree, &rewritten, custom);
         merge_comments(parsers, input, first_tree, &mut analysis);
         analysis.parse_error = Some(first_pos.unwrap_or_else(|| source.first_removed_pos()));
         analysis.partial = true;
@@ -89,26 +91,29 @@ impl RecoveryText {
         }
         let mut cursor = root.walk();
         let children: Vec<_> = root.children(&mut cursor).collect();
-        // A stray top-level error token sharing its row with a healthy command
-        // (for example `;` before `def after ...`) loses only its own bytes.
-        // Row blanking would erase the healthy header with it and hide the
-        // body from rules.
         let mut stray = Vec::new();
         for (index, child) in children.iter().enumerate() {
             if self.is_stray_error(*child, &children, index) {
-                stray.push((child.start_byte(), child.end_byte()));
+                let severed = self.may_be_severed_tail(*child, &children[..index]);
+                stray.push((child.start_byte(), child.end_byte(), severed));
             }
         }
         let mut changed = false;
-        for &(from, to) in &stray {
+        for &(from, to, severed) in &stray {
             changed |= self.blank_bytes(from, to);
+            if severed {
+                self.tainted.push((
+                    narrow(row_of(&self.line_starts, from)) + 1,
+                    narrow(row_of(&self.line_starts, to - 1)) + 1,
+                ));
+            }
         }
         let mut bad: Vec<_> = children
             .iter()
             .filter(|child| {
                 !stray
                     .iter()
-                    .any(|&(from, to)| child.start_byte() == from && child.end_byte() == to)
+                    .any(|&(from, to, _)| child.start_byte() == from && child.end_byte() == to)
                     && (child.has_error()
                         || (is_command(**child)
                             && !self.boundaries.is_top_level(child.start_byte())))
@@ -134,10 +139,10 @@ impl RecoveryText {
         changed
     }
 
-    /// A stray error token beside a healthy command: a non-empty top-level
-    /// ERROR child with no command descendants that starts on the same row as
-    /// a healthy top-level command sibling. Errors touching opaque text keep
-    /// row blanking so quoted text never becomes recovered code.
+    /// A non-empty top-level ERROR child with no command descendants that is a
+    /// run of `;` or starts on the same row as a healthy command sibling.
+    /// Errors touching opaque text keep row blanking so quoted text never
+    /// becomes recovered code.
     fn is_stray_error(&self, child: Node<'_>, siblings: &[Node<'_>], index: usize) -> bool {
         if !child.is_error() || child.byte_range().is_empty() {
             return false;
@@ -151,6 +156,9 @@ impl RecoveryText {
         if has_command_descendant(child) {
             return false;
         }
+        if self.holds_only_separators(child.byte_range()) {
+            return true;
+        }
         let row = child.start_position().row;
         siblings.iter().enumerate().any(|(other, sibling)| {
             other != index
@@ -159,6 +167,23 @@ impl RecoveryText {
                 && self.boundaries.is_top_level(sibling.start_byte())
                 && sibling.start_position().row == row
         })
+    }
+
+    fn holds_only_separators(&self, bytes: Range<usize>) -> bool {
+        self.bytes[bytes]
+            .iter()
+            .all(|&byte| byte == b';' || byte.is_ascii_whitespace())
+    }
+
+    fn may_be_severed_tail(&self, stray: Node<'_>, before: &[Node<'_>]) -> bool {
+        !self.holds_only_separators(stray.byte_range())
+            && before
+                .iter()
+                .rev()
+                .find(|node| !is_comment(**node))
+                .is_some_and(|node| {
+                    is_command(*node) && row_span(*node).1 == stray.start_position().row
+                })
     }
 
     /// An error root can fold a later declaration into an expression fragment.
@@ -202,13 +227,13 @@ impl RecoveryText {
         self.blank_rows(start, end)
     }
 
-    fn blank_fragments(&mut self, root: Node<'_>, stray: &[(usize, usize)]) -> bool {
+    fn blank_fragments(&mut self, root: Node<'_>, stray: &[(usize, usize, bool)]) -> bool {
         let mut changed = false;
         let mut cursor = root.walk();
         for child in root.children(&mut cursor) {
             if stray
                 .iter()
-                .any(|&(from, to)| child.start_byte() == from && child.end_byte() == to)
+                .any(|&(from, to, _)| child.start_byte() == from && child.end_byte() == to)
             {
                 continue;
             }
@@ -246,10 +271,10 @@ impl RecoveryText {
             .map_or(end, |next| next - 1)
     }
 
-    /// Blank an error's own bytes instead of its rows. Newlines survive so row
-    /// numbers hold; every other byte becomes a space, which keeps UTF-8
-    /// intact on token-aligned ranges and leaves the rest of each touched row
-    /// parsable. Callers pass only non-empty ranges.
+    /// Blank an error's own bytes instead of its rows, leaving taint to the caller.
+    /// Newlines survive so row numbers hold; every other byte becomes a space,
+    /// which keeps UTF-8 intact on token-aligned ranges and leaves the rest of
+    /// each touched row parsable. Callers pass only non-empty ranges.
     fn blank_bytes(&mut self, from: usize, to: usize) -> bool {
         let mut changed = false;
         for byte in &mut self.bytes[from..to] {
@@ -257,12 +282,6 @@ impl RecoveryText {
                 *byte = b' ';
                 changed = true;
             }
-        }
-        if changed {
-            self.tainted.push((
-                narrow(row_of(&self.line_starts, from)) + 1,
-                narrow(row_of(&self.line_starts, to - 1)) + 1,
-            ));
         }
         changed
     }

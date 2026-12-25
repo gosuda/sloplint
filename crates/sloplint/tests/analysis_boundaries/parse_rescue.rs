@@ -256,3 +256,77 @@ fn boundary_fully_unparseable_file_still_reports_only_parse_error() {
     assert_eq!(pe.line, 1);
     assert_eq!(pe.message, "syntax error; analysis is incomplete");
 }
+
+#[test]
+fn boundary_lean_custom_hits_follow_original_spans_through_the_cache() {
+    let (_t, root) = tmp();
+    let (_c, cache) = tmp();
+    let rule = |id: &str, query: &str| {
+        format!(
+            "[[custom_rules]]\nid = \"custom/{id}\"\nlanguage = \"lean\"\nseverity = \"major\"\nmessage = \"hit\"\nwhy = \"probe\"\nfix = \"none\"\nquery = '{query}'\n"
+        )
+    };
+    put(
+        &root,
+        "sloplint.toml",
+        &(rule("lean-name", "(let name: (identifier) @match)")
+            + &rule("lean-decl", "(declaration) @match")),
+    );
+    put(&root, "anonymous.lean", "def pick : Nat := let := 4; this\n");
+    put(
+        &root,
+        "explicit.lean",
+        "def pick : Nat := let := 4; let x := this; x\n",
+    );
+    put(
+        &root,
+        "own_row.lean",
+        ";\ndef after : True := by\n  sorry\n",
+    );
+    put(&root, "same_row.lean", "; def after : True := by\n  sorry\n");
+    put(
+        &root,
+        "src/handler.js",
+        "function ok() { return 1 }\ntry { ok() } catch (e) { !@#$% }\n",
+    );
+    let fresh = super::RunOptions {
+        strictness: Some(super::Strictness::Strict),
+        mode: Some(super::Mode::Threshold),
+        rule_filter: super::filt(&["custom/*", "slop/zombie-catch", "meta/*"]),
+        ..base(&root)
+    };
+    let cached = super::RunOptions {
+        use_cache: true,
+        cache_root: Some(cache),
+        ..fresh.clone()
+    };
+    let shown = |options: &super::RunOptions| -> Vec<(String, String, u32, u32)> {
+        run_ok(options)
+            .findings
+            .iter()
+            .map(|f| (f.path.to_string(), f.rule.to_string(), f.line, f.column))
+            .collect()
+    };
+    let uncached = shown(&fresh);
+    let mut sites: Vec<(&str, &str, u32)> = uncached
+        .iter()
+        .map(|(path, rule, line, _)| (path.as_str(), rule.as_str(), *line))
+        .collect();
+    sites.sort_unstable();
+    assert_eq!(
+        sites,
+        [
+            ("anonymous.lean", "custom/lean-decl", 1),
+            ("explicit.lean", "custom/lean-decl", 1),
+            ("explicit.lean", "custom/lean-name", 1),
+            ("own_row.lean", "custom/lean-decl", 2),
+            ("own_row.lean", "meta/parse-error", 1),
+            ("same_row.lean", "custom/lean-decl", 1),
+            ("same_row.lean", "meta/parse-error", 1),
+            ("src/handler.js", "meta/parse-error", 2),
+        ]
+    );
+    assert_eq!(shown(&cached), uncached, "cold cache");
+    assert_eq!(shown(&cached), uncached, "warm cache");
+}
+

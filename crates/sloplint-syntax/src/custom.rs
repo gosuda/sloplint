@@ -1,7 +1,7 @@
 use sloplint_core::lang::{ALL_LANGS, Lang};
 use sloplint_core::rules::custom::message_placeholders;
 use sloplint_core::{ConfigError, CustomHit, CustomRuleSpec};
-use tree_sitter::{CaptureQuantifier, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{CaptureQuantifier, Node, Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::hooks::{narrow, pos_of, slice};
 use crate::spec::spec;
@@ -67,7 +67,13 @@ impl CustomRules {
         Ok(CustomRules { entries })
     }
 
-    pub(crate) fn run<'s>(&'s self, tree: &Tree, source: &'s str, lang: Lang) -> CustomHits<'s> {
+    pub(crate) fn run<'s>(
+        &'s self,
+        tree: &Tree,
+        source: &'s str,
+        lang: Lang,
+        rewritten: &[usize],
+    ) -> CustomHits<'s> {
         let mut queries = self
             .entries
             .iter()
@@ -83,7 +89,7 @@ impl CustomRules {
         let mut hits = Vec::new();
         let mut capped = Vec::new();
         for entry in queries {
-            if capped_hits(entry, tree, source, &mut hits) {
+            if capped_hits(entry, tree, source, rewritten, &mut hits) {
                 capped.push(&*entry.id);
             }
         }
@@ -95,6 +101,7 @@ fn capped_hits<'s>(
     entry: &'s CompiledQuery,
     tree: &Tree,
     source: &'s str,
+    rewritten: &[usize],
     hits: &mut Vec<CustomHit<'s>>,
 ) -> bool {
     let names = entry.query.capture_names();
@@ -104,7 +111,7 @@ fn capped_hits<'s>(
     let mut matches = cursor.matches(&entry.query, tree.root_node(), source.as_bytes());
     while hits.len() - start <= MAX_HITS_PER_RULE {
         let Some(found) = matches.next() else { break };
-        if let Some(hit) = hit_from_match(names, found.captures(), entry.rule, source) {
+        if let Some(hit) = hit_from_match(names, found.captures(), entry.rule, source, rewritten) {
             hits.push(hit);
         }
     }
@@ -344,10 +351,14 @@ fn hit_from_match<'s>(
     captures: &[tree_sitter::QueryCapture<'_>],
     rule: u32,
     source: &'s str,
+    rewritten: &[usize],
 ) -> Option<CustomHit<'s>> {
     let mut pos = None;
     let mut pairs = Vec::new();
     for capture in captures {
+        if is_synthetic_leaf(capture.node, rewritten) {
+            return None;
+        }
         let name = names[capture.index as usize];
         let text = slice(source, capture.node.start_byte(), capture.node.end_byte());
         if name == "match" {
@@ -360,4 +371,11 @@ fn hit_from_match<'s>(
         pos: pos?,
         captures: pairs,
     })
+}
+
+fn is_synthetic_leaf(node: Node<'_>, rewritten: &[usize]) -> bool {
+    node.child_count() == 0 && {
+        let next = rewritten.partition_point(|&at| at < node.start_byte());
+        rewritten.get(next).is_some_and(|&at| at < node.end_byte())
+    }
 }
