@@ -2,6 +2,7 @@
 
 use sloplint::{RunOptions, execute};
 use sloplint_core::config::{Mode, Strictness};
+use sloplint_core::finding::Severity;
 use sloplint_core::rules::RuleFilter;
 use sloplint_core::suppress::RulePattern;
 
@@ -469,4 +470,55 @@ fn a_two_line_window_needs_both_lines_strong() {
         vec![(2, "3 identical 2-line blocks (lines 2, 6, 10)".to_string())]
     );
     assert_eq!(found("wa = 1"), vec![], "one of the two lines is weak");
+}
+
+/// `(line, column, severity)` of every finding for three modules that each hold the same
+/// indented `fn check`, its declaration prefixed by `attribute` on the same line. The line
+/// after each function differs, so the repeated block ends inside the function.
+fn repeated_rust_functions(attribute: &str) -> Vec<(u32, u32, Severity)> {
+    let body: String = (0..6)
+        .map(|k| {
+            format!("        let result_{k} = helper_function_{k}(alpha_argument, beta_argument);\n")
+        })
+        .collect();
+    let source: String = ["a", "b", "c"]
+        .map(|name| {
+            format!("mod {name} {{\n    {attribute}fn check() {{\n{body}    }}\n    use {name};\n}}\n\n")
+        })
+        .concat();
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("a.rs"), source).unwrap();
+    let execution = execute(&RunOptions {
+        cwd: tmp.path().to_path_buf(),
+        root: Some(tmp.path().to_path_buf()),
+        strictness: Some(Strictness::Strict),
+        mode: Some(Mode::Threshold),
+        rule_filter: RuleFilter(vec![RulePattern::parse(RULE).unwrap()]),
+        use_cache: false,
+        jobs: 2,
+        ..RunOptions::default()
+    })
+    .unwrap();
+    assert_eq!(execution.report.summary.files, 1, "a.rs must be analyzed");
+    execution
+        .report
+        .findings
+        .iter()
+        .inspect(|finding| assert_eq!(&*finding.rule, RULE))
+        .map(|finding| (finding.line, finding.column, finding.severity))
+        .collect()
+}
+
+#[test]
+fn a_block_starting_on_an_indented_test_declaration_takes_the_test_role() {
+    assert_eq!(
+        repeated_rust_functions(""),
+        vec![(2, 1, Severity::Info)],
+        "library copies are reported at column 1 of the first block"
+    );
+    assert_eq!(
+        repeated_rust_functions("#[test] "),
+        vec![],
+        "the test role lowers an info finding away"
+    );
 }
