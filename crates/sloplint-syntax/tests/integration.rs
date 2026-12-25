@@ -14,6 +14,7 @@ macro_rules! test_modules {
 test_modules!(
     analyze_facts,
     cognitive_depth,
+    custom_query_shape,
     error_surface,
     grammar_gaps,
     handler_facts,

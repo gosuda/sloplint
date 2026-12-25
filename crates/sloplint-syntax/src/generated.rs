@@ -45,6 +45,12 @@ const SLASH: CommentSyntax = CommentSyntax {
     code: &[],
 };
 
+const RUST: CommentSyntax = CommentSyntax {
+    lines: &[b"//"],
+    blocks: &[(b"/*", b"*/", true, None)],
+    code: &[],
+};
+
 const HASH: CommentSyntax = CommentSyntax {
     lines: &[b"#"],
     blocks: &[],
@@ -53,8 +59,8 @@ const HASH: CommentSyntax = CommentSyntax {
 
 fn comment_syntax(lang: Lang) -> CommentSyntax {
     match lang {
-        Lang::Rust
-        | Lang::TypeScript
+        Lang::Rust => RUST,
+        Lang::TypeScript
         | Lang::Tsx
         | Lang::JavaScript
         | Lang::Go
@@ -646,10 +652,15 @@ mod tests {
                 Lang::Lean,
                 b"/- outer /- inner -/ auto-generated -/\ndef x := 1\n",
             ),
+            (
+                Lang::Rust,
+                b"/* outer /* inner */ @generated */\npub fn handle() {}\n",
+            ),
         ]);
         assert_not_generated(&[
             (Lang::Racket, b"#| comment |# (define s \"do not edit\")\n"),
             (Lang::Tlaplus, b"(* comment *) x == \"do not edit\"\n"),
+            (Lang::C, b"/* outer /* inner */ @generated */\nint x;\n"),
         ]);
     }
 
@@ -670,6 +681,10 @@ mod tests {
                 Lang::Racket,
                 b"#| outer #| inner\n|#\n(define s \"@generated\")\n",
             ),
+            (
+                Lang::Rust,
+                b"/* outer /* inner\n*/ @generated */\npub fn handle() {}\n",
+            ),
         ]);
         assert_not_generated(&[
             // Both closers on the continuation line end the comment;
@@ -677,6 +692,14 @@ mod tests {
             (
                 Lang::Racket,
                 b"#| outer #| inner\n|# |#\n(define s \"@generated\")\n",
+            ),
+            (
+                Lang::Rust,
+                b"/* outer /* inner\n*/ */\nconst S: &str = \"@generated\";\n",
+            ),
+            (
+                Lang::C,
+                b"/* outer /* inner\n*/ */\nconst char *s = \"@generated\";\n",
             ),
         ]);
     }

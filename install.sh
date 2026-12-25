@@ -85,14 +85,22 @@ verify_checksum() {
 }
 
 install_binary() {
-  local source="$1" dir="$2" staged
+  local source="$1" dir="$2" version="$3" staged report want
+  want="sloplint $version"
   staged="$dir/.sloplint.$$"
+  [ ! -d "$dir/sloplint" ] || die "destination $dir/sloplint is a directory"
   install -m 0755 -- "$source" "$staged"
-  if ! "$staged" --version; then
+  report="$("$staged" --version 2>/dev/null)" || {
     rm -f -- "$staged"
     die "the downloaded binary does not run on this system"
-  fi
+  }
+  [ "$report" = "$want" ] || {
+    rm -f -- "$staged"
+    die "the downloaded binary reports '$report', want '$want'"
+  }
   mv -f -- "$staged" "$dir/sloplint"
+  report="$("$dir/sloplint" --version 2>/dev/null)" || die "the installed binary does not run"
+  [ "$report" = "$want" ] || die "the installed binary reports '$report', want '$want'"
 }
 
 main() {
@@ -118,7 +126,7 @@ main() {
   tar -xzf "$work/$archive" -C "$work" sloplint
   mkdir -p -- "$install_dir"
   install_dir="$(cd -- "$install_dir" && pwd)" || die "cannot use the install directory $install_dir"
-  install_binary "$work/sloplint" "$install_dir"
+  install_binary "$work/sloplint" "$install_dir" "${tag#v}"
 
   printf 'Installed sloplint to %s\n' "$install_dir/sloplint"
 

@@ -1,0 +1,1 @@
+src/sync.go:3 info complexity/function-length
