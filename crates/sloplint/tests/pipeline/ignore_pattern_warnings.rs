@@ -108,7 +108,7 @@ fn checkout_controlled_terminal_controls_are_escaped_in_the_warning() {
     );
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[test]
 fn a_full_stderr_does_not_prevent_the_json_report() {
     use std::fs::OpenOptions;
