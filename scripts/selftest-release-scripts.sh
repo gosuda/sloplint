@@ -158,6 +158,9 @@ case "$1" in
           edit --argjson id "${path##*/}" --argjson f "$fields" 'map(if .id == $id then . + {tag_name: "untagged"} + $f else . end)'
         else
           jq -c --argjson id "${path##*/}" '.[] | select(.id == $id)' "$state/releases.json"
+          if [ -e "$state/after-verified.jq" ]; then
+            edit -f "$state/after-verified.jq"
+          fi
         fi
         ;;
       *) exit 1 ;;
@@ -669,6 +672,15 @@ if jq -e 'map([.id, .tag_name, .draft]) == [[7, "v1.0.0", false], [8, "v1.0.0", 
   record ok "only the verified release is published, and it keeps its tag"
 else
   record bad "expected only release 7 published, got $(jq -c 'map([.id, .tag_name, .draft])' "$state/releases.json")"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '.[0].tag_name = "v1.0.1"' >"$state/after-verified.jq"
+expect_fail "a draft retagged after verification fails" "immediately before publication" publish
+if ! edited && jq -e '.[0] | .draft and .tag_name == "v1.0.1"' "$state/releases.json" >/dev/null; then
+  record ok "a draft retagged after verification stays unpublished on its new tag"
+else
+  record bad "published over a post-verification retag"
 fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
