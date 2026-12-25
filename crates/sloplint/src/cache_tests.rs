@@ -191,6 +191,14 @@ fn write_shard_once(
     super::Cache::publish_staged_shard(&tmp_path, shard_path)
 }
 
+struct ReaderStop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for ReaderStop {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Two same-process writers of one shard stage under barriers: each stages fully, both wait,
 /// then each publishes. A shared staging path lets one rename consume the other's file, so the
 /// loser used to fail `ENOENT` or publish an empty shard. Readers racing the renames must see
@@ -265,11 +273,13 @@ fn concurrent_writers_stage_independent_shards() {
         let b = scope.spawn(move || {
             write_shard_once(cache_ref, shard_ref, rel, &new_b, staged_ref, publish_ref)
         });
-        let results = vec![
-            a.join().unwrap_or_else(|_| panic!("writer a panicked")),
-            b.join().unwrap_or_else(|_| panic!("writer b panicked")),
-        ];
-        stop.store(true, Ordering::Relaxed);
+        let results = {
+            let _stop_on_exit = ReaderStop(Arc::clone(&stop));
+            vec![
+                a.join().unwrap_or_else(|_| panic!("writer a panicked")),
+                b.join().unwrap_or_else(|_| panic!("writer b panicked")),
+            ]
+        };
         reader.join().unwrap_or_else(|_| panic!("reader panicked"));
         results
     });
