@@ -420,19 +420,31 @@ expect_fail "windows archive executable that differs from the build output is re
   "differs from the build output" \
   verify_archive "$win_archive" sloplint.exe --reference "$work/orig-win"
 
-verify_step="$(yq '.jobs.build.steps[] | select(.name == "Verify archive contents") | .run' "$workflow")"
-if [ -n "$verify_step" ]; then
-  if grep -qF 'scripts/verify-archive.sh' <<<"$verify_step" && grep -qF -- '--reference' <<<"$verify_step" && grep -qF -- '--self-lint' <<<"$verify_step"; then
-    record ok "build job verifies each archive against its build output"
-  else
-    record bad "build job archive verification"
+check_verify_step() {
+  local verify_workflow="$1"
+  local verify_step
+  verify_step="$(yq '.jobs.build.steps[] | select(.name == "Verify archive contents") | .run' "$verify_workflow")"
+  if [ -z "$verify_step" ]; then
+    printf '%s\n' "selftest-release-scripts: Verify archive contents step not found in $verify_workflow"
+    return 1
   fi
-  if grep -qF 'aarch64-pc-windows-msvc' <<<"$verify_step" && ! yq '.jobs.build.steps[] | select(.name == "Smoke-test binary")' "$workflow" | grep -q .; then
-    record ok "version and self-lint run on the unpacked executable"
-  else
-    record bad "unpacked-executable smoke checks"
+  local problems=0
+  if ! grep -qF 'scripts/verify-archive.sh' <<<"$verify_step" || ! grep -qF -- '--reference' <<<"$verify_step" || ! grep -qF -- '--self-lint' <<<"$verify_step"; then
+    problems=$((problems + 1))
   fi
-fi
+  if ! grep -qF 'aarch64-pc-windows-msvc' <<<"$verify_step" || yq '.jobs.build.steps[] | select(.name == "Smoke-test binary")' "$verify_workflow" | grep -q .; then
+    problems=$((problems + 1))
+  fi
+  [ "$problems" -eq 0 ]
+}
+
+expect_ok "build job verifies each archive against its build output" \
+  check_verify_step "$workflow"
+
+yq 'del(.jobs.build.steps[] | select(.name == "Verify archive contents"))' "$workflow" >"$work/release-noverify.yml"
+expect_fail "a workflow without the archive verification step fails the check" \
+  "selftest-release-scripts: Verify archive contents step not found" \
+  check_verify_step "$work/release-noverify.yml"
 
 sbom_path="$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.cdx.json"
 break_sbom() {
