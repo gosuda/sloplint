@@ -97,7 +97,7 @@ Either command places the `sloplint` binary in `~/.cargo/bin`; make sure that di
 | `sloplint init` | Write a starter `sloplint.toml`; use `sloplint rules` for effective rule settings |
 | `sloplint update` | Replace this binary with the latest GitHub release for its platform |
 
-`check` flags: `--format agent|human|json`, `--strictness`, `--mode threshold|ratchet`, `--fail-on info|minor|major|critical|blocker|never`, `--min-confidence low|medium|high`, `--fail-on-skipped`, `--rule ID` (repeatable, `family/*` allowed), `--root DIR`, `--config FILE`, `--no-cache`, `--jobs N`.
+`check` flags: `--format agent|human|json`, `--strictness`, `--mode threshold|ratchet`, `--fail-on info|minor|major|critical|blocker|never`, `--min-confidence low|medium|high`, `--fail-on-skipped`, `--rule ID` (repeatable, `family/*` allowed), `--root DIR`, `--config FILE`, `--no-cache`, `--jobs N`, `--json-version 1|2`.
 
 Unknown `--rule` selectors fail with exit 2 listing the valid rule ids. `--root DIR` pins the project root for every command; the baseline file and custom rule files still resolve under that root. Without `--root`, the config directory becomes the root when `--config` names a file, else the nearest ancestor holding `sloplint.toml` or `.git` (or the current directory) does. CI should pass `--root` with a trusted `--config` so a checkout cannot redirect the lint at another tree; without the pin, a `check` from a checkout that carries its own `sloplint.toml` lints that checkout under its own rules.
 
@@ -250,9 +250,9 @@ When `complexity/cognitive-depth` and `complexity/nesting-depth` report the same
 
 ### Output formats
 
-`--format agent` (default, stable machine-parseable text), `--format human` (annotated snippets with color), `--format json` (one document: findings, rules fired, summary).
+`--format agent` (default, stable machine-parseable text), `--format human` (annotated snippets with color), `--format json` (one document: findings, rules fired, summary; version 2 adds the lint decision record).
 
-Agent lines read `path:line:col: <rung>/<confidence>: message [rule]`, followed by `context:` and `fix:` lines. The summary reads `summary: strictness=S files=N findings=N blocker=N critical=N major=N minor=N info=N baselined=N stale=N skipped=N`. JSON findings carry `"severity"`, `"confidence"`, and `"fix"`; the JSON summary carries one count per rung. Human output uses one color per rung. `sloplint rules` shows `level`, `confidence`, `roles=entry:..,test:..,support:..,bench:..,example:..`, and cut points for graded rules.
+Agent lines read `path:line:col: <rung>/<confidence>: message [rule]`, followed by `context:` and `fix:` lines. The summary reads `summary: strictness=S files=N findings=N blocker=N critical=N major=N minor=N info=N baselined=N stale=N skipped=N`. JSON findings carry `"severity"`, `"confidence"`, and `"fix"`; the JSON summary carries one count per rung. With `--json-version 2` the document is `"version":2` and gains a `"decision"` member recording the gate mode, `fail_on` threshold, `min_confidence`, skip policy, qualifying finding count, gating skip count, and the `failed` verdict that the exit code reports; version 1 output is unchanged. Human output uses one color per rung. `sloplint rules` shows `level`, `confidence`, `roles=entry:..,test:..,support:..,bench:..,example:..`, and cut points for graded rules.
 
 ### Skipped files
 
