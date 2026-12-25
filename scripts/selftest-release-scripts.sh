@@ -177,13 +177,8 @@ case "$1" in
         cp "$file" "$state/blobs/$id"
         edit --arg t "$tag" --arg n "$name" --arg d "$digest" --argjson id "$id" \
           'map(if .tag_name == $t then .assets += [{id: $id, name: $n, state: "uploaded", digest: $d}] else . end)'
-        if [ -e "$state/upload-add" ] && [ "$(cat "$state/upload-add")" = "$name" ]; then
-          extra="$(cat "$state/upload-add-name")"
-          printf '%s\n' unexpected >"$state/blobs/999"
-          jq -c --arg t "$tag" --arg n "$extra" --arg d "sha256:$(sha256sum "$state/blobs/999" | cut -d' ' -f1)" \
-            'map(if .tag_name == $t then .assets += [{id: 999, name: $n, state: "uploaded", digest: $d}] else . end)' \
-            "$state/releases.json" >"$state/releases.tmp"
-          mv "$state/releases.tmp" "$state/releases.json"
+        if [ -e "$state/after-upload.jq" ] && [ "$name" = b.txt ]; then
+          edit -f "$state/after-upload.jq"
         fi
         ;;
       delete-asset)
@@ -471,7 +466,8 @@ yq '.jobs.publish.steps[] | select(.name == "Publish release") | .run' "$workflo
 [ -s "$work/publish.sh" ] || { printf '%s\n' "selftest-release-scripts: Publish release step not found in $workflow" >&2; exit 1; }
 
 publish() {
-  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash "$here/publish-release.sh"
+  local actions_bash=(bash --noprofile --norc -eo pipefail)
+  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" "${actions_bash[@]}" "$work/publish.sh"
 }
 
 scenario() {
@@ -599,7 +595,7 @@ else
   record bad "published with unexpected asset"
 fi
 
-scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 12 b.txt uploaded '"sha256:deadbeef"')]}]"
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 a.txt starter null),$(asset 12 b.txt uploaded '"sha256:deadbeef"')]}]"
 expect_fail "a known conflict on a later asset fails before any upload" "with different content" publish
 if ! called "release upload" && ! called "delete-asset" && ! called "release edit"; then
   record ok "known late conflict produces zero uploads and zero deletions"
@@ -618,19 +614,35 @@ else
 fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
-echo b.txt >"$state/upload-add"
-echo old.txt >"$state/upload-add-name"
-expect_fail "an asset appearing during upload blocks publication" "holds assets this run did not build after upload: old.txt" publish
-rm -f "$state/upload-add" "$state/upload-add-name"
-if called "release upload v1.0.0 $work/pub/a.txt" && called "release upload v1.0.0 $work/pub/b.txt" && ! called "release edit"; then
-  record ok "unexpected refreshed asset uploads landed without publication"
+echo '.[0].assets += [{id: 999, name: "old.txt", state: "uploaded", digest: "sha256:00"}]' >"$state/after-upload.jq"
+expect_fail "an asset appearing during upload blocks publication" "holds assets this run did not build: old.txt" publish
+if called "release upload v1.0.0 $work/pub/b.txt" && ! called "release edit"; then
+  record ok "an asset appearing during upload leaves the draft unpublished"
 else
   record bad "unexpected refreshed asset was not handled"
 fi
-if jq -e '.[] | select(.tag_name == "v1.0.0") | .assets[].name == "old.txt"' "$state/releases.json" >/dev/null; then
+if ! called "delete-asset" && jq -e '.[0] | .draft and any(.assets[]; .name == "old.txt")' "$state/releases.json" >/dev/null; then
   record ok "unexpected refreshed asset is preserved on the draft"
 else
   record bad "unexpected refreshed asset was removed"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '.[0].tag_name = "v1.0.0-retagged" | . + [{id: 8, tag_name: "v1.0.0", draft: true, assets: []}]' >"$state/after-upload.jq"
+expect_fail "a draft retagged during the run fails" "changed during the run to v1.0.0-retagged draft=true" publish
+if ! called "release edit" && ! called "release create" && jq -e 'length == 2 and all(.[]; .draft)' "$state/releases.json" >/dev/null; then
+  record ok "neither the retagged draft nor a replacement for its old tag is published"
+else
+  record bad "published after the draft tag changed"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '.[0].draft = false' >"$state/after-upload.jq"
+expect_fail "a draft published by someone else during the run fails" "changed during the run to v1.0.0 draft=false" publish
+if ! called "release edit"; then
+  record ok "a changed draft state is not published over"
+else
+  record bad "edited a release whose draft state changed"
 fi
 
 scenario '[{"id":7,"tag_name":"v1.0.0","draft":true,"assets":[]},{"id":8,"tag_name":"v1.0.0","draft":true,"assets":[]}]'

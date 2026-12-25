@@ -346,18 +346,28 @@ jobs:
           is_draft="$(jq -r '.draft' <<<"$release")"
 
           names_json="$(for file in "${files[@]}"; do printf '%s\n' "${file##*/}"; done | jq -R . | jq -sc .)"
-          unexpected="$(jq -r --argjson names "$names_json" '.assets[].name | select(. as $n | $names | index($n) | not)' <<<"$release")"
-          [ -z "$unexpected" ] || die "release $tag holds assets this run did not build: $(tr '\n' ' ' <<<"$unexpected")"
+          require_only_built_assets() {
+            local unexpected
+            unexpected="$(jq -r --argjson names "$names_json" '.assets[].name | select(. as $n | $names | index($n) | not)' <<<"$release")"
+            [ -z "$unexpected" ] || die "release $tag holds assets this run did not build: $(tr '\n' ' ' <<<"$unexpected")"
+          }
+          require_only_built_assets
 
+          states=()
           for file in "${files[@]}"; do
             name="${file##*/}"
             classify_asset "$name" "$file"
-            case "$asset_state" in
+            [ "$asset_state" != different ] ||
+              die "$name exists on release $tag with different content; delete that asset by hand if this build is the intended one"
+            states+=("$asset_state")
+          done
+
+          for i in "${!files[@]}"; do
+            file="${files[i]}"
+            name="${file##*/}"
+            case "${states[i]}" in
               identical)
                 printf '%s\n' "publish: $name already present and identical"
-                ;;
-              different)
-                die "$name exists on release $tag with different content; delete that asset by hand if this build is the intended one"
                 ;;
               incomplete)
                 [ "$is_draft" = true ] || die "published release $tag holds an incomplete $name"
@@ -372,6 +382,9 @@ jobs:
           done
 
           reload_release
+          reloaded="$(jq -r '"\(.tag_name) draft=\(.draft)"' <<<"$release")"
+          [ "$reloaded" = "$tag draft=$is_draft" ] || die "release $tag changed during the run to $reloaded; leaving it for review"
+          require_only_built_assets
           for file in "${files[@]}"; do
             classify_asset "${file##*/}" "$file"
             [ "$asset_state" = identical ] || die "${file##*/} is $asset_state on release $tag after upload"
