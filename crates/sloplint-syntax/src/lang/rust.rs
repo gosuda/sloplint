@@ -8,6 +8,7 @@ use crate::hooks::{
     CallHead, Container, Cx, FunctionHead, LangHooks, ShadowKind, TypeHead, child_by_field,
     first_named_child_matching, last_segment, text,
 };
+use crate::shadow::MatchStep;
 use crate::spec::Role;
 use sloplint_core::role::CodeRole;
 mod ambient;
@@ -206,17 +207,14 @@ impl LangHooks for RustHooks {
     fn block_scoped_binds(&self) -> bool {
         true
     }
-    fn binds_flow_targets(&self, kind: &str) -> bool {
-        matches!(
-            kind,
-            "if_expression" | "while_expression" | "for_expression"
-        )
+    fn match_step(&self, node: Node<'_>, cx: &Cx<'_, '_>) -> Option<MatchStep> {
+        params::match_step(node, cx)
     }
     fn decl_visible_in_initializer(&self) -> bool {
         false
     }
-    fn decl_scope_parent(&self, depth: usize, node: Node<'_>, cx: &Cx<'_, '_>) -> usize {
-        params::decl_scope_parent(depth, node, cx)
+    fn decl_scope_parent(&self, depth: usize, node: Node<'_>, _: &Cx<'_, '_>) -> usize {
+        params::decl_scope_parent(depth, node)
     }
     fn shadow_decl_kind(&self, kind: &str) -> bool {
         params::shadow_decl_kind(kind)

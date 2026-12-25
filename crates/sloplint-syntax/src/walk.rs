@@ -427,9 +427,22 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             self.publish_piece(node);
         }
         self.publish_deferred(node);
-        let end_line = node.end_position().row as u32 + 1;
+        self.close_scope(self.depth, node);
+        while let Some(&(mark_node, mark)) = self.marks.last() {
+            if mark_node != id {
+                break;
+            }
+            self.marks.pop();
+            self.apply_mark(mark);
+        }
+        self.apply_match_step(node);
+    }
+
+    /// Ends the bindings declared at `scope`, dating them to the end of `node`.
+    pub(crate) fn close_scope(&mut self, scope: usize, node: Node<'_>) {
+        let end_line = narrow(node.end_position().row) + 1;
         if let Some(frame) = self.fn_stack.last_mut() {
-            for binding in frame.release(self.depth) {
+            for binding in frame.release(scope) {
                 let binding = &mut self.facts.bindings[binding];
                 binding.end_line = end_line;
                 let start = match &binding.visibility_bytes {
@@ -439,13 +452,6 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
                 };
                 binding.visibility_bytes = Some(start..narrow(node.end_byte()));
             }
-        }
-        while let Some(&(mark_node, mark)) = self.marks.last() {
-            if mark_node != id {
-                break;
-            }
-            self.marks.pop();
-            self.apply_mark(mark);
         }
     }
 

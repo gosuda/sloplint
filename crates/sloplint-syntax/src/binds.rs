@@ -1,7 +1,7 @@
 use sloplint_core::facts::{MutBinding, Pos};
 
 use crate::hooks::ShadowKind;
-use crate::shadow::FrameDecl;
+use crate::shadow::{FrameDecl, MatchStep};
 use crate::walk::WalkState;
 
 impl<'s, 'a> WalkState<'s, 'a, '_> {
@@ -12,6 +12,50 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         {
             self.collect_ambient(node);
             self.apply_bind(node);
+        }
+    }
+
+    pub(crate) fn apply_match_step(&mut self, node: tree_sitter::Node<'_>) {
+        if self.fn_stack.is_empty() {
+            return;
+        }
+        match self.hooks.match_step(node, &self.make_cx()) {
+            Some(MatchStep::Publish { holder, owner }) => self.publish_matched(node, holder, owner),
+            Some(MatchStep::Close) => self.close_scope(self.depth.saturating_sub(1), node),
+            None => {}
+        }
+    }
+
+    /// Declares the binders of a pattern that just matched, so that neither the
+    /// matched expression nor a failed alternative can see them.
+    fn publish_matched(&mut self, node: tree_sitter::Node<'_>, holder_up: usize, owner_up: usize) {
+        let hooks = self.hooks;
+        let mut shadows = Vec::new();
+        let mut names = Vec::new();
+        {
+            let cx = self.make_cx();
+            let mut holder = node;
+            for _ in 0..holder_up {
+                let Some(parent) = cx.parent_of(holder) else {
+                    return;
+                };
+                holder = parent;
+            }
+            hooks.shadow_names(holder, &cx, &mut shadows);
+            hooks.decl_names(holder, &cx, &mut names);
+        }
+        let scope = self.depth.saturating_sub(owner_up);
+        if let Some(frame) = self.fn_stack.last_mut() {
+            for name in shadows {
+                frame.shadow.register(name, scope);
+                frame.only.register(name, scope);
+            }
+        }
+        let first = self.facts.bindings.len();
+        self.insert_decls(names, scope);
+        let start = crate::hooks::narrow(node.end_byte());
+        for binding in &mut self.facts.bindings[first..] {
+            binding.visibility_bytes = Some(start..u32::MAX);
         }
     }
 

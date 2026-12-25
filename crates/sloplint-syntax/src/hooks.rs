@@ -13,6 +13,7 @@ pub(crate) use crate::cx::{
 };
 pub(crate) use crate::emit::{attributed_region, region_of};
 pub(crate) use crate::header_comments::{is_directive_segment, preceding_comments};
+use crate::shadow::MatchStep;
 pub(crate) use crate::shapes::{binary_concat, binary_operands, string_arg_shape};
 pub(crate) use source_text::{last_segment, slice, strip_quotes, text, trimmed};
 
@@ -253,6 +254,11 @@ pub(crate) trait LangHooks: Sync {
     fn binds_flow_targets(&self, kind: &str) -> bool {
         let _ = kind;
         false
+    }
+
+    fn match_step(&self, node: Node<'_>, cx: &Cx<'_, '_>) -> Option<MatchStep> {
+        let _ = (node, cx);
+        None
     }
 
     fn forked_scope_kind(&self, kind: &str) -> bool {

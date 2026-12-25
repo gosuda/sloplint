@@ -3,8 +3,8 @@ use tree_sitter::Node;
 
 use super::identifier;
 use crate::hooks::{
-    Cx, FileSetKind, child_by_field, first_named_child, first_of_kind, has_child_kind,
-    last_segment, named_children, pos_of, text,
+    Cx, FileSetKind, child_by_field, first_named_child, first_named_child_matching, first_of_kind,
+    has_child_kind, last_segment, named_children, pos_of, text,
 };
 
 fn is_cell_token(tok: &str) -> bool {
@@ -134,38 +134,30 @@ pub(super) fn write_roots<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s s
 }
 
 fn push_struct_targets<'a>(cur: Node<'a>, stack: &mut Vec<Node<'a>>) {
-    let name = child_by_field(cur, "name").map(|node| node.id());
-    for child in named_children(cur) {
-        if name.is_some_and(|id| id == child.id()) {
-            continue;
-        }
-        if child.kind() == "field_initializer" {
-            if let Some(value) = child_by_field(child, "value") {
-                stack.push(value);
-            }
-        } else if child.kind() == "shorthand_field_initializer" {
-            if let Some(id) = first_named_child(child) {
-                stack.push(id);
-            }
-        } else {
-            stack.push(child);
-        }
+    let Some(body) = child_by_field(cur, "body") else {
+        return;
+    };
+    for field in named_children(body) {
+        stack.extend(match field.kind() {
+            "shorthand_field_initializer" => first_named_child_matching(field, &["identifier"]),
+            "field_initializer" => child_by_field(field, "value"),
+            _ => None,
+        });
     }
 }
 
+/// Appends the assignment targets under `left` to `out` in source order.
 fn push_destructure_targets<'a>(left: Node<'a>, out: &mut Vec<Node<'a>>) {
     let mut stack = vec![left];
     while let Some(cur) = stack.pop() {
+        let first = stack.len();
         match cur.kind() {
             "tuple_expression" | "array_expression" => stack.extend(named_children(cur)),
-            "parenthesized_expression" => {
-                if let Some(inner) = first_named_child(cur) {
-                    stack.push(inner);
-                }
-            }
+            "parenthesized_expression" => stack.extend(first_named_child(cur)),
             "struct_expression" => push_struct_targets(cur, &mut stack),
             _ => out.push(cur),
         }
+        stack[first..].reverse();
     }
 }
 

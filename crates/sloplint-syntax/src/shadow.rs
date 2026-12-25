@@ -129,3 +129,18 @@ pub(crate) enum Mark {
     Closure,
     Container,
 }
+
+/// What leaving a node does to the binders of a conditional pattern.
+pub(crate) enum MatchStep {
+    /// The match is complete: publish the holder's `decl_names` and
+    /// `shadow_names`. Both fields count levels above the node left.
+    Publish {
+        /// The node holding the pattern.
+        holder: usize,
+        /// The node whose scope holds the binders.
+        owner: usize,
+    },
+    /// The success block ended: close its parent's scope before any
+    /// alternative is visited.
+    Close,
+}
