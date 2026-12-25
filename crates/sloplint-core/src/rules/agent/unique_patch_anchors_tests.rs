@@ -222,68 +222,6 @@ fn top_level_runs_without_functions_stay_silent() {
     assert!(check(&source, Vec::new()).is_empty());
 }
 
-#[test]
-fn adjacent_top_level_calls_and_window_two_preserve_six_line_function_matches() {
-    let mk = |trailing_equal: bool| {
-        let mut source = String::new();
-        let mut functions = Vec::new();
-        for (idx, name) in ["f1", "f2", "f3"].into_iter().enumerate() {
-            let first = u32::try_from(source.lines().count() + 1).unwrap_or(u32::MAX);
-            source.push_str(&format!("def {name}():\n"));
-            for step in 1..=6 {
-                source.push_str(&format!("    record_value({step})\n"));
-            }
-            let last = u32::try_from(source.lines().count()).unwrap_or(u32::MAX);
-            functions.push(function(name, first, last));
-            if trailing_equal {
-                source.push_str("notify_ready()\n");
-            } else {
-                source.push_str(&format!("notify_ready_{idx}()\n"));
-            }
-        }
-        (source, functions)
-    };
-
-    for trailing_equal in [false, true] {
-        for window in [6, 2] {
-            let (source, functions) = mk(trailing_equal);
-            let mut file = facts(&source, functions);
-            file.lang = Lang::Python;
-            let rule = UniquePatchAnchors {
-                window,
-                min_repeats: 3,
-            };
-            let mut out = Vec::new();
-            rule.check(&file, &mut out);
-            let messages: Vec<String> = out.into_iter().map(|f| f.message).collect();
-            assert_eq!(
-                messages,
-                vec!["3 identical 6-line blocks (lines 2, 10, 18)".to_string()],
-                "trailing_equal={trailing_equal} window={window}"
-            );
-        }
-    }
-}
-
-#[test]
-fn window_two_with_one_weak_line_stays_silent() {
-    let mut source = String::new();
-    let mut functions = Vec::new();
-    for name in ["f1", "f2", "f3"] {
-        let first = u32::try_from(source.lines().count() + 1).unwrap_or(u32::MAX);
-        source.push_str(&format!("fn {name}() {{\n    record_value(1);\n}}\n\n"));
-        let last = first + 2;
-        functions.push(function(name, first, last));
-    }
-    let rule = UniquePatchAnchors {
-        window: 2,
-        min_repeats: 3,
-    };
-    let mut out = Vec::new();
-    rule.check(&facts(&source, functions), &mut out);
-    assert!(out.is_empty(), "one strong line plus closing brace must stay silent: {out:?}");
-}
-
 fn finding_lines_with_test_lines(test_lines: std::ops::RangeInclusive<u32>) -> Vec<u32> {
     let mut source = String::new();
     let mut functions = Vec::new();

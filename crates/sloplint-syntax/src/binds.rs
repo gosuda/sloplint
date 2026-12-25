@@ -65,8 +65,9 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         let scope = self.depth.saturating_sub(owner_up);
         if let Some(frame) = self.fn_stack.last_mut() {
             for name in shadows {
-                frame.shadow.register(name, scope);
-                frame.only.register(name, scope);
+                let order = frame.take_order();
+                frame.shadow.register(name, scope, order);
+                frame.only.register(name, scope, order);
             }
         }
         let first = self.facts.bindings.len();
@@ -115,14 +116,16 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                 loop_depth: 0,
             });
             if let Some(frame) = self.fn_stack.last_mut() {
+                let order = frame.take_order();
                 frame.decls.entry(name).or_default().push(FrameDecl {
                     binding: index,
                     frames_at_decl: at_frames,
                     scope: parent,
+                    order,
                     read_only: false,
                 });
                 *frame.decl_scope_count.entry(parent).or_insert(0) += 1;
-                frame.shadow.register(name, parent);
+                frame.shadow.register(name, parent, order);
             }
         }
     }
@@ -204,15 +207,17 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         });
         let at_frames = frame.frames;
         let scoped = self.hooks.shadow_filter() == ShadowKind::DeclsAndBinds;
+        let order = frame.take_order();
         frame.decls.entry(name).or_default().push(FrameDecl {
             binding: index,
             frames_at_decl: at_frames,
             scope: parent,
+            order,
             read_only: false,
         });
         *frame.decl_scope_count.entry(parent).or_insert(0) += 1;
         if scoped {
-            frame.shadow.register(name, parent);
+            frame.shadow.register(name, parent, order);
         }
         true
     }
@@ -220,12 +225,15 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
     fn apply_write(&mut self, name: &str, pos: Pos) {
         let mut target = None;
         for frame in self.fn_stack.iter().rev() {
-            if frame.only.top_scope(name).is_some_and(|scope| {
+            if frame.only.top_entry(name).is_some_and(|entry| {
                 frame
                     .decls
                     .get(name)
                     .and_then(|stack| stack.last())
-                    .is_none_or(|decl| scope > decl.scope)
+                    .is_none_or(|decl| {
+                        entry.scope > decl.scope
+                            || entry.scope == decl.scope && entry.order > decl.order
+                    })
             }) {
                 return;
             }

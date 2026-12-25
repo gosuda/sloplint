@@ -600,7 +600,7 @@ return Out{A: r.A, B: r.B}\n\
         .expect("the shadowing function covers one literal");
     assert_eq!(
         analysis.facts.field_copy_origins.get(&inner_copy.pos),
-        Some(&CopyOrigin::NonReceiver),
+        Some(&CopyOrigin::NonReceiver)
     );
     let outer_copy = analysis
         .facts
@@ -610,7 +610,7 @@ return Out{A: r.A, B: r.B}\n\
         .expect("outer literal");
     assert_eq!(
         analysis.facts.field_copy_origins.get(&outer_copy.pos),
-        Some(&CopyOrigin::Receiver),
+        Some(&CopyOrigin::Receiver)
     );
 }
 
@@ -638,7 +638,11 @@ pkgA.Row{A: a.A, B: a.B, C: a.C, D: a.D},\n\
 Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
 }\n";
     let analysis = facts_of(source);
-    assert!(analysis.parse_error.is_none(), "{:?}", analysis.parse_error);
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
     assert_eq!(
         analysis.facts.field_copies.len(),
         4,

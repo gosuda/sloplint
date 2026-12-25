@@ -161,7 +161,7 @@ impl<'de> Deserialize<'de> for FailOn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
     pub rule: Box<str>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub owner: Option<Box<str>>,
     pub severity: Severity,
     pub confidence: Confidence,
@@ -173,7 +173,7 @@ pub struct Finding {
     pub context: Box<str>,
     /// Set when the preview cannot identify the site: the hash of the
     /// normalized full line. Empty means the preview is the whole line.
-    #[serde(default, skip_serializing_if = "str::is_empty")]
+    #[serde(default)]
     pub identity: Box<str>,
     pub fingerprint: Box<str>,
     #[serde(skip)]
@@ -673,11 +673,6 @@ mod tests {
         assert!(
             finding.identity.is_empty(),
             "a preview that holds the whole line keeps the context identity: {finding:?}"
-        );
-        let json = sonic_rs::to_string(&finding).unwrap();
-        assert!(
-            !json.contains("\"identity\""),
-            "v1 finding JSON omits empty identity: {json}"
         );
     }
 

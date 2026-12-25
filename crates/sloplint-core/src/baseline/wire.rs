@@ -9,7 +9,119 @@ use serde::ser::SerializeSeq;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sonic_rs::writer::BufferedWriter;
 
+use crate::finding::Severity;
+
 use super::{Baseline, BaselineEntry, BaselineError, SkippedEntry};
+
+/// A severity value as written in a baseline document. Version 1 files predate severities, so
+/// any JSON value is accepted and only the five ladder values survive into [`BaselineEntry`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RawSeverity {
+    Known(Severity),
+    Other,
+}
+
+macro_rules! raw_severity_other {
+    ($name:ident, $ty:ty) => {
+        fn $name<E>(self, _value: $ty) -> Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(RawSeverity::Other)
+        }
+    };
+}
+
+impl<'de> Deserialize<'de> for RawSeverity {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RawSeverityVisitor;
+
+        impl<'de> Visitor<'de> for RawSeverityVisitor {
+            type Value = RawSeverity;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a severity value")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(match Severity::parse(value) {
+                    Some(severity) => RawSeverity::Known(severity),
+                    None => RawSeverity::Other,
+                })
+            }
+
+            raw_severity_other!(visit_bool, bool);
+            raw_severity_other!(visit_i64, i64);
+            raw_severity_other!(visit_u64, u64);
+            raw_severity_other!(visit_f64, f64);
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RawSeverity::Other)
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(RawSeverity::Other)
+            }
+
+            fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+            where
+                A: SeqAccess<'de>,
+            {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(RawSeverity::Other)
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(RawSeverity::Other)
+            }
+        }
+
+        deserializer.deserialize_any(RawSeverityVisitor)
+    }
+}
+
+/// Entry shape used while reading a baseline document; [`BaselineEntry`] is what is kept.
+#[derive(Debug, Deserialize)]
+struct VersionedBaselineEntry {
+    path: Box<str>,
+    rule: Box<str>,
+    #[serde(default)]
+    owner: Option<Box<str>>,
+    fingerprint: Box<str>,
+    #[serde(default)]
+    severity: Option<RawSeverity>,
+}
+
+impl VersionedBaselineEntry {
+    fn into_entry(self) -> BaselineEntry {
+        BaselineEntry {
+            path: self.path,
+            rule: self.rule,
+            owner: self.owner,
+            fingerprint: self.fingerprint,
+            severity: self.severity.and_then(|raw| match raw {
+                RawSeverity::Known(severity) => Some(severity),
+                RawSeverity::Other => None,
+            }),
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct BudgetedDocument<'a> {
@@ -112,10 +224,32 @@ impl<W: io::Write> Limited<W> {
     }
 }
 
+trait EntrySink {
+    type Item;
+
+    fn push_entry(&mut self, entry: Self::Item);
+}
+
+impl<T> EntrySink for Vec<T> {
+    type Item = T;
+
+    fn push_entry(&mut self, entry: T) {
+        self.push(entry);
+    }
+}
+
+impl<T: Ord> EntrySink for BTreeSet<T> {
+    type Item = T;
+
+    fn push_entry(&mut self, entry: T) {
+        self.insert(entry);
+    }
+}
+
 #[derive(Default)]
 struct Document {
     version: Option<u32>,
-    findings: BTreeSet<BaselineEntry>,
+    findings: Vec<VersionedBaselineEntry>,
     skipped: BTreeSet<SkippedEntry>,
 }
 
@@ -166,25 +300,31 @@ impl<'de> Deserialize<'de> for Field {
     }
 }
 
-struct ListSeed<'a, T> {
-    entries: &'a mut BTreeSet<T>,
+struct ListSeed<'a, C> {
+    entries: &'a mut C,
     remaining: &'a Cell<usize>,
     exhausted: &'a Cell<bool>,
-    _marker: std::marker::PhantomData<T>,
 }
 
-impl<'de, 'a, T: Deserialize<'de> + Ord> serde::de::DeserializeSeed<'de> for ListSeed<'a, T> {
+impl<'de, 'a, C> serde::de::DeserializeSeed<'de> for ListSeed<'a, C>
+where
+    C: EntrySink,
+    C::Item: Deserialize<'de>,
+{
     type Value = ();
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
-        struct ListVisitor<'a, T> {
-            entries: &'a mut BTreeSet<T>,
+        struct ListVisitor<'a, C> {
+            entries: &'a mut C,
             remaining: &'a Cell<usize>,
             exhausted: &'a Cell<bool>,
-            _marker: std::marker::PhantomData<T>,
         }
 
-        impl<'de, 'a, T: Deserialize<'de> + Ord> Visitor<'de> for ListVisitor<'a, T> {
+        impl<'de, 'a, C> Visitor<'de> for ListVisitor<'a, C>
+        where
+            C: EntrySink,
+            C::Item: Deserialize<'de>,
+        {
             type Value = ();
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -193,11 +333,11 @@ impl<'de, 'a, T: Deserialize<'de> + Ord> serde::de::DeserializeSeed<'de> for Lis
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
                 while self.remaining.get() != 0 {
-                    let Some(entry) = seq.next_element::<T>()? else {
+                    let Some(entry) = seq.next_element::<C::Item>()? else {
                         return Ok(());
                     };
                     self.remaining.set(self.remaining.get() - 1);
-                    self.entries.insert(entry);
+                    self.entries.push_entry(entry);
                 }
                 if seq.next_element::<IgnoredAny>()?.is_none() {
                     return Ok(());
@@ -212,7 +352,6 @@ impl<'de, 'a, T: Deserialize<'de> + Ord> serde::de::DeserializeSeed<'de> for Lis
             entries: self.entries,
             remaining: self.remaining,
             exhausted: self.exhausted,
-            _marker: self._marker,
         })
     }
 }
@@ -252,7 +391,6 @@ impl<'de, 'a> Visitor<'de> for DocumentVisitor<'a> {
                         entries: &mut self.document.findings,
                         remaining: self.remaining,
                         exhausted: self.exhausted,
-                        _marker: std::marker::PhantomData,
                     })?;
                 }
                 Field::Skipped => {
@@ -264,7 +402,6 @@ impl<'de, 'a> Visitor<'de> for DocumentVisitor<'a> {
                         entries: &mut self.document.skipped,
                         remaining: self.remaining,
                         exhausted: self.exhausted,
-                        _marker: std::marker::PhantomData,
                     })?;
                 }
                 Field::Other => {
@@ -313,33 +450,16 @@ pub(super) fn parse_within(s: &str, max_entries: usize) -> Result<Baseline, Base
         2 => true,
         version => return Err(BaselineError::Version(version)),
     };
-    let entries = if !graded {
-        if document
-            .findings
-            .iter()
-            .any(|entry| entry.severity.is_some())
-        {
-            document
-                .findings
-                .into_iter()
-                .map(|mut entry| {
-                    entry.severity = None;
-                    entry
-                })
-                .collect()
-        } else {
-            document.findings
-        }
-    } else {
-        if document
-            .findings
-            .iter()
-            .any(|entry| entry.severity.is_none())
-        {
+    let mut entries = BTreeSet::new();
+    for raw in document.findings {
+        let mut entry = raw.into_entry();
+        if !graded {
+            entry.severity = None;
+        } else if entry.severity.is_none() {
             return Err(BaselineError::MissingSeverity);
         }
-        document.findings
-    };
+        entries.insert(entry);
+    }
     Ok(Baseline {
         entries,
         skipped: document.skipped,

@@ -55,12 +55,8 @@ case "$archive" in
   *.tar.gz | *.zip) ;;
   *) fail "unsupported archive $archive" ;;
 esac
-if [ "$self_lint" != 0 ] && [ -z "$version" ]; then
-  usage
-fi
-if [ -n "$reference" ] && [ ! -f "$reference" ]; then
-  fail "reference $reference is not a file"
-fi
+[ "$self_lint" = 0 ] || [ -n "$version" ] || usage
+[ -z "$reference" ] || [ -f "$reference" ] || fail "reference $reference is not a file"
 
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "${tmp:?}"; on_exit' EXIT

@@ -302,6 +302,39 @@ fn baseline_written_for_findings_consumes_them_after_a_json_round_trip() {
     assert_eq!((baselined, stale), (3, 0));
 }
 
+#[test]
+fn a_version_1_entry_with_an_unrecognized_severity_is_ignored() {
+    let json = r#"{
+        "version": 1,
+        "findings": [{
+            "path": "src/a.rs",
+            "rule": "r/one",
+            "fingerprint": "aa",
+            "severity": "warning"
+        }]
+    }"#;
+    let baseline = Baseline::from_json(json).expect("v1 entries ignore severity");
+    assert!(!baseline.graded);
+    assert_eq!(baseline.entries.len(), 1);
+    assert!(baseline.entries.iter().next().unwrap().severity.is_none());
+    let v2 = json.replace(r#""version": 1"#, r#""version": 2"#);
+    assert!(matches!(
+        Baseline::from_json(&v2),
+        Err(sloplint_core::baseline::BaselineError::MissingSeverity)
+    ));
+    for severity in ["5", "[1]", r#"{"level":"high"}"#] {
+        let doc = json.replace(r#""severity": "warning""#, &format!(r#""severity": {severity}"#));
+        let baseline = Baseline::from_json(&doc).expect("v1 ignores any severity value");
+        assert!(!baseline.graded);
+        assert!(baseline.entries.iter().next().unwrap().severity.is_none());
+        let v2 = doc.replace(r#""version": 1"#, r#""version": 2"#);
+        assert!(matches!(
+            Baseline::from_json(&v2),
+            Err(sloplint_core::baseline::BaselineError::MissingSeverity)
+        ));
+    }
+}
+
 fn small_entry() -> impl Strategy<Value = BaselineEntry> {
     (
         prop::sample::select(vec!["src/a", "src/a.rs", "src/ab.rs", "src/b.rs", "z"]),

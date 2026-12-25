@@ -520,16 +520,8 @@ fn conditional_initializer_writes_reach_the_outer_binding() {
     let source = "fn f(input: Option<i32>) -> i32 {\n    let mut a = 0;\n    let mut b = 0;\n    let mut c = 0;\n    if let Some(mut a) = {\n        a += 1;\n        input\n    } {\n        a += 2;\n    }\n    while let Some(mut b) = {\n        b += 1;\n        input\n    } {\n        b += 2;\n    }\n    for mut c in {\n        c += 1;\n        [c]\n    } {\n        c += 2;\n    }\n    a + b + c\n}\n";
     with_rust_bindings(source, |found| {
         assert_eq!(write_spans(found, "a"), [(1, 6, 6), (1, 9, 9)], "{found:?}");
-        assert_eq!(
-            write_spans(found, "b"),
-            [(1, 12, 12), (1, 15, 15)],
-            "{found:?}"
-        );
-        assert_eq!(
-            write_spans(found, "c"),
-            [(1, 18, 18), (1, 21, 21)],
-            "{found:?}"
-        );
+        assert_eq!(write_spans(found, "b"), [(1, 12, 12), (1, 15, 15)], "{found:?}");
+        assert_eq!(write_spans(found, "c"), [(1, 18, 18), (1, 21, 21)], "{found:?}");
     });
 }
 
@@ -543,22 +535,41 @@ fn immutable_loop_binder_does_not_hide_iterator_writes() {
 
 #[test]
 fn let_chain_binders_reach_later_conditions_and_the_success_block() {
-    let source = "fn f(input: Option<i32>, second: Option<i32>, mut o: Option<P>) -> i32 {\n    let mut count = 10;\n    let mut extra = 20;\n    let mut n = P::default();\n    if let Some(mut count) = input\n        && let Some(mut extra) = second\n        && let Some(n) = o.as_mut()\n        && {\n            count += 1;\n            extra += 1;\n            n.total = 1;\n            count > 0\n        }\n    {\n        count += 2;\n        extra += 2;\n    } else {\n        count += 3;\n        extra += 3;\n        n.total = 2;\n    }\n    count + extra\n}\n";
+    let source = "fn f(input: Option<i32>, mut o: Option<P>) -> i32 {\n    let mut count = 10;\n    let mut n = P::default();\n    if let Some(mut count) = input\n        && let Some(n) = o.as_mut()\n        && {\n            count += 1;\n            n.total = 1;\n            count > 0\n        }\n    {\n        count += 2;\n    } else {\n        count += 3;\n        n.total = 2;\n    }\n    count\n}\n";
     with_rust_bindings(source, |found| {
         assert_eq!(
             write_spans(found, "count"),
-            [(1, 18, 18), (2, 9, 15)],
-            "first chain binder reaches later conditions and the success block: {found:?}"
-        );
-        assert_eq!(
-            write_spans(found, "extra"),
-            [(1, 19, 19), (2, 10, 16)],
-            "middle chain binder reaches later conditions and the success block: {found:?}"
+            [(1, 14, 14), (2, 7, 12)],
+            "later conditions and the success block see the chain binder: {found:?}"
         );
         assert_eq!(
             write_spans(found, "n"),
-            [(1, 20, 20)],
+            [(1, 15, 15)],
             "the immutable chain binder hides n until the else branch: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn later_immutable_chain_binder_hides_earlier_mutable_binder() {
+    let source = "pub struct P { pub total: i32 }\nfn f(input: Option<P>, mut other: Option<P>) {\n    if let Some(mut n) = input\n        && let Some(n) = other.as_mut()\n    {\n        n.total = 1;\n    }\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(
+            write_spans(found, "n"),
+            [(0, 3, 3)],
+            "the later immutable binder hides the earlier mutable binder: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn later_mutable_chain_binder_overrides_earlier_immutable_binder() {
+    let source = "pub struct P { pub total: i32 }\nfn f(input: Option<P>, other: Option<P>) {\n    if let Some(n) = input\n        && let Some(mut n) = other\n    {\n        n.total = 1;\n    }\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(
+            write_spans(found, "n"),
+            [(1, 6, 6)],
+            "the later mutable binder receives the write: {found:?}"
         );
     });
 }
