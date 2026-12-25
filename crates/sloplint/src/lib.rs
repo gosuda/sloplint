@@ -31,6 +31,7 @@ use serde::Serialize;
 use sloplint_core::baseline::{Baseline, SkippedEntry};
 use sloplint_core::finding::{Confidence, Severity};
 use sloplint_core::rules::{RuleFilter, RuleSet};
+use sloplint_core::text::normalize_rel_path;
 use sloplint_core::{FailOn, Finding, Mode, Strictness};
 use sloplint_syntax::{CustomRules, shadowed_sources};
 
@@ -147,7 +148,29 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
             .build()
             .map_err(|error| io_error(&root, io::Error::other(error)))?,
     );
-    let discovery = discover::discover(&root, &config, workers)?;
+    let destination = normalize_rel_path(Path::new(&config.project.baseline));
+    if opts.write_baseline {
+        let resolved = project::resolve_within_root(&root, &config.project.baseline)?;
+        let resolved_rel = resolved
+            .strip_prefix(&root)
+            .ok()
+            .and_then(normalize_rel_path);
+        let configured = destination.as_deref();
+        let resolved_name = resolved_rel.as_deref();
+        for rel in [configured]
+            .into_iter()
+            .chain((resolved_name != configured).then_some(resolved_name))
+            .flatten()
+        {
+            if let Some(role) = discover::destination_role(&config, rel)? {
+                return Err(RunError::BaselineIsInput {
+                    path: resolved,
+                    role,
+                });
+            }
+        }
+    }
+    let discovery = discover::discover(&root, &config, workers, destination.as_deref())?;
     let cache = if opts.use_cache {
         cache::open(
             opts.cache_root.clone(),

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use sloplint::{Report, RunOptions, run};
+use sloplint::{Report, RunError, RunOptions, run};
 use sloplint_core::baseline::Baseline;
 use sloplint_core::config::{Mode, Strictness};
 
@@ -93,17 +93,22 @@ fn stored_entries(root: &Path) -> usize {
         .len()
 }
 
-/// Asserts that recording over `target` is refused as not a baseline, through the library and the CLI, with exit 2,
-/// and that `target` keeps exactly the bytes in `before`.
+/// Asserts that recording over `target` is refused through the library and the CLI, with
+/// exit 2 — as `NotABaseline`, or as `BaselineIsInput` identifying the source when `case`
+/// is "source" — and that `target` keeps exactly the bytes in `before`.
 fn assert_refused(root: &Path, target: &str, before: &[u8], case: &str) {
     let path = root.join(target);
     let error = run(&recording(root)).expect_err(&format!(
         "{case}: recording over a non-baseline must be refused"
     ));
-    assert!(
-        format!("{error:?}").starts_with("NotABaseline"),
-        "{case}: expected NotABaseline, got {error}"
-    );
+    match &error {
+        RunError::NotABaseline { .. } if case != "source" => {}
+        RunError::BaselineIsInput { role, .. }
+            if case == "source" && *role == "source" => {}
+        other => {
+            panic!("{case}: expected NotABaseline, or BaselineIsInput as source, got {other}")
+        }
+    }
     assert_eq!(
         error.exit_code(),
         2,

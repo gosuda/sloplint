@@ -1,5 +1,7 @@
 //! Pipeline I/O, scope, cache, and root-resolution boundaries, observed through `run`, `execute`, and the real binary.
 
+#[path = "pipeline/baseline_destination_over_input.rs"]
+mod baseline_destination_over_input;
 #[path = "pipeline/baseline_directory.rs"]
 mod baseline_directory;
 #[path = "pipeline/baseline_replace.rs"]
