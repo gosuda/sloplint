@@ -127,16 +127,12 @@ fn the_streamed_document_is_byte_identical_to_the_v1_string() {
             reason: "why\nnot \"quoted\"".into(),
         }],
     );
-    let expected = baseline.to_json();
     let streamed = baseline
         .to_json_within(usize::MAX, u64::MAX)
         .expect("an unbounded write always succeeds");
-    assert_eq!(streamed, expected, "streamed bytes must equal to_json");
-    assert!(streamed.ends_with('\n'), "the v1 document ends in a newline");
-    assert!(
-        streamed.contains("\\\"") || streamed.contains("\\\\"),
-        "escapes must be preserved: {streamed}"
-    );
+    assert_eq!(streamed, baseline.to_json(), "streamed bytes must equal to_json");
+    let golden = "{\n  \"version\": 1,\n  \"findings\": [\n    {\n      \"path\": \"a\\\"b.rs\",\n      \"rule\": \"r\\\\ule\",\n      \"fingerprint\": \"fp-a\"\n    },\n    {\n      \"path\": \"plain.rs\",\n      \"rule\": \"rule\",\n      \"fingerprint\": \"0123456789abcdef0123456789abcdef\"\n    }\n  ],\n  \"skipped\": [\n    {\n      \"path\": \"c\u{1F600}.rs\",\n      \"reason\": \"why\\nnot \\\"quoted\\\"\"\n    }\n  ]\n}\n";
+    assert_eq!(streamed, golden, "the streamed bytes must be the exact v1 representation");
 }
 
 #[test]

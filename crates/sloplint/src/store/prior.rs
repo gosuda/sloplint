@@ -198,7 +198,6 @@ impl<'de, 'a, T: Deserialize<'de>> DeserializeSeed<'de> for CountSeed<'a, T> {
                     return Ok(());
                 }
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
-                self.remaining.set(usize::MAX);
                 Err(A::Error::custom("too many baseline entries"))
             }
         }

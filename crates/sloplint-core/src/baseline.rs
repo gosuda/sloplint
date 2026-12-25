@@ -216,6 +216,7 @@ impl<'de> Deserialize<'de> for Field {
 struct ListSeed<'a, T> {
     entries: &'a mut BTreeSet<T>,
     remaining: &'a Cell<usize>,
+    exhausted: &'a Cell<bool>,
     _marker: std::marker::PhantomData<T>,
 }
 
@@ -226,6 +227,7 @@ impl<'de, 'a, T: Deserialize<'de> + Ord> serde::de::DeserializeSeed<'de> for Lis
         struct ListVisitor<'a, T> {
             entries: &'a mut BTreeSet<T>,
             remaining: &'a Cell<usize>,
+            exhausted: &'a Cell<bool>,
             _marker: std::marker::PhantomData<T>,
         }
 
@@ -248,7 +250,7 @@ impl<'de, 'a, T: Deserialize<'de> + Ord> serde::de::DeserializeSeed<'de> for Lis
                     return Ok(());
                 }
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
-                self.remaining.set(usize::MAX);
+                self.exhausted.set(true);
                 Err(serde::de::Error::custom("too many baseline entries"))
             }
         }
@@ -256,6 +258,7 @@ impl<'de, 'a, T: Deserialize<'de> + Ord> serde::de::DeserializeSeed<'de> for Lis
         deserializer.deserialize_seq(ListVisitor {
             entries: self.entries,
             remaining: self.remaining,
+            exhausted: self.exhausted,
             _marker: self._marker,
         })
     }
@@ -264,6 +267,7 @@ impl<'de, 'a, T: Deserialize<'de> + Ord> serde::de::DeserializeSeed<'de> for Lis
 struct DocumentVisitor<'a> {
     document: &'a mut Document,
     remaining: &'a Cell<usize>,
+    exhausted: &'a Cell<bool>,
 }
 
 impl<'de, 'a> Visitor<'de> for DocumentVisitor<'a> {
@@ -294,6 +298,7 @@ impl<'de, 'a> Visitor<'de> for DocumentVisitor<'a> {
                     map.next_value_seed(ListSeed {
                         entries: &mut self.document.findings,
                         remaining: self.remaining,
+                        exhausted: self.exhausted,
                         _marker: std::marker::PhantomData,
                     })?;
                 }
@@ -305,6 +310,7 @@ impl<'de, 'a> Visitor<'de> for DocumentVisitor<'a> {
                     map.next_value_seed(ListSeed {
                         entries: &mut self.document.skipped,
                         remaining: self.remaining,
+                        exhausted: self.exhausted,
                         _marker: std::marker::PhantomData,
                     })?;
                 }
@@ -340,15 +346,17 @@ impl Baseline {
     pub fn from_json_within(s: &str, max_entries: usize) -> Result<Baseline, BaselineError> {
         let mut document = Document::default();
         let remaining = Cell::new(max_entries);
+        let exhausted = Cell::new(false);
         let mut de = sonic_rs::Deserializer::from_str(s);
         let parsed = serde::Deserializer::deserialize_map(
             &mut de,
             DocumentVisitor {
                 document: &mut document,
                 remaining: &remaining,
+                exhausted: &exhausted,
             },
         );
-        if remaining.get() == usize::MAX {
+        if exhausted.get() {
             return Err(budget_exceeded(max_entries));
         }
         parsed.map_err(|error| BaselineError::Json(error.to_string()))?;
