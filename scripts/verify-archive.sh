@@ -47,7 +47,9 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
-[ -n "$archive" ] && [ -n "$exe" ] || usage
+if [ -z "$archive" ] || [ -z "$exe" ]; then
+  usage
+fi
 [ -f "$archive" ] || fail "$archive is not a file"
 case "$archive" in
   *.tar.gz | *.zip) ;;
