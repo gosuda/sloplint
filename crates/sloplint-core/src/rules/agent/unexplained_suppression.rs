@@ -153,6 +153,18 @@ fn keyed(lang: Lang, name: &str, rest: &str) -> Option<usize> {
     let end = command
         .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
         .unwrap_or(command.len());
+    if &command[..end] == "ignore-errors" {
+        let tail = command[end..].trim_start();
+        if let Some(value) = tail.strip_prefix('=') {
+            let suppression_disabled = value
+                .split_whitespace()
+                .next()
+                .is_some_and(|value| value.eq_ignore_ascii_case("false"));
+            if suppression_disabled {
+                return None;
+            }
+        }
+    }
     commands
         .contains(&&command[..end])
         .then_some(rest.len() - command.len() + end)
@@ -263,6 +275,7 @@ mod tests {
             "swiftlint:disable:next force_cast",
             "pylint: disable=broad-except",
             "mypy: ignore-errors",
+            "mypy: ignore-errors=True",
             "shellcheck disable=SC2086",
         ] {
             assert_eq!(reason(Lang::TypeScript, line), Some(false), "{line}");
@@ -314,6 +327,8 @@ mod tests {
             "biome-ignore-end lint/suspicious/noDoubleEquals: legacy",
             "prettier-ignore",
             "tslint:disable-next-line",
+            "mypy: ignore-errors=False",
+            "mypy: ignore-errors = false",
             "pyright: basic",
             "rubocop:enable Metrics/MethodLength",
             "pylint: enable=broad-except",
