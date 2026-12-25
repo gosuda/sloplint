@@ -454,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn streaming_v1_output_With_escapes_and_skipped_matches_legacy_bytes() {
+    fn streaming_v1_output_with_escapes_and_skipped_matches_legacy_bytes() {
         let mut baseline = Baseline::empty();
         baseline.entries.insert(BaselineEntry {
             path: "dir/\"quoted\"\\file.rs".into(),

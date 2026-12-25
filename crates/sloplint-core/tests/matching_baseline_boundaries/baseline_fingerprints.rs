@@ -15,6 +15,7 @@ fn finding(rule: &str, path: &str, line: u32, context: &str) -> Finding {
         message: String::new(),
         fix: String::new(),
         context: context.into(),
+        identity: Box::from(""),
         fingerprint: Box::from(""),
         context_pending: false,
         file_wide: false,
@@ -196,6 +197,7 @@ fn entry(path: &str, rule: &str, fingerprint: &str) -> BaselineEntry {
         rule: rule.into(),
         owner: None,
         fingerprint: fingerprint.into(),
+        severity: None,
     }
 }
 
@@ -207,6 +209,7 @@ fn with_fingerprint(mut finding: Finding, fingerprint: &str) -> Finding {
 #[test]
 fn filter_counts_duplicates_and_stale_entries_by_scope() {
     let baseline = Baseline {
+        version: 1,
         entries: BTreeSet::from([
             entry("src/a.rs", "r/one", "aa"),
             entry("src/a.rs", "r/one", "bb"),
@@ -239,6 +242,7 @@ fn filter_counts_duplicates_and_stale_entries_by_scope() {
 #[test]
 fn filter_requires_every_identity_component_to_match() {
     let baseline = Baseline {
+        version: 1,
         entries: BTreeSet::from([entry("src/a.rs", "r/one", "aa")]),
         skipped: BTreeSet::new(),
     };
@@ -262,6 +266,7 @@ fn filter_requires_every_identity_component_to_match() {
 #[test]
 fn filter_handles_empty_baseline_and_empty_findings() {
     let empty = Baseline {
+        version: 1,
         entries: BTreeSet::new(),
         skipped: BTreeSet::new(),
     };
@@ -270,6 +275,7 @@ fn filter_handles_empty_baseline_and_empty_findings() {
     assert_eq!((kept, baselined, stale), (findings, 0, 0));
 
     let one = Baseline {
+        version: 1,
         entries: BTreeSet::from([entry("p", "r", "aa")]),
         skipped: BTreeSet::new(),
     };
@@ -313,6 +319,7 @@ proptest! {
         scope in prop::sample::select(vec!["src/a", "src/", "z", "nothing"]),
     ) {
         let baseline = Baseline {
+            version: 1,
             entries: entries.iter().cloned().collect(),
             skipped: BTreeSet::new(),
         };
@@ -348,4 +355,27 @@ proptest! {
         prop_assert_eq!(baselined, expected_baselined);
         prop_assert_eq!(stale as usize, expected_stale);
     }
+}
+
+#[test]
+fn a_clipped_identity_separates_sites_that_share_a_preview() {
+    let rule = "grep/generic-name";
+    let preview = "0".repeat(160);
+    let renamed = |name: &str| {
+        let mut finding = finding(rule, "src/lib.rs", 1, &preview);
+        finding.identity = format!("full-line:{name}").into();
+        finding
+    };
+    let handle = assigned(vec![renamed("handle")]).remove(0);
+    let process = assigned(vec![renamed("process")]).remove(0);
+    assert_ne!(
+        handle.fingerprint, process.fingerprint,
+        "a rename the preview cannot show must still change the fingerprint"
+    );
+
+    let repeated = assigned(vec![renamed("handle"), renamed("handle")]);
+    assert_ne!(
+        repeated[0].fingerprint, repeated[1].fingerprint,
+        "identical identities are told apart by occurrence numbering"
+    );
 }

@@ -390,7 +390,8 @@ pub struct Ambient<'s> {
     pub in_function: Option<u32>,
 }
 
-/// Each export lists candidate paths in priority order. For Dart each path is a required platform branch.\n#[derive(Debug, Clone, PartialEq, Eq)]
+/// Each export lists candidate paths in priority order. For Dart each path is a required platform branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Barrel {
     pub targets: Vec<Vec<String>>,
 }

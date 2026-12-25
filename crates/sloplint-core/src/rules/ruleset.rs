@@ -186,7 +186,8 @@ impl RuleSet {
                 _ => {}
             }
         }
-        let mut keeps = keep.into_iter();\n        findings.retain(|_| keeps.next().unwrap_or(false));
+        let mut keeps = keep.into_iter();
+        findings.retain(|_| keeps.next().unwrap_or(false));
     }
 
     pub fn check_world(&self, files: &[WorldFile<'_>]) -> Vec<Finding> {
