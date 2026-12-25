@@ -14,6 +14,8 @@ mod scopes;
 pub mod settings;
 mod skips;
 mod store;
+#[cfg(test)]
+mod store_budget_tests;
 mod terminal;
 pub mod update;
 pub use error::RunError;

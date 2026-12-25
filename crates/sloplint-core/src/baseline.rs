@@ -1,11 +1,16 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fmt::{self, Write as _};
+use std::io::{self, Write as _};
+use std::rc::Rc;
 
-use serde::de::{IgnoredAny, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::ser::SerializeSeq;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use sonic_rs::writer::BufferedWriter;
 use thiserror::Error;
 
 use crate::finding::Finding;
@@ -47,161 +52,316 @@ pub enum BaselineError {
     Version(u32),
     #[error("has {count} entries, more than the limit of {limit}")]
     TooManyEntries { count: usize, limit: usize },
+    #[error("baseline of {bytes} bytes exceeds ceiling of {limit} bytes")]
+    TooManyBytes { bytes: u64, limit: u64 },
+    #[error("baseline I/O error: {0}")]
+    Io(#[from] io::Error),
 }
 
 #[derive(Serialize)]
-struct BaselineFile<'a> {
+struct BudgetedDocument<'a> {
     version: u32,
-    findings: &'a BTreeSet<BaselineEntry>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    skipped: &'a BTreeSet<SkippedEntry>,
+    findings: Budgeted<'a, BaselineEntry>,
+    #[serde(skip_serializing_if = "Budgeted::is_empty")]
+    skipped: Budgeted<'a, SkippedEntry>,
 }
 
-#[derive(Deserialize)]
-struct BaselineDocument {
-    version: u32,
-    #[serde(deserialize_with = "capped_findings")]
-    findings: Findings,
-    #[serde(default, deserialize_with = "capped_skipped")]
-    skipped: SkippedList,
+struct Budgeted<'a, T> {
+    entries: &'a BTreeSet<T>,
+    budget: Rc<EntryBudget>,
 }
 
-enum Findings {
-    Within(Vec<BaselineEntry>),
-    Over(usize),
-}
-
-enum SkippedList {
-    Within(Vec<SkippedEntry>),
-    Over(usize),
-}
-
-impl Default for SkippedList {
-    fn default() -> SkippedList {
-        SkippedList::Within(Vec::new())
+impl<T> Budgeted<'_, T> {
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }
 
-/// Past the ceiling, remaining elements are counted but not kept, so the stored baseline holds at most the entry limit.
-fn capped_findings<'de, D>(deserializer: D) -> Result<Findings, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct Capped;
-
-    impl<'de> Visitor<'de> for Capped {
-        type Value = Findings;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a list of baseline findings")
-        }
-
-        fn visit_seq<A>(self, mut seq: A) -> Result<Findings, A::Error>
-        where
-            A: SeqAccess<'de>,
-        {
-            let mut entries = Vec::new();
-            while entries.len() < MAX_BASELINE_ENTRIES {
-                let Some(entry) = seq.next_element::<BaselineEntry>()? else {
-                    return Ok(Findings::Within(entries));
-                };
-                entries.push(entry);
-            }
-            let mut extra = 0usize;
-            while seq.next_element::<IgnoredAny>()?.is_some() {
-                extra += 1;
-            }
-            Ok(if extra == 0 {
-                Findings::Within(entries)
-            } else {
-                Findings::Over(MAX_BASELINE_ENTRIES + extra)
-            })
-        }
-    }
-
-    deserializer.deserialize_seq(Capped)
+/// One remaining count shared by both lists: every distinct entry written spends it.
+struct EntryBudget {
+    remaining: Cell<usize>,
+    exceeded: Cell<bool>,
 }
 
-fn capped_skipped<'de, D>(deserializer: D) -> Result<SkippedList, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct CappedSkipped;
-
-    impl<'de> Visitor<'de> for CappedSkipped {
-        type Value = SkippedList;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a list of skipped paths")
+impl EntryBudget {
+    fn spend(&self) -> bool {
+        let left = self.remaining.get();
+        if left == 0 {
+            self.exceeded.set(true);
+            return false;
         }
+        self.remaining.set(left - 1);
+        true
+    }
+}
 
-        fn visit_seq<A>(self, mut seq: A) -> Result<SkippedList, A::Error>
-        where
-            A: SeqAccess<'de>,
-        {
-            let mut entries = Vec::new();
-            while entries.len() < MAX_BASELINE_ENTRIES {
-                let Some(entry) = seq.next_element::<SkippedEntry>()? else {
-                    return Ok(SkippedList::Within(entries));
-                };
-                entries.push(entry);
+impl<T: Serialize> Serialize for Budgeted<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.entries.len()))?;
+        for entry in self.entries {
+            if !self.budget.spend() {
+                return Err(serde::ser::Error::custom("baseline entry budget exceeded"));
             }
-            let mut extra = 0usize;
-            while seq.next_element::<IgnoredAny>()?.is_some() {
-                extra += 1;
+            seq.serialize_element(entry)?;
+        }
+        seq.end()
+    }
+}
+
+/// Counts bytes against `limit` and keeps the first failure for the caller.
+struct Limited<W> {
+    inner: W,
+    written: u64,
+    limit: u64,
+    overflow: Option<(u64, u64)>,
+    error: Option<io::Error>,
+}
+
+impl<W: io::Write> io::Write for Limited<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some((bytes, limit)) = self.overflow {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                format!("baseline of {bytes} bytes exceeds ceiling of {limit} bytes"),
+            ));
+        }
+        let len = u64::try_from(buf.len()).unwrap_or(u64::MAX);
+        if self.written.saturating_add(len) > self.limit {
+            self.overflow = Some((self.written.saturating_add(len), self.limit));
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "baseline byte ceiling exceeded",
+            ));
+        }
+        match self.inner.write(buf) {
+            Ok(n) => {
+                self.written += u64::try_from(n).unwrap_or(u64::MAX);
+                Ok(n)
             }
-            Ok(if extra == 0 {
-                SkippedList::Within(entries)
-            } else {
-                SkippedList::Over(MAX_BASELINE_ENTRIES + extra)
-            })
+            Err(source) => {
+                self.error = Some(source);
+                Err(io::Error::other("baseline write failed"))
+            }
         }
     }
 
-    deserializer.deserialize_seq(CappedSkipped)
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<W: io::Write> Limited<W> {
+    fn take_failure(&mut self) -> Option<BaselineError> {
+        if let Some((bytes, limit)) = self.overflow.take() {
+            return Some(BaselineError::TooManyBytes { bytes, limit });
+        }
+        self.error.take().map(BaselineError::Io)
+    }
+}
+
+#[derive(Default)]
+struct Document {
+    version: Option<u32>,
+    findings: BTreeSet<BaselineEntry>,
+    skipped: BTreeSet<SkippedEntry>,
+}
+
+enum Field {
+    Version,
+    Findings,
+    Skipped,
+    Other,
+}
+
+impl<'de> Deserialize<'de> for Field {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Field, D::Error> {
+        struct FieldVisitor;
+
+        impl<'de> Visitor<'de> for FieldVisitor {
+            type Value = Field;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a baseline field name")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Field, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(match value {
+                    "version" => Field::Version,
+                    "findings" => Field::Findings,
+                    "skipped" => Field::Skipped,
+                    _ => Field::Other,
+                })
+            }
+
+            fn visit_bytes<E>(self, value: &[u8]) -> Result<Field, E>
+            where
+                E: serde::de::Error,
+            {
+                Ok(match value {
+                    b"version" => Field::Version,
+                    b"findings" => Field::Findings,
+                    b"skipped" => Field::Skipped,
+                    _ => Field::Other,
+                })
+            }
+        }
+
+        deserializer.deserialize_identifier(FieldVisitor)
+    }
+}
+
+struct ListSeed<'a, T> {
+    entries: &'a mut BTreeSet<T>,
+    remaining: &'a Cell<usize>,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<'de, 'a, T: Deserialize<'de> + Ord> serde::de::DeserializeSeed<'de> for ListSeed<'a, T> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        struct ListVisitor<'a, T> {
+            entries: &'a mut BTreeSet<T>,
+            remaining: &'a Cell<usize>,
+            _marker: std::marker::PhantomData<T>,
+        }
+
+        impl<'de, 'a, T: Deserialize<'de> + Ord> Visitor<'de> for ListVisitor<'a, T> {
+            type Value = ();
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a list of baseline entries")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+                while self.remaining.get() != 0 {
+                    let Some(entry) = seq.next_element::<T>()? else {
+                        return Ok(());
+                    };
+                    self.remaining.set(self.remaining.get() - 1);
+                    self.entries.insert(entry);
+                }
+                if seq.next_element::<IgnoredAny>()?.is_none() {
+                    return Ok(());
+                }
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                self.remaining.set(usize::MAX);
+                Err(serde::de::Error::custom("too many baseline entries"))
+            }
+        }
+
+        deserializer.deserialize_seq(ListVisitor {
+            entries: self.entries,
+            remaining: self.remaining,
+            _marker: self._marker,
+        })
+    }
+}
+
+struct DocumentVisitor<'a> {
+    document: &'a mut Document,
+    remaining: &'a Cell<usize>,
+}
+
+impl<'de, 'a> Visitor<'de> for DocumentVisitor<'a> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a baseline document")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let mut version_seen = false;
+        let mut findings_seen = false;
+        let mut skipped_seen = false;
+        while let Some(field) = map.next_key::<Field>()? {
+            match field {
+                Field::Version => {
+                    if version_seen {
+                        return Err(serde::de::Error::duplicate_field("version"));
+                    }
+                    version_seen = true;
+                    self.document.version = Some(map.next_value::<u32>()?);
+                }
+                Field::Findings => {
+                    if findings_seen {
+                        return Err(serde::de::Error::duplicate_field("findings"));
+                    }
+                    findings_seen = true;
+                    map.next_value_seed(ListSeed {
+                        entries: &mut self.document.findings,
+                        remaining: self.remaining,
+                        _marker: std::marker::PhantomData,
+                    })?;
+                }
+                Field::Skipped => {
+                    if skipped_seen {
+                        return Err(serde::de::Error::duplicate_field("skipped"));
+                    }
+                    skipped_seen = true;
+                    map.next_value_seed(ListSeed {
+                        entries: &mut self.document.skipped,
+                        remaining: self.remaining,
+                        _marker: std::marker::PhantomData,
+                    })?;
+                }
+                Field::Other => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        if !version_seen {
+            return Err(serde::de::Error::missing_field("version"));
+        }
+        if !findings_seen {
+            return Err(serde::de::Error::missing_field("findings"));
+        }
+        Ok(())
+    }
+}
+
+fn budget_exceeded(limit: usize) -> BaselineError {
+    BaselineError::TooManyEntries {
+        count: limit.saturating_add(1),
+        limit,
+    }
 }
 
 impl Baseline {
     pub fn from_json(s: &str) -> Result<Baseline, BaselineError> {
-        let doc: BaselineDocument =
-            sonic_rs::from_str(s).map_err(|error| BaselineError::Json(error.to_string()))?;
-        if doc.version != 1 {
-            return Err(BaselineError::Version(doc.version));
-        }
-        let entries = match doc.findings {
-            Findings::Within(entries) => entries,
-            Findings::Over(count) => {
-                return Err(BaselineError::TooManyEntries {
-                    count,
-                    limit: MAX_BASELINE_ENTRIES,
-                });
-            }
-        };
-        let skipped = match doc.skipped {
-            SkippedList::Within(entries) => entries,
-            SkippedList::Over(count) => {
-                return Err(BaselineError::TooManyEntries {
-                    count,
-                    limit: MAX_BASELINE_ENTRIES,
-                });
-            }
-        };
-        if !Baseline::entries_within_limit(entries.len(), skipped.len()) {
-            return Err(BaselineError::TooManyEntries {
-                count: entries.len().saturating_add(skipped.len()),
-                limit: MAX_BASELINE_ENTRIES,
-            });
-        }
-        Ok(Baseline {
-            entries: entries.into_iter().collect(),
-            skipped: skipped.into_iter().collect(),
-        })
+        Self::from_json_within(s, MAX_BASELINE_ENTRIES)
     }
 
-    pub fn entries_within_limit(findings: usize, skipped: usize) -> bool {
-        findings <= MAX_BASELINE_ENTRIES
-            && skipped <= MAX_BASELINE_ENTRIES
-            && findings.saturating_add(skipped) <= MAX_BASELINE_ENTRIES
+    /// Parses a v1 document whose `findings` and `skipped` lists share one
+    /// `max_entries` wire budget, refusing the document while it is read.
+    pub fn from_json_within(s: &str, max_entries: usize) -> Result<Baseline, BaselineError> {
+        let mut document = Document::default();
+        let remaining = Cell::new(max_entries);
+        let mut de = sonic_rs::Deserializer::from_str(s);
+        let parsed = serde::Deserializer::deserialize_map(
+            &mut de,
+            DocumentVisitor {
+                document: &mut document,
+                remaining: &remaining,
+            },
+        );
+        if remaining.get() == usize::MAX {
+            return Err(budget_exceeded(max_entries));
+        }
+        parsed.map_err(|error| BaselineError::Json(error.to_string()))?;
+        de.end()
+            .map_err(|error| BaselineError::Json(error.to_string()))?;
+        let version = document.version.unwrap_or(0);
+        if version != 1 {
+            return Err(BaselineError::Version(version));
+        }
+        Ok(Baseline {
+            entries: document.findings,
+            skipped: document.skipped,
+        })
     }
 
     pub fn newly_skipped(&self, current: &[SkippedEntry]) -> Vec<SkippedEntry> {
@@ -223,15 +383,71 @@ impl Baseline {
     }
 
     pub fn to_json(&self) -> String {
-        let doc = BaselineFile {
+        self.to_json_within(MAX_BASELINE_ENTRIES, u64::MAX)
+            .expect("a baseline within the entry limit serializes")
+    }
+
+    /// Renders the v1 document into a string, refusing past `max_entries`
+    /// distinct entries or `max_bytes` bytes including the final newline.
+    pub fn to_json_within(
+        &self,
+        max_entries: usize,
+        max_bytes: u64,
+    ) -> Result<String, BaselineError> {
+        let mut out = Vec::new();
+        self.write_json_within(&mut out, max_entries, max_bytes)?;
+        String::from_utf8(out).map_err(|error| BaselineError::Json(error.to_string()))
+    }
+
+    /// Streams the v1 document through `writer`, refusing past `max_entries`
+    /// distinct entries or `max_bytes` bytes including the final newline.
+    pub fn write_json_within<W: io::Write>(
+        &self,
+        writer: W,
+        max_entries: usize,
+        max_bytes: u64,
+    ) -> Result<(), BaselineError> {
+        let budget = Rc::new(EntryBudget {
+            remaining: Cell::new(max_entries),
+            exceeded: Cell::new(false),
+        });
+        let doc = BudgetedDocument {
             version: 1,
-            findings: &self.entries,
-            skipped: &self.skipped,
+            findings: Budgeted {
+                entries: &self.entries,
+                budget: Rc::clone(&budget),
+            },
+            skipped: Budgeted {
+                entries: &self.skipped,
+                budget: Rc::clone(&budget),
+            },
         };
-        let mut json =
-            sonic_rs::to_string_pretty(&doc).expect("baseline serialization cannot fail");
-        json.push('\n');
-        json
+        let mut limited = Limited {
+            inner: writer,
+            written: 0,
+            limit: max_bytes,
+            overflow: None,
+            error: None,
+        };
+        let result = sonic_rs::to_writer_pretty(BufferedWriter::new(&mut limited), &doc);
+        if budget.exceeded.get() {
+            return Err(BaselineError::TooManyEntries {
+                count: self.entries.len().saturating_add(self.skipped.len()),
+                limit: max_entries,
+            });
+        }
+        if let Some(error) = limited.take_failure() {
+            return Err(error);
+        }
+        if let Err(source) = result {
+            return Err(BaselineError::Json(source.to_string()));
+        }
+        if limited.write_all(b"\n").is_err() {
+            return Err(limited
+                .take_failure()
+                .unwrap_or_else(|| BaselineError::Json("baseline write failed".to_string())));
+        }
+        Ok(())
     }
 
     pub fn from_findings(findings: &[Finding]) -> Baseline {
@@ -239,18 +455,56 @@ impl Baseline {
     }
 
     pub fn from_findings_and_skipped(findings: &[Finding], skipped: &[SkippedEntry]) -> Baseline {
-        Baseline {
-            entries: findings
-                .iter()
-                .map(|finding| BaselineEntry {
+        Baseline::try_from_findings_and_skipped(findings, skipped, MAX_BASELINE_ENTRIES)
+            .expect("findings within the entry limit construct a baseline")
+    }
+
+    /// Builds the sorted sets under one shared `max_entries` budget, refusing
+    /// the distinct entry that would put the total past it.
+    pub fn try_from_findings_and_skipped(
+        findings: &[Finding],
+        skipped: &[SkippedEntry],
+        max_entries: usize,
+    ) -> Result<Baseline, BaselineError> {
+        fn insert<T: Ord + Clone>(
+            set: &mut BTreeSet<T>,
+            entry: T,
+            total: &mut usize,
+            max_entries: usize,
+        ) -> Result<(), BaselineError> {
+            if !set.insert(entry) {
+                return Ok(());
+            }
+            *total += 1;
+            if *total > max_entries {
+                return Err(budget_exceeded(max_entries));
+            }
+            Ok(())
+        }
+
+        let mut entries = BTreeSet::new();
+        let mut skipped_set = BTreeSet::new();
+        let mut total = 0usize;
+        for finding in findings {
+            insert(
+                &mut entries,
+                BaselineEntry {
                     path: finding.path.clone(),
                     rule: finding.rule.clone(),
                     owner: finding.owner.clone(),
                     fingerprint: finding.fingerprint.clone(),
-                })
-                .collect(),
-            skipped: skipped.iter().cloned().collect(),
+                },
+                &mut total,
+                max_entries,
+            )?;
         }
+        for entry in skipped {
+            insert(&mut skipped_set, entry.clone(), &mut total, max_entries)?;
+        }
+        Ok(Baseline {
+            entries,
+            skipped: skipped_set,
+        })
     }
 
     /// Input must be sorted by path then line, so equal findings get ascending occurrence numbers.
@@ -407,7 +661,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::string::string_regex;
 
-    use super::{Baseline, MAX_BASELINE_ENTRIES, fingerprint};
+    use super::{Baseline, fingerprint};
 
     fn finding_strategy() -> impl Strategy<Value = Finding> {
         (
@@ -487,29 +741,5 @@ mod tests {
             prop_assert_eq!(baselined, count);
             prop_assert_eq!(stale, 0);
         }
-    }
-
-    #[test]
-    fn entry_budget_counts_findings_and_skipped_together() {
-        assert!(
-            Baseline::entries_within_limit(MAX_BASELINE_ENTRIES, 0),
-            "findings alone may fill the budget"
-        );
-        assert!(
-            Baseline::entries_within_limit(0, MAX_BASELINE_ENTRIES),
-            "skipped paths alone may fill the budget"
-        );
-        assert!(
-            !Baseline::entries_within_limit(MAX_BASELINE_ENTRIES, 1),
-            "one entry past a full findings budget is refused"
-        );
-        assert!(
-            !Baseline::entries_within_limit(1, MAX_BASELINE_ENTRIES),
-            "one entry past a full skipped budget is refused"
-        );
-        assert!(
-            !Baseline::entries_within_limit(usize::MAX, 1),
-            "the total never wraps past the ceiling"
-        );
     }
 }
