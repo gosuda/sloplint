@@ -1,4 +1,7 @@
-use sloplint_core::lang::{ALL_LANGS, Lang};
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use sloplint_core::lang::Lang;
 use sloplint_core::rules::custom::message_placeholders;
 use sloplint_core::{ConfigError, CustomHit, CustomRuleSpec};
 use tree_sitter::{CaptureQuantifier, Query, QueryCursor, StreamingIterator, Tree};
@@ -29,6 +32,7 @@ const SUPPORTED_PREDICATES: &[&str] = &[
 
 pub struct CustomRules {
     entries: Vec<(Lang, CompiledQuery)>,
+    started: AtomicUsize,
 }
 
 struct CompiledQuery {
@@ -46,14 +50,9 @@ impl CustomRules {
     pub fn compile(specs: &[CustomRuleSpec]) -> Result<CustomRules, ConfigError> {
         let mut entries = Vec::new();
         for (index, rule) in specs.iter().enumerate() {
-            let langs = langs_for_key(&rule.language);
-            if langs.is_empty() {
-                return Err(ConfigError::UnknownLanguage {
-                    value: rule.language.clone(),
-                });
-            }
+            let (langs, name_grammar) = resolve_grammars(rule)?;
             for lang in langs {
-                let query = compile_query(lang, rule)?;
+                let query = compile_query(lang, rule, name_grammar)?;
                 entries.push((
                     lang,
                     CompiledQuery {
@@ -64,14 +63,32 @@ impl CustomRules {
                 ));
             }
         }
-        Ok(CustomRules { entries })
+        Ok(CustomRules {
+            entries,
+            started: AtomicUsize::new(0),
+        })
     }
 
-    pub(crate) fn run<'s>(&'s self, tree: &Tree, source: &'s str, lang: Lang) -> CustomHits<'s> {
+    pub fn query_starts(&self) -> usize {
+        self.started.load(Ordering::Relaxed)
+    }
+
+    pub fn reset_query_starts(&self) {
+        self.started.store(0, Ordering::Relaxed);
+    }
+
+    pub(crate) fn run_filtered<'s>(
+        &'s self,
+        tree: &Tree,
+        source: &'s str,
+        lang: Lang,
+        synthetic: &[Range<usize>],
+        eligible: &dyn Fn(usize) -> bool,
+    ) -> CustomHits<'s> {
         let mut queries = self
             .entries
             .iter()
-            .filter(|(entry_lang, _)| *entry_lang == lang)
+            .filter(|(entry_lang, entry)| *entry_lang == lang && eligible(entry.rule as usize))
             .map(|(_, entry)| entry)
             .peekable();
         if queries.peek().is_none() {
@@ -83,7 +100,8 @@ impl CustomRules {
         let mut hits = Vec::new();
         let mut capped = Vec::new();
         for entry in queries {
-            if capped_hits(entry, tree, source, &mut hits) {
+            self.started.fetch_add(1, Ordering::Relaxed);
+            if capped_hits(entry, tree, source, synthetic, &mut hits) {
                 capped.push(&*entry.id);
             }
         }
@@ -91,10 +109,41 @@ impl CustomRules {
     }
 }
 
+fn resolve_grammars(rule: &CustomRuleSpec) -> Result<(Vec<Lang>, bool), ConfigError> {
+    if let Some(grammar) = &rule.grammar {
+        let Some(target) = Lang::from_grammar_key(grammar) else {
+            return Err(custom_error(rule, &format!("unknown grammar `{grammar}`")));
+        };
+        if target.config_key() != rule.language {
+            let valid: Vec<&str> = Lang::grammars_for_config_key(&rule.language)
+                .iter()
+                .map(|lang| lang.grammar_key())
+                .collect();
+            return Err(custom_error(
+                rule,
+                &format!(
+                    "grammar `{grammar}` is incompatible with language `{}` (expected {})",
+                    rule.language,
+                    valid.join(" or ")
+                ),
+            ));
+        }
+        return Ok((vec![target], true));
+    }
+    let langs = Lang::grammars_for_config_key(&rule.language);
+    if langs.is_empty() {
+        return Err(ConfigError::UnknownLanguage {
+            value: rule.language.clone(),
+        });
+    }
+    Ok((langs.to_vec(), langs.len() > 1))
+}
+
 fn capped_hits<'s>(
     entry: &'s CompiledQuery,
     tree: &Tree,
     source: &'s str,
+    synthetic: &[Range<usize>],
     hits: &mut Vec<CustomHit<'s>>,
 ) -> bool {
     let names = entry.query.capture_names();
@@ -104,6 +153,9 @@ fn capped_hits<'s>(
     let mut matches = cursor.matches(&entry.query, tree.root_node(), source.as_bytes());
     while hits.len() - start <= MAX_HITS_PER_RULE {
         let Some(found) = matches.next() else { break };
+        if !synthetic.is_empty() && touches_synthetic_identifier(found.captures(), synthetic) {
+            continue;
+        }
         if let Some(hit) = hit_from_match(names, found.captures(), entry.rule, source) {
             hits.push(hit);
         }
@@ -113,24 +165,38 @@ fn capped_hits<'s>(
     over_hit_cap || cursor.did_exceed_match_limit()
 }
 
-fn langs_for_key(key: &str) -> Vec<Lang> {
-    ALL_LANGS
-        .iter()
-        .copied()
-        .filter(|lang| lang.config_key() == key)
-        .collect()
+fn touches_synthetic_identifier(
+    captures: &[tree_sitter::QueryCapture<'_>],
+    synthetic: &[Range<usize>],
+) -> bool {
+    captures.iter().any(|capture| {
+        capture.node.kind() == "identifier" && synthetic.contains(&capture.node.byte_range())
+    })
 }
 
-fn compile_query(lang: Lang, rule: &CustomRuleSpec) -> Result<Query, ConfigError> {
+fn compile_query(
+    lang: Lang,
+    rule: &CustomRuleSpec,
+    name_grammar: bool,
+) -> Result<Query, ConfigError> {
     let language = spec(lang).language.clone();
     let query = Query::new(&language, &rule.query).map_err(|error| {
-        custom_error(
-            rule,
-            &format!(
+        let detail = if name_grammar {
+            format!(
+                "query error {:?} in grammar `{}` at row {} column {}: {}",
+                error.kind,
+                lang.grammar_key(),
+                error.row,
+                error.column,
+                error.message
+            )
+        } else {
+            format!(
                 "query error {:?} at row {} column {}: {}",
                 error.kind, error.row, error.column, error.message
-            ),
-        )
+            )
+        };
+        custom_error(rule, &detail)
     })?;
     let names = query.capture_names();
     validate_shape(&query, rule)?;
@@ -158,10 +224,6 @@ fn pattern_source<'s>(query: &Query, rule: &'s CustomRuleSpec, index: usize) -> 
     rule.query.get(start..end).unwrap_or("")
 }
 
-// scan_pattern counts capture operators in one compiled pattern. Tree-sitter's
-// quantifier metadata intentionally cannot distinguish two static captures
-// from `+` repetition, so the exact user-facing count needs the pattern text.
-// Comments, strings and predicate arguments are not capture operators.
 fn scan_pattern(text: &str) -> PatternScan {
     let bytes = text.as_bytes();
     let mut scan = PatternScan {

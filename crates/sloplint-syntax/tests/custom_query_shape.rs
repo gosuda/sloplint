@@ -6,13 +6,16 @@
 //! with two `@match` captures reported the second one's position, and a pattern
 //! without one was dropped whenever a sibling pattern supplied the anchor.
 
+use sloplint_core::lang::Lang;
+use sloplint_core::role::CodeRole;
 use sloplint_core::{CustomRuleSpec, Severity};
-use sloplint_syntax::CustomRules;
+use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze_with_filter};
 
 fn spec(query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: "custom/probe".into(),
         language: "rust".into(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: sloplint_core::Confidence::Medium,
         message: "found {match}".into(),
@@ -65,8 +68,7 @@ fn two_location_captures_in_one_pattern_are_rejected() {
 #[test]
 fn predicate_and_comment_text_does_not_inflate_the_static_count() {
     let query = concat!(
-        "((call_expression function: (identifier) @match arguments: (arguments (identifier) @match))
-",
+        "((call_expression function: (identifier) @match arguments: (arguments (identifier) @match))\n",
         " (; @match \"@match\"\n",
         " #eq? @match \"@match\"))"
     );
@@ -180,4 +182,59 @@ fn comments_before_a_predicate_do_not_hide_it() {
 fn a_comment_only_query_is_rejected() {
     let text = message("; TODO");
     assert!(text.contains("query has no patterns"), "names the empty query: {text}");
+}
+
+#[test]
+fn tsx_only_queries_compile_with_grammar_qualifier_and_name_failing_grammar_without_it() {
+    let mut ts_rule = spec("(jsx_self_closing_element) @match");
+    ts_rule.language = "typescript".into();
+    let err = CustomRules::compile(&[ts_rule.clone()])
+        .err()
+        .expect("TS grammar rejects jsx_self_closing_element")
+        .to_string();
+    assert!(err.contains("grammar `typescript`"), "names failing grammar: {err}");
+
+    ts_rule.grammar = Some("tsx".into());
+    let rules = CustomRules::compile(&[ts_rule]).expect("tsx-qualified rule compiles");
+    let ts_input = FileInput {
+        lang: Lang::TypeScript,
+        path: "src/app.ts",
+        source: "export const x = 1;\n",
+        role: CodeRole::Library,
+    };
+    let tsx_input = FileInput {
+        lang: Lang::Tsx,
+        path: "src/App.tsx",
+        source: "export const view = <Widget />;\n",
+        role: CodeRole::Library,
+    };
+    let mut parsers = Parsers::new();
+    assert!(analyze_with_filter(&mut parsers, &ts_input, &rules, &|_| true).custom_hits.is_empty());
+    assert_eq!(rules.query_starts(), 0);
+    assert_eq!(
+        analyze_with_filter(&mut parsers, &tsx_input, &rules, &|_| true)
+            .custom_hits
+            .len(),
+        1
+    );
+    assert_eq!(rules.query_starts(), 1);
+}
+
+#[test]
+fn ineligible_custom_rules_skip_query_cursor_execution() {
+    let rules = CustomRules::compile(&[spec("(identifier) @match")]).expect("rule compiles");
+    let input = FileInput {
+        lang: Lang::Rust,
+        path: "src/lib.rs",
+        source: "pub fn demo() -> i32 { 1 }\n",
+        role: CodeRole::Library,
+    };
+    let mut parsers = Parsers::new();
+    let skipped = analyze_with_filter(&mut parsers, &input, &rules, &|_| false);
+    assert!(skipped.custom_hits.is_empty());
+    assert_eq!(rules.query_starts(), 0, "no QueryCursor runs for excluded files");
+
+    let matched = analyze_with_filter(&mut parsers, &input, &rules, &|_| true);
+    assert_eq!(matched.custom_hits.len(), 1);
+    assert_eq!(rules.query_starts(), 1);
 }

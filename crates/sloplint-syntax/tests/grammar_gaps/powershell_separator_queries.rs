@@ -11,6 +11,7 @@ fn legacy_separator_queries_keep_original_capture_spans() {
         let spec = CustomRuleSpec {
             id: "custom/separator".to_owned(),
             language: "powershell".to_owned(),
+            grammar: None,
             severity: Severity::Info,
             confidence: Confidence::High,
             message: "Separator {match}".to_owned(),
@@ -87,6 +88,7 @@ fn query_captures(source: &str, query: &str) -> Vec<(u32, String)> {
     let spec = CustomRuleSpec {
         id: "custom/here-string-comments".to_owned(),
         language: "powershell".to_owned(),
+        grammar: None,
         severity: Severity::Info,
         confidence: Confidence::High,
         message: "Captured {match}".to_owned(),

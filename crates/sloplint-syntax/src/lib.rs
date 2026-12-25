@@ -44,30 +44,8 @@ impl Default for Parsers<'_> {
         Self::new()
     }
 }
-/// Wall-clock budget shared by every `parse()` call behind one file's
-/// analysis: the first parse, each fallback retry, and each rescue re-parse
-/// draw from the same deadline, so one pathological file can hold a worker
-/// (and its growing parse stack) for at most this long. Past the deadline
-/// the parse is abandoned and the file is reported as a single
-/// `meta/parse-error`, exactly like a file no grammar accepts.
-///
-/// Why a timeout: the vendored Lean grammar (18,895 states) does not just
-/// parse some tactic-heavy files slowly — it diverges. One 71 KB mathlib
-/// file (`Mathlib/Data/Set/Card.lean`) grows a single worker past 13 GB RSS
-/// without finishing in 5 minutes, and a 67 KB sibling needs 11 GB RSS /
-/// 30 GB of address space in 4 minutes under the reference tree-sitter CLI.
-/// The stack nobody retains is the problem: `Parsers` drops every tree
-/// after the file's findings are produced, but a runaway parse accumulates
-/// gigabytes *during* the parse, and the default 80-way parallelism
-/// multiplies that into the hundreds of GB the baseline measured before
-/// the OOM-killer (or the address-space cap) aborted the run with no JSON.
-/// A convergent parse returns the same tree whether or not a progress
-/// callback is installed — returning `Continue` never changes parsing — so
-/// files that finish inside the budget produce byte-identical findings.
-/// The slowest convergent Lean file observed takes under half a second of
-/// parser CPU, over twenty times less than this budget (see the commit
-/// message), so the budget only ever fires on files the unmodified code
-/// cannot finish in practice.
+
+/// Shared wall-clock budget across initial, fallback, and rescue parses for one file.
 const PARSE_BUDGET: Duration = Duration::from_secs(10);
 
 impl<'o> Parsers<'o> {
@@ -85,14 +63,13 @@ impl<'o> Parsers<'o> {
         }
     }
 
-    /// Parses `source`, abandoning the parse once `deadline` passes. A
-    /// `None` return means the budget ran out — never a missing language,
-    /// which is a panic as before — so callers treat it as an unparseable
-    /// file, not as an error.
-    fn parse(&mut self, lang: Lang, source: &str, deadline: Instant) -> Option<Tree> {
-        // A spent budget starts no parse: the runtime first asks the
-        // callback after a hundred operations, so a short retry past the
-        // deadline would otherwise still finish and outlive the budget.
+    /// Parses `source`, abandoning the parse once `deadline` passes.
+    fn parse(
+        &mut self,
+        lang: Lang,
+        source: &str,
+        deadline: Instant,
+    ) -> Option<(Tree, Vec<Range<usize>>)> {
         if Instant::now() >= deadline {
             return None;
         }
@@ -111,14 +88,14 @@ impl<'o> Parsers<'o> {
         if lang == Lang::Lean
             && let Some(tree) = &result
             && tree.root_node().has_error()
-            && let Some(rewritten) = lang::lean::normalize::rewrite(source)
+            && let Some((rewritten, synthetic)) = lang::lean::normalize::rewrite(source)
             && let Some(retried) = parse_bytes(parser, rewritten.as_bytes(), deadline)
             && !retried.root_node().has_error()
             && !lang::lean::normalize::invalid_anonymous_term_let(retried.root_node(), source)
         {
-            return Some(retried);
+            return Some((retried, synthetic));
         }
-        result
+        result.map(|tree| (tree, Vec::new()))
     }
 }
 
@@ -160,27 +137,13 @@ pub struct Analysis<'s> {
     pub facts: FileFacts<'s>,
     pub comments: Vec<CommentText<'s>>,
     pub parse_error: Option<Pos>,
-    /// True when `facts` and `comments` were walked on a rescued parse: the
-    /// source's ERROR regions were blanked to recover a clean tree, so rule
-    /// coverage is partial. `parse_error` stays `Some` in that case.
     pub partial: bool,
-    /// 1-based inclusive line ranges of the top-level constructs that
-    /// contained an excised ERROR region. Only set when `partial`: findings
-    /// inside them are judgments on truncated code and must be dropped.
     pub tainted: TaintedLines,
-    /// True when the parse was abandoned past the budget instead of failing
-    /// on a syntax error: there is no tree, so `facts` are empty, there are
-    /// no comments, and `parse_error` needs no error position. The pipeline
-    /// reports this as a timeout `meta/parse-error`, not a syntax one.
     pub timed_out: bool,
     pub custom_hits: Vec<CustomHit<'s>>,
     pub custom_capped: Vec<&'s str>,
 }
 
-/// Analysis for a file whose parse ran past the shared budget: no tree, so
-/// no facts, no comments, no rescue — just the position the timeout finding
-/// is anchored at. The file keeps exactly one `meta/parse-error` finding,
-/// the same shape as a file no grammar accepts.
 fn timeout_analysis<'s>(input: &FileInput<'s>) -> Analysis<'s> {
     Analysis {
         facts: walk::empty_facts(input, input.lang),
@@ -199,7 +162,16 @@ pub fn analyze<'s>(
     input: &FileInput<'s>,
     custom: &'s CustomRules,
 ) -> Analysis<'s> {
-    analyze_file(parsers, input, custom).0
+    analyze_with_filter(parsers, input, custom, &|_| true)
+}
+
+pub fn analyze_with_filter<'s>(
+    parsers: &mut Parsers<'_>,
+    input: &FileInput<'s>,
+    custom: &'s CustomRules,
+    eligible: &dyn Fn(usize) -> bool,
+) -> Analysis<'s> {
+    analyze_file(parsers, input, custom, eligible).0
 }
 
 pub type SwiftScopes = Box<[(usize, Box<str>)]>;
@@ -216,7 +188,16 @@ pub fn analyze_project_file<'s>(
     input: &FileInput<'s>,
     custom: &'s CustomRules,
 ) -> ProjectAnalysis<'s> {
-    let (analysis, tree) = analyze_file(parsers, input, custom);
+    analyze_project_file_with_filter(parsers, input, custom, &|_| true)
+}
+
+pub fn analyze_project_file_with_filter<'s>(
+    parsers: &mut Parsers<'_>,
+    input: &FileInput<'s>,
+    custom: &'s CustomRules,
+    eligible: &dyn Fn(usize) -> bool,
+) -> ProjectAnalysis<'s> {
+    let (analysis, tree) = analyze_file(parsers, input, custom, eligible);
     let mut world = WorldFacts::from_facts(&analysis.facts);
     let facts = &analysis.facts;
     let mut swift_scopes = SwiftScopes::default();
@@ -249,16 +230,14 @@ fn analyze_file<'s>(
     parsers: &mut Parsers<'_>,
     input: &FileInput<'s>,
     custom: &'s CustomRules,
+    eligible: &dyn Fn(usize) -> bool,
 ) -> (Analysis<'s>, Option<Tree>) {
-    // One deadline for the whole file: the first parse, every fallback
-    // retry, and every rescue re-parse share it, so a divergent file costs
-    // at most one budget no matter how many rounds it would need.
     let deadline = Instant::now() + PARSE_BUDGET;
-    let Some(tree) = parsers.parse(input.lang, input.source, deadline) else {
+    let Some((tree, synthetic)) = parsers.parse(input.lang, input.source, deadline) else {
         return (timeout_analysis(input), None);
     };
     if tree.root_node().has_error() {
-        return retry_analysis(parsers, input, &tree, custom, deadline);
+        return retry_analysis(parsers, input, &tree, custom, eligible, deadline);
     }
     if let Some(pos) = context_error(input.lang, input.source, &tree) {
         return (
@@ -267,7 +246,9 @@ fn analyze_file<'s>(
         );
     }
     (
-        clean_analysis(parsers, input, input.lang, &tree, custom),
+        clean_analysis(
+            parsers, input, input.lang, &tree, &synthetic, custom, eligible,
+        ),
         matches!(
             input.lang,
             Lang::Swift | Lang::Dafny | Lang::Logos | Lang::Go | Lang::ObjC
@@ -290,20 +271,16 @@ fn context_error(lang: Lang, source: &str, tree: &Tree) -> Option<Pos> {
     }
 }
 
-/// The first parse failed: try each fallback grammar, then the rescue, and
-/// only then report the first tree's syntax error. A retry the deadline
-/// cancels ends the file as a timeout: an unfinished fallback leaves open
-/// whether the source has a syntax error at all, so the first grammar's
-/// error position must not be reported as one.
 fn retry_analysis<'s>(
     parsers: &mut Parsers<'_>,
     input: &FileInput<'s>,
     tree: &Tree,
     custom: &'s CustomRules,
+    eligible: &dyn Fn(usize) -> bool,
     deadline: Instant,
 ) -> (Analysis<'s>, Option<Tree>) {
     for &fallback in input.lang.parse_fallbacks(input.path) {
-        let Some(retried) = parsers.parse(fallback, input.source, deadline) else {
+        let Some((retried, synthetic)) = parsers.parse(fallback, input.source, deadline) else {
             return (timeout_analysis(input), None);
         };
         if !retried.root_node().has_error() {
@@ -314,17 +291,17 @@ fn retry_analysis<'s>(
                 );
             }
             return (
-                clean_analysis(parsers, input, fallback, &retried, custom),
+                clean_analysis(
+                    parsers, input, fallback, &retried, &synthetic, custom, eligible,
+                ),
                 (fallback == Lang::ObjC).then_some(retried),
             );
         }
     }
-    // Lean's error nodes can split strings into apparent commands. Excising
-    // their bytes independently would turn quoted text into recovered code.
     let rescued = if input.lang == Lang::Lean {
-        lean_recovery::rescue(parsers, input, tree, custom, deadline)
+        lean_recovery::rescue(parsers, input, tree, custom, eligible, deadline)
     } else {
-        rescue_analysis(parsers, input, input.lang, tree, custom, deadline)
+        rescue_analysis(parsers, input, input.lang, tree, custom, eligible, deadline)
     };
     if let Some(rescued) = rescued {
         return (rescued, None);
@@ -360,25 +337,15 @@ fn syntax_failure<'s>(
     }
 }
 
-/// Rounds of excise-and-reparse the rescue gets before giving up. Each round
-/// can unmask a construct the previous ERROR region was hiding.
 const MAX_RESCUE_ROUNDS: usize = 3;
 
-/// Blank every top-level ERROR node's bytes (keeping `\n` so positions stay
-/// stable) and reparse. A single unparseable construct — an unknown macro
-/// qualifier like `CAMLprim`/`g_autoptr` in declaration position, a stray
-/// brace inside `#if 0` — must not sink the whole file's rule coverage. When
-/// a round produces a clean tree, the file is analyzed normally and the
-/// original error position is still reported via `parse_error` with
-/// `partial` set. Excised spans hold no nodes, so every slice the walk hands
-/// out still names real source bytes. `None` leaves the file to its syntax
-/// error; a re-parse the deadline cancels returns the timeout analysis.
 fn rescue_analysis<'s>(
     parsers: &mut Parsers<'_>,
     input: &FileInput<'s>,
     lang: Lang,
     first_tree: &Tree,
     custom: &'s CustomRules,
+    eligible: &dyn Fn(usize) -> bool,
     deadline: Instant,
 ) -> Option<Analysis<'s>> {
     let first_pos = first_error_pos(first_tree.root_node())?;
@@ -399,21 +366,16 @@ fn rescue_analysis<'s>(
             }
         }
         let source = std::str::from_utf8(&text).ok()?;
-        // A re-parse past the shared deadline ends the file as a timeout:
-        // without a fresh tree there is nothing to recover, retrying would
-        // just burn another budget on a file already known to diverge, and
-        // the budget, not the source, decided that the rescue failed.
-        let Some(reparsed) = parsers.parse(lang, source, deadline) else {
+        let Some((reparsed, synthetic)) = parsers.parse(lang, source, deadline) else {
             return Some(timeout_analysis(input));
         };
         tree = reparsed;
         if !tree.root_node().has_error() && context_error(lang, source, &tree).is_none() {
-            // A program excised to nothing keeps the old contract: the file
-            // is judged by its syntax error alone.
             if tree.root_node().named_child_count() == 0 {
                 return None;
             }
-            let mut analysis = clean_analysis(parsers, input, lang, &tree, custom);
+            let mut analysis =
+                clean_analysis(parsers, input, lang, &tree, &synthetic, custom, eligible);
             merge_comments(parsers, input, first_tree, &mut analysis);
             analysis.parse_error = Some(first_pos);
             analysis.partial = true;
@@ -465,9 +427,6 @@ fn line_range(node: Node<'_>) -> (u32, u32) {
     )
 }
 
-/// A comment inside an excised region — say a `sloplint-allow-file` directive
-/// in an unsupported construct — vanishes from the rescued tree. Re-walk the
-/// original parse's comments and union them in so suppressions keep working.
 fn merge_comments<'s>(
     parsers: &Parsers<'_>,
     input: &FileInput<'s>,
@@ -496,11 +455,14 @@ fn clean_analysis<'s>(
     input: &FileInput<'s>,
     parsed_as: Lang,
     tree: &Tree,
+    synthetic: &[Range<usize>],
     custom: &'s CustomRules,
+    eligible: &dyn Fn(usize) -> bool,
 ) -> Analysis<'s> {
     let hooks = lang::hooks_for(parsed_as, input.path, parsers.ocaml_interfaces);
     let walked = spec(parsed_as).walk(hooks, input, tree.root_node());
-    let CustomHits { hits, capped } = custom.run(tree, input.source, parsed_as);
+    let CustomHits { hits, capped } =
+        custom.run_filtered(tree, input.source, parsed_as, synthetic, eligible);
     Analysis {
         facts: walked.facts,
         comments: walked.comments,
@@ -555,10 +517,6 @@ mod tests {
     static NO_CUSTOM: LazyLock<CustomRules> =
         LazyLock::new(|| CustomRules::compile(&[]).expect("empty custom rules compile"));
 
-    /// Runs the retries of `source` against a deadline that has already
-    /// passed, so every fallback and rescue parse meets a spent budget
-    /// without the test depending on how long anything takes. The first
-    /// parse has no deadline: it must finish, with errors, to reach them.
     fn retry_past_deadline<'s>(path: &'s str, source: &'s str) -> Analysis<'s> {
         let mut parser = tree_sitter::Parser::new();
         parser
@@ -580,6 +538,7 @@ mod tests {
             &input,
             &tree,
             &NO_CUSTOM,
+            &|_| true,
             Instant::now(),
         );
         assert!(

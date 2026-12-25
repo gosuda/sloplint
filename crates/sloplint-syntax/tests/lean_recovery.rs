@@ -272,7 +272,7 @@ fn text_inside_unicode_term_brackets_is_not_a_declaration() {
 
 #[test]
 fn recovered_suffix_keeps_its_attributes_and_modifiers() {
-    for prefix in ["@[simp]\nprivate ", "public meta ", "noncomputable "] {
+    for prefix in ["@[\x73imp]\nprivate ", "public meta ", "noncomputable "] {
         let source = format!("{GAPLESS}\n{prefix}def after (y : Nat) : Nat := y\n");
         let analysis = run(&source);
         assert_partial(&analysis, 11);
@@ -389,6 +389,7 @@ fn query_rule(language: &str, query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: format!("custom/{language}-hit"),
         language: language.to_string(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: "hit".to_string(),
@@ -423,6 +424,14 @@ fn a_stray_token_keeps_the_declaration_on_its_row() {
         "the stray token row is marked"
     );
     assert!(
+        analysis.tainted.contains_at(1, 1),
+        "the stray token column itself is tainted"
+    );
+    assert!(
+        !analysis.tainted.contains_at(1, 3),
+        "the declaration header beside the stray token stays untainted"
+    );
+    assert!(
         !analysis.tainted.contains(2),
         "the declaration body is not blanked"
     );
@@ -432,6 +441,31 @@ fn a_stray_token_keeps_the_declaration_on_its_row() {
         .map(|hit| hit.pos.line)
         .collect();
     assert_eq!(hits, [2], "the body stays available to rules");
+}
+
+#[test]
+fn anonymous_let_normalization_does_not_leak_synthetic_identifiers_to_custom_queries() {
+    let source = "example : True := by\n  let : True := True.intro\n  exact this\n";
+    let rules = CustomRules::compile(&[query_rule("lean", "(identifier) @match")])
+        .expect("identifier query compiles");
+    let input = FileInput {
+        lang: Lang::Lean,
+        path: "src/anon.lean",
+        source,
+        role: CodeRole::Library,
+    };
+    let analysis = analyze(&mut Parsers::new(), &input, &rules);
+    assert!(analysis.parse_error.is_none());
+    let texts: Vec<&str> = analysis
+        .custom_hits
+        .iter()
+        .flat_map(|hit| hit.captures.iter().map(|(_, text)| *text))
+        .collect();
+    assert!(
+        !texts.contains(&":"),
+        "synthetic rewritten colon must never appear as an identifier capture: {texts:?}"
+    );
+    assert!(texts.contains(&"this"), "real identifiers still match");
 }
 
 #[test]

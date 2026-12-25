@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use sloplint_core::facts::{ArgShape, AssertShape, Stmt};
+use sloplint_core::facts::{ArgShape, AssertShape, CopyOrigin, Stmt};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze};
@@ -573,10 +573,11 @@ fn method_receiver_binding_reaches_function_fact() {
 fn a_shadowing_closure_is_a_function_whose_param_names_the_receiver() {
     let source = "package sample\n\
 type Row struct{ A, B int }\n\
-func (r Row) Copy() Row {\n\
-reset := func(r Row) Row { return Row{A: r.A, B: r.B} }\n\
+type Out struct{ A, B int }\n\
+func (r Row) Copy() Out {\n\
+reset := func(r Row) Out { return Out{A: r.A, B: r.B} }\n\
 _ = reset\n\
-return Row{A: r.A, B: r.B}\n\
+return Out{A: r.A, B: r.B}\n\
 }\n";
     let analysis = facts_of(source);
     assert!(
@@ -591,19 +592,77 @@ return Row{A: r.A, B: r.B}\n\
         .iter()
         .find(|f| f.params.iter().any(|p| p.name == "r"))
         .expect("the closure is a function whose parameter shadows the receiver");
-    assert!(
-        analysis
-            .facts
-            .field_copies
-            .iter()
-            .any(|copy| inner.pos.line <= copy.pos.line && copy.pos.line <= inner.end_line),
-        "the shadowing function covers one literal: functions {:?} copies {:?}",
-        analysis
-            .facts
-            .functions
-            .iter()
-            .map(|f| (f.name, f.pos.line, f.end_line, f.params.iter().map(|p| p.name).collect::<Vec<_>>()))
-            .collect::<Vec<_>>(),
+    let inner_copy = analysis
+        .facts
+        .field_copies
+        .iter()
+        .find(|copy| inner.pos.line <= copy.pos.line && copy.pos.line <= inner.end_line)
+        .expect("the shadowing function covers one literal");
+    assert_eq!(
+        analysis.facts.field_copy_origins.get(&inner_copy.pos),
+        Some(&CopyOrigin::NonReceiver),
+    );
+    let outer_copy = analysis
+        .facts
+        .field_copies
+        .iter()
+        .find(|copy| copy.pos != inner_copy.pos)
+        .expect("outer literal");
+    assert_eq!(
+        analysis.facts.field_copy_origins.get(&outer_copy.pos),
+        Some(&CopyOrigin::Receiver),
+    );
+}
+
+#[test]
+fn same_type_partial_rebuilds_and_local_shadowing_resolve_cleanly() {
+    let source = "package sample\n\
+type Row struct{ A, B, C, D, E, F, G int }\n\
+type Out struct{ A, B, C, D int }\n\
+func Partial(r Row, ptr *Row) (Row, Row) {\n\
+a := Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+b := Row{A: ptr.A, B: ptr.B, C: ptr.C, D: ptr.D, E: ptr.E, F: ptr.F}\n\
+return a, b\n\
+}\n\
+func (r Row) ShadowedByLocal(other Row) Out {\n\
+if true {\n\
+r := other\n\
+return Out{A: r.A, B: r.B, C: r.C, D: r.D}\n\
+}\n\
+return Out{A: r.A, B: r.B, C: r.C, D: r.D}\n\
+}\n\
+func QualifiedAndGeneric(a pkgA.Row, b Box[int]) (pkgB.Row, Box[string], pkgA.Row, Box[int]) {\n\
+return pkgB.Row{A: a.A, B: a.B, C: a.C, D: a.D},\n\
+Box[string]{A: b.A, B: b.B, C: b.C, D: b.D},\n\
+pkgA.Row{A: a.A, B: a.B, C: a.C, D: a.D},\n\
+Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
+}\n";
+    let analysis = facts_of(source);
+    assert!(analysis.parse_error.is_none(), "{:?}", analysis.parse_error);
+    assert_eq!(
+        analysis.facts.field_copies.len(),
+        4,
+        "same-type rebuilds are suppressed while cross-type and distinct generic/qualified copies remain: {:?}",
         analysis.facts.field_copies
+    );
+    let origins: Vec<_> = analysis
+        .facts
+        .field_copies
+        .iter()
+        .map(|copy| {
+            (
+                copy.pos.line,
+                analysis.facts.field_copy_origins.get(&copy.pos).copied(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        origins,
+        [
+            (12, Some(CopyOrigin::NonReceiver)),
+            (14, Some(CopyOrigin::Receiver)),
+            (17, Some(CopyOrigin::NonReceiver)),
+            (18, Some(CopyOrigin::NonReceiver)),
+        ]
     );
 }
