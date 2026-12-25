@@ -145,16 +145,12 @@ fn cold_and_warm_runs_agree_on_the_site() {
 fn a_mixed_line_definition_counts_in_a_world_rule() {
     const HOMONYM: &str = "grep/homonym-definitions";
     for (context, mixed) in [
-        ("mixed", "#[test] fn ok() {} pub fn reconcile_ledger() {}
-"),
-        ("split", "#[test] fn ok() {}
-pub fn reconcile_ledger() {}
-"),
+        ("mixed", "#[test] fn ok() {} pub fn reconcile_ledger() {}\n"),
+        ("split", "#[test] fn ok() {}\npub fn reconcile_ledger() {}\n"),
     ] {
         let (_tmp, root) = project("");
         for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
-            put(&root, name, "pub fn reconcile_ledger() {}
-");
+            put(&root, name, "pub fn reconcile_ledger() {}\n");
         }
         put(&root, "e.rs", mixed);
         let mut options = options(&root, None);

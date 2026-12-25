@@ -8,6 +8,7 @@ use annotate_snippets::renderer::DecorStyle;
 use annotate_snippets::{AnnotationKind, Group, Level, Renderer, Snippet};
 use clap::Parser;
 use rayon::prelude::*;
+use serde::Serialize;
 use sloplint::cli::{BaselineArgs, CheckArgs, Cli, Command, Format, RulesArgs};
 use sloplint::rules_cmd::{self, RulesRequest};
 use sloplint::{
@@ -15,7 +16,7 @@ use sloplint::{
     next_control, update,
 };
 use sloplint_core::finding::line_starts;
-use sloplint_core::{Finding, RuleFilter};
+use sloplint_core::{Confidence, Finding, RuleFilter, Severity};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -291,6 +292,40 @@ fn render_findings(findings: &[Finding]) -> io::Result<Vec<u8>> {
     Ok(buffer)
 }
 
+#[derive(Serialize)]
+struct JsonFinding<'a> {
+    rule: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<&'a str>,
+    severity: Severity,
+    confidence: Confidence,
+    path: &'a str,
+    line: u32,
+    column: u32,
+    message: &'a str,
+    fix: &'a str,
+    context: &'a str,
+    fingerprint: &'a str,
+}
+
+impl<'a> From<&'a Finding> for JsonFinding<'a> {
+    fn from(finding: &'a Finding) -> Self {
+        Self {
+            rule: &finding.rule,
+            owner: finding.owner.as_deref(),
+            severity: finding.severity,
+            confidence: finding.confidence,
+            path: &finding.path,
+            line: finding.line,
+            column: finding.column,
+            message: &finding.message,
+            fix: &finding.fix,
+            context: &finding.context,
+            fingerprint: &finding.fingerprint,
+        }
+    }
+}
+
 fn write_json(execution: &Execution, out: &mut dyn Write, version: u32) -> io::Result<()> {
     let report = &execution.report;
     let mut record = Vec::with_capacity(RECORD_BUFFER_BYTES);
@@ -299,7 +334,8 @@ fn write_json(execution: &Execution, out: &mut dyn Write, version: u32) -> io::R
         if index > 0 {
             out.write_all(b",")?;
         }
-        write_record(out, &mut record, finding)?;
+        let wire = JsonFinding::from(finding);
+        write_record(out, &mut record, &wire)?;
     }
     out.write_all(b"],\n \"rules\":")?;
     write_record(out, &mut record, &report.rules_fired)?;

@@ -3,10 +3,13 @@
 use sloplint_core::facts::{CopyOrigin, FieldCopy};
 use tree_sitter::Node;
 
+mod type_resolution;
+
 use super::go_var_specs;
 use crate::hooks::{
     Cx, child_by_field, first_named_child, has_child_kind, named_children, pos_of, text,
 };
+use type_resolution::collect_type_resolutions;
 
 #[derive(Clone, Copy)]
 struct ResolvedBinding<'t> {
@@ -484,8 +487,16 @@ fn same_declared_type(cx: &Cx<'_, '_>, bind_ty: Node<'_>, lit_ty: Node<'_>) -> b
     let Some(rhs) = unwrap_nominal_type(lit_ty, false) else {
         return false;
     };
-    text(cx, lhs)
+    if !text(cx, lhs)
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .eq(text(cx, rhs).chars().filter(|ch| !ch.is_whitespace()))
+    {
+        return false;
+    }
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    collect_type_resolutions(cx, lhs, &mut left);
+    collect_type_resolutions(cx, rhs, &mut right);
+    left == right
 }
