@@ -215,6 +215,131 @@ mod tests {
     use super::refused_without_following;
     use std::io;
 
+    #[derive(Debug, PartialEq, Eq)]
+    enum SocketOutcome {
+        Skip,
+        Fail,
+    }
+
+    /// The private shared body for `socket_bind_outcome_permitted` and
+    /// `socket_bind_outcome_required`: `Skip` when a capability skip is allowed
+    /// and the error is a recognized restriction, otherwise `Fail`.
+    fn socket_bind_outcome_impl(require_caps: bool, error: &io::Error) -> SocketOutcome {
+        if !require_caps && socket_bind_restricted(error) {
+            SocketOutcome::Skip
+        } else {
+            SocketOutcome::Fail
+        }
+    }
+
+    /// `socket_bind_outcome_permitted`: the bind-denial decision when `SLOPLINT_REQUIRE_FS_CAPS` is unset: a recognized restriction skips, anything else fails.
+    fn socket_bind_outcome_permitted(error: &io::Error) -> SocketOutcome {
+        socket_bind_outcome_impl(false, error)
+    }
+
+    /// `socket_bind_outcome_required`: the same decision when the environment demands the capability: every bind error fails.
+    fn socket_bind_outcome_required(error: &io::Error) -> SocketOutcome {
+        socket_bind_outcome_impl(true, error)
+    }
+
+    /// Whether SLOPLINT_REQUIRE_FS_CAPS demands the fixture capability; an empty
+    /// value counts as unset, matching `skip_unless_fs_caps_required`.
+    fn require_fs_caps() -> bool {
+        std::env::var_os("SLOPLINT_REQUIRE_FS_CAPS").is_some_and(|value| !value.is_empty())
+    }
+
+    /// Whether a `bind` failure is a recognized setup restriction rather than a
+    /// defect: the sandbox refused the operation (`EPERM`/`EACCES`) or the
+    /// platform reports no unix-socket support at all (`EOPNOTSUPP`/`ENOSYS`).
+    /// Every other errno still surfaces as a test failure.
+    fn socket_bind_restricted(error: &io::Error) -> bool {
+        match error.raw_os_error() {
+            Some(libc::EPERM) | Some(libc::EACCES) => true,
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            Some(libc::EOPNOTSUPP) | Some(libc::ENOSYS) => true,
+            _ => error.kind() == io::ErrorKind::PermissionDenied,
+        }
+    }
+
+    /// Creates a fresh temporary directory and binds `sock.rs` inside it. Returns
+    /// `None` only when the environment allows a capability skip and the bind
+    /// failure is a recognized setup restriction (`socket_bind_outcome`); with
+    /// `SLOPLINT_REQUIRE_FS_CAPS` set, or on any other error, it panics.
+    fn bind_test_socket() -> Option<(tempfile::TempDir, std::os::unix::net::UnixListener)> {
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let sock = tmp.path().join("sock.rs");
+        match std::os::unix::net::UnixListener::bind(&sock) {
+            Ok(listener) => Some((tmp, listener)),
+            Err(e) => match if require_fs_caps() {
+                socket_bind_outcome_required(&e)
+            } else {
+                socket_bind_outcome_permitted(&e)
+            } {
+                SocketOutcome::Skip => {
+                    eprintln!("SKIP (capability unavailable) bind unix socket fixture: {e}");
+                    None
+                }
+                SocketOutcome::Fail => panic!("bind socket: {e}"),
+            },
+        }
+    }
+
+    #[test]
+    fn socket_bind_outcome_required_fails_every_bind_error() {
+        let eperm = io::Error::from_raw_os_error(libc::EPERM);
+        assert_eq!(
+            socket_bind_outcome_required(&eperm),
+            SocketOutcome::Fail,
+            "EPERM with required caps must fail"
+        );
+        let eacces = io::Error::from_raw_os_error(libc::EACCES);
+        assert_eq!(
+            socket_bind_outcome_required(&eacces),
+            SocketOutcome::Fail,
+            "EACCES with required caps must fail"
+        );
+        let einval = io::Error::from_raw_os_error(libc::EINVAL);
+        assert_eq!(
+            socket_bind_outcome_required(&einval),
+            SocketOutcome::Fail,
+            "EINVAL with required caps must fail"
+        );
+        let enxio = io::Error::from_raw_os_error(libc::ENXIO);
+        assert_eq!(
+            socket_bind_outcome_required(&enxio),
+            SocketOutcome::Fail,
+            "ENXIO with required caps must fail"
+        );
+    }
+
+    #[test]
+    fn socket_bind_outcome_permitted_classifies_denials_and_defects() {
+        let eperm = io::Error::from_raw_os_error(libc::EPERM);
+        assert_eq!(
+            socket_bind_outcome_permitted(&eperm),
+            SocketOutcome::Skip,
+            "EPERM without required caps must skip"
+        );
+        let eacces = io::Error::from_raw_os_error(libc::EACCES);
+        assert_eq!(
+            socket_bind_outcome_permitted(&eacces),
+            SocketOutcome::Skip,
+            "EACCES without required caps must skip"
+        );
+        let enxio = io::Error::from_raw_os_error(libc::ENXIO);
+        assert_eq!(
+            socket_bind_outcome_permitted(&enxio),
+            SocketOutcome::Fail,
+            "ENXIO is an open-time refusal, not a bind denial: it must fail even without required caps"
+        );
+        let einval = io::Error::from_raw_os_error(libc::EINVAL);
+        assert_eq!(
+            socket_bind_outcome_permitted(&einval),
+            SocketOutcome::Fail,
+            "EINVAL without required caps must fail"
+        );
+    }
+
     #[cfg(unix)]
     fn socket_open_errnos() -> [i32; 2] {
         [libc::ENXIO, libc::EOPNOTSUPP]
@@ -225,10 +350,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn socket_open_errnos_are_refusals_for_a_socket() {
-        use std::os::unix::net::UnixListener;
-        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let Some((tmp, _listener)) = bind_test_socket() else {
+            return;
+        };
         let sock = tmp.path().join("sock.rs");
-        let _listener = UnixListener::bind(&sock).unwrap_or_else(|e| panic!("bind socket: {e}"));
         for errno in socket_open_errnos() {
             let error = io::Error::from_raw_os_error(errno);
             assert!(
