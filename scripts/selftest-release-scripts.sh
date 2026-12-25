@@ -466,8 +466,7 @@ yq '.jobs.publish.steps[] | select(.name == "Publish release") | .run' "$workflo
 [ -s "$work/publish.sh" ] || { printf '%s\n' "selftest-release-scripts: Publish release step not found in $workflow" >&2; exit 1; }
 
 publish() {
-  local actions_bash=(bash --noprofile --norc -eo pipefail)
-  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" "${actions_bash[@]}" "$work/publish.sh"
+  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash "$here/publish-release.sh"
 }
 
 scenario() {
@@ -615,8 +614,8 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
 echo '.[0].assets += [{id: 999, name: "old.txt", state: "uploaded", digest: "sha256:00"}]' >"$state/after-upload.jq"
-expect_fail "an asset appearing during upload blocks publication" "holds assets this run did not build: old.txt" publish
-if called "release upload v1.0.0 $work/pub/b.txt" && ! called "release edit"; then
+expect_fail "an asset appearing during upload blocks publication" "holds assets this run did not build after upload: old.txt" publish
+if called "release upload v1.0.0 $work/pub/a.txt" && called "release upload v1.0.0 $work/pub/b.txt" && ! called "release edit"; then
   record ok "an asset appearing during upload leaves the draft unpublished"
 else
   record bad "unexpected refreshed asset was not handled"
@@ -629,16 +628,16 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
 echo '.[0].tag_name = "v1.0.0-retagged" | . + [{id: 8, tag_name: "v1.0.0", draft: true, assets: []}]' >"$state/after-upload.jq"
-expect_fail "a draft retagged during the run fails" "changed during the run to v1.0.0-retagged draft=true" publish
+expect_fail "a draft retagged during the run fails" "was retagged to v1.0.0-retagged during the run" publish
 if ! called "release edit" && ! called "release create" && jq -e 'length == 2 and all(.[]; .draft)' "$state/releases.json" >/dev/null; then
-  record ok "neither the retagged draft nor a replacement for its old tag is published"
+  record ok "neither the retagged draft nor the new draft on its old tag is published"
 else
   record bad "published after the draft tag changed"
 fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
 echo '.[0].draft = false' >"$state/after-upload.jq"
-expect_fail "a draft published by someone else during the run fails" "changed during the run to v1.0.0 draft=false" publish
+expect_fail "a draft published by someone else during the run fails" "draft state changed from true to false during the run" publish
 if ! called "release edit"; then
   record ok "a changed draft state is not published over"
 else
