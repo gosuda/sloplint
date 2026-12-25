@@ -143,7 +143,7 @@ fn push_splat_typed<'s>(
         primitive_kind: primitive_of(ty),
         has_default: false,
         bool_default: false,
-        keyword_only,
+        keyword_only: keyword_only || pat.kind() == "dictionary_splat_pattern",
         is_variadic: true,
     });
 }
@@ -269,7 +269,7 @@ fn push_one<'s>(cx: &Cx<'_, 's>, n: Node<'_>, keyword_only: bool, out: &mut Vec<
             primitive_kind: PrimitiveKind::Other,
             has_default: false,
             bool_default: false,
-            keyword_only,
+            keyword_only: keyword_only || n.kind() == "dictionary_splat_pattern",
             is_variadic: true,
         }),
         _ => {}

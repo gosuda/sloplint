@@ -418,7 +418,7 @@ fn param_of<'s>(cx: &Cx<'_, 's>, parameter: Node<'_>, keyword_only: bool) -> Opt
         },
         has_default: value.is_some(),
         bool_default: value.is_some_and(|v| matches!(v.kind(), "true" | "false")),
-        keyword_only,
+        keyword_only: keyword_only || pattern.kind() == "dictionary_splat_pattern",
         is_variadic,
     })
 }
