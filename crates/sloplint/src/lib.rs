@@ -18,7 +18,7 @@ mod terminal;
 pub mod update;
 pub use error::RunError;
 pub use store::read_source;
-pub use terminal::{TerminalText, next_control};
+pub use terminal::{TerminalText, escape_path, next_control, unescape_path};
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -31,6 +31,7 @@ use serde::Serialize;
 use sloplint_core::baseline::{Baseline, SkippedEntry};
 use sloplint_core::finding::{Confidence, Severity};
 use sloplint_core::rules::{RuleFilter, RuleSet};
+use sloplint_core::text::normalize_rel_path;
 use sloplint_core::{FailOn, Finding, Mode, Strictness};
 use sloplint_syntax::{CustomRules, shadowed_sources};
 
@@ -147,7 +148,29 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
             .build()
             .map_err(|error| io_error(&root, io::Error::other(error)))?,
     );
-    let discovery = discover::discover(&root, &config, workers)?;
+    let destination = normalize_rel_path(Path::new(&config.project.baseline));
+    if opts.write_baseline {
+        let resolved = project::resolve_within_root(&root, &config.project.baseline)?;
+        let resolved_rel = resolved
+            .strip_prefix(&root)
+            .ok()
+            .and_then(normalize_rel_path);
+        let configured = destination.as_deref();
+        let resolved_name = resolved_rel.as_deref();
+        for rel in [configured]
+            .into_iter()
+            .chain((resolved_name != configured).then_some(resolved_name))
+            .flatten()
+        {
+            if let Some(role) = discover::destination_role(&config, rel)? {
+                return Err(RunError::BaselineIsInput {
+                    path: resolved,
+                    role,
+                });
+            }
+        }
+    }
+    let discovery = discover::discover(&root, &config, workers, destination.as_deref())?;
     let cache = if opts.use_cache {
         pool.install(|| {
             cache::open(
@@ -197,7 +220,7 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     let skipped_entries = skips::collect(pipe_skipped, &discovery.skipped, &scopes);
     let skipped = count(skipped_entries.len());
     all.retain(|finding| scopes.contains(Path::new(&*finding.path)));
-    let (reported, baselined, stale, baseline) = if opts.write_baseline {
+    let (mut reported, baselined, stale, baseline) = if opts.write_baseline {
         (all, 0, 0, Baseline::empty())
     } else {
         apply_gate(&pipe, &scopes, all)?
@@ -209,6 +232,9 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     } else {
         None
     };
+    if !opts.write_baseline {
+        pipe.rules.collapse_overlapping_depth(&mut reported);
+    }
     let rung = |severity: Severity| {
         count(
             reported
@@ -274,9 +300,13 @@ fn apply_gate(
         return Ok((all, 0, 0, Baseline::empty()));
     }
     let mut baseline = load_baseline(pipe.root, &pipe.config.project.baseline)?;
-    baseline
-        .entries
-        .retain(|entry| pipe.rules.selects(&entry.rule));
+    baseline.entries.retain(|entry| {
+        pipe.rules.selects(&entry.rule)
+            || entry
+                .owner
+                .as_deref()
+                .is_some_and(|owner| pipe.rules.selects(owner))
+    });
     let (kept, baselined, stale) =
         baseline.filter(all, &|path: &str| scopes.contains(Path::new(path)));
     Ok((kept, baselined, stale, baseline))

@@ -26,7 +26,12 @@ pub struct Discovery {
     pub manifests: BTreeSet<(ManifestKind, String)>,
 }
 
-pub fn discover(root: &Path, config: &Config, threads: usize) -> Result<Discovery, RunError> {
+pub fn discover(
+    root: &Path,
+    config: &Config,
+    threads: usize,
+    destination: Option<&str>,
+) -> Result<Discovery, RunError> {
     let pruned: Vec<String> = config
         .project
         .exclude
@@ -65,11 +70,39 @@ pub fn discover(root: &Path, config: &Config, threads: usize) -> Result<Discover
     }
     entries.sort_by(|a, b| a.rel.cmp(&b.rel));
     skipped.sort();
+    if let Some(destination) = destination {
+        let normalized = normalize_rel_path(Path::new(destination));
+        let destination_rel = normalized.as_deref().unwrap_or(destination);
+        skipped.retain(|(path, reason)| {
+            *reason != "data"
+                || (normalize_rel_path(path).as_deref() != Some(destination_rel)
+                    && path.as_path() != Path::new(destination))
+        });
+    }
     Ok(Discovery {
         entries,
         skipped,
         manifests,
     })
+}
+
+pub(crate) fn destination_role(
+    config: &Config,
+    destination: &str,
+) -> Result<Option<&'static str>, RunError> {
+    let relative = Path::new(destination);
+    let Some(rel) = normalize_rel_path(relative) else {
+        return Ok(None);
+    };
+    let data = glob_set(
+        &config.project.data_globs,
+        "project.data_globs",
+        Separators::Any,
+    )?;
+    if manifest_boundary(relative, &data).is_some() {
+        return Ok(Some("manifest"));
+    }
+    Ok(enabled_lang(&rel, config).map(|_| "source"))
 }
 
 #[derive(Default)]

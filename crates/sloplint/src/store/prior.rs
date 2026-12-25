@@ -33,6 +33,8 @@ struct Finding<'a> {
     _path: Cow<'a, str>,
     #[serde(borrow, rename = "rule")]
     _rule: Cow<'a, str>,
+    #[serde(default, borrow, rename = "owner")]
+    _owner: Option<Cow<'a, str>>,
     #[serde(borrow, rename = "fingerprint")]
     _fingerprint: Cow<'a, str>,
 }

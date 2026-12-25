@@ -24,6 +24,8 @@ pub enum RunError {
     BaselineCorrupt { path: PathBuf, message: String },
     #[error("{} exists and is not a sloplint baseline that can be replaced; refusing to overwrite it (choose a different project.baseline path)", path.display())]
     NotABaseline { path: PathBuf },
+    #[error("baseline destination {} is a {role} file that the run analyzes; choose a path outside analysis, such as a JSON file in an excluded or data directory", path.display())]
+    BaselineIsInput { path: PathBuf, role: &'static str },
     #[error("{} already exists", path.display())]
     ConfigExists { path: PathBuf },
 }
