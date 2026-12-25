@@ -100,14 +100,6 @@ jobs:
       - name: Preserve vendor dependency fingerprints
         run: TZ=UTC find vendor -exec touch -t 200001010000 {} +
       - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Smoke-test binary
-        if: matrix.smoke
-        run: |
-          bin="target/${{ matrix.target }}/release/sloplint"
-          if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; fi
-          reported="$("$bin" --version | tr -d '\r')"
-          test "$reported" = "sloplint ${RELEASE_TAG#v}"
-          "$bin" check crates --format agent --strictness standard --mode threshold --fail-on minor
       - name: Report cross-compiled Windows ARM64 artifact
         if: ${{ !matrix.smoke }}
         run: echo '::notice::Windows ARM64 was cross-compiled on Depot x64. Native execution and self-lint are not certified for this target.'
@@ -126,6 +118,18 @@ jobs:
           python scripts/archive-release.py --mtime $env:SOURCE_DATE_EPOCH "$name.zip" "LICENSE=LICENSE" "sloplint.exe=target/${{ matrix.target }}/release/sloplint.exe"
           $hash = (Get-FileHash "$name.zip").Hash.ToLower()
           "$hash  $name.zip" | Out-File -FilePath "$name.zip.sha256" -Encoding ascii -NoNewline
+      - name: Verify archive contents
+        env:
+          ARCHIVE: sloplint-${{ needs.verify-tag.outputs.tag }}-${{ matrix.target }}.${{ runner.os == 'Windows' && 'zip' || 'tar.gz' }}
+        run: |
+          set -euo pipefail
+          exe="sloplint"
+          if [ "$RUNNER_OS" = Windows ]; then exe="$exe.exe"; fi
+          args=("$ARCHIVE" "$exe" --reference "target/${{ matrix.target }}/release/$exe")
+          if [ "$RUNNER_OS" != Windows ] || [ "${{ matrix.target }}" != aarch64-pc-windows-msvc ]; then
+            args+=(--version "sloplint ${RELEASE_TAG#v}" --self-lint)
+          fi
+          bash scripts/verify-archive.sh "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-${{ matrix.target }}
