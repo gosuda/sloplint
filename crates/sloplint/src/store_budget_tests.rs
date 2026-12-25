@@ -21,7 +21,7 @@ fn finding(path: &str, rule: &str, fingerprint: &str) -> Finding {
         message: String::new(),
         fix: String::new(),
         context: "".into(),
-        identity: None,
+        identity: Box::from(""),
         fingerprint: fingerprint.into(),
         context_pending: false,
         file_wide: false,

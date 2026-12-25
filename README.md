@@ -34,8 +34,7 @@ src/lib.rs:1:8: minor/low: `handle` is a generic name shared by unrelated code [
   fix: name the item after what it holds or does
 
 rules:
-  grep/generic-name: Generic names match unrelated code in every search.
-summary: strictness=standard files=1 findings=1 blocker=0 critical=0 major=0 minor=1 info=0 baselined=0 stale=0 skipped=0
+  grep/generic-name: Generic names match unrelated code in every search.\nsummary: strictness=standard files=1 findings=1 blocker=0 critical=0 major=0 minor=1 info=0 baselined=0 stale=0 skipped=0
 ```
 
 In an existing project, run `sloplint init` once to write the default configuration, then run `sloplint check`.
@@ -97,7 +96,7 @@ Either command places the `sloplint` binary in `~/.cargo/bin`; make sure that di
 | `sloplint init` | Write a starter `sloplint.toml`; use `sloplint rules` for effective rule settings |
 | `sloplint update` | Replace this binary with the latest GitHub release for its platform |
 
-`check` flags: `--format agent|human|json`, `--strictness`, `--mode threshold|ratchet`, `--fail-on info|minor|major|critical|blocker|never`, `--min-confidence low|medium|high`, `--fail-on-skipped`, `--rule ID` (repeatable, `family/*` allowed), `--root DIR`, `--config FILE`, `--no-cache`, `--jobs N`.
+`check` flags: `--format agent|human|json`, `--strictness`, `--mode threshold|ratchet|ratchet-severity`, `--fail-on info|minor|major|critical|blocker|never`, `--min-confidence low|medium|high`, `--fail-on-skipped`, `--rule ID` (repeatable, `family/*` allowed), `--root DIR`, `--config FILE`, `--no-cache`, `--jobs N`, `--json-version 1|2`.
 
 Unknown `--rule` selectors fail with exit 2 listing the valid rule ids. `--root DIR` pins the project root for every command; the baseline file and custom rule files still resolve under that root. Without `--root`, the config directory becomes the root when `--config` names a file, else the nearest ancestor holding `sloplint.toml` or `.git` (or the current directory) does. CI should pass `--root` with a trusted `--config` so a checkout cannot redirect the lint at another tree; without the pin, a `check` from a checkout that carries its own `sloplint.toml` lints that checkout under its own rules.
 
@@ -177,17 +176,20 @@ level = "minor"                       # enables a rule the standard profile leav
 ```bash
 sloplint baseline               # writes sloplint-baseline.json
 sloplint check --mode ratchet   # reports only findings absent from the baseline
+sloplint check --mode ratchet-severity   # also reports a recorded finding whose severity rose
 ```
+
+`ratchet` matches identity only. `ratchet-severity`, also settable as `project.mode`, reports a recorded finding again when its current severity exceeds the recorded one, and `fail_on` and `min_confidence` apply to it as to a new finding. `sloplint baseline` writes the v2 format, which records each severity. A v1 baseline records none, so `ratchet-severity` exits 2 until `sloplint baseline` is rerun; `ratchet` still reads it.
 
 `project.baseline` is relative to the project root. Paths that resolve outside the root are rejected. A baseline written before the skipped set existed records no skipped paths, so enabling `fail_on_skipped` with such a baseline reports every skipped file as newly skipped until `sloplint baseline` is rerun. The recorded skipped set is a snapshot like the findings: a path stays known until the baseline is rewritten, even if the file was analyzed in between.
 
 `complexity/nesting-depth` and `complexity/cognitive-depth` report the same site as two separate baseline entries. A snapshot written before both identities were recorded can miss one; rerun `sloplint baseline` to record both. A missing identity is reported as new debt and is never inferred from the recorded one.
 
-`sloplint baseline` replaces an existing regular file only if it matches the v1 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read v1 baselines with extra fields.
+`sloplint baseline` replaces an existing regular file only if it matches the v1 or v2 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read baselines with extra fields.
 
 A finding on a line longer than the 160-character preview is identified by the whole line, not the preview, so a rename past the preview counts as new debt. Baselines recorded before this rule can hold one ambiguous entry for two different names; rerun `sloplint baseline` to replace it. Entries for lines that fit the preview keep their fingerprints, so an unaffected baseline stays valid.
 
-The v1 format has no producer identifier. A file with exactly the same structure as a baseline, including `{"version":1,"findings":[]}`, qualifies for replacement regardless of its origin.
+The format has no producer identifier. A file with exactly the same structure as a baseline, including `{"version":1,"findings":[]}`, qualifies for replacement regardless of its origin.
 
 ### What sloplint writes
 
@@ -238,7 +240,7 @@ query = '''
 '''
 ```
 
-When a configured `language` spans multiple grammars (such as `typescript`, which covers both `typescript` and `tsx`), set `grammar = "tsx"` or `grammar = "typescript"` to target one grammar explicitly; omitting `grammar` compiles the query against all grammars of that language.
+The optional `grammar` field names the tree-sitter grammar variant the `query` is compiled for and run against. Some `language` values cover more than one grammar: `typescript` covers the `typescript` and `tsx` grammars, and `ocaml` covers `ocaml` and `ocaml-interface`. Without `grammar`, the query must compile for every grammar of the language. With `grammar`, only that variant is used, so a query that needs TSX-only nodes such as `jsx_element` can be written as `language = "typescript"`, `grammar = "tsx"`; the rule then runs only on files whose grammar is `tsx` (the `.tsx` spelling), while `include` and `exclude` keep filtering paths as before. An unknown grammar name, or one that is not a variant of `language`, is a configuration error (exit 2).
 
 Files named by `project.custom_rule_files` load even when hidden or gitignored. `project.exclude` and `project.extend_exclude` do not apply to custom rule files, and files under `.git/` are never loaded. An unreadable directory inside the selection fails the run. An absolute pattern, a pattern containing `..`, or a symlinked rule file is a configuration error.
 
@@ -256,25 +258,24 @@ When `complexity/cognitive-depth` and `complexity/nesting-depth` report the same
 
 ### Output formats
 
-`--format agent` (default, stable machine-parseable text), `--format human` (annotated snippets with color), `--format json` (one document: findings, rules fired, summary).
+`--format agent` (default, stable machine-parseable text), `--format human` (annotated snippets with color), `--format json` (one document: findings, rules fired, summary; version 2 adds the lint decision record).
 
-Agent lines read `path:line:col: <rung>/<confidence>: message [rule]`, followed by `context:` and `fix:` lines. The summary reads `summary: strictness=S files=N findings=N blocker=N critical=N major=N minor=N info=N baselined=N stale=N skipped=N`. JSON findings carry `"severity"`, `"confidence"`, and `"fix"`; the JSON summary carries one count per rung. Agent paths escape terminal and bidi controls as `\xNN` or `\u{...}` and write a literal backslash as `\\`, so a name spelling `\x0a` never reads as a line feed; until a tool decodes this form, open files from the JSON path, which stays raw. Human output uses one color per rung. `sloplint rules` shows `level`, `confidence`, `roles=entry:..,test:..,support:..,bench:..,example:..`, and cut points for graded rules.
+Agent lines read `path:line:col: <rung>/<confidence>: message [rule]`, followed by `context:` and `fix:` lines. The summary reads `summary: strictness=S files=N findings=N blocker=N critical=N major=N minor=N info=N baselined=N stale=N skipped=N`. JSON findings carry `"severity"`, `"confidence"`, and `"fix"`; the JSON summary carries one count per rung. With `--json-version 2` the document is `"version":2` and gains a `"decision"` member recording the gate mode, `fail_on` threshold, `min_confidence`, skip policy, qualifying finding count, gating skip count, and the `failed` verdict that the exit code reports; version 1 output is unchanged. Agent paths escape terminal and bidi controls as `\xNN` or `\u{...}` and write a literal backslash as `\\`, so a name spelling `\x0a` never reads as a line feed; until a tool decodes this form, open files from the JSON path, which stays raw. Human output uses one color per rung. `sloplint rules` shows `level`, `confidence`, `roles=entry:..,test:..,support:..,bench:..,example:..`, and cut points for graded rules. A custom rule also shows its `language` and any `grammar`, `include`, and `exclude` patterns: its query runs only on files of that language that match an `include` pattern (when there is one) and no `exclude` pattern, and never when its level is `off`.
 
 ### Skipped files
 
-An unreadable source file or source directory stops the run with exit `3` and reports its path and cause. The run skips oversized files, non-UTF-8 files, vanished files, symlinks, non-regular files, files with non-UTF-8 names, generated files, and enabled source files matched by `project.data_globs` (by default, `testdata`, `test-data`, `__fixtures__`, and `__snapshots__`). Unsupported data files and files in disabled languages are ignored. Each unreadable data directory contributes one `data` skip; readable data directories are traversed and their enabled source files are counted individually. The summary reports `skipped=N`; skips do not change the exit status unless the skip gate is enabled.
+An unreadable source file or source directory stops the run with exit `3` and reports its path and cause. The run skips oversized files, non-UTF-8 files, vanished files, symlinks, non-regular files, files with non-UTF-8 names, generated files, and enabled source files matched by `project.data_globs` (by default `**/testdata/**`, `**/test-data/**`, `**/__fixtures__/**`, and `**/__snapshots__/**`). Unsupported data files and files in disabled languages are ignored. Each unreadable data directory contributes one `data` skip; readable data directories are traversed and their enabled source files are counted individually. Data globs match `*` across `/` and also match a directory by prefix, so `src/*.rs` covers `src/deep/lib.rs`; the role globs below keep `*` inside one path component. The summary reports `skipped=N`; skips do not change the exit status unless the skip gate is enabled.
 
 A file counts as generated when a marker phrase appears in a comment of its header, which is the leading run of blank and comment lines in the first 2048 bytes. Code that follows the end of a block comment is not read. A comment uses only its own language's syntax: `//` and `/* */` in Rust, TypeScript, JavaScript, Go, LoGOs, Java, Kotlin, C#, C, C++, Objective-C, Swift, Scala, Dart, Odin, PHP, Quint, and Dafny; `//` alone in Zig; `#` in Python, Ruby, Bash, PowerShell, R, Starlark, and PHP, except a PHP `#[` attribute line; `<# #>` in PowerShell; `(* *)` in OCaml; `\*` lines and `(* *)` blocks in TLA+; `--` lines with `/-` to `-/` blocks in Lean; `//` and `--` lines with `/* */` blocks in Alloy; `;` lines with `#|` to `|#` blocks in Racket; `#` and `##` lines with nested `#[ ]#` and `##[ ]##` blocks in Nim; and a `"""` or `'''` docstring in Python and Starlark. An interpreter line that starts with `#!/` or `#! ` is a header line in every language. The marker phrases are `@generated`, `automatically generated`, `auto generated`, `auto-generated`, `autogenerated`, `do not edit`, and `do not modify by hand`. Pass `--fail-on-skipped` (or set `project.fail_on_skipped = true`) to fail with exit `1` instead: threshold mode fails on any skipped file, ratchet mode fails only on files newly skipped since the baseline, and the run names each gating file after the summary.
 
 ## Code roles
 
-Files are `library`, `entry`, `test`, `support`, `bench`, or `example`; `data` paths are excluded from analysis. The file role comes from path globs alone, resolved with precedence `data > bench > example > support > test > entry > library`. Language adapters additionally mark inline `test` and `bench` regions inside a file (test functions, `cfg(test)` modules, bench functions), and Go `Example*` functions as `example` regions; a file with at least one inline test region reports `has_inline_tests`. Defaults:
+Files are `library`, `entry`, `test`, `support`, `bench`, or `example`; `data` paths are excluded from analysis. The file role comes from path globs alone, resolved with precedence `bench > example > support > test > entry > library`; `data` paths never reach role assignment because discovery already excluded them. Language adapters additionally mark inline `test` and `bench` regions inside a file (test functions, `cfg(test)` modules, bench functions), and Go `Example*` functions as `example` regions; a file with at least one inline test region reports `has_inline_tests`. Defaults:
 
 - `bench`: `**/benches/**,**/bench/**,**/benchmarks/**,**/benchmark/**,**/fuzz/**,**/fuzz_targets/**,**/*_bench.rs,**/*.bench.ts,**/*.bench.tsx,**/*.bench.js,**/*.bench.mjs,**/*_bench.py,**/bench_*.py,**/*_benchmark.cc,**/*_benchmark.cpp,**/*_bench.cc,**/*_bench.cpp,**/*_fuzzer.cc,**/*_fuzzer.cpp,**/src/jmh/**`
 - `example`: `**/examples/**,**/example/**,**/_examples/**`
 - `support`: `**/conftest.py,**/testutil/**,**/testutils/**,**/test_util/**,**/test_utils/**,**/test_helpers/**,**/test_support/**,**/testing/**,**/tests/common/**,**/tests/support/**,**/tests/shared/**,**/tests/helpers/**,**/test/common/**,**/test/support/**,**/test/shared/**,**/test/helpers/**,**/spec/support/**,**/__mocks__/**`
 - `entry`: `**/src/main.rs,**/src/bin/**,**/build.rs,**/main.go,**/main.lgo,**/cmd/**,**/__main__.py,**/manage.py,**/scripts/**`
-- `data`: `**/testdata/**,**/test-data/**,**/__fixtures__/**,**/__snapshots__/**`
 - `test`: `**/tests/**,**/test/**,**/__tests__/**,**/*_test.go,**/*_test.lgo,**/test_*.py,**/*_test.py,**/*.test.ts,**/*.test.tsx,**/*.spec.ts,**/*.spec.tsx,**/*_test.c,**/test_*.c,**/*_test.cc,**/*_test.cpp,**/*_test.cxx,**/*_unittest.cc,**/test_*.cc,**/test_*.cpp,**/*Tests.m,**/*Tests.cs,**/*Test.cs,**/*.Tests/**,**/*_test.dart,**/*Spec.scala,**/*Test.scala,**/*Suite.scala,**/*.test.js,**/*.test.jsx,**/*.test.mjs,**/*.test.cjs,**/*.spec.js,**/*.spec.jsx,**/*.spec.mjs,**/*.spec.cjs,**/*Test.java,**/*Tests.java,**/*Test.kt,**/*Tests.kt,**/Tests/**,**/*Tests.swift,**/*Test.php,**/*_spec.rb,**/*_test.rb,**/spec/**,**/*.bats,**/test_*.sh,**/*_test.sh,**/tests/**/*.sh,**/*.Tests.ps1,**/*.tests.ps1,**/tests/**/*.ps1,**/test.rkt,**/tests.rkt,**/test.rktl,**/tests.rktl,**/test.rktd,**/tests.rktd`
 
 Sloplint also treats Kotlin files in standard Gradle test source sets such as `src/commonTest/kotlin`, `src/iosArm64Test/kotlin` and `src/androidTest/kotlin` as tests. Android and JVM test source sets also include Kotlin and Java files under `java/`. For a custom source set, set `project.test_globs` to the full list of patterns you want.
@@ -363,7 +364,7 @@ than log-message evidence.
 Role shifts lower findings by role (K = keep, L1 = lower one rung, L2 = lower two rungs, O = off):
 
 | Rule | minimal | basic | standard | strict | conf | entry | test | support | bench | example | Predicate |
-|---|---|---|---|---|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|---|---|---|---|
 | complexity/cognitive-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Scores if/loop/catch with depth weight; flags iff score >= cut and max depth >= 2; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/nesting-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags control nesting depth >= cut; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/function-length | Off | Off | Off | info | low | K | L1 | K | L1 | K | Counts the code lines of a function body, from the line where the body starts to the last line of the function; flags iff the count >= cut. Signature lines above the body, blank lines, own-line comments, a leading Python or Starlark docstring and the lines of nested functions that span more than one line do not count. The strict cuts are 80/120/200/300 |
