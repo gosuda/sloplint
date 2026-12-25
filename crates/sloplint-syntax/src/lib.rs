@@ -2,6 +2,7 @@ mod binds;
 mod custom;
 mod cx;
 mod emit;
+mod emit_column_index;
 mod generated;
 mod header_comments;
 mod hooks;
