@@ -277,8 +277,8 @@ pub(super) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         is_decorated: has_any_attr(n),
         is_trait_item: is_trait_item(cx),
         region: tested
-            .then(|| attributed_region(n, leading, CodeRole::Test))
-            .or_else(|| benched.then(|| attributed_region(n, leading, CodeRole::Bench))),
+            .then(|| attributed_region(cx.src, n, leading, CodeRole::Test))
+            .or_else(|| benched.then(|| attributed_region(cx.src, n, leading, CodeRole::Bench))),
         receiver: None,
         params,
         return_type: child_by_field(n, "return_type").map(|t| text(cx, t)),
