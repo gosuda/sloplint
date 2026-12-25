@@ -317,3 +317,232 @@ fn nonlocal_direct_write_still_reaches_the_outer_binding() {
         );
     });
 }
+
+#[test]
+fn unpacking_binds_line3_and_line4_names_and_writes_each_root() {
+    let source = "def f(pair):\n    cfg = {}\n    a, cfg[\"k\"] = pair\n    b, cfg.attr = pair\n";
+    with_python_bindings(source, |found| {
+        let a = named_all(found, "a");
+        assert_eq!(
+            a.len(),
+            1,
+            "first unpacking name holds one binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                a[0].pos.line,
+                a[0].write_lines,
+                a[0].first_write_line,
+                a[0].last_write_line
+            ),
+            (3, 0, 3, 3),
+            "unpacking on line 3 declares a at line 3: {found:?}"
+        );
+        let b = named_all(found, "b");
+        assert_eq!(
+            b.len(),
+            1,
+            "second unpacking name holds one binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                b[0].pos.line,
+                b[0].write_lines,
+                b[0].first_write_line,
+                b[0].last_write_line
+            ),
+            (4, 0, 4, 4),
+            "unpacking on line 4 declares b at line 4: {found:?}"
+        );
+        let cfg = named_all(found, "cfg");
+        assert_eq!(
+            cfg.len(),
+            1,
+            "subscript and attribute roots hold no extra binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                cfg[0].pos.line,
+                cfg[0].write_lines,
+                cfg[0].first_write_line,
+                cfg[0].last_write_line
+            ),
+            (2, 2, 3, 4),
+            "cfg roots on lines 3 and 4 record one write per line: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn repeated_binding_records_first_write_on_line4_and_last_on_line5() {
+    let source =
+        "def f():\n    total = 0\n    seen = total\n    total = 1\n    total += 1\n    return seen\n";
+    with_python_bindings(source, |found| {
+        let targets = named_all(found, "total");
+        assert_eq!(
+            targets.len(),
+            1,
+            "repeated assignments reuse the one binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                targets[0].pos.line,
+                targets[0].write_lines,
+                targets[0].first_write_line,
+                targets[0].last_write_line
+            ),
+            (2, 2, 4, 5),
+            "the line 4 reassignment and line 5 augmented write are the first and last writes: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn nested_list_unpacking_writes_the_attribute_root_but_not_the_index_read() {
+    let source =
+        "def f(pair):\n    cfg = {}\n    [a, [b, cfg.attr]] = pair\n    return (a[0], cfg[\"k\"], b)\n";
+    with_python_bindings(source, |found| {
+        let a = named_all(found, "a");
+        assert_eq!(
+            a.len(),
+            1,
+            "outer nested-list name holds one binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                a[0].pos.line,
+                a[0].write_lines,
+                a[0].first_write_line,
+                a[0].last_write_line
+            ),
+            (3, 0, 3, 3),
+            "nested list declares a at line 3 and the index read on line 4 writes nothing: {found:?}"
+        );
+        let b = named_all(found, "b");
+        assert_eq!(
+            b.len(),
+            1,
+            "inner nested-list name holds one binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                b[0].pos.line,
+                b[0].write_lines,
+                b[0].first_write_line,
+                b[0].last_write_line
+            ),
+            (3, 0, 3, 3),
+            "inner nested list declares b at line 3: {found:?}"
+        );
+        let cfg = named_all(found, "cfg");
+        assert_eq!(
+            cfg.len(),
+            1,
+            "attribute target and index read hold no extra cfg binding: {found:?}"
+        );
+        assert_eq!(
+            (
+                cfg[0].pos.line,
+                cfg[0].write_lines,
+                cfg[0].first_write_line,
+                cfg[0].last_write_line
+            ),
+            (2, 1, 3, 3),
+            "cfg.attr in the nested list writes cfg once and the cfg[\"k\"] read adds nothing: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn comma_separated_targets_write_each_root_in_source_order() {
+    let source = "def f(pair):\n    a = 0\n    b = 0\n    c = 0\n    a, b, c = pair\n    return (a, b, c)\n";
+    with_python_bindings(source, |found| {
+        let order: Vec<&str> = found
+            .iter()
+            .map(|binding| binding.name)
+            .filter(|name| matches!(*name, "a" | "b" | "c"))
+            .collect();
+        assert_eq!(
+            order,
+            vec!["a", "b", "c"],
+            "comma-separated targets stay in source order: {found:?}"
+        );
+        for (name, expected) in [
+            ("a", (2, 1, 5, 5)),
+            ("b", (3, 1, 5, 5)),
+            ("c", (4, 1, 5, 5)),
+        ] {
+            let targets = named_all(found, name);
+            assert_eq!(
+                targets.len(),
+                1,
+                "comma-separated target {name} reuses its binding: {found:?}"
+            );
+            assert_eq!(
+                (
+                    targets[0].pos.line,
+                    targets[0].write_lines,
+                    targets[0].first_write_line,
+                    targets[0].last_write_line
+                ),
+                expected,
+                "comma-separated target {name} writes on line 5: {found:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn nested_targets_keep_roots_and_ignore_index_reads() {
+    let source = "def f(pair):\n    cfg = {}\n    a = 0\n    b = 0\n    index = 0\n    a, [b, cfg[\"k\"]] = pair\n    cfg.slot = pair\n    a[index] = pair\n    index = 1\n    return (a, b, cfg, index)\n";
+    with_python_bindings(source, |found| {
+        for (name, expected) in [
+            ("a", (3, 2, 6, 8)),
+            ("b", (4, 1, 6, 6)),
+            ("cfg", (2, 2, 6, 7)),
+            ("index", (5, 1, 9, 9)),
+        ] {
+            let targets = named_all(found, name);
+            assert_eq!(
+                targets.len(),
+                1,
+                "nested target keeps one {name} root binding: {found:?}"
+            );
+            assert_eq!(
+                (
+                    targets[0].pos.line,
+                    targets[0].write_lines,
+                    targets[0].first_write_line,
+                    targets[0].last_write_line
+                ),
+                expected,
+                "nested {name} root writes once and its index read writes nothing: {found:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn repeated_target_across_lines_keeps_first_and_last() {
+    let source = "def f(pair):\n    a = 0\n    b = 0\n    a, b = pair\n    a, b = pair\n    return (a, b)\n";
+    with_python_bindings(source, |found| {
+        for (name, expected) in [("a", (2, 2, 4, 5)), ("b", (3, 2, 4, 5))] {
+            let targets = named_all(found, name);
+            assert_eq!(
+                targets.len(),
+                1,
+                "repeated target {name} across lines reuses one binding: {found:?}"
+            );
+            assert_eq!(
+                (
+                    targets[0].pos.line,
+                    targets[0].write_lines,
+                    targets[0].first_write_line,
+                    targets[0].last_write_line
+                ),
+                expected,
+                "repeated target {name} keeps first write on line 4 and last on line 5: {found:?}"
+            );
+        }
+    });
+}
