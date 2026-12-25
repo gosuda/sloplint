@@ -181,6 +181,8 @@ sloplint check --mode ratchet   # reports only findings absent from the baseline
 
 `project.baseline` is relative to the project root. Paths that resolve outside the root are rejected. A baseline written before the skipped set existed records no skipped paths, so enabling `fail_on_skipped` with such a baseline reports every skipped file as newly skipped until `sloplint baseline` is rerun. The recorded skipped set is a snapshot like the findings: a path stays known until the baseline is rewritten, even if the file was analyzed in between.
 
+`complexity/nesting-depth` and `complexity/cognitive-depth` report the same site as two separate baseline entries. A snapshot written before both identities were recorded can miss one; rerun `sloplint baseline` to record both. A missing identity is reported as new debt and is never inferred from the recorded one.
+
 `sloplint baseline` replaces an existing regular file only if it matches the v1 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read v1 baselines with extra fields.
 
 The v1 format has no producer identifier. A file with exactly the same structure as a baseline, including `{"version":1,"findings":[]}`, qualifies for replacement regardless of its origin.
