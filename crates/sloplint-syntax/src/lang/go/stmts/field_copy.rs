@@ -3,10 +3,13 @@
 use sloplint_core::facts::{CopyOrigin, FieldCopy};
 use tree_sitter::Node;
 
+mod type_resolution;
+
 use super::go_var_specs;
 use crate::hooks::{
     Cx, child_by_field, first_named_child, has_child_kind, named_children, pos_of, text,
 };
+use type_resolution::collect_type_resolutions;
 
 #[derive(Clone, Copy)]
 struct ResolvedBinding<'t> {
@@ -475,101 +478,6 @@ fn unwrap_nominal_type(mut node: Node<'_>, allow_pointer: bool) -> Option<Node<'
         "type_identifier" | "qualified_type" | "generic_type"
     )
     .then_some(node)
-}
-
-fn type_declares_name(cx: &Cx<'_, '_>, decl: Node<'_>, name: &str) -> bool {
-    named_children(decl).into_iter().any(|spec| {
-        matches!(spec.kind(), "type_spec" | "type_alias")
-            && child_by_field(spec, "name").is_some_and(|node| text(cx, node) == name)
-    })
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TypeResolution {
-    Package,
-    Local(usize),
-    TypeParameter(usize),
-}
-
-fn type_parameter_declaration<'t>(
-    cx: &Cx<'t, '_>,
-    name: &str,
-    usage: Node<'t>,
-) -> Option<Node<'t>> {
-    let mut current = usage;
-    while let Some(parent) = current.parent() {
-        if parent.kind() == "function_declaration" {
-            if let Some(parameters) = child_by_field(parent, "type_parameters") {
-                for declaration in named_children(parameters) {
-                    if declaration.kind() != "type_parameter_declaration" {
-                        continue;
-                    }
-                    let mut cursor = declaration.walk();
-                    for identifier in declaration.children_by_field_name("name", &mut cursor) {
-                        if text(cx, identifier) == name {
-                            return Some(identifier);
-                        }
-                    }
-                }
-            }
-            return None;
-        }
-        current = parent;
-    }
-    None
-}
-
-fn local_type_declaration<'t>(cx: &Cx<'t, '_>, name: &str, usage: Node<'t>) -> Option<Node<'t>> {
-    let mut child = usage;
-    let mut ancestor = usage.parent();
-    while let Some(scope) = ancestor {
-        if scope.kind() == "statement_list" {
-            for sibling in named_children(scope) {
-                if sibling.id() == child.id() {
-                    break;
-                }
-                if sibling.kind() == "type_declaration"
-                    && sibling.end_byte() <= usage.start_byte()
-                    && type_declares_name(cx, sibling, name)
-                {
-                    return Some(sibling);
-                }
-            }
-        }
-        if scope.kind() == "source_file" {
-            return None;
-        }
-        child = scope;
-        ancestor = scope.parent();
-    }
-    None
-}
-
-fn type_resolution(cx: &Cx<'_, '_>, name: &str, usage: Node<'_>) -> TypeResolution {
-    if let Some(declaration) = local_type_declaration(cx, name, usage) {
-        return TypeResolution::Local(declaration.id());
-    }
-    if let Some(declaration) = type_parameter_declaration(cx, name, usage) {
-        return TypeResolution::TypeParameter(declaration.id());
-    }
-    TypeResolution::Package
-}
-
-fn collect_type_resolutions(
-    cx: &Cx<'_, '_>,
-    node: Node<'_>,
-    resolutions: &mut Vec<TypeResolution>,
-) {
-    if node.kind() == "qualified_type" {
-        return;
-    }
-    if node.kind() == "type_identifier" {
-        resolutions.push(type_resolution(cx, text(cx, node), node));
-        return;
-    }
-    for child in named_children(node) {
-        collect_type_resolutions(cx, child, resolutions);
-    }
 }
 
 fn same_declared_type(cx: &Cx<'_, '_>, bind_ty: Node<'_>, lit_ty: Node<'_>) -> bool {

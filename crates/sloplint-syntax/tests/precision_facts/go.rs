@@ -679,6 +679,162 @@ _ = Row{A: r.A, B: r.B, C: r.C, D: r.D}\n\
 }
 
 #[test]
+fn local_type_declarations_distinguish_shadowed_and_shared_rebuilds() {
+    let source = "package sample\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+type Box[T any] struct{ A, B, C, D, E, F int }\n\
+func ShadowedParam(r Row) {\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+func SharedLocal() {\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+var r Row\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+func InnerShadowsOuterLocal() {\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+var r Row\n\
+if true {\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+}\n\
+func ShadowedGenericArg(r Box[Row]) {\n\
+type Row int\n\
+_ = Box[Row]{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+func SharedLocalGenericArg() {\n\
+type Row int\n\
+var r Box[Row]\n\
+_ = Box[Row]{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+func MidBlockShadow() {\n\
+r := Row{}\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n";
+    let analysis = facts_of(source);
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    let origins: Vec<_> = analysis
+        .facts
+        .field_copies
+        .iter()
+        .map(|copy| {
+            (
+                copy.pos.line,
+                analysis.facts.field_copy_origins.get(&copy.pos).copied(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        origins,
+        [
+            (6, Some(CopyOrigin::NonReceiver)),
+            (18, Some(CopyOrigin::NonReceiver)),
+            (23, Some(CopyOrigin::NonReceiver)),
+            (33, Some(CopyOrigin::NonReceiver)),
+        ]
+    );
+}
+
+#[test]
+fn aliased_local_type_with_the_same_target_stays_suppressed() {
+    let analysis = facts_of(
+        "package sample\n\
+type Original struct{ A, B, C, D, E, F int }\n\
+type Row = Original\n\
+func AliasSameTarget(r Row) {\n\
+type Row = Original\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    assert!(
+        analysis.facts.field_copies.is_empty(),
+        "both aliases resolve to Original: {:?}",
+        analysis.facts.field_copies
+    );
+}
+
+#[test]
+fn aliased_local_type_with_a_different_target_is_reported() {
+    let analysis = facts_of(
+        "package sample\n\
+type Original struct{ A, B, C, D, E, F int }\n\
+type Other struct{ A, B, C, D, E, F int }\n\
+type Row = Original\n\
+func AliasDifferentTarget(r Row) {\n\
+type Row = Other\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    assert_eq!(
+        analysis.facts.field_copies.len(),
+        1,
+        "the local alias resolves to Other rather than Original"
+    );
+}
+
+
+#[test]
+fn aliased_external_types_with_different_targets_are_reported() {
+    let analysis = facts_of(
+        "package sample\n\
+type Row = Original\n\
+func AliasExternalDifferentTarget(r Row) {\n\
+type Row = Other\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    assert_eq!(
+        analysis.facts.field_copies.len(),
+        1,
+        "unresolved aliases retain their different target names"
+    );
+}
+
+#[test]
+fn aliased_external_types_with_the_same_target_stay_suppressed() {
+    let analysis = facts_of(
+        "package sample\n\
+type Row = Original\n\
+func AliasExternalSameTarget(r Row) {\n\
+type Row = Original\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    assert!(
+        analysis.facts.field_copies.is_empty(),
+        "unresolved aliases retain the same target name: {:?}",
+        analysis.facts.field_copies
+    );
+}
+
+#[test]
 fn same_local_type_rebuild_stays_suppressed() {
     let analysis = facts_of(
         "package sample\nfunc SameLocalType() {\ntype Row struct{ A, B, C, D, E, F int }\nvar r Row\n_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n}\n",

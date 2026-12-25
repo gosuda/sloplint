@@ -7,8 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use sloplint::{Report, RunOptions, run};
-use sloplint_core::{FailOn, Severity};
 use sloplint_core::config::{Mode, Strictness};
+use sloplint_core::{FailOn, Severity};
 
 const PREFIX: &str = "/*";
 const FILLER: usize = 170;
@@ -78,7 +78,10 @@ fn a_rename_past_the_preview_is_new_debt_and_a_stale_record() {
         "the renamed site is new debt: {:?}",
         ratchet.findings
     );
-    assert_eq!(ratchet.summary.baselined, 0, "the old identity matches nothing");
+    assert_eq!(
+        ratchet.summary.baselined, 0,
+        "the old identity matches nothing"
+    );
     assert_eq!(ratchet.summary.stale, 1, "the old identity is stale");
     let threshold = sloplint::execute(&options(&root, Mode::Threshold))
         .unwrap_or_else(|e| panic!("threshold run failed: {e}"));
@@ -108,7 +111,10 @@ fn a_blank_line_shift_keeps_the_identity() {
     );
     let ratchet = run_ok(&options(&root, Mode::Ratchet));
     assert_eq!(ratchet.summary.stale, 0, "nothing became stale");
-    assert_eq!(ratchet.summary.baselined, 1, "the shifted site stays baselined");
+    assert_eq!(
+        ratchet.summary.baselined, 1,
+        "the shifted site stays baselined"
+    );
 }
 
 #[test]
