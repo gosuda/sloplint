@@ -82,6 +82,8 @@ mod ruby_scopes;
 mod rust_scopes;
 #[path = "analyze_facts/rust_test_sleeps.rs"]
 mod rust_test_sleeps;
+#[path = "analyze_facts/rust_mixed_line_roles.rs"]
+mod rust_mixed_line_roles;
 #[path = "analyze_facts/scala_scopes.rs"]
 mod scala_scopes;
 #[path = "analyze_facts/sole_call_forwarding.rs"]

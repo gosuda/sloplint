@@ -17,7 +17,7 @@ use crate::terminal::TerminalText;
 mod dirs;
 use dirs::{create_private, unsafe_dir, vet_existing};
 
-const VERSION: u32 = 17;
+const VERSION: u32 = 18;
 const NAMESPACE: &str = "sloplint";
 const SHARD_DIR: &str = "cache-v2";
 

@@ -253,7 +253,7 @@ pub(crate) fn go_function_head<'s>(
         is_deprecated: doc.iter().any(|line| go_is_deprecated(line)),
         is_decorated: false,
         is_trait_item: false,
-        region: marker.map(|role| region_of(n, role)),
+        region: marker.map(|role| region_of(cx.src, n, role)),
         receiver: go_receiver(cx, n),
         params,
         return_type: child_by_field(n, "result").map(|t| text(cx, t)),

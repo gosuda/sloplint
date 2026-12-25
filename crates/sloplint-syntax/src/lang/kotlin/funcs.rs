@@ -343,7 +343,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         is_deprecated: modifiers.is_deprecated,
         is_decorated: modifiers.is_decorated,
         is_trait_item: in_trait,
-        region: modifiers.role.map(|role| region_of(n, role)),
+        region: modifiers.role.map(|role| region_of(cx.src, n, role)),
         receiver: None,
         params: function_params(cx, n),
         return_type,

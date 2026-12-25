@@ -253,12 +253,16 @@ mod tests {
         facts.regions = vec![
             RoleRegion {
                 start_line: 1301,
+                start_column: 1,
                 end_line: 1700,
+                end_column: u32::MAX,
                 role: CodeRole::Test,
             },
             RoleRegion {
                 start_line: 1400,
+                start_column: 1,
                 end_line: 1500,
+                end_column: u32::MAX,
                 role: CodeRole::Test,
             },
         ];

@@ -12,6 +12,8 @@ mod cache_location;
 mod custom_rule_cap;
 #[path = "pipeline/clipped_identity.rs"]
 mod clipped_identity;
+#[path = "pipeline/mixed_line_roles.rs"]
+mod mixed_line_roles;
 #[path = "pipeline/gitignore_boundary.rs"]
 mod gitignore_boundary;
 #[path = "pipeline/header_fallbacks.rs"]

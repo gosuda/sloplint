@@ -324,7 +324,9 @@ fn file_budget_survives_a_leading_test_region() {
         CodeRole::Library,
         vec![RoleRegion {
             start_line: 1,
+            start_column: 1,
             end_line: 3,
+            end_column: u32::MAX,
             role: CodeRole::Test,
         }],
     );
@@ -366,7 +368,9 @@ fn barrel_finding_survives_a_leading_test_region() {
     library.lang = Lang::TypeScript;
     library.regions = vec![RoleRegion {
         start_line: 1,
+        start_column: 1,
         end_line: 3,
+        end_column: u32::MAX,
         role: CodeRole::Test,
     }];
     library.barrel = Some(vec![vec!["src/prelude.ts".to_string()]]);
@@ -433,7 +437,9 @@ fn fan_out_severity(role: CodeRole, regions: Vec<RoleRegion>) -> Option<Severity
 fn import_fan_out_is_graded_by_the_role_of_the_file() {
     let leading_test = vec![RoleRegion {
         start_line: 1,
+        start_column: 1,
         end_line: 1,
+        end_column: u32::MAX,
         role: CodeRole::Test,
     }];
     let plain = fan_out_severity(CodeRole::Library, Vec::new());
