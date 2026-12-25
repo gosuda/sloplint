@@ -1,0 +1,1 @@
+src/sync.rb:1 info complexity/function-length

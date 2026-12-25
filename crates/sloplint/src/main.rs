@@ -10,7 +10,8 @@ use rayon::prelude::*;
 use sloplint::cli::{BaselineArgs, CheckArgs, Cli, Command, Format, RulesArgs};
 use sloplint::rules_cmd::{self, RulesRequest};
 use sloplint::{
-    Execution, Report, RunError, RunOptions, Summary, TerminalText, init, next_control, update,
+    Execution, Report, RunError, RunOptions, Summary, TerminalText, escape_path, init,
+    next_control, update,
 };
 use sloplint_core::finding::line_starts;
 use sloplint_core::{Finding, RuleFilter};
@@ -261,7 +262,7 @@ fn render_findings(findings: &[Finding]) -> io::Result<Vec<u8>> {
     let mut buffer = Vec::new();
     let mut digits = itoa::Buffer::new();
     for finding in findings {
-        TerminalText::line(&finding.path).write_escaped(&mut buffer)?;
+        buffer.write_all(escape_path(&finding.path).as_bytes())?;
         buffer.write_all(b":")?;
         buffer.write_all(digits.format(finding.line).as_bytes())?;
         buffer.write_all(b":")?;
