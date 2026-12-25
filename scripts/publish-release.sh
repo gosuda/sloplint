@@ -141,7 +141,8 @@ for file in "${files[@]}"; do
 done
 
 if [ "$is_draft" = true ]; then
-  gh release edit "$tag" --draft=false
+  gh api --method PATCH "repos/$repo/releases/$(jq -r '.id' <<<"$release")" \
+    -f tag_name="$tag" -F draft=false --silent
   printf '%s\n' "publish: published $tag"
 else
   printf '%s\n' "publish: $tag was already published with identical assets"
