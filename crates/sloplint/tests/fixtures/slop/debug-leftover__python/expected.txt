@@ -1,0 +1,4 @@
+src/sync.py:5 info slop/debug-leftover
+src/sync.py:6 info slop/debug-leftover
+src/sync.py:7 info slop/debug-leftover
+src/sync.py:8 info slop/debug-leftover
