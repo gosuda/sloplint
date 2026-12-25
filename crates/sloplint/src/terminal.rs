@@ -143,28 +143,29 @@ pub fn escape_path(text: &str) -> std::borrow::Cow<'_, str> {
         return std::borrow::Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len() + 8);
-    let mut run = 0;
     let mut at = 0;
     while at < text.len() {
-        let escaped = if text.as_bytes()[at] == b'\\' {
-            Some((at, 1, None))
-        } else {
-            next_control(text.as_bytes(), at).map(|(off, len, code)| (off, len, Some(code)))
-        };
-        let Some((off, len, code)) = escaped else {
+        if text.as_bytes()[at] == b'\\' {
+            out.push_str("\\\\");
             at += 1;
             continue;
-        };
-        out.push_str(&text[run..off]);
-        match code {
-            Some(code) if len == 1 => out.push_str(&format!("\\x{code:02x}")),
-            Some(code) => out.push_str(&format!("\\u{{{code:x}}}")),
-            None => out.push_str("\\\\"),
         }
-        run = off + len;
-        at = run;
+        match next_control(text.as_bytes(), at) {
+            Some((off, len, code)) if off == at => {
+                if len == 1 {
+                    out.push_str(&format!("\\x{code:02x}"));
+                } else {
+                    out.push_str(&format!("\\u{{{code:x}}}"));
+                }
+                at += len;
+            }
+            _ => {
+                let width = text[at..].chars().next().map_or(1, char::len_utf8);
+                out.push_str(&text[at..at + width]);
+                at += width;
+            }
+        }
     }
-    out.push_str(&text[run..]);
     std::borrow::Cow::Owned(out)
 }
 
@@ -462,5 +463,17 @@ mod tests {
                 "the encoder never writes {encoded:?}, so the decoder must reject it"
             );
         }
+    }
+
+    #[test]
+    fn agent_path_escapes_a_backslash_before_a_control() {
+        for original in ["a\\\nb", "\\\n", "\n\\", "a\\\\\tb"] {
+            assert_eq!(
+                unescape_path(&escape_path(original)),
+                Some(original.to_string()),
+                "a backslash before a control must round-trip {original:?}"
+            );
+        }
+        assert_eq!(escape_path("a\\\nb"), "a\\\\\\x0ab");
     }
 }
