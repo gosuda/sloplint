@@ -15,7 +15,7 @@ sloplint finds code patterns that make changes harder to review and apply: deep 
 It is written for developers and for coding agents. The default `agent` output format is stable, machine-parseable text, so an agent can consume findings directly and apply the `fix:` line attached to each one.
 
 - **31 languages**: Rust, TypeScript/TSX, JavaScript/JSX, Python, Go, LoGOs, Java, Kotlin, C#, C, C++, Objective-C, PHP, Ruby, Bash, PowerShell, Swift, R, Scala, Dart, Zig, OCaml, Odin, Starlark, Lean 4, Quint, TLA+, Alloy, Dafny, Racket, Nim.
-- **36 builtin rules** in four families (`complexity/`, `grep/`, `slop/`, `agent/`), plus custom tree-sitter queries from `[[custom_rules]]` configuration.
+- **37 builtin rules** in four families (`complexity/`, `grep/`, `slop/`, `agent/`), plus custom tree-sitter queries from `[[custom_rules]]` configuration.
 - **4 strictness profiles** (`minimal`, `basic`, `standard`, `strict`), each monotone in coverage and thresholds. A rule stays on at `standard` only when at least 80 percent of sampled findings were judged true after tightening; new rules without measured precision start as strict-only advisories (see [Precision](#precision)).
 - **Ratchet mode** freezes today's findings into a baseline, so only new debt fails the build.
 
@@ -105,11 +105,11 @@ Every run analyzes the project root. With no `PATHS`, only findings under the cu
 
 ### Rules
 
-- **complexity/**: nesting-weighted cognitive depth, nesting depth, function length, mutable-statement spans, boolean params, import fan-out.
+- **complexity/**: nesting-weighted cognitive depth, nesting depth, function length, parameter count, mutable-statement spans, boolean params, import fan-out.
 - **grep/**: generic names, homonym definitions across files, renamed and wildcard imports, runtime-built symbols, non-literal log messages, multiline arguments.
 - **slop/**: pass-through wrappers, redundant else blocks, declaration echoes, ordered step headings, redundant narration, filler and decorative dividers, deferral and hedging comments, commented-out code, not-implemented stubs, swallowed or double-reported errors, single-implementation abstractions, barrel files, field-copy literals.
 - **agent/**: file size budgets, stringly-typed APIs, missing boundary annotations, untyped error returns, catch-all matches, ambient global state, message-less assertions, ambiguous patch anchors, missing colocated tests, wall-clock sleeps in tests.
-- **custom/**: tree-sitter queries in `sloplint.toml` or separate files, with captures interpolated into messages, per-rule severity, and path globs. Each rule is bounded per file at 16,384 in-progress matches and 1,024 reported hits: a query that exceeds either cap reports `meta/custom-cap` for rules that are enabled and whose globs match the file, instead of returning partial results silently.
+- **custom/**: tree-sitter queries in `sloplint.toml` or separate files, with captures interpolated into messages, per-rule severity, optional `grammar` qualifiers, and path globs. Each rule is bounded per file at 16,384 in-progress matches and 1,024 reported hits: a query that exceeds either cap reports `meta/custom-cap` for rules that are enabled and whose globs match the file, instead of returning partial results silently.
 
 `slop/step-comment` and `slop/comment-noise` use parser-recognized comments on their own lines, not strings or trailing comments. They match syntax and wording, not intent. For example, `// Load the config` immediately before `loadConfig()` repeats the call. `// Load the config because retries are unsafe` adds a reason. Keep explanations, actionable notes, directives and required notices. For a framed caption, remove only the decoration.
 
@@ -153,7 +153,7 @@ Configuration and custom rule files are capped at 1 MiB per file (16 MiB total f
 
 Rule option names and values are validated even when a rule is disabled or filtered out. An invalid threshold or unknown option fails with exit `2`; changing strictness cannot hide the error. Rule cut points merge over the selected profile's defaults, so an override that breaks the order is rejected with the profile named in the message; invalid types, unknown keys and a zero cut point are rejected under every profile, including runs filtered to another rule.
 
-Project keys: `strictness`, `languages`, `mode`, `baseline`, `fail_on` (rung or `never`), `min_confidence` (`low|medium|high`), `fail_on_skipped` (default `false`), `exclude`, `extend_exclude`, `test_globs`, `bench_globs`, `example_globs`, `support_globs`, `entry_globs`, `data_globs`, `max_file_bytes`, `custom_rule_files`. Rule tables accept `level = "off"` or a rung, graded cut points `minor_at`, `major_at`, `critical_at`, `blocker_at` (each at least 1, non-decreasing in rung order), and every other option key of that rule's preset. For example, `[rules."grep/generic-name"]` accepts `names` to replace the built-in denylist. Custom rules accept `severity` as a rung and optional `confidence` (default `medium`).
+Project keys: `strictness`, `languages`, `mode`, `baseline`, `fail_on` (rung or `never`), `min_confidence` (`low|medium|high`), `fail_on_skipped` (default `false`), `exclude`, `extend_exclude`, `test_globs`, `bench_globs`, `example_globs`, `support_globs`, `entry_globs`, `data_globs`, `max_file_bytes`, `custom_rule_files`. Rule tables accept `level = "off"` or a rung, graded cut points `minor_at`, `major_at`, `critical_at`, `blocker_at` (each at least 1, non-decreasing in rung order), and every other option key of that rule's preset. For example, `[rules."grep/generic-name"]` accepts `names` to replace the built-in denylist. Custom rules accept `severity` as a rung, optional `confidence` (default `medium`), and optional `grammar` (for example `grammar = "tsx"` under `language = "typescript"`).
 
 Keep `max_file_bytes` at or below 16777216. The default is 2097152. A larger value fails with exit `2` and names the ceiling.
 
@@ -184,6 +184,8 @@ sloplint check --mode ratchet   # reports only findings absent from the baseline
 `complexity/nesting-depth` and `complexity/cognitive-depth` report the same site as two separate baseline entries. A snapshot written before both identities were recorded can miss one; rerun `sloplint baseline` to record both. A missing identity is reported as new debt and is never inferred from the recorded one.
 
 `sloplint baseline` replaces an existing regular file only if it matches the v1 baseline schema. A JSON check report or a baseline with extra fields causes exit 2 and leaves the file untouched. Choose a different `project.baseline` path to keep that file. Ratchet checks can still read v1 baselines with extra fields.
+
+A finding on a line longer than the 160-character preview is identified by the whole line, not the preview, so a rename past the preview counts as new debt. Baselines recorded before this rule can hold one ambiguous entry for two different names; rerun `sloplint baseline` to replace it. Entries for lines that fit the preview keep their fingerprints, so an unaffected baseline stays valid.
 
 The v1 format has no producer identifier. A file with exactly the same structure as a baseline, including `{"version":1,"findings":[]}`, qualifies for replacement regardless of its origin.
 
@@ -235,6 +237,8 @@ query = '''
   (#eq? @method "unwrap")) @match
 '''
 ```
+
+When a configured `language` spans multiple grammars (such as `typescript`, which covers both `typescript` and `tsx`), set `grammar = "tsx"` or `grammar = "typescript"` to target one grammar explicitly; omitting `grammar` compiles the query against all grammars of that language.
 
 Files named by `project.custom_rule_files` load even when hidden or gitignored. `project.exclude` and `project.extend_exclude` do not apply to custom rule files, and files under `.git/` are never loaded. An unreadable directory inside the selection fails the run. An absolute pattern, a pattern containing `..`, or a symlinked rule file is a configuration error.
 
@@ -293,7 +297,7 @@ For Swift, the rule follows a lone `@_exported import` through direct local depe
 
 A finding is true when a senior reviewer would ask for a change. The original 27 rules were measured on the same 15 corpora of real open-source code: a sample of their findings was counted as true, noise, or wrong. A rule stays on at `standard` only when at least 80 percent of its sampled findings are true after tightening. A rule below that bar is `Off` at minimal, basic, and standard and runs only at strict, at `info` with `low` confidence. `--min-confidence` and `--fail-on` decide what gates. Counts below are the pre-tightening samples from the per-rule reports.
 
-`complexity/function-length`, `slop/comment-noise`, `slop/commented-out-code`, `slop/deferral-comment`, `slop/hedging-comment`, `slop/not-implemented-stub`, `slop/redundant-else`, `slop/step-comment` and `agent/no-sleep-in-tests` have not yet been sampled on those corpora. All nine stay off through standard and report only `info` with `low` confidence at strict. Their regression fixtures establish behavior, not corpus precision.
+`complexity/function-length`, `complexity/param-count`, `slop/comment-noise`, `slop/commented-out-code`, `slop/deferral-comment`, `slop/hedging-comment`, `slop/not-implemented-stub`, `slop/redundant-else`, `slop/step-comment` and `agent/no-sleep-in-tests` have not yet been sampled on those corpora. All ten stay off through standard and report only `info` with `low` confidence at strict. Their regression fixtures establish behavior, not corpus precision.
 
 | Rule | Sampled | True | Noise | Wrong |
 |---|---|---|---|---|
@@ -359,10 +363,11 @@ than log-message evidence.
 Role shifts lower findings by role (K = keep, L1 = lower one rung, L2 = lower two rungs, O = off):
 
 | Rule | minimal | basic | standard | strict | conf | entry | test | support | bench | example | Predicate |
-|---|---|---|---|---|---|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|---|---|---|---|
 | complexity/cognitive-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Scores if/loop/catch with depth weight; flags iff score >= cut and max depth >= 2; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/nesting-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags control nesting depth >= cut; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/function-length | Off | Off | Off | info | low | K | L1 | K | L1 | K | Counts the code lines of a function body, from the line where the body starts to the last line of the function; flags iff the count >= cut. Signature lines above the body, blank lines, own-line comments, a leading Python or Starlark docstring and the lines of nested functions that span more than one line do not count. The strict cuts are 80/120/200/300 |
+| complexity/param-count | Off | Off | Off | info | low | L1 | O | L1 | O | O | Counts formal parameters of a function, excluding receiver bindings; flags iff the count >= cut. Skips forced interface, trait, and override signatures and overloads. The strict cuts are 6/8/11/15 |
 | complexity/mutable-span | Off | Off | Off | info | low | K | L1 | K | O | L1 | Flags bindings written on 2+ lines spanning >= cut lines. Writes count on the innermost binding of a name. In Logos the cutoffs rise to at least 30/45/60/90 lines |
 | complexity/boolean-params | Off | Off | Off | info | low | L1 | O | L1 | O | O | Flags exported functions with at least two boolean or boolean-defaulted parameters. Local Rust and TypeScript aliases count unless a nearer declaration shadows the name. Skips variadic and keyword-only parameters and overloads. |
 | complexity/import-fan-out | Off | Off | minor | major | medium | L1 | L1 | K | L1 | L1 | Counts distinct third-party package roots of module-scope imports; barrel reexport-only files skipped |
@@ -395,7 +400,7 @@ Role shifts lower findings by role (K = keep, L1 = lower one rung, L2 = lower tw
 | agent/no-sleep-in-tests | Off | Off | Off | info | low | O | K | K | O | O | Flags [recognized sleep calls](docs/just-good-practices.md#wait-for-completion-in-tests) only in test or support roles; excludes known zero delays, ambiguous bindings, and recognized Go synctest callbacks. Duration and alias handling follow each runtime; see [language limits](docs/just-good-practices.md) |
 | agent/stringly-api | Off | Off | Off | info | low | L1 | O | L1 | O | O | Flags runs of >= 3 same-kind stringly params (4 to deny); runs break on kind change or defaulted params. In JavaScript a complete set of explicit JSDoc parameter types can establish a run. |
 | agent/typed-error-boundary | Off | Off | Off | info | low | O | O | O | O | O | Flags broad errors in public signatures. Checks Rust error types, Zig error sets, Swift throws, Java Exception or Throwable, Nim raises clauses, OCaml result error slots, and Scala Either left types. For TypeScript and TSX, a local union must place the broad Error argument in the error field of its unsuccessful branch. |
-| agent/unique-patch-anchors | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags 8-line (6 strict) blocks repeated >= 3 times inside function bodies. In Logos the minimum rises to 5 repeats |
+| agent/unique-patch-anchors | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags 8-line (6 strict) blocks repeated >= 3 times inside function bodies. Each window needs 3 lines of at least 8 non-space characters; an explicit `window = 2` needs both of its lines, so it can now report two-line blocks where it used to report nothing. In Logos the minimum rises to 5 repeats |
 | meta/parse-error | minor | minor | minor | minor | high | K | K | K | K | K | Syntax errors, partial parse recovery, and parse-budget timeouts |
 | meta/custom-cap | major | major | major | major | high | K | K | K | K | K | Custom-query hits over the per-file work cap; results are partial |
 | meta/invalid-suppression | major | major | major | major | high | K | K | K | K | K | Suppression directives that name unknown rules or lack a reason |
