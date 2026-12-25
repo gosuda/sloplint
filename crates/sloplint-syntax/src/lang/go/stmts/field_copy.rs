@@ -53,7 +53,7 @@ pub(crate) fn go_struct_lit_with_origin<'s>(
         && let Some(resolved) = resolve_source(cx, n, src_name)
     {
         if let (Some(bind_ty), Some(lit_ty)) = (resolved.ty, child_by_field(n, "type"))
-            && same_declared_type(cx, bind_ty, lit_ty)
+            && same_declared_type(cx, bind_ty, lit_ty, n.start_byte())
         {
             return None;
         }
@@ -477,15 +477,52 @@ fn unwrap_nominal_type(mut node: Node<'_>, allow_pointer: bool) -> Option<Node<'
     .then_some(node)
 }
 
-fn same_declared_type(cx: &Cx<'_, '_>, bind_ty: Node<'_>, lit_ty: Node<'_>) -> bool {
+fn type_declares_name(cx: &Cx<'_, '_>, decl: Node<'_>, name: &str) -> bool {
+    named_children(decl).into_iter().any(|spec| {
+        matches!(spec.kind(), "type_spec" | "type_alias")
+            && child_by_field(spec, "name").is_some_and(|node| text(cx, node) == name)
+    })
+}
+
+fn local_type_shadows(cx: &Cx<'_, '_>, name: &str, at: usize) -> bool {
+    cx.levels.iter().any(|level| {
+        let Some((_, earlier)) = level.split_last() else {
+            return false;
+        };
+        earlier.iter().any(|sibling| {
+            sibling.kind() == "type_declaration"
+                && sibling
+                    .parent()
+                    .is_some_and(|parent| parent.kind() != "source_file")
+                && sibling.end_byte() <= at
+                && type_declares_name(cx, *sibling, name)
+        })
+    })
+}
+
+fn unqualified_nominal_name<'s>(cx: &Cx<'_, 's>, node: Node<'_>) -> Option<&'s str> {
+    match node.kind() {
+        "type_identifier" => Some(text(cx, node)),
+        "generic_type" => child_by_field(node, "type")
+            .filter(|name| name.kind() == "type_identifier")
+            .map(|name| text(cx, name)),
+        _ => None,
+    }
+}
+
+fn same_declared_type(cx: &Cx<'_, '_>, bind_ty: Node<'_>, lit_ty: Node<'_>, at: usize) -> bool {
     let Some(lhs) = unwrap_nominal_type(bind_ty, true) else {
         return false;
     };
     let Some(rhs) = unwrap_nominal_type(lit_ty, false) else {
         return false;
     };
-    text(cx, lhs)
+    if !text(cx, lhs)
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .eq(text(cx, rhs).chars().filter(|ch| !ch.is_whitespace()))
+    {
+        return false;
+    }
+    unqualified_nominal_name(cx, rhs).is_none_or(|name| !local_type_shadows(cx, name, at))
 }

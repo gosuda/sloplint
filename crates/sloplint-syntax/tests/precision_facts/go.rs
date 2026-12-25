@@ -636,6 +636,12 @@ return pkgB.Row{A: a.A, B: a.B, C: a.C, D: a.D},\n\
 Box[string]{A: b.A, B: b.B, C: b.C, D: b.D},\n\
 pkgA.Row{A: a.A, B: a.B, C: a.C, D: a.D},\n\
 Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
+}\n\
+func LocalTypeShadowsPackage(r Row) {\n\
+if true {\n\
+type Row struct{ A, B, C, D int }\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D}\n\
+}\n\
 }\n";
     let analysis = facts_of(source);
     assert!(
@@ -645,7 +651,7 @@ Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
     );
     assert_eq!(
         analysis.facts.field_copies.len(),
-        4,
+        5,
         "same-type rebuilds are suppressed while cross-type and distinct generic/qualified copies remain: {:?}",
         analysis.facts.field_copies
     );
@@ -667,6 +673,7 @@ Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
             (14, Some(CopyOrigin::Receiver)),
             (17, Some(CopyOrigin::NonReceiver)),
             (18, Some(CopyOrigin::NonReceiver)),
+            (25, Some(CopyOrigin::NonReceiver)),
         ]
     );
 }
