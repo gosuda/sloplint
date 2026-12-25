@@ -262,7 +262,7 @@ fn closure_meta<'s>(cx: &Cx<'_, 's>, n: Node<'_>, parent: Node<'_>) -> ClosureMe
         forced,
         entry: name == "main" && odin_package_is_main(cx),
         region: odin_attribute(cx, parent, "test")
-            .map(|attr| attributed_region(cx.src, n, Some(attr), CodeRole::Test)),
+            .map(|attr| attributed_region(n, Some(attr), CodeRole::Test)),
         doc,
         doc_pos,
     }

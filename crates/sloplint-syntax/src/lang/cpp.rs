@@ -129,7 +129,7 @@ impl LangHooks for CppHooks {
                 is_deprecated: false,
                 is_decorated: false,
                 is_trait_item: false,
-                region: Some(region_of(cx.src, n, CodeRole::Test)),
+                region: Some(region_of(n, CodeRole::Test)),
                 receiver: None,
                 params: Vec::new(),
                 return_type: None,
@@ -193,7 +193,7 @@ impl LangHooks for CppHooks {
             is_deprecated: false,
             is_decorated: false,
             is_trait_item: false,
-            region: test_macro.then(|| region_of(cx.src, n, CodeRole::Test)),
+            region: test_macro.then(|| region_of(n, CodeRole::Test)),
             receiver: None,
             params: c_family::params(
                 cx,

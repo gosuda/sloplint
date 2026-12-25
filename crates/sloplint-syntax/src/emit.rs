@@ -1,3 +1,4 @@
+mod column_index;
 mod comments;
 mod regions;
 
@@ -9,6 +10,7 @@ use sloplint_core::facts::{
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 
+pub(crate) use column_index::Columns;
 pub(crate) use regions::{attributed_region, region_of};
 
 use crate::hooks::{Container, FunctionHead, ShadowKind, is_directive_segment, narrow, pos_of};
@@ -74,7 +76,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             self.push_container(node.id(), container);
         }
         if let Some(role) = region {
-            self.push_region(attributed_region(self.src, node, leading, role));
+            self.push_region(attributed_region(node, leading, role));
         }
     }
 
