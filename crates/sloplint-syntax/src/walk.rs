@@ -8,6 +8,7 @@ use sloplint_core::role::{CodeRole, RoleRegion};
 use sloplint_core::suppress::CommentText;
 use tree_sitter::Node;
 
+use crate::emit::Columns;
 use crate::hooks::{
     ChainRoots, Container, Cx, FileNameSets, LangHooks, MemberStates, narrow, pos_of,
 };
@@ -53,6 +54,7 @@ impl LangSpec {
             lang: self.lang,
             collect_facts,
             facts: empty_facts(input, self.lang),
+            columns: Columns::default(),
             function_references: Vec::new(),
             comments: Vec::new(),
             fn_stack: Vec::new(),
@@ -131,6 +133,7 @@ pub(crate) struct WalkState<'s, 'a, 't> {
     pub lang: Lang,
     pub collect_facts: bool,
     pub facts: FileFacts<'s>,
+    pub columns: Columns,
     pub function_references: Vec<sloplint_core::facts::FunctionReference<'s>>,
     pub comments: Vec<CommentText<'s>>,
     pub fn_stack: Vec<FnFrame<'s>>,
@@ -353,7 +356,7 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         }
         let marker = self.hooks.call_marker(node, &self.make_cx());
         if let Some(role) = marker {
-            self.push_region(crate::hooks::region_of(self.src, node, role));
+            self.push_region(crate::hooks::region_of(node, role));
         }
         self.push_call(node);
         let blocking_sleep = self.hooks.blocking_sleep(node, &self.make_cx());
@@ -558,6 +561,9 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
     }
 
     pub(crate) fn push_region(&mut self, region: RoleRegion) {
+        let region = self
+            .columns
+            .characters(self.src, &self.facts.line_starts, region);
         self.facts.regions.push(region);
     }
 

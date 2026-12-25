@@ -178,7 +178,7 @@ impl LangHooks for RubyHooks {
             is_deprecated: false,
             is_decorated: false,
             is_trait_item: false,
-            region: tested.then(|| region_of(cx.src, n, CodeRole::Test)),
+            region: tested.then(|| region_of(n, CodeRole::Test)),
             receiver: None,
             params,
             return_type: None,

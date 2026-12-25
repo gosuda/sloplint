@@ -305,9 +305,8 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         is_deprecated: false,
         is_decorated: false,
         is_trait_item: false,
-        region: tested.then(|| {
-            attributed_region(cx.src, n, first_of_kind(n, &["modifiers"]), CodeRole::Test)
-        }),
+        region: tested
+            .then(|| attributed_region(n, first_of_kind(n, &["modifiers"]), CodeRole::Test)),
         receiver: None,
         params: params(cx, n),
         return_type: return_type(cx, n),

@@ -239,7 +239,11 @@ fn rejects_malformed_patterns() {
 }
 
 fn segment_vec(min: usize, max: usize) -> impl Strategy<Value = Vec<String>> {
-    proptest::collection::vec("[a-z][a-z0-9]{0,5}", min..max)
+    proptest::collection::vec(
+        "[a-z][a-z0-9]{0,5}"
+            .prop_filter("`new` is the call-kind prefix", |segment| segment != "new"),
+        min..max,
+    )
 }
 
 proptest! {

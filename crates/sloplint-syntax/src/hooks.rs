@@ -17,7 +17,9 @@ pub(crate) use crate::header_comments::{is_directive_segment, preceding_comments
 use crate::shadow::MatchStep;
 pub(crate) use crate::shapes::{binary_concat, binary_operands, string_arg_shape};
 pub(crate) use source_text::{last_segment, slice, strip_quotes, text, trimmed};
-pub(crate) use tree::{any_preceding, earliest_preceding, ident_root, sole_call_id, spine_has_call};
+pub(crate) use tree::{
+    any_preceding, earliest_preceding, ident_root, sole_call_id, spine_has_call,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShadowKind {

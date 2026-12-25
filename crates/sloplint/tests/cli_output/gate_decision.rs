@@ -48,8 +48,12 @@ fn sloplint(cwd: &Path, args: &[&str]) -> Output {
 
 fn json(cwd: &Path, args: &[&str]) -> (Output, Document) {
     let out = sloplint(cwd, args);
-    let doc: Document = sonic_rs::from_slice(&out.stdout)
-        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {}", String::from_utf8_lossy(&out.stdout)));
+    let doc: Document = sonic_rs::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout is not JSON ({e}): {}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    });
     (out, doc)
 }
 
@@ -58,7 +62,10 @@ fn exit_code(out: &Output) -> i32 {
 }
 
 fn verdict(out: &Output, doc: &Document) -> (i32, bool) {
-    let decision = doc.decision.as_ref().expect("v2 report carries a decision");
+    let decision = doc
+        .decision
+        .as_ref()
+        .expect("v2 report carries a decision");
     assert_eq!(doc.version, 2, "decision reports require --json-version 2");
     (exit_code(out), decision.failed)
 }
@@ -110,9 +117,18 @@ fn json_v1_has_no_decision_record() {
         doc.decision.is_none(),
         "version 1 bytes carry no decision record"
     );
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !String::from_utf8_lossy(&out.stdout).contains("\"decision\""),
-        "version 1 output must not name the decision field"
+        !stdout.contains("\"decision\""),
+        "version 1 output must not name the decision field: {stdout}"
+    );
+    assert!(
+        !stdout.contains("\"owner\""),
+        "ordinary JSON findings must omit null owner fields: {stdout}"
+    );
+    assert!(
+        !stdout.contains("\"identity\""),
+        "JSON findings must not leak internal identity text: {stdout}"
     );
 }
 
@@ -127,6 +143,11 @@ fn json_v2_records_the_gate_decision() {
     assert_eq!(decision.skip_policy, "off");
     assert_eq!(decision.qualifying_findings, 1);
     assert_eq!(decision.gating_skips, 0);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !stdout.contains("\"owner\"") && !stdout.contains("\"identity\""),
+        "v2 findings keep the clean wire contract: {stdout}"
+    );
     let (code, failed) = verdict(&out, &doc);
     assert_eq!(code, 1, "exit code");
     assert!(failed, "recorded decision must agree with exit 1");
@@ -137,12 +158,7 @@ fn json_v2_min_confidence_high_passes() {
     let tmp = project(&[("lib.rs", ECHO_LIB.as_bytes())]);
     let (out, doc) = check_v2(
         tmp.path(),
-        &[
-            "--fail-on",
-            "minor",
-            "--min-confidence",
-            "high",
-        ],
+        &["--fail-on", "minor", "--min-confidence", "high"],
     );
     let decision = doc.decision.as_ref().expect("decision record");
     assert_eq!(decision.min_confidence, "high");
@@ -155,10 +171,7 @@ fn json_v2_min_confidence_high_passes() {
 #[test]
 fn json_v2_fail_on_never_with_gating_skip_fails() {
     let tmp = project(&[("bad.py", b"\xff\xfe not utf-8\n")]);
-    let (out, doc) = check_v2(
-        tmp.path(),
-        &["--fail-on", "never", "--fail-on-skipped"],
-    );
+    let (out, doc) = check_v2(tmp.path(), &["--fail-on", "never", "--fail-on-skipped"]);
     let decision = doc.decision.as_ref().expect("decision record");
     assert_eq!(decision.fail_on, "never");
     assert_eq!(decision.skip_policy, "all");
