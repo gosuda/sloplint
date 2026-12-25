@@ -68,7 +68,7 @@ fn project_lines(project: &ProjectConfig) -> Vec<String> {
         format!("languages = {}", array(&project.languages)),
         commented(
             &format!("mode = {}", quote(mode_name(project.mode))),
-            "# \"threshold\" | \"ratchet\"",
+            "# \"threshold\" | \"ratchet\" | \"ratchet-severity\"",
         ),
         format!("baseline = {}", quote(&project.baseline)),
         commented(
@@ -124,6 +124,7 @@ fn mode_name(mode: Mode) -> &'static str {
     match mode {
         Mode::Threshold => "threshold",
         Mode::Ratchet => "ratchet",
+        Mode::RatchetSeverity => "ratchet-severity",
     }
 }
 
