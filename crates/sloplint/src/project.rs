@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use globset::GlobSet;
 use ignore::WalkBuilder;
-use serde::{Deserialize, Serialize};
-use sloplint_core::config::{Config, ConfigError, Mode, Strictness, parse_config};
+use serde::Deserialize;
+use sloplint_core::config::{
+    Config, ConfigError, Mode, Strictness, finish_config, parse_config_deferred,
+};
 use sloplint_core::finding::Confidence;
 use sloplint_core::text::normalize_rel_path;
 use sloplint_core::{CustomRuleSpec, FailOn};
@@ -63,11 +65,6 @@ struct PeekProject {
 struct CustomRuleFile {
     #[serde(default)]
     custom_rules: Vec<CustomRuleSpec>,
-}
-
-#[derive(Serialize)]
-struct CustomFragment<'a> {
-    custom_rules: &'a [CustomRuleSpec],
 }
 
 pub fn locate(
@@ -145,14 +142,9 @@ pub fn load(location: &Location, overrides: Overrides) -> Result<Loaded, RunErro
         }
     };
     let custom_sources = read_custom_sources(&location.root, &custom_rule_patterns(&main))?;
-    let mut specs = Vec::new();
-    for (rel, text) in &custom_sources {
-        let file: CustomRuleFile =
-            toml::from_str(text).map_err(|error| ConfigError::from_toml(rel, text, &error))?;
-        specs.extend(file.custom_rules);
-    }
-    let combined = combine(main, &specs, &origin)?;
-    let mut config = parse_config(&combined, &origin)?;
+    let mut config = parse_config_deferred(&main, &origin)?;
+    merge_custom_rules(&mut config, &custom_sources)?;
+    finish_config(&config, &origin)?;
     if let Some(strictness) = overrides.strictness {
         config.project.strictness = strictness;
     }
@@ -485,18 +477,30 @@ fn has_dir_symlink(root: &Path, candidate: &Path) -> Result<bool, (PathBuf, io::
     Ok(false)
 }
 
-fn combine(main: String, specs: &[CustomRuleSpec], origin: &str) -> Result<String, ConfigError> {
-    if specs.is_empty() {
-        return Ok(main);
+fn merge_custom_rules(
+    config: &mut Config,
+    sources: &[(String, String)],
+) -> Result<(), ConfigError> {
+    let mut origins: BTreeMap<String, String> = config
+        .custom_rules
+        .iter()
+        .map(|spec| (spec.id.clone(), CONFIG_FILE.to_string()))
+        .collect();
+    for (rel, text) in sources {
+        let file: CustomRuleFile =
+            toml::from_str(text).map_err(|error| ConfigError::from_toml(rel, text, &error))?;
+        for spec in file.custom_rules {
+            if let Some(previous) = origins.get(&spec.id) {
+                return Err(ConfigError::CustomRule {
+                    id: spec.id.clone(),
+                    message: format!("{previous} and {rel} both define this id"),
+                });
+            }
+            origins.insert(spec.id.clone(), rel.clone());
+            config.custom_rules.push(spec);
+        }
     }
-    let fragment = toml::to_string(&CustomFragment {
-        custom_rules: specs,
-    })
-    .map_err(|error| ConfigError::Toml {
-        origin: origin.to_string(),
-        message: error.to_string(),
-    })?;
-    Ok(format!("{main}\n{fragment}"))
+    Ok(())
 }
 
 fn read_custom_file(path: &Path) -> io::Result<Vec<u8>> {
