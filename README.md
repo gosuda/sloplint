@@ -105,7 +105,7 @@ Every run analyzes the project root. With no `PATHS`, only findings under the cu
 
 ### Rules
 
-- **complexity/**: nesting-weighted cognitive depth, nesting depth, mutable-statement spans, boolean params, import fan-out.
+- **complexity/**: nesting-weighted cognitive depth, nesting depth, function length, mutable-statement spans, boolean params, import fan-out.
 - **grep/**: generic names, homonym definitions across files, renamed and wildcard imports, runtime-built symbols, non-literal log messages, multiline arguments.
 - **slop/**: pass-through wrappers, redundant else blocks, declaration echoes, ordered step headings, redundant narration, filler and decorative dividers, deferral and hedging comments, commented-out code, not-implemented stubs, swallowed or double-reported errors, single-implementation abstractions, barrel files, field-copy literals.
 - **agent/**: file size budgets, stringly-typed APIs, missing boundary annotations, untyped error returns, catch-all matches, ambient global state, message-less assertions, ambiguous patch anchors, missing colocated tests, wall-clock sleeps in tests.
@@ -291,7 +291,7 @@ For Swift, the rule follows a lone `@_exported import` through direct local depe
 
 A finding is true when a senior reviewer would ask for a change. The original 27 rules were measured on the same 15 corpora of real open-source code: a sample of their findings was counted as true, noise, or wrong. A rule stays on at `standard` only when at least 80 percent of its sampled findings are true after tightening. A rule below that bar is `Off` at minimal, basic, and standard and runs only at strict, at `info` with `low` confidence. `--min-confidence` and `--fail-on` decide what gates. Counts below are the pre-tightening samples from the per-rule reports.
 
-`slop/comment-noise`, `slop/commented-out-code`, `slop/deferral-comment`, `slop/hedging-comment`, `slop/not-implemented-stub`, `slop/redundant-else`, `slop/step-comment` and `agent/no-sleep-in-tests` have not yet been sampled on those corpora. All eight stay off through standard and report only `info` with `low` confidence at strict. Their regression fixtures establish behavior, not corpus precision.
+`complexity/function-length`, `slop/comment-noise`, `slop/commented-out-code`, `slop/deferral-comment`, `slop/hedging-comment`, `slop/not-implemented-stub`, `slop/redundant-else`, `slop/step-comment` and `agent/no-sleep-in-tests` have not yet been sampled on those corpora. All nine stay off through standard and report only `info` with `low` confidence at strict. Their regression fixtures establish behavior, not corpus precision.
 
 | Rule | Sampled | True | Noise | Wrong |
 |---|---|---|---|---|
@@ -335,15 +335,15 @@ The rule reference also identifies predicates that apply only to certain languag
 
 | Language | Excluded rules |
 |---|---|
-| Alloy | `complexity/cognitive-depth`, `complexity/nesting-depth`, `grep/homonym-definitions`, `slop/passthrough-wrapper`, `agent/colocated-tests`, `agent/unique-patch-anchors` |
+| Alloy | `complexity/cognitive-depth`, `complexity/function-length`, `complexity/nesting-depth`, `grep/homonym-definitions`, `slop/passthrough-wrapper`, `agent/colocated-tests`, `agent/unique-patch-anchors` |
 | Dafny | `complexity/mutable-span`, `grep/homonym-definitions`, `agent/colocated-tests`, `agent/stringly-api` |
 | Go | `agent/catch-all-match` |
 | Lean | `grep/contiguous-log-literal`, `grep/no-wildcard-import`, `agent/catch-all-match`, `agent/stringly-api` |
 | LoGOs | `grep/homonym-definitions`, `slop/passthrough-wrapper`, `agent/ambient-global-state` |
 | Nim | `grep/homonym-definitions`, `grep/no-wildcard-import` |
-| Quint | `complexity/cognitive-depth`, `complexity/nesting-depth`, `grep/no-rename-import`, `grep/no-wildcard-import`, `agent/ambient-global-state`, `agent/unique-patch-anchors` |
+| Quint | `complexity/cognitive-depth`, `complexity/function-length`, `complexity/nesting-depth`, `grep/no-rename-import`, `grep/no-wildcard-import`, `agent/ambient-global-state`, `agent/unique-patch-anchors` |
 | Racket | `slop/echo-comment`, `agent/file-token-budget` |
-| TLA+ | `complexity/cognitive-depth`, `complexity/nesting-depth`, `grep/contiguous-log-literal`, `grep/generic-name`, `grep/homonym-definitions`, `slop/echo-comment`, `agent/colocated-tests`, `agent/unique-patch-anchors` |
+| TLA+ | `complexity/cognitive-depth`, `complexity/function-length`, `complexity/nesting-depth`, `grep/contiguous-log-literal`, `grep/generic-name`, `grep/homonym-definitions`, `slop/echo-comment`, `agent/colocated-tests`, `agent/unique-patch-anchors` |
 
 For LoGOs, `agent/catch-all-match` checks type switches on a named parameter of a closed union declared in the same file. It skips open interfaces and switch expressions.
 
@@ -360,6 +360,7 @@ Role shifts lower findings by role (K = keep, L1 = lower one rung, L2 = lower tw
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | complexity/cognitive-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Scores if/loop/catch with depth weight; flags iff score >= cut and max depth >= 2; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/nesting-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags control nesting depth >= cut; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
+| complexity/function-length | Off | Off | Off | info | low | K | L1 | K | L1 | K | Counts the code lines of a function body, from the line where the body starts to the last line of the function; flags iff the count >= cut. Signature lines above the body, blank lines, own-line comments, a leading Python or Starlark docstring and the lines of nested functions that span more than one line do not count. The strict cuts are 80/120/200/300 |
 | complexity/mutable-span | Off | Off | Off | info | low | K | L1 | K | O | L1 | Flags bindings written on 2+ lines spanning >= cut lines. Writes count on the innermost binding of a name. In Logos the cutoffs rise to at least 30/45/60/90 lines |
 | complexity/boolean-params | Off | Off | Off | info | low | L1 | O | L1 | O | O | Flags exported functions with at least two boolean or boolean-defaulted parameters. Local Rust and TypeScript aliases count unless a nearer declaration shadows the name. Skips variadic and keyword-only parameters and overloads. |
 | complexity/import-fan-out | Off | Off | minor | major | medium | L1 | L1 | K | L1 | L1 | Counts distinct third-party package roots of module-scope imports; barrel reexport-only files skipped |
