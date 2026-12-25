@@ -270,6 +270,27 @@ fn audit_selector_keeps_an_unselected_operand_silent() {
 }
 
 #[test]
+fn audit_selector_stays_filtered_when_its_ordinary_rule_is_disabled() {
+    let (_tmp, root) = tempdir();
+    write(
+        &root,
+        "sloplint.toml",
+        "[rules.\"slop/echo-comment\"]\nlevel = \"off\"\n",
+    );
+    write(&root, "src/lib.rs", SETTLE_DECL);
+    let options = RunOptions {
+        rule_filter: audit_selector(&["meta/unused-suppression", "slop/echo-comment"]),
+        ..standard(&root)
+    };
+    let report = run_ok(&options);
+    assert!(
+        unused_messages(&report).is_empty(),
+        "a selected ordinary rule makes the selector mixed even when disabled: {:?}",
+        unused_messages(&report)
+    );
+}
+
+#[test]
 fn audit_selector_keeps_a_disabled_operand_silent() {
     let (_tmp, root) = tempdir();
     write(
