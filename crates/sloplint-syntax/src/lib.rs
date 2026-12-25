@@ -162,16 +162,7 @@ pub fn analyze<'s>(
     input: &FileInput<'s>,
     custom: &'s CustomRules,
 ) -> Analysis<'s> {
-    analyze_with_filter(parsers, input, custom, &|_| true)
-}
-
-pub fn analyze_with_filter<'s>(
-    parsers: &mut Parsers<'_>,
-    input: &FileInput<'s>,
-    custom: &'s CustomRules,
-    eligible: &dyn Fn(usize) -> bool,
-) -> Analysis<'s> {
-    analyze_file(parsers, input, custom, eligible).0
+    analyze_file(parsers, input, custom).0
 }
 
 pub type SwiftScopes = Box<[(usize, Box<str>)]>;
@@ -188,16 +179,7 @@ pub fn analyze_project_file<'s>(
     input: &FileInput<'s>,
     custom: &'s CustomRules,
 ) -> ProjectAnalysis<'s> {
-    analyze_project_file_with_filter(parsers, input, custom, &|_| true)
-}
-
-pub fn analyze_project_file_with_filter<'s>(
-    parsers: &mut Parsers<'_>,
-    input: &FileInput<'s>,
-    custom: &'s CustomRules,
-    eligible: &dyn Fn(usize) -> bool,
-) -> ProjectAnalysis<'s> {
-    let (analysis, tree) = analyze_file(parsers, input, custom, eligible);
+    let (analysis, tree) = analyze_file(parsers, input, custom);
     let mut world = WorldFacts::from_facts(&analysis.facts);
     let facts = &analysis.facts;
     let mut swift_scopes = SwiftScopes::default();
@@ -230,14 +212,13 @@ fn analyze_file<'s>(
     parsers: &mut Parsers<'_>,
     input: &FileInput<'s>,
     custom: &'s CustomRules,
-    eligible: &dyn Fn(usize) -> bool,
 ) -> (Analysis<'s>, Option<Tree>) {
     let deadline = Instant::now() + PARSE_BUDGET;
     let Some((tree, synthetic)) = parsers.parse(input.lang, input.source, deadline) else {
         return (timeout_analysis(input), None);
     };
     if tree.root_node().has_error() {
-        return retry_analysis(parsers, input, &tree, custom, eligible, deadline);
+        return retry_analysis(parsers, input, &tree, custom, deadline);
     }
     if let Some(pos) = context_error(input.lang, input.source, &tree) {
         return (
@@ -246,9 +227,7 @@ fn analyze_file<'s>(
         );
     }
     (
-        clean_analysis(
-            parsers, input, input.lang, &tree, &synthetic, custom, eligible,
-        ),
+        clean_analysis(parsers, input, input.lang, &tree, &synthetic, custom),
         matches!(
             input.lang,
             Lang::Swift | Lang::Dafny | Lang::Logos | Lang::Go | Lang::ObjC
@@ -276,7 +255,6 @@ fn retry_analysis<'s>(
     input: &FileInput<'s>,
     tree: &Tree,
     custom: &'s CustomRules,
-    eligible: &dyn Fn(usize) -> bool,
     deadline: Instant,
 ) -> (Analysis<'s>, Option<Tree>) {
     for &fallback in input.lang.parse_fallbacks(input.path) {
@@ -291,17 +269,15 @@ fn retry_analysis<'s>(
                 );
             }
             return (
-                clean_analysis(
-                    parsers, input, fallback, &retried, &synthetic, custom, eligible,
-                ),
+                clean_analysis(parsers, input, fallback, &retried, &synthetic, custom),
                 (fallback == Lang::ObjC).then_some(retried),
             );
         }
     }
     let rescued = if input.lang == Lang::Lean {
-        lean_recovery::rescue(parsers, input, tree, custom, eligible, deadline)
+        lean_recovery::rescue(parsers, input, tree, custom, deadline)
     } else {
-        rescue_analysis(parsers, input, input.lang, tree, custom, eligible, deadline)
+        rescue_analysis(parsers, input, input.lang, tree, custom, deadline)
     };
     if let Some(rescued) = rescued {
         return (rescued, None);
@@ -345,7 +321,6 @@ fn rescue_analysis<'s>(
     lang: Lang,
     first_tree: &Tree,
     custom: &'s CustomRules,
-    eligible: &dyn Fn(usize) -> bool,
     deadline: Instant,
 ) -> Option<Analysis<'s>> {
     let first_pos = first_error_pos(first_tree.root_node())?;
@@ -374,8 +349,7 @@ fn rescue_analysis<'s>(
             if tree.root_node().named_child_count() == 0 {
                 return None;
             }
-            let mut analysis =
-                clean_analysis(parsers, input, lang, &tree, &synthetic, custom, eligible);
+            let mut analysis = clean_analysis(parsers, input, lang, &tree, &synthetic, custom);
             merge_comments(parsers, input, first_tree, &mut analysis);
             analysis.parse_error = Some(first_pos);
             analysis.partial = true;
@@ -457,12 +431,11 @@ fn clean_analysis<'s>(
     tree: &Tree,
     synthetic: &[Range<usize>],
     custom: &'s CustomRules,
-    eligible: &dyn Fn(usize) -> bool,
 ) -> Analysis<'s> {
     let hooks = lang::hooks_for(parsed_as, input.path, parsers.ocaml_interfaces);
     let walked = spec(parsed_as).walk(hooks, input, tree.root_node());
     let CustomHits { hits, capped } =
-        custom.run_filtered(tree, input.source, parsed_as, synthetic, eligible);
+        custom.run(tree, input.source, parsed_as, synthetic, input.path);
     Analysis {
         facts: walked.facts,
         comments: walked.comments,
@@ -538,7 +511,6 @@ mod tests {
             &input,
             &tree,
             &NO_CUSTOM,
-            &|_| true,
             Instant::now(),
         );
         assert!(

@@ -81,38 +81,6 @@ pub fn validate_custom_rule_spec(
     Ok(())
 }
 
-pub fn custom_options(spec: &CustomRuleSpec) -> toml::Table {
-    let mut options = toml::Table::new();
-    options.insert(
-        "language".to_string(),
-        toml::Value::String(spec.language.clone()),
-    );
-    if let Some(grammar) = &spec.grammar {
-        options.insert("grammar".to_string(), toml::Value::String(grammar.clone()));
-    }
-    options.insert(
-        "include".to_string(),
-        toml::Value::Array(
-            spec.include
-                .iter()
-                .cloned()
-                .map(toml::Value::String)
-                .collect(),
-        ),
-    );
-    options.insert(
-        "exclude".to_string(),
-        toml::Value::Array(
-            spec.exclude
-                .iter()
-                .cloned()
-                .map(toml::Value::String)
-                .collect(),
-        ),
-    );
-    options
-}
-
 fn valid_id(id: &str) -> bool {
     let Some(rest) = id.strip_prefix("custom/") else {
         return false;
@@ -233,12 +201,40 @@ pub(crate) struct CustomEntry {
     pub(crate) fix: String,
     pub(crate) level: Level,
     pub(crate) confidence: Confidence,
+}
+
+pub(crate) fn entries(config: &Config) -> Vec<CustomEntry> {
+    config
+        .custom_rules
+        .iter()
+        .map(|spec| CustomEntry {
+            id: spec.id.as_str().into(),
+            message: spec.message.clone(),
+            why: spec.why.clone(),
+            fix: spec.fix.clone(),
+            level: custom_level(config, spec),
+            confidence: spec.confidence,
+        })
+        .collect()
+}
+
+/// The files one custom rule runs on. The query runner asks before it starts a
+/// query, so every hit it returns is already inside the rule's paths.
+pub struct CustomPaths {
     include: Option<GlobSet>,
     exclude: Option<GlobSet>,
 }
 
-impl CustomEntry {
-    pub(crate) fn matches_path(&self, rel_path: &str) -> bool {
+impl CustomPaths {
+    /// `index` is the rule's position in `custom_rules`, used to name a bad glob.
+    pub fn new(index: usize, spec: &CustomRuleSpec) -> Result<CustomPaths, ConfigError> {
+        Ok(CustomPaths {
+            include: compile(&spec.include, &format!("custom_rules[{index}].include"))?,
+            exclude: compile(&spec.exclude, &format!("custom_rules[{index}].exclude"))?,
+        })
+    }
+
+    pub fn admits(&self, rel_path: &str) -> bool {
         self.include
             .as_ref()
             .is_none_or(|set| set.is_match(rel_path))
@@ -247,30 +243,6 @@ impl CustomEntry {
                 .as_ref()
                 .is_none_or(|set| !set.is_match(rel_path))
     }
-
-    pub(crate) fn severity_at(&self, rel_path: &str) -> Option<Severity> {
-        if !self.matches_path(rel_path) {
-            return None;
-        }
-        self.level.rung()
-    }
-}
-
-pub(crate) fn entries(config: &Config) -> Result<Vec<CustomEntry>, ConfigError> {
-    let mut out = Vec::new();
-    for (index, spec) in config.custom_rules.iter().enumerate() {
-        out.push(CustomEntry {
-            id: spec.id.as_str().into(),
-            message: spec.message.clone(),
-            why: spec.why.clone(),
-            fix: spec.fix.clone(),
-            level: custom_level(config, spec),
-            confidence: spec.confidence,
-            include: compile(&spec.include, &format!("custom_rules[{index}].include"))?,
-            exclude: compile(&spec.exclude, &format!("custom_rules[{index}].exclude"))?,
-        });
-    }
-    Ok(out)
 }
 
 fn compile(patterns: &[String], key: &str) -> Result<Option<GlobSet>, ConfigError> {

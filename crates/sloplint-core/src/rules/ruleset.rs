@@ -113,7 +113,7 @@ impl RuleSet {
             graded,
             active,
             filter: filter.clone(),
-            custom: custom::entries(config)?,
+            custom: custom::entries(config),
         };
         let custom_levels: Vec<(String, Level)> = set
             .custom
@@ -213,15 +213,6 @@ impl RuleSet {
             .collect()
     }
 
-    /// True when the indexed custom rule is enabled in configuration and its
-    /// path globs match `rel_path`. Output `--rule` selectors are ignored so
-    /// cached per-file results remain reusable across selector invocations.
-    pub fn custom_eligible_at(&self, index: usize, rel_path: &str) -> bool {
-        self.custom
-            .get(index)
-            .is_some_and(|entry| entry.severity_at(rel_path).is_some())
-    }
-
     pub fn custom_findings(&self, facts: &FileFacts<'_>, hits: &[CustomHit<'_>]) -> Vec<Finding> {
         let mut out = Vec::new();
         for hit in hits {
@@ -231,7 +222,7 @@ impl RuleSet {
             else {
                 continue;
             };
-            let Some(severity) = entry.severity_at(facts.path) else {
+            let Some(severity) = entry.level.rung() else {
                 continue;
             };
             let message = custom::interpolate(&entry.message, &hit.captures);
@@ -279,11 +270,6 @@ impl RuleSet {
         let mut findings: Vec<Finding> = capped
             .iter()
             .copied()
-            .filter(|rule| {
-                self.custom
-                    .iter()
-                    .any(|entry| &*entry.id == *rule && entry.severity_at(facts.path).is_some())
-            })
             .map(|rule| {
                 let mut finding = Finding::at(
                     facts,

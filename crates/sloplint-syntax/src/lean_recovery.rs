@@ -24,7 +24,6 @@ pub(super) fn rescue<'s>(
     input: &FileInput<'s>,
     first_tree: &Tree,
     custom: &'s CustomRules,
-    eligible: &dyn Fn(usize) -> bool,
     deadline: Instant,
 ) -> Option<Analysis<'s>> {
     let first_pos = error_pos(first_tree.root_node());
@@ -47,9 +46,7 @@ pub(super) fn rescue<'s>(
         if !has_substantive_command(tree.root_node()) {
             return None;
         }
-        let mut analysis = clean_analysis(
-            parsers, input, input.lang, &tree, &synthetic, custom, eligible,
-        );
+        let mut analysis = clean_analysis(parsers, input, input.lang, &tree, &synthetic, custom);
         merge_comments(parsers, input, first_tree, &mut analysis);
         analysis.parse_error = Some(first_pos.unwrap_or_else(|| source.first_removed_pos()));
         analysis.partial = true;
@@ -571,15 +568,8 @@ mod tests {
             role: CodeRole::Library,
         };
         let custom = CustomRules::compile(&[]).expect("empty rules compile");
-        let analysis = rescue(
-            &mut Parsers::new(),
-            &input,
-            &tree,
-            &custom,
-            &|_| true,
-            Instant::now(),
-        )
-        .expect("recovery reports its spent budget");
+        let analysis = rescue(&mut Parsers::new(), &input, &tree, &custom, Instant::now())
+            .expect("recovery reports its spent budget");
         assert!(analysis.timed_out);
         assert!(!analysis.partial);
         assert!(analysis.facts.imports.is_empty());

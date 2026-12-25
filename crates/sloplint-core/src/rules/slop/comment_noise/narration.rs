@@ -14,17 +14,13 @@ pub(super) fn restates(facts: &FileFacts<'_>, comment: &BodyComment<'_>, text: &
     }
     let start = start as usize;
     let (code, end) = match comment.target {
-        Some(CommentTarget::Predicate(end) | CommentTarget::Argument(end)) => {
+        Some(
+            CommentTarget::Predicate(end)
+            | CommentTarget::Argument(end)
+            | CommentTarget::Expression(end),
+        ) => {
             let end = end as usize;
             (facts.source[start..end].trim_start(), end)
-        }
-        Some(CommentTarget::Return(end)) => {
-            let end = end as usize;
-            let slice = &facts.source[start..end];
-            let lead_trimmed = slice.trim_start();
-            let trimmed = lead_trimmed.trim_end();
-            let code_end = start + (slice.len() - lead_trimmed.len()) + trimmed.len();
-            (trimmed, code_end)
         }
         None => {
             let line = facts.source[start..].lines().next().unwrap_or_default();

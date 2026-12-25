@@ -6,10 +6,11 @@
 //! with two `@match` captures reported the second one's position, and a pattern
 //! without one was dropped whenever a sibling pattern supplied the anchor.
 
+use sloplint_core::config::parse_config;
 use sloplint_core::lang::Lang;
 use sloplint_core::role::CodeRole;
 use sloplint_core::{CustomRuleSpec, Severity};
-use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze_with_filter};
+use sloplint_syntax::{CustomRules, FileInput, Parsers, analyze};
 
 fn spec(query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
@@ -209,12 +210,10 @@ fn tsx_only_queries_compile_with_grammar_qualifier_and_name_failing_grammar_with
         role: CodeRole::Library,
     };
     let mut parsers = Parsers::new();
-    assert!(analyze_with_filter(&mut parsers, &ts_input, &rules, &|_| true).custom_hits.is_empty());
+    assert!(analyze(&mut parsers, &ts_input, &rules).custom_hits.is_empty());
     assert_eq!(rules.query_starts(), 0);
     assert_eq!(
-        analyze_with_filter(&mut parsers, &tsx_input, &rules, &|_| true)
-            .custom_hits
-            .len(),
+        analyze(&mut parsers, &tsx_input, &rules).custom_hits.len(),
         1
     );
     assert_eq!(rules.query_starts(), 1);
@@ -222,19 +221,46 @@ fn tsx_only_queries_compile_with_grammar_qualifier_and_name_failing_grammar_with
 
 #[test]
 fn ineligible_custom_rules_skip_query_cursor_execution() {
-    let rules = CustomRules::compile(&[spec("(identifier) @match")]).expect("rule compiles");
-    let input = FileInput {
-        lang: Lang::Rust,
-        path: "src/lib.rs",
-        source: "pub fn demo() -> i32 { 1 }\n",
-        role: CodeRole::Library,
-    };
+    let config = parse_config(
+        concat!(
+            "[[custom_rules]]\n",
+            "id = \"custom/probe\"\n",
+            "language = \"rust\"\n",
+            "severity = \"minor\"\n",
+            "message = \"found {match}\"\n",
+            "why = \"probe\"\n",
+            "fix = \"none\"\n",
+            "query = \"(identifier) @match\"\n",
+            "include = [\"support/**\"]\n",
+        ),
+        "sloplint.toml",
+    )
+    .expect("config parses");
+    let rules = CustomRules::from_config(&config).expect("rule compiles");
     let mut parsers = Parsers::new();
-    let skipped = analyze_with_filter(&mut parsers, &input, &rules, &|_| false);
+    let skipped = analyze(
+        &mut parsers,
+        &FileInput {
+            lang: Lang::Rust,
+            path: "src/lib.rs",
+            source: "pub fn demo() -> i32 { 1 }\n",
+            role: CodeRole::Library,
+        },
+        &rules,
+    );
     assert!(skipped.custom_hits.is_empty());
     assert_eq!(rules.query_starts(), 0, "no QueryCursor runs for excluded files");
 
-    let matched = analyze_with_filter(&mut parsers, &input, &rules, &|_| true);
+    let matched = analyze(
+        &mut parsers,
+        &FileInput {
+            lang: Lang::Rust,
+            path: "support/lib.rs",
+            source: "pub fn demo() -> i32 { 1 }\n",
+            role: CodeRole::Library,
+        },
+        &rules,
+    );
     assert_eq!(matched.custom_hits.len(), 1);
     assert_eq!(rules.query_starts(), 1);
 }

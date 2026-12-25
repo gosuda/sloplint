@@ -2,7 +2,7 @@ use sloplint_core::facts::{BodyComment, CommentTarget};
 use sloplint_core::lang::Lang;
 use tree_sitter::Node;
 
-use crate::hooks::{Cx, child_by_field, narrow, pos_of, slice};
+use crate::hooks::{Cx, child_by_field, named_children, narrow, pos_of, slice};
 use crate::spec::Role;
 use crate::walk::WalkState;
 
@@ -77,11 +77,12 @@ fn comment_target(cx: &Cx<'_, '_>, comment: Node<'_>, end_line: u32) -> Option<C
             return Some(CommentTarget::Predicate(narrow(condition.end_byte())));
         }
     }
-    if !argument && cx.lang == Lang::Php && next.kind() == "return_statement" {
-        let value = next
-            .named_children(&mut next.walk())
-            .find(|child| !child.is_extra())?;
-        return Some(CommentTarget::Return(narrow(value.end_byte())));
+    if cx.lang == Lang::Php && next.kind() == "return_statement" {
+        let expr = named_children(next)
+            .into_iter()
+            .rev()
+            .find(|child| child.kind() != "comment")?;
+        return Some(CommentTarget::Expression(narrow(expr.end_byte())));
     }
     argument.then(|| CommentTarget::Argument(narrow(next.end_byte())))
 }
