@@ -77,19 +77,37 @@ function Install-Sloplint {
 
         Expand-Archive -Path (Join-Path $work $archive) -DestinationPath $work
         New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+        $binary = Join-Path $installDir 'sloplint.exe'
+        if (Test-Path -Path $binary -PathType Container) {
+            throw "destination $binary is a directory"
+        }
         $staged = Join-Path $installDir 'sloplint.new.exe'
         Copy-Item -Path (Join-Path $work 'sloplint.exe') -Destination $staged -Force
-        & $staged --version
+        $want = "sloplint $($tag.TrimStart('v'))"
+        $report = $null
+        try {
+            $report = (& $staged --version) -join ''
+        } catch {
+            Remove-Item -Force -Path $staged
+            throw 'the downloaded binary does not run on this system'
+        }
         if ($LASTEXITCODE -ne 0) {
             Remove-Item -Force -Path $staged
             throw 'the downloaded binary does not run on this system'
         }
-        Move-Item -Path $staged -Destination (Join-Path $installDir 'sloplint.exe') -Force
+        if ($report.Trim() -ne $want) {
+            Remove-Item -Force -Path $staged
+            throw "the downloaded binary reports '$($report.Trim())', want '$want'"
+        }
+        Move-Item -Path $staged -Destination $binary -Force
+        $installed = (& $binary --version) -join ''
+        if ($LASTEXITCODE -ne 0 -or $installed.Trim() -ne $want) {
+            throw "the installed binary reports '$($installed.Trim())', want '$want'"
+        }
     } finally {
         Remove-Item -Recurse -Force -Path $work -ErrorAction SilentlyContinue
     }
 
-    $binary = Join-Path $installDir 'sloplint.exe'
     Write-Host "Installed sloplint to $binary"
 
     if (-not $env:SLOPLINT_NO_MODIFY_PATH) {

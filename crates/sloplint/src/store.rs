@@ -313,6 +313,7 @@ mod tests {
         use sloplint_core::finding::{Confidence, Finding, Severity};
         let finding = Finding {
             rule: "generic-name".into(),
+            owner: None,
             severity: Severity::Minor,
             confidence: Confidence::Medium,
             path: "first.rs".into(),
@@ -347,6 +348,47 @@ mod tests {
                 .entries
                 .is_empty(),
             "re-recording must replace the prior baseline"
+        );
+    }
+
+    #[test]
+    fn a_baseline_carrying_a_cap_owner_can_be_replaced() {
+        use super::{Baseline, record_baseline};
+        use sloplint_core::finding::{Confidence, Finding, Severity};
+        let cap = Finding {
+            rule: "meta/custom-cap".into(),
+            owner: Some("custom/a".into()),
+            severity: Severity::Major,
+            confidence: Confidence::High,
+            path: "first.rs".into(),
+            line: 1,
+            column: 1,
+            message: "custom/a returned 1025 matches, more than the cap of 1024".to_string(),
+            fix: String::new(),
+            context: "".into(),
+            identity: "".into(),
+            fingerprint: "fedcba9876543210fedcba9876543210".into(),
+            context_pending: false,
+            file_wide: false,
+        };
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let path = tmp.path().join("baseline.json");
+        record_baseline(&path, std::slice::from_ref(&cap), &[])
+            .unwrap_or_else(|e| panic!("record: {e}"));
+        let stored = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read: {e}"));
+        assert!(
+            stored.contains("\"owner\": \"custom/a\""),
+            "the owner must reach the document: {stored}"
+        );
+        record_baseline(&path, &[], &[])
+            .expect("a baseline this writer produced must be replaceable");
+        let replaced = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read: {e}"));
+        assert!(
+            Baseline::from_json(&replaced)
+                .unwrap_or_else(|e| panic!("the replacement must reload: {e}"))
+                .entries
+                .is_empty(),
+            "re-recording must replace the cap baseline"
         );
     }
 }

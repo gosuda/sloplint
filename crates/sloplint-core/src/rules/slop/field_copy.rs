@@ -65,6 +65,25 @@ struct FieldCopy {
     min_fields: u32,
 }
 
+fn shadowed_by_inner_function(
+    open: &[&crate::facts::Function<'_>],
+    source: &str,
+    byte: u32,
+) -> bool {
+    let Some(owner) = open
+        .iter()
+        .rposition(|function| function.receiver.is_some_and(|receiver| receiver == source))
+    else {
+        return false;
+    };
+    open[owner + 1..].iter().any(|function| {
+        function.body_start_byte < byte
+            && byte < function.end_byte
+            && (function.params.iter().any(|param| param.name == source)
+                || function.shadow_params.contains(&source))
+    })
+}
+
 impl FileRule for FieldCopy {
     fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
         let mut open: Vec<&crate::facts::Function<'_>> = Vec::new();
@@ -95,7 +114,7 @@ impl FileRule for FieldCopy {
             let owned = open.iter().rev().any(|function| {
                 copy.pos.line <= function.end_line
                     && function.receiver.is_some_and(|receiver| receiver == source)
-            });
+            }) && !shadowed_by_inner_function(&open, source, copy.pos.byte);
             if owned {
                 continue;
             }
@@ -114,7 +133,7 @@ impl FileRule for FieldCopy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::facts::{Function, Pos, Visibility};
+    use crate::facts::{Function, Param, Pos, PrimitiveKind, Visibility};
     use crate::finding::line_starts;
     use crate::lang::Lang;
 
@@ -155,7 +174,7 @@ mod tests {
 
     fn rebuild<'s>(source: Option<&'s str>, fields: u32, line: u32) -> crate::facts::FieldCopy<'s> {
         crate::facts::FieldCopy {
-            pos: Pos { line, byte: 0 },
+            pos: Pos { line, byte: 1500 },
             fields,
             source,
         }
@@ -224,5 +243,66 @@ mod tests {
         let functions = vec![method(Some("c"), 1, 4)];
         let copies = vec![rebuild(Some("c"), 6, 7)];
         assert_eq!(flagged("package probe\n", functions, copies), 1);
+    }
+
+    fn inner<'s>(params: Vec<Param<'s>>, first_line: u32, end_line: u32) -> Function<'s> {
+        let mut function = method(None, first_line, end_line);
+        function.params = params;
+        function.body_start_byte = 1000;
+        function.end_byte = 2000;
+        function
+    }
+
+    fn named<'s>(name: &'s str) -> Param<'s> {
+        Param {
+            name,
+            ty: None,
+            primitive_kind: PrimitiveKind::Other,
+            has_default: false,
+            bool_default: false,
+            keyword_only: false,
+            is_variadic: false,
+        }
+    }
+
+    #[test]
+    fn an_argument_of_an_immediately_invoked_closure_stays_silent() {
+        let functions = vec![method(Some("c"), 1, 9), inner(vec![named("c")], 3, 7)];
+        let mut copy = rebuild(Some("c"), 6, 5);
+        copy.pos.byte = 50;
+        assert_eq!(flagged("package probe\n", functions, vec![copy]), 0);
+    }
+
+    #[test]
+    fn a_body_copy_of_the_shadowing_closure_reports() {
+        let functions = vec![method(Some("c"), 1, 9), inner(vec![named("c")], 3, 7)];
+        let mut copy = rebuild(Some("c"), 6, 5);
+        copy.pos.byte = 1500;
+        assert_eq!(flagged("package probe\n", functions, vec![copy]), 1);
+    }
+
+    #[test]
+    fn receiver_copy_inside_a_shadowing_closure_reports() {
+        let functions = vec![method(Some("c"), 1, 9), inner(vec![named("c")], 3, 7)];
+        let copies = vec![rebuild(Some("c"), 6, 5)];
+        assert_eq!(flagged("package probe\n", functions, copies), 1);
+    }
+
+    #[test]
+    fn captured_receiver_inside_a_closure_stays_silent() {
+        let functions = vec![method(Some("c"), 1, 9), inner(Vec::new(), 3, 7)];
+        let copies = vec![rebuild(Some("c"), 6, 5)];
+        assert_eq!(flagged("package probe\n", functions, copies), 0);
+    }
+
+    #[test]
+    fn a_deeper_function_without_the_name_keeps_the_silence() {
+        let functions = vec![
+            method(Some("c"), 1, 11),
+            inner(vec![named("c")], 3, 5),
+            inner(Vec::new(), 6, 10),
+        ];
+        let copies = vec![rebuild(Some("c"), 6, 8)];
+        assert_eq!(flagged("package probe\n", functions, copies), 0);
     }
 }
