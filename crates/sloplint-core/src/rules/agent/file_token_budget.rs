@@ -136,6 +136,7 @@ mod tests {
             path: "src/parser.rs",
             source,
             line_starts: line_starts(source),
+            line_identities: std::collections::HashMap::new(),
             role: crate::role::CodeRole::Library,
             regions: Vec::new(),
             line_count,
@@ -155,6 +156,7 @@ mod tests {
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
+            field_copy_origins: std::collections::HashMap::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
             body_comments: Vec::new(),
@@ -170,6 +172,7 @@ mod tests {
             path: "src/table.rs",
             source,
             line_starts: line_starts(source),
+            line_identities: std::collections::HashMap::new(),
             role: crate::role::CodeRole::Library,
             regions: Vec::new(),
             line_count,
@@ -189,6 +192,7 @@ mod tests {
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
+            field_copy_origins: std::collections::HashMap::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
             body_comments: Vec::new(),
@@ -251,12 +255,16 @@ mod tests {
         facts.regions = vec![
             RoleRegion {
                 start_line: 1301,
+                start_column: 1,
                 end_line: 1700,
+                end_column: u32::MAX,
                 role: CodeRole::Test,
             },
             RoleRegion {
                 start_line: 1400,
+                start_column: 1,
                 end_line: 1500,
+                end_column: u32::MAX,
                 role: CodeRole::Test,
             },
         ];
