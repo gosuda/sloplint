@@ -49,6 +49,7 @@ fn projects_public_surface_and_barrel() {
         path: "src/lib.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: CodeRole::Entry,
         regions: Vec::new(),
         line_count: 2,
@@ -82,6 +83,7 @@ fn projects_public_surface_and_barrel() {
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
@@ -127,6 +129,7 @@ fn serialized_world_facts_carry_no_line_text() {
         path: "src/lib.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: CodeRole::Library,
         regions: Vec::new(),
         line_count: 1,
@@ -146,6 +149,7 @@ fn serialized_world_facts_carry_no_line_text() {
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
@@ -203,6 +207,7 @@ fn world_facts_carry_the_package_key() {
         path: "ledger/src/lib.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: CodeRole::Library,
         regions: Vec::new(),
         line_count: 1,
@@ -222,6 +227,7 @@ fn world_facts_carry_the_package_key() {
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
@@ -233,6 +239,7 @@ fn world_facts_carry_the_package_key() {
     facts.package = String::new();
     assert_eq!(WorldFacts::from_facts(&facts).package, "");
 }
+
 fn facts_with(
     source: &'static str,
     functions: Vec<Function<'static>>,
@@ -244,6 +251,7 @@ fn facts_with(
         path: "src/lib.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: CodeRole::Library,
         regions: Vec::new(),
         line_count: 2,
@@ -263,6 +271,7 @@ fn facts_with(
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],

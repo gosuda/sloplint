@@ -265,6 +265,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         is_trait_item: in_trait,
         region: tested.then(|| {
             attributed_region(
+                cx.src,
                 n,
                 first_named_child_matching(n, &["attribute_list"]),
                 CodeRole::Test,

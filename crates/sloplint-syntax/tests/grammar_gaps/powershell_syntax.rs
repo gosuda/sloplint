@@ -463,6 +463,7 @@ fn query_hits(source: &str, query: &str) -> usize {
     let spec = CustomRuleSpec {
         id: "custom/gap-probe".to_owned(),
         language: "powershell".to_owned(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: "probe".to_owned(),

@@ -290,7 +290,7 @@ fn rules_command_escapes_text_and_keeps_json_lossless() {
     assert_contains(
         text(&agent.stdout),
         &format!(
-            "{CUSTOM_RULE} level=minor confidence=medium roles=entry:keep,test:keep,support:keep,bench:keep,example:keep | bad \\x1b]0;pwn\\x07 macro {{m}}\n"
+            "{CUSTOM_RULE} level=minor confidence=medium roles=entry:keep,test:keep,support:keep,bench:keep,example:keep language=rust | bad \\x1b]0;pwn\\x07 macro {{m}}\n"
         ),
         "rules summary line",
     );

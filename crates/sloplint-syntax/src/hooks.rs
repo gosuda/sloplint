@@ -1,8 +1,9 @@
 mod source_text;
+mod tree;
 
 use sloplint_core::facts::{
-    AmbientKind, Arg, Assertion, Barrel, CallKind, ClosureScope, FieldCopy, Handler, ImplRef,
-    Import, Param, Pos, TypeDef, Visibility, WildcardArm,
+    AmbientKind, Arg, Assertion, Barrel, CallKind, ClosureScope, CopyOrigin, FieldCopy, Handler,
+    ImplRef, Import, Param, Pos, TypeDef, Visibility, WildcardArm,
 };
 use sloplint_core::role::{CodeRole, RoleRegion};
 use sloplint_core::suppress::CommentText;
@@ -13,8 +14,10 @@ pub(crate) use crate::cx::{
 };
 pub(crate) use crate::emit::{attributed_region, region_of};
 pub(crate) use crate::header_comments::{is_directive_segment, preceding_comments};
+use crate::shadow::MatchStep;
 pub(crate) use crate::shapes::{binary_concat, binary_operands, string_arg_shape};
 pub(crate) use source_text::{last_segment, slice, strip_quotes, text, trimmed};
+pub(crate) use tree::{any_preceding, earliest_preceding, ident_root, sole_call_id, spine_has_call};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShadowKind {
@@ -184,6 +187,14 @@ pub(crate) trait LangHooks: Sync {
         None
     }
 
+    fn struct_lit_with_origin<'s>(
+        &self,
+        n: Node<'_>,
+        cx: &Cx<'_, 's>,
+    ) -> Option<(FieldCopy<'s>, Option<CopyOrigin>)> {
+        self.struct_lit(n, cx).map(|copy| (copy, None))
+    }
+
     fn ambient<'s>(
         &self,
         n: Node<'_>,
@@ -255,6 +266,11 @@ pub(crate) trait LangHooks: Sync {
         false
     }
 
+    fn match_step(&self, node: Node<'_>, cx: &Cx<'_, '_>) -> Option<MatchStep> {
+        let _ = (node, cx);
+        None
+    }
+
     fn forked_scope_kind(&self, kind: &str) -> bool {
         let _ = kind;
         false
@@ -313,38 +329,6 @@ pub(crate) trait LangHooks: Sync {
     }
 }
 
-pub(crate) fn any_preceding(
-    n: Node<'_>,
-    target: &str,
-    skip: &[&str],
-    mut hit: impl FnMut(Node<'_>) -> bool,
-) -> bool {
-    let mut cur = n.prev_sibling();
-    while let Some(sib) = cur {
-        if sib.kind() == target {
-            if hit(sib) {
-                return true;
-            }
-        } else if !skip.contains(&sib.kind()) {
-            break;
-        }
-        cur = sib.prev_sibling();
-    }
-    false
-}
-pub(crate) fn earliest_preceding<'a>(n: Node<'a>, target: &str, skip: &[&str]) -> Option<Node<'a>> {
-    let mut cur = n.prev_sibling();
-    let mut found = None;
-    while let Some(sib) = cur {
-        if sib.kind() == target {
-            found = Some(sib);
-        } else if !skip.contains(&sib.kind()) {
-            break;
-        }
-        cur = sib.prev_sibling();
-    }
-    found
-}
 /// Files are capped at `max_file_bytes` (2 MiB), so a real position never exceeds `u32::MAX`.
 pub(crate) fn narrow(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
@@ -533,57 +517,4 @@ pub(crate) fn first_of_kind<'a>(n: Node<'a>, kinds: &[&str]) -> Option<Node<'a>>
 pub(crate) fn has_child_kind(n: Node<'_>, kind: &str) -> bool {
     let mut cursor = n.walk();
     n.children(&mut cursor).any(|child| child.kind() == kind)
-}
-
-pub(crate) fn ident_root<'s>(
-    cx: &Cx<'_, 's>,
-    n: Node<'_>,
-    object_fields: &[&str],
-) -> Option<(&'s str, Pos)> {
-    let mut current = n;
-    loop {
-        if current.named_child_count() == 0 {
-            return Some((text(cx, current), pos_of(current)));
-        }
-        let next = object_fields
-            .iter()
-            .find_map(|field| current.child_by_field_name(field))?;
-        current = next;
-    }
-}
-
-pub(crate) fn spine_has_call(n: Node<'_>, object_field: &str, transparent: &[&str]) -> bool {
-    let mut current = n;
-    loop {
-        match current.kind() {
-            "call_expression" | "new_expression" => return true,
-            "member_expression" | "subscript_expression" | "selector_expression" => {
-                let Some(next) = child_by_field(current, object_field) else {
-                    return false;
-                };
-                current = next;
-            }
-            kind if transparent.contains(&kind) => {
-                let Some(next) = current.named_child(0) else {
-                    return false;
-                };
-                current = next;
-            }
-            _ => return false,
-        }
-    }
-}
-
-pub(crate) fn sole_call_id(
-    body: Node<'_>,
-    block_stmt: impl FnOnce(Node<'_>) -> Option<Node<'_>>,
-    stmt_call: impl FnOnce(Node<'_>) -> Option<usize>,
-) -> Option<usize> {
-    if body.kind() == "call_expression" {
-        return Some(body.id());
-    }
-    if body.kind() != "statement_block" {
-        return None;
-    }
-    stmt_call(block_stmt(body)?)
 }

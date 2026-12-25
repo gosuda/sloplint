@@ -164,6 +164,10 @@ case "$1" in
       upload)
         file="$4"
         name="${file##*/}"
+        if [ -e "$state/upload-conflict" ] && [ "$(cat "$state/upload-conflict")" = "$name" ]; then
+          printf '%s\n' "HTTP 409: conflict on $name" >&2
+          exit 1
+        fi
         if jq -e --arg t "$tag" --arg n "$name" '.[] | select(.tag_name == $t) | .assets[] | select(.name == $n)' "$state/releases.json" >/dev/null; then
           printf '%s\n' "HTTP 422: already_exists" >&2
           exit 1
@@ -173,6 +177,14 @@ case "$1" in
         cp "$file" "$state/blobs/$id"
         edit --arg t "$tag" --arg n "$name" --arg d "$digest" --argjson id "$id" \
           'map(if .tag_name == $t then .assets += [{id: $id, name: $n, state: "uploaded", digest: $d}] else . end)'
+        if [ -e "$state/upload-add" ] && [ "$(cat "$state/upload-add")" = "$name" ]; then
+          extra="$(cat "$state/upload-add-name")"
+          printf '%s\n' unexpected >"$state/blobs/999"
+          jq -c --arg t "$tag" --arg n "$extra" --arg d "sha256:$(sha256sum "$state/blobs/999" | cut -d' ' -f1)" \
+            'map(if .tag_name == $t then .assets += [{id: 999, name: $n, state: "uploaded", digest: $d}] else . end)' \
+            "$state/releases.json" >"$state/releases.tmp"
+          mv "$state/releases.tmp" "$state/releases.json"
+        fi
         ;;
       delete-asset)
         edit --arg t "$tag" --arg n "$4" \
@@ -242,6 +254,7 @@ expect_fail "cargo metadata failure is not swallowed" "release-units: cargo meta
 
 targets=(x86_64-unknown-linux-gnu x86_64-pc-windows-msvc)
 dist="$work/dist"
+workflow="$here/../.github/workflows/release.yml"
 
 sbom_json() {
   jq -n --arg version "$1" '{
@@ -257,6 +270,7 @@ build_dist() {
   mkdir -p "$dist" "$stage"
   printf '%s\n' binary >"$stage/sloplint"
   printf '%s\n' binary >"$stage/sloplint.exe"
+  chmod 0755 "$stage/sloplint" "$stage/sloplint.exe"
   printf '%s\n' license >"$stage/LICENSE"
   local unix="sloplint-$tag-x86_64-unknown-linux-gnu.tar.gz" win="sloplint-$tag-x86_64-pc-windows-msvc.zip"
   tar -czf "$dist/$unix" -C "$stage" sloplint LICENSE
@@ -294,6 +308,7 @@ expect_fail "checksum file naming another archive is rejected" ".sha256 names '"
 build_dist v1.0.0
 mkdir "$work/stage2"
 printf '%s\n' binary >"$work/stage2/sloplint"
+chmod 0755 "$work/stage2/sloplint"
 tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$work/stage2" sloplint
 (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz >sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.sha256)
 expect_fail "archive without LICENSE is rejected" "sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz holds [sloplint ] instead of [LICENSE sloplint ]" verify_dist
@@ -323,6 +338,101 @@ tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$work/stage
 expect_fail "linux tar with an extra member is rejected" "sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz holds [LICENSE sloplint zzz ] instead of [LICENSE sloplint ]" verify_dist
 build_dist v0.9.0
 expect_fail "archives named for another tag are rejected" "does not hold exactly the expected" verify_dist
+
+verify_archive() {
+  bash "$here/verify-archive.sh" "$@"
+}
+
+repack_unix() {
+  tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$work/stage" sloplint LICENSE
+  (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz >sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.sha256)
+}
+
+repack_win() {
+  python3 - "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip" "$work/stage" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.write(sys.argv[2] + "/sloplint.exe", "sloplint.exe")
+    z.write(sys.argv[2] + "/LICENSE", "LICENSE")
+PY
+  (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-pc-windows-msvc.zip >sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.sha256)
+}
+
+unix_archive="$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz"
+win_archive="$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip"
+
+build_dist v1.0.0
+expect_ok "archive executable matches the build output" \
+  verify_archive "$unix_archive" sloplint --reference "$work/stage/sloplint"
+expect_ok "windows archive executable matches the build output" \
+  verify_archive "$win_archive" sloplint.exe --reference "$work/stage/sloplint.exe"
+
+cat >"$work/fakebin" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  --version) printf 'sloplint 1.0.0\n' ;;
+  check) exit 0 ;;
+  *) exit 1 ;;
+esac
+FAKE
+chmod +x "$work/fakebin"
+build_dist v1.0.0
+cp "$work/fakebin" "$work/stage/sloplint"
+cp "$work/fakebin" "$work/stage/sloplint.exe"
+chmod +x "$work/stage/sloplint" "$work/stage/sloplint.exe"
+cp "$work/stage/sloplint" "$work/orig-unix"
+cp "$work/stage/sloplint.exe" "$work/orig-win"
+repack_unix
+repack_win
+expect_ok "unpacked executables pass version and self-lint" \
+  verify_archive "$unix_archive" sloplint --reference "$work/orig-unix" \
+    --version "sloplint 1.0.0" --self-lint
+expect_ok "unpacked windows executable passes version and self-lint" \
+  verify_archive "$win_archive" sloplint.exe --reference "$work/orig-win" \
+    --version "sloplint 1.0.0" --self-lint
+
+build_dist v1.0.0
+: >"$work/stage/sloplint"
+chmod 0755 "$work/stage/sloplint"
+repack_unix
+expect_fail "zero-length archive executable is rejected" "is empty" \
+  verify_archive "$unix_archive" sloplint
+
+build_dist v1.0.0
+chmod 0644 "$work/stage/sloplint"
+repack_unix
+expect_fail "archive executable without the execute bit is rejected by dist verification" \
+  "is not a nonempty executable" verify_dist
+
+build_dist v1.0.0
+printf '%s\n' different >"$work/stage/sloplint"
+chmod 0755 "$work/stage/sloplint"
+repack_unix
+expect_fail "archive executable that differs from the build output is rejected" \
+  "differs from the build output" \
+  verify_archive "$unix_archive" sloplint --reference "$work/orig-unix"
+
+build_dist v1.0.0
+printf '%s\n' different >"$work/stage/sloplint.exe"
+chmod 0755 "$work/stage/sloplint.exe"
+repack_win
+expect_fail "windows archive executable that differs from the build output is rejected" \
+  "differs from the build output" \
+  verify_archive "$win_archive" sloplint.exe --reference "$work/orig-win"
+
+verify_step="$(yq '.jobs.build.steps[] | select(.name == "Verify archive contents") | .run' "$workflow")"
+if [ -n "$verify_step" ]; then
+  if grep -qF 'scripts/verify-archive.sh' <<<"$verify_step" && grep -qF -- '--reference' <<<"$verify_step" && grep -qF -- '--self-lint' <<<"$verify_step"; then
+    record ok "build job verifies each archive against its build output"
+  else
+    record bad "build job archive verification"
+  fi
+  if grep -qF 'aarch64-pc-windows-msvc' <<<"$verify_step" && ! yq '.jobs.build.steps[] | select(.name == "Smoke-test binary")' "$workflow" | grep -q .; then
+    record ok "version and self-lint run on the unpacked executable"
+  else
+    record bad "unpacked-executable smoke checks"
+  fi
+fi
 
 sbom_path="$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.cdx.json"
 break_sbom() {
@@ -357,12 +467,11 @@ printf '%s\n' beta >"$work/pub/b.txt"
 sum_a="sha256:$(sha256sum "$work/pub/a.txt" | cut -d' ' -f1)"
 sum_b="sha256:$(sha256sum "$work/pub/b.txt" | cut -d' ' -f1)"
 
-workflow="$here/../.github/workflows/release.yml"
 yq '.jobs.publish.steps[] | select(.name == "Publish release") | .run' "$workflow" >"$work/publish.sh"
 [ -s "$work/publish.sh" ] || { printf '%s\n' "selftest-release-scripts: Publish release step not found in $workflow" >&2; exit 1; }
 
 publish() {
-  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash "$work/publish.sh"
+  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash "$here/publish-release.sh"
 }
 
 scenario() {
@@ -488,6 +597,40 @@ if ! called "release edit"; then
   record ok "unexpected asset blocks publication"
 else
   record bad "published with unexpected asset"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 12 b.txt uploaded '"sha256:deadbeef"')]}]"
+expect_fail "a known conflict on a later asset fails before any upload" "with different content" publish
+if ! called "release upload" && ! called "delete-asset" && ! called "release edit"; then
+  record ok "known late conflict produces zero uploads and zero deletions"
+else
+  record bad "known late conflict still mutated the release"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+printf '%s\n' b.txt >"$state/upload-conflict"
+expect_fail "an upload-time conflict aborts the run" "conflict on b.txt" publish
+rm -f "$state/upload-conflict"
+if ! called "release edit"; then
+  record ok "upload-time conflict blocks publication"
+else
+  record bad "published after an upload conflict"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo b.txt >"$state/upload-add"
+echo old.txt >"$state/upload-add-name"
+expect_fail "an asset appearing during upload blocks publication" "holds assets this run did not build after upload: old.txt" publish
+rm -f "$state/upload-add" "$state/upload-add-name"
+if called "release upload v1.0.0 $work/pub/a.txt" && called "release upload v1.0.0 $work/pub/b.txt" && ! called "release edit"; then
+  record ok "unexpected refreshed asset uploads landed without publication"
+else
+  record bad "unexpected refreshed asset was not handled"
+fi
+if jq -e '.[] | select(.tag_name == "v1.0.0") | .assets[].name == "old.txt"' "$state/releases.json" >/dev/null; then
+  record ok "unexpected refreshed asset is preserved on the draft"
+else
+  record bad "unexpected refreshed asset was removed"
 fi
 
 scenario '[{"id":7,"tag_name":"v1.0.0","draft":true,"assets":[]},{"id":8,"tag_name":"v1.0.0","draft":true,"assets":[]}]'

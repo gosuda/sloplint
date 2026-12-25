@@ -37,7 +37,7 @@ fn gate_failed(root: &Path, min: Confidence, rule: &str) -> (bool, usize) {
         ..RunOptions::default()
     };
     let execution = execute(&opts).unwrap_or_else(|e| panic!("run failed: {e}"));
-    (execution.failed, execution.report.findings.len())
+    (execution.decision.failed, execution.report.findings.len())
 }
 
 #[test]
