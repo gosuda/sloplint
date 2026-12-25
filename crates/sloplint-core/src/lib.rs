@@ -1,6 +1,7 @@
 //! Contract types only: no tree-sitter dependency and no I/O; `sloplint-syntax` fills the facts from parsed trees, and the CLI renders them.
 
 pub mod baseline;
+mod baseline_budget;
 pub mod callee;
 pub mod config;
 pub mod facts;
