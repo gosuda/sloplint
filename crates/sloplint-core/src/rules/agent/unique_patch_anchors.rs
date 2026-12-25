@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use super::unique_patch_lines::{is_comment_line, is_strong_line, is_substantive, normalize_line};
 use crate::config::Strictness;
 use crate::facts::{FileFacts, Function, Pos};
-use crate::finding::{Confidence, Finding, Level, Severity};
+use crate::finding::{Confidence, Finding, Level, Severity, source_column};
 use crate::lang::Lang;
-use crate::role::{RolePolicy, Shift, role_at};
+use crate::role::{RolePolicy, Shift, role_at, role_at_position};
 use crate::rules::{Build, Family, FileRule, Preset, RuleInfo, Settings, parse_options};
 
 const LOGOS_MIN_REPEATS: usize = 5;
@@ -259,10 +259,7 @@ impl UniquePatchAnchors {
         );
         out.push(Finding::at(
             facts,
-            Pos {
-                line: least_lowered,
-                byte: 0,
-            },
+            anchor(facts, least_lowered),
             INFO.id,
             Severity::Minor,
             message,
@@ -275,6 +272,29 @@ fn severity_at(facts: &FileFacts<'_>, line: u32) -> Option<Severity> {
     INFO.roles
         .shift(role_at(facts.role, &facts.regions, line))
         .apply(Severity::Minor)
+}
+
+/// Where a block starting on `line` is reported: column 1, unless column 1 has another role
+/// than the line's first code, as it does before an indented `#[test] fn`.
+fn anchor(facts: &FileFacts<'_>, line: u32) -> Pos {
+    let index = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
+    let start = facts.line_starts.get(index).copied().unwrap_or(0);
+    let rest = facts
+        .source
+        .get(usize::try_from(start).unwrap_or(usize::MAX)..)
+        .unwrap_or("");
+    let indent = u32::try_from(rest.len() - rest.trim_start().len()).unwrap_or(0);
+    let code = Pos {
+        line,
+        byte: start.saturating_add(indent),
+    };
+    let column = source_column(&facts.line_starts, facts.source, code);
+    let role_of = |column| role_at_position(facts.role, &facts.regions, line, column);
+    if role_of(column) == role_of(1) {
+        Pos { line, byte: 0 }
+    } else {
+        code
+    }
 }
 
 fn shifted(occ: Occ) -> Occ {
