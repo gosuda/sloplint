@@ -275,7 +275,7 @@ impl RuleSet {
                     .any(|entry| &*entry.id == *rule && entry.severity_at(facts.path).is_some())
             })
             .map(|rule| {
-                Finding::at(
+                let mut finding = Finding::at(
                     facts,
                     Pos { line: 1, byte: 0 },
                     meta::CUSTOM_CAP.id,
@@ -283,7 +283,9 @@ impl RuleSet {
                     format!("custom rule {rule} hit the per-file query cap; its matches for this file are partial"),
                     "anchor the query to specific parents or add predicates so it cannot match unbounded sibling combinations"
                         .to_string(),
-                )
+                );
+                finding.owner = Some(rule.into());
+                finding
             })
             .collect();
         self.stamp_meta(&mut findings);
@@ -425,6 +427,14 @@ impl RuleSet {
 
     pub fn selects(&self, id: &str) -> bool {
         self.filter.matches(id)
+    }
+
+    pub fn finding_selected(&self, finding: &Finding) -> bool {
+        self.selects(&finding.rule)
+            || finding
+                .owner
+                .as_deref()
+                .is_some_and(|owner| self.selects(owner))
     }
 
     pub fn resolved(&self) -> &[ResolvedRule] {

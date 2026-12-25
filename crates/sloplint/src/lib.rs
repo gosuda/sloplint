@@ -275,9 +275,13 @@ fn apply_gate(
         return Ok((all, 0, 0, Baseline::empty()));
     }
     let mut baseline = load_baseline(pipe.root, &pipe.config.project.baseline)?;
-    baseline
-        .entries
-        .retain(|entry| pipe.rules.selects(&entry.rule));
+    baseline.entries.retain(|entry| {
+        pipe.rules.selects(&entry.rule)
+            || entry
+                .owner
+                .as_deref()
+                .is_some_and(|owner| pipe.rules.selects(owner))
+    });
     let (kept, baselined, stale) =
         baseline.filter(all, &|path: &str| scopes.contains(Path::new(path)));
     Ok((kept, baselined, stale, baseline))
