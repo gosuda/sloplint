@@ -81,9 +81,10 @@ impl RuleSet {
             if !wanted && !overridden {
                 continue;
             }
+            let profile = config.project.strictness.as_str();
             let option_err = |message: String| ConfigError::RuleOption {
                 rule: entry.info.id.to_string(),
-                message,
+                message: format!("under strictness `{profile}`: {message}"),
             };
             match entry.info.build {
                 Build::File(build) => {
