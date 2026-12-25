@@ -185,6 +185,13 @@ case "$1" in
             "$state/releases.json" >"$state/releases.tmp"
           mv "$state/releases.tmp" "$state/releases.json"
         fi
+        if [ -e "$state/upload-retag" ] && [ "$(cat "$state/upload-retag")" = "$name" ]; then
+          retagged="$(cat "$state/upload-retag-name")"
+          jq -c --arg t "$tag" --arg n "$retagged" \
+            'map(if .tag_name == $t then .tag_name = $n else . end)' \
+            "$state/releases.json" >"$state/releases.tmp"
+          mv "$state/releases.tmp" "$state/releases.json"
+        fi
         ;;
       delete-asset)
         edit --arg t "$tag" --arg n "$4" \
@@ -542,6 +549,17 @@ if ! called "release create" && ! called "release edit"; then
   record ok "duplicate releases change nothing"
 else
   record bad "duplicate releases mutated the release"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo b.txt >"$state/upload-retag"
+echo v1.0.0-retagged >"$state/upload-retag-name"
+expect_fail "a draft retagged during upload blocks publication" "release tag changed from v1.0.0 to v1.0.0-retagged" publish
+rm -f "$state/upload-retag" "$state/upload-retag-name"
+if ! called "release edit"; then
+  record ok "retagged draft blocks publication"
+else
+  record bad "published after the draft tag changed"
 fi
 
 scenario '[]'
