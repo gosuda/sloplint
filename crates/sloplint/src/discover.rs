@@ -20,6 +20,7 @@ pub struct Entry {
 }
 
 pub struct Discovery {
+    pub warnings: Vec<String>,
     /// Lintable files in ascending `rel` order; consumers binary-search by `rel`.
     pub entries: Vec<Entry>,
     pub skipped: Vec<(PathBuf, &'static str)>,
@@ -80,6 +81,7 @@ pub fn discover(
         });
     }
     Ok(Discovery {
+        warnings: ignore_warnings(root),
         entries,
         skipped,
         manifests,
@@ -316,6 +318,52 @@ impl Drop for Visitor<'_> {
     }
 }
 
+fn ignore_warnings(root: &Path) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for name in [".ignore", ".gitignore"] {
+        let path = root.join(name);
+        if !path.is_file() {
+            continue;
+        }
+        let mut builder = ignore::gitignore::GitignoreBuilder::new(root);
+        let error = builder.add(&path).or_else(|| builder.build().err());
+        if let Some(error) = error {
+            warnings.push(warning_text(root, &error));
+        }
+    }
+    warnings.sort();
+    warnings.dedup();
+    warnings
+}
+
+fn warning_text(root: &Path, error: &ignore::Error) -> String {
+    match error {
+        ignore::Error::WithPath { path, err } => match path.strip_prefix(root).ok() {
+            Some(relative) if !relative.as_os_str().is_empty() => {
+                format!("{}: {}", lossy_rel(relative), warning_message(root, err))
+            }
+            _ => warning_message(root, err),
+        },
+        _ => warning_message(root, error),
+    }
+}
+
+fn warning_message(root: &Path, error: &ignore::Error) -> String {
+    match error {
+        ignore::Error::WithPath { .. } => warning_text(root, error),
+        ignore::Error::WithDepth { err, .. } => warning_message(root, err),
+        ignore::Error::WithLineNumber { line, err } => {
+            format!("line {line}: {}", warning_message(root, err))
+        }
+        ignore::Error::Partial(errors) => errors
+            .iter()
+            .map(|error| warning_message(root, error))
+            .collect::<Vec<_>>()
+            .join("; "),
+        other => other.to_string(),
+    }
+}
+
 fn lossy_rel(relative: &Path) -> String {
     relative
         .components()
@@ -363,6 +411,7 @@ fn enabled_lang(rel: &str, config: &Config) -> Option<Lang> {
             .any(|key| key == lang.config_key())
     })
 }
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -521,6 +570,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn testdata_file_is_a_counted_data_skip() {
         let config = Config::default();

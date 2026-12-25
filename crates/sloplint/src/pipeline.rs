@@ -7,7 +7,7 @@ mod objc;
 mod swift;
 mod world;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -19,12 +19,13 @@ use sloplint_syntax::{
 
 use sloplint_core::baseline::Baseline;
 use sloplint_core::facts::{ManifestKind, package_scope};
-use sloplint_core::finding::{SourceText, line_context, line_starts};
+use sloplint_core::finding::{SourceText, line_context, line_starts, site_identity};
 use sloplint_core::lang::Lang;
 use sloplint_core::rules::{CATALOG, RuleSet};
 use sloplint_core::suppress::{self, RulePattern, Suppression};
 use sloplint_core::{Config, Finding};
 
+use crate::SourcePin;
 use crate::cache::{self, Cache, FileOutput, Loaded};
 use crate::discover::Entry;
 use crate::error::{RunError, io_error};
@@ -118,6 +119,13 @@ struct Probe<'a> {
 }
 
 pub(crate) type SkippedFile = (String, &'static str);
+
+pub(crate) fn first_timeout(analyzed: &[Analyzed]) -> Option<&str> {
+    analyzed
+        .iter()
+        .find(|file| file.output.timed_out)
+        .map(|file| file.rel.as_str())
+}
 
 pub(crate) fn run(
     entries: &[Entry],
@@ -313,6 +321,7 @@ fn rule_findings(pipe: &Pipeline<'_>, analysis: &Analysis<'_>) -> Vec<Finding> {
     );
     found
 }
+
 fn split_outcomes(outcomes: Vec<Outcome>) -> (Vec<Analyzed>, Vec<SkippedFile>) {
     let mut analyzed = Vec::with_capacity(outcomes.len());
     let mut skipped = Vec::new();
@@ -332,6 +341,27 @@ pub(crate) fn count_in_scope(analyzed: &[Analyzed], scopes: &Scopes) -> u32 {
             .filter(|file| scopes.contains(Path::new(&file.rel)))
             .count(),
     )
+}
+
+/// Digest and interface-shadow flag for every analyzed file, captured before
+/// merge consumes the outputs. The human renderer re-reads sources after the
+/// run; this pin proves the re-read still matches what was analyzed.
+pub(crate) fn source_pins(
+    pipe: &Pipeline<'_>,
+    analyzed: &[Analyzed],
+) -> BTreeMap<String, SourcePin> {
+    analyzed
+        .iter()
+        .map(|file| {
+            (
+                file.rel.clone(),
+                SourcePin {
+                    hash: file.output.hash,
+                    interface: pipe.shadowed.contains(file.rel.as_str()),
+                },
+            )
+        })
+        .collect()
 }
 
 /// A timed-out analysis reflects host load as much as the source: stored,
@@ -445,8 +475,16 @@ fn fill_site_context(
         return;
     }
     let starts = line_starts(&text);
+    let mut identities: HashMap<u32, Box<str>> = HashMap::new();
     for finding in group.iter_mut().filter(|finding| finding.context_pending) {
         finding.context = line_context(&starts, &text, finding.line);
+        if let Some(identity) = identities.get(&finding.line) {
+            finding.identity = identity.clone();
+        } else {
+            let identity = site_identity(&starts, &text, finding.line, &finding.context);
+            identities.insert(finding.line, identity.clone());
+            finding.identity = identity;
+        }
         finding.context_pending = false;
     }
 }
@@ -585,6 +623,38 @@ mod tests {
         assert!(
             !group[0].context_pending,
             "a filled site finding must clear its pending flag"
+        );
+    }
+
+    #[test]
+    fn a_pending_site_on_a_clipped_line_receives_its_full_line_identity() {
+        use sloplint_core::baseline::Baseline;
+
+        let zeros = "0".repeat(170);
+        let handle = format!("/*{zeros}*/ pub fn handle() {{}}\n");
+        let process = format!("/*{zeros}*/ pub fn process() {{}}\n");
+        let fingerprints = |body: &str| {
+            let (_tmp, root) = root_for(Some(body));
+            let mut group = vec![site_finding()];
+            group[0].path = "sample.rs".into();
+            fill_site_context(
+                &root,
+                u64::MAX,
+                false,
+                crate::cache::source_hash(body),
+                &mut group,
+            );
+            assert!(
+                !group[0].identity.is_empty(),
+                "a clipped site must carry an identity: {group:?}"
+            );
+            Baseline::assign_fingerprints(&mut group);
+            group[0].fingerprint.to_string()
+        };
+        assert_ne!(
+            fingerprints(&handle),
+            fingerprints(&process),
+            "a rename past the preview must change a site finding's fingerprint"
         );
     }
 

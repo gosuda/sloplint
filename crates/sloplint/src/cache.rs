@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
@@ -17,7 +18,7 @@ use crate::terminal::TerminalText;
 mod dirs;
 use dirs::{create_private, unsafe_dir, vet_existing};
 
-const VERSION: u32 = 17;
+const VERSION: u32 = 19;
 const NAMESPACE: &str = "sloplint";
 const SHARD_DIR: &str = "cache-v2";
 
@@ -351,40 +352,65 @@ impl Cache {
                 bytes.len()
             )));
         }
+        let tmp = self.stage_shard(path, &bytes)?;
+        Self::publish_staged_shard(&tmp, path)
+    }
+
+    /// Writes `bytes` to a sibling staging file unique to this call: concurrent writers of the
+    /// same shard must never share a staging path, or one rename can publish another's file and
+    /// strand its owner. A collision retries under a fresh suffix; the only foreign path reclaimed
+    /// is this pid's dead pre-unique `{name}.{pid}.tmp` staging file.
+    fn stage_shard(&self, path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
         let name = path
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("shard.bin");
-        let tmp = path.with_file_name(format!("{name}.{}.tmp", std::process::id()));
-        {
-            let mut file = match fs::OpenOptions::new()
+        Self::remove_stale_legacy_staging(path, name);
+        const MAX_STAGING_ATTEMPTS: u64 = 64;
+        for _ in 0..MAX_STAGING_ATTEMPTS {
+            let seq = STAGED_WRITES.fetch_add(1, Ordering::Relaxed);
+            let tmp = path.with_file_name(format!("{name}.{}.{seq}.tmp", std::process::id()));
+            match fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&tmp)
             {
-                Err(error)
-                    if error.kind() == io::ErrorKind::AlreadyExists
-                        && fs::symlink_metadata(&tmp).is_ok_and(|meta| meta.is_file()) =>
-                {
-                    let _ = fs::remove_file(&tmp);
-                    fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&tmp)?
+                Ok(mut file) => {
+                    if let Err(error) = stamp_and_sync(&mut file, bytes) {
+                        drop(file);
+                        let _ = fs::remove_file(&tmp);
+                        return Err(error);
+                    }
+                    return Ok(tmp);
                 }
-                other => other?,
-            };
-            if let Err(error) = stamp_and_sync(&mut file, &bytes) {
-                drop(file);
-                let _ = fs::remove_file(&tmp);
-                return Err(error);
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
             }
         }
-        fs::rename(&tmp, path).inspect_err(|_| {
-            let _ = fs::remove_file(&tmp);
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "staging path stayed claimed after 64 attempts",
+        ))
+    }
+
+    /// Renames this call's staging file onto `path`; on failure only that owned path is removed.
+    fn publish_staged_shard(tmp: &Path, path: &Path) -> io::Result<()> {
+        fs::rename(tmp, path).inspect_err(|_| {
+            let _ = fs::remove_file(tmp);
         })
     }
+
+    /// Pre-unique staging names were `{name}.{pid}.tmp`; under `exec` a wrapper keeps the pid,
+    /// so that name can only be this process's own dead staging file, never a live foreign one.
+    fn remove_stale_legacy_staging(path: &Path, name: &str) {
+        let legacy = path.with_file_name(format!("{name}.{}.tmp", std::process::id()));
+        if fs::symlink_metadata(&legacy).is_ok_and(|meta| meta.is_file()) {
+            let _ = fs::remove_file(&legacy);
+        }
+    }
 }
+
+static STAGED_WRITES: AtomicU64 = AtomicU64::new(0);
 
 fn stamp_and_sync(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(blake3::hash(bytes).as_bytes())
@@ -461,6 +487,7 @@ fn analysis_key(config: &Config) -> AnalysisKey<'_> {
         custom_rules: &config.custom_rules,
     }
 }
+
 fn config_key(config: &Config, custom_sources: &[(String, String)]) -> io::Result<[u8; 32]> {
     let mut hasher = blake3::Hasher::new();
     hasher.update_mmap_rayon(std::env::current_exe()?)?;
@@ -519,3 +546,5 @@ fn warn(message: String) {
 #[cfg(test)]
 #[path = "cache_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::pool_probe;

@@ -13,6 +13,7 @@ fn spec(query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: "custom/probe".into(),
         language: "rust".into(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: sloplint_core::Confidence::Medium,
         message: "found {match}".into(),
@@ -65,8 +66,7 @@ fn two_location_captures_in_one_pattern_are_rejected() {
 #[test]
 fn predicate_and_comment_text_does_not_inflate_the_static_count() {
     let query = concat!(
-        "((call_expression function: (identifier) @match arguments: (arguments (identifier) @match))
-",
+        "((call_expression function: (identifier) @match arguments: (arguments (identifier) @match))\n",
         " (; @match \"@match\"\n",
         " #eq? @match \"@match\"))"
     );

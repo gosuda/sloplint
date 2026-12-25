@@ -10,6 +10,7 @@ fn spec(id: &str, language: &str, query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: id.to_string(),
         language: language.to_string(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: "call".to_string(),

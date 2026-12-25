@@ -4,7 +4,7 @@ use rayon::prelude::*;
 
 use super::*;
 use crate::finding::SourceText;
-use crate::role::{CodeRole, role_at};
+use crate::role::{CodeRole, role_at_position};
 
 pub struct RuleSet {
     file_rules: Vec<(&'static RuleInfo, Box<dyn FileRule>)>,
@@ -113,7 +113,7 @@ impl RuleSet {
             graded,
             active,
             filter: filter.clone(),
-            custom: custom::entries(config)?,
+            custom: custom::entries(config),
         };
         let custom_levels: Vec<(String, Level)> = set
             .custom
@@ -222,7 +222,7 @@ impl RuleSet {
             else {
                 continue;
             };
-            let Some(severity) = entry.severity_at(facts.path) else {
+            let Some(severity) = entry.level.rung() else {
                 continue;
             };
             let message = custom::interpolate(&entry.message, &hit.captures);
@@ -270,11 +270,6 @@ impl RuleSet {
         let mut findings: Vec<Finding> = capped
             .iter()
             .copied()
-            .filter(|rule| {
-                self.custom
-                    .iter()
-                    .any(|entry| &*entry.id == *rule && entry.severity_at(facts.path).is_some())
-            })
             .map(|rule| {
                 let mut finding = Finding::at(
                     facts,
@@ -357,7 +352,7 @@ impl RuleSet {
             let role = if file_wide {
                 facts.role
             } else {
-                facts.role_at(finding.line)
+                role_at_position(facts.role, &facts.regions, finding.line, finding.column)
             };
             let shift = info.roles.shift(role);
             match shift.apply(finding.severity) {
@@ -393,7 +388,9 @@ impl RuleSet {
             let file_wide = finding.file_wide;
             let role = match index.get(&*finding.path) {
                 Some(facts) if file_wide => facts.role,
-                Some(facts) => role_at(facts.role, &facts.regions, finding.line),
+                Some(facts) => {
+                    role_at_position(facts.role, &facts.regions, finding.line, finding.column)
+                }
                 None => CodeRole::Library,
             };
             match info.roles.shift(role).apply(finding.severity) {

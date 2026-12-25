@@ -301,8 +301,10 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         is_decorated: !annotations.is_empty(),
         is_trait_item: in_trait,
         region: tested
-            .then(|| attributed_region(n, modifiers_of(n), CodeRole::Test))
-            .or_else(|| benched.then(|| attributed_region(n, modifiers_of(n), CodeRole::Bench))),
+            .then(|| attributed_region(cx.src, n, modifiers_of(n), CodeRole::Test))
+            .or_else(|| {
+                benched.then(|| attributed_region(cx.src, n, modifiers_of(n), CodeRole::Bench))
+            }),
         receiver: None,
         params,
         return_type: child_by_field(n, "type").map(|ty| text(cx, ty)),

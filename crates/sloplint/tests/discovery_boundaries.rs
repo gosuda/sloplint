@@ -90,7 +90,7 @@ fn data_manifests_neither_define_packages_nor_count_as_skips() {
         assert_eq!(excluded.report.summary.files, 2, "{manifest}");
         assert_eq!(excluded.report.summary.skipped, 0, "{manifest}");
         assert!(
-            !excluded.failed,
+            !excluded.decision.failed,
             "a non-source manifest must not trip the skip gate"
         );
 
@@ -112,6 +112,103 @@ fn data_manifests_neither_define_packages_nor_count_as_skips() {
         );
         assert_eq!(united.report.summary.skipped, 0, "{manifest}");
     }
+}
+
+// Data globs match `*` across `/` and directory prefixes; role globs keep `*` inside one component.
+#[test]
+fn a_star_glob_skips_as_data_but_assigns_only_one_test_role() {
+    let (_temp, root) = project();
+    put(&root, "src/direct.rs", "pub fn handle() {}\n");
+    put(&root, "src/deep/lib.rs", "pub fn handle() {}\n");
+    let check = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_sloplint"))
+            .current_dir(&root)
+            .args([
+                "check",
+                "--no-cache",
+                "--strictness",
+                "strict",
+                "--fail-on",
+                "never",
+                "--fail-on-skipped",
+                "--rule",
+                "agent/colocated-tests",
+            ])
+            .output()
+            .unwrap_or_else(|e| panic!("spawn sloplint: {e}"))
+    };
+
+    put(
+        &root,
+        "sloplint.toml",
+        "[project]\ndata_globs = [\"src/*.rs\"]\n",
+    );
+    let out = check();
+    assert_eq!(out.status.code(), Some(1), "data skips trip the gate");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("skipped=2"), "{stdout}");
+    assert!(stdout.contains("files=0"), "{stdout}");
+
+    let checked = execute(&RunOptions {
+        fail_on_skipped: true,
+        ..options(&root)
+    })
+    .expect("data-glob execute run");
+    assert_eq!(
+        (checked.report.summary.files, checked.report.summary.skipped),
+        (0, 2)
+    );
+    assert!(
+        checked.decision.failed,
+        "data skips must trip the skip gate"
+    );
+    let mut skips: Vec<_> = checked
+        .report
+        .skipped_gate
+        .iter()
+        .map(|entry| (&*entry.path, &*entry.reason))
+        .collect();
+    skips.sort();
+    assert_eq!(
+        skips,
+        [("src/deep/lib.rs", "data"), ("src/direct.rs", "data")]
+    );
+
+    put(
+        &root,
+        "sloplint.toml",
+        "[project]\ntest_globs = [\"src/*.rs\"]\n",
+    );
+    let out = check();
+    assert_eq!(out.status.code(), Some(0), "findings never fail this gate");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("files=2"), "{stdout}");
+    assert!(stdout.contains("skipped=0"), "{stdout}");
+    let paths: Vec<String> = stdout
+        .lines()
+        .filter(|line| line.ends_with("[agent/colocated-tests]"))
+        .filter_map(|line| line.split_once(": ").map(|(path, _)| path.to_owned()))
+        .map(|path| path.split(':').next().expect("finding path").to_owned())
+        .collect();
+    assert_eq!(paths, ["src/deep/lib.rs"], "{stdout}");
+
+    let checked = execute(&RunOptions {
+        fail_on_skipped: true,
+        ..options(&root)
+    })
+    .expect("test-glob execute run");
+    assert_eq!(
+        (checked.report.summary.files, checked.report.summary.skipped),
+        (2, 0)
+    );
+    assert!(!checked.decision.failed, "findings never fail this gate");
+    let findings: Vec<_> = checked
+        .report
+        .findings
+        .iter()
+        .map(|finding| (&*finding.path, &*finding.rule))
+        .collect();
+    assert_eq!(findings, [("src/deep/lib.rs", COVERAGE)]);
 }
 
 #[test]
@@ -202,14 +299,14 @@ fn assert_unreadable_data_directory_is_scoped_skip(directory: &str, config: &str
         (checked.report.summary.files, checked.report.summary.skipped),
         (1, 1)
     );
-    assert!(!checked.failed, "the skip gate is off");
+    assert!(!checked.decision.failed, "the skip gate is off");
 
     let gated = execute(&RunOptions {
         fail_on_skipped: true,
         ..options(&root)
     })
     .expect("a data directory is a gating skip, not an I/O failure");
-    assert!(gated.failed);
+    assert!(gated.decision.failed);
     assert_eq!(gated.report.skipped_gate.len(), 1);
     assert_eq!(&*gated.report.skipped_gate[0].path, directory);
     assert_eq!(&*gated.report.skipped_gate[0].reason, "data");
@@ -222,7 +319,7 @@ fn assert_unreadable_data_directory_is_scoped_skip(directory: &str, config: &str
     .expect("an out-of-scope data directory must not abort lint");
     assert_eq!(scoped.report.summary.skipped, 0);
     assert!(
-        !scoped.failed,
+        !scoped.decision.failed,
         "the data skip lies outside the requested scope"
     );
 }
