@@ -149,12 +149,14 @@ pub fn execute(opts: &RunOptions) -> Result<Execution, RunError> {
     );
     let discovery = discover::discover(&root, &config, workers)?;
     let cache = if opts.use_cache {
-        cache::open(
-            opts.cache_root.clone(),
-            &root,
-            &config,
-            &loaded.custom_sources,
-        )
+        pool.install(|| {
+            cache::open(
+                opts.cache_root.clone(),
+                &root,
+                &config,
+                &loaded.custom_sources,
+            )
+        })
     } else {
         None
     };
@@ -290,6 +292,11 @@ fn jobs(requested: usize) -> usize {
     } else {
         requested.min(MAX_JOBS)
     }
+}
+
+#[cfg(test)]
+pub fn cache_pool_probe(args: &[String]) {
+    crate::cache::pool_probe(args)
 }
 
 fn count(value: usize) -> u32 {

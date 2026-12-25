@@ -139,3 +139,69 @@ fn mismatched_owners_are_refused() {
         "mismatched uids must be refused"
     );
 }
+
+/// Spawns this test binary as a fresh process so the global Rayon pool starts
+/// unused, then runs the ignored `cache_pool_probe_subprocess` test inside it
+/// with the probe mode and worker count in the environment.
+fn probe_subprocess(mode: &str, workers: usize) -> std::process::Output {
+    let project_root = tempfile::tempdir().unwrap();
+    std::fs::write(project_root.path().join("main.rs"), "fn main() {}").unwrap();
+    let cache_home = tempfile::tempdir().unwrap();
+    // Canonicalize both tempdir paths, as in `cache_home()`, because tempdirs
+    // can sit under group-writable parents that `vet_existing` refuses.
+    let cache_home_path = cache_home.path().canonicalize().unwrap();
+    let project_root_path = project_root.path().canonicalize().unwrap();
+    std::process::Command::new(std::env::current_exe().expect("test binary path"))
+        .args(["cache_pool_probe_subprocess", "--ignored"])
+        .env("SLOPLINT_CACHE_PROBE", "1")
+        .env("SLOPLINT_CACHE_PROBE_MODE", mode)
+        .env("SLOPLINT_CACHE_PROBE_WORKERS", workers.to_string())
+        .env("SLOPLINT_CACHE_PROBE_HOME", &cache_home_path)
+        .env("SLOPLINT_CACHE_PROBE_ROOT", &project_root_path)
+        .output()
+        .unwrap_or_else(|error| {
+            panic!("spawn cache pool probe ({mode}, {workers} workers): {error}")
+        })
+}
+
+/// The probe runs in a subprocess; inside one it only verifies the environment
+/// marker and exits through `pool_probe`.
+#[test]
+#[ignore = "only meaningful as a fresh subprocess of the cache pool probe"]
+fn cache_pool_probe_subprocess() {
+    if std::env::var("SLOPLINT_CACHE_PROBE").as_deref() != Ok("1") {
+        return;
+    }
+    let args: Vec<String> = std::env::args().collect();
+    crate::cache_pool_probe(&args);
+}
+
+#[test]
+fn cache_open_inside_one_worker_pool_leaves_global_pool_unused() {
+    let output = probe_subprocess("open", 1);
+    assert!(
+        output.status.success(),
+        "one-worker probe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn cache_open_inside_parallel_pool_matches_cold_results() {
+    let output = probe_subprocess("parallel", 4);
+    assert!(
+        output.status.success(),
+        "parallel probe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn global_pool_first_is_detected_by_the_same_assertion() {
+    let output = probe_subprocess("control_first", 1);
+    assert!(
+        output.status.success(),
+        "the control must succeed: the probe verifies using the global pool first makes the \
+         second build_global() call fail internally, after which it exits 0"
+    );
+}

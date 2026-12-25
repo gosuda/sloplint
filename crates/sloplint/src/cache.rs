@@ -474,6 +474,176 @@ fn config_key(config: &Config, custom_sources: &[(String, String)]) -> io::Resul
     Ok(*hasher.finalize().as_bytes())
 }
 
+/// `(path, modified, len)` for every regular file under `root`, skipping `skip`.
+#[cfg(test)]
+fn snapshot(root: &Path, skip: &Path) -> Vec<(PathBuf, Option<std::time::SystemTime>, u64)> {
+    fn walk(dir: &Path, skip: &Path, out: &mut Vec<(PathBuf, Option<std::time::SystemTime>, u64)>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.starts_with(skip) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                walk(&path, skip, out);
+            } else if kind.is_file() {
+                let meta = entry.metadata().ok();
+                out.push((
+                    path,
+                    meta.as_ref().and_then(|m| m.modified().ok()),
+                    meta.map(|m| m.len()).unwrap_or(0),
+                ));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, skip, &mut out);
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Subprocess entry point for the cache-pool tests in `cache_tests.rs`.
+///
+/// Modes, from `SLOPLINT_CACHE_PROBE_MODE` or a trailing `-- <mode>`:
+/// - `open`: opens the real cache the way `execute` does, then requires
+///   `build_global()` to succeed, proving the executable hash never touched
+///   the global pool.
+/// - `parallel`: the same check at four workers through `run()`, plus
+///   cached-versus-cold reports that must be equal and shard files a warm
+///   rerun must not rewrite.
+/// - `control_first`: builds the global pool before `open`, then requires a
+///   second `build_global()` to fail; the control that proves the assertion
+///   detects global-pool use.
+///
+/// `open` and `parallel` exit the process so the ignored test that spawned
+/// them reports nothing.
+#[cfg(test)]
+pub fn pool_probe(args: &[String]) {
+    fn env_or<T: std::str::FromStr>(name: &str, fallback: T) -> T {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.trim().parse().ok())
+            .unwrap_or(fallback)
+    }
+    fn env_path(name: &str, fallback: &Path) -> PathBuf {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| fallback.to_path_buf())
+    }
+
+    let mode = std::env::var("SLOPLINT_CACHE_PROBE_MODE")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            args.iter()
+                .rev()
+                .find_map(|arg| {
+                    let value = arg.trim().trim_start_matches('-');
+                    let value = value.rsplit('=').next().unwrap_or(value);
+                    match value {
+                        "open" | "parallel" | "control_first" => Some(value.to_string()),
+                        _ => None,
+                    }
+                })
+                .unwrap_or_else(|| "open".to_string())
+        });
+    let workers = env_or("SLOPLINT_CACHE_PROBE_WORKERS", 1usize).max(1);
+    let cache_home = env_path("SLOPLINT_CACHE_PROBE_HOME", &std::env::temp_dir());
+    let project_root = env_path("SLOPLINT_CACHE_PROBE_ROOT", Path::new("/nonexistent"));
+    let config = Config::default();
+
+    if mode == "control_first" {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build_global()
+            .expect("first global pool build");
+        let mut big = vec![0u8; 4 * 1024 * 1024];
+        for (index, byte) in big.iter_mut().enumerate() {
+            *byte = (index % 251) as u8;
+        }
+        let mut hasher = blake3::Hasher::new();
+        hasher.update_rayon(&big);
+        hasher.finalize();
+        assert!(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(1)
+                .build_global()
+                .is_err(),
+            "control: a second global pool build must fail after global-pool use"
+        );
+        let _ = open(Some(cache_home), &project_root, &config, &[]);
+        std::process::exit(0);
+    }
+
+    if mode == "parallel" {
+        let options = |use_cache: bool| crate::RunOptions {
+            cwd: project_root.clone(),
+            root: Some(project_root.clone()),
+            use_cache,
+            cache_root: Some(cache_home.clone()),
+            jobs: workers,
+            ..crate::RunOptions::default()
+        };
+        let cold = crate::run(&options(false)).expect("cold run");
+        let warm = crate::run(&options(true)).expect("warm run");
+        assert_eq!(
+            format!("{:?}", cold.findings),
+            format!("{:?}", warm.findings),
+            "cached findings must equal the cold findings"
+        );
+        let warm_again = crate::run(&options(true)).expect("warm rerun");
+        assert_eq!(
+            format!("{:?}", warm.findings),
+            format!("{:?}", warm_again.findings),
+            "a cache hit must equal the cold run"
+        );
+        let cache_dir = cache_home.join(NAMESPACE);
+        let after_warm = snapshot(&cache_dir, &project_root);
+        assert!(
+            !after_warm.is_empty(),
+            "the warm run must have stored cache shards"
+        );
+        let warm_rerun = crate::run(&options(true)).expect("second warm rerun");
+        assert_eq!(
+            format!("{:?}", warm_again.findings),
+            format!("{:?}", warm_rerun.findings),
+            "a second cache hit must equal the cold run"
+        );
+        assert_eq!(
+            after_warm,
+            snapshot(&cache_dir, &project_root),
+            "a cache hit must not rewrite shard files"
+        );
+    } else {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .build()
+            .expect("local pool for cache::open");
+        assert!(
+            pool.install(|| open(Some(cache_home.clone()), &project_root, &config, &[]))
+                .is_some(),
+            "cache::open must succeed"
+        );
+    }
+
+    assert!(
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build_global()
+            .is_ok(),
+        "cache work must leave the global rayon pool unused"
+    );
+    let _ = io::stdout().flush();
+    std::process::exit(0)
+}
+
 fn root_key(root: &Path) -> String {
     let mut hasher = blake3::Hasher::new();
     #[cfg(unix)]
