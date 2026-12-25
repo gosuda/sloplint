@@ -66,11 +66,7 @@ pub struct Decision {
 
 impl Decision {
     /// Evaluates a check run where qualifying counts determine the failure flag.
-    pub fn gated(
-        policy: GatePolicy,
-        findings: &[Finding],
-        gating_skips: &[SkippedEntry],
-    ) -> Self {
+    pub fn gated(policy: GatePolicy, findings: &[Finding], gating_skips: &[SkippedEntry]) -> Self {
         Self::build(policy, findings, gating_skips, true)
     }
 
