@@ -1,20 +1,24 @@
-use std::borrow::Cow;
-use std::collections::BTreeSet;
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
-use std::fmt::{self, Write as _};
+mod codec;
 
-use serde::de::{IgnoredAny, SeqAccess, Visitor};
-use serde::{Deserialize, Deserializer, Serialize};
+use std::borrow::Cow;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::{self, Write as _};
+use std::io;
+
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::finding::Finding;
+use crate::finding::{Finding, Severity, is_whitespace_normalized};
 
 /// 2x headroom over the ~502k findings an audit of a 100k-file Go corpus produced.
 pub const MAX_BASELINE_ENTRIES: usize = 1_000_000;
 
+pub const BASELINE_PRODUCER: &str = "sloplint";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Baseline {
+    pub version: u32,
     pub entries: BTreeSet<BaselineEntry>,
     pub skipped: BTreeSet<SkippedEntry>,
 }
@@ -37,6 +41,8 @@ pub struct BaselineEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<Box<str>>,
     pub fingerprint: Box<str>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
 }
 
 #[derive(Debug, Error)]
@@ -47,161 +53,29 @@ pub enum BaselineError {
     Version(u32),
     #[error("has {count} entries, more than the limit of {limit}")]
     TooManyEntries { count: usize, limit: usize },
-}
-
-#[derive(Serialize)]
-struct BaselineFile<'a> {
-    version: u32,
-    findings: &'a BTreeSet<BaselineEntry>,
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    skipped: &'a BTreeSet<SkippedEntry>,
-}
-
-#[derive(Deserialize)]
-struct BaselineDocument {
-    version: u32,
-    #[serde(deserialize_with = "capped_findings")]
-    findings: Findings,
-    #[serde(default, deserialize_with = "capped_skipped")]
-    skipped: SkippedList,
-}
-
-enum Findings {
-    Within(Vec<BaselineEntry>),
-    Over(usize),
-}
-
-enum SkippedList {
-    Within(Vec<SkippedEntry>),
-    Over(usize),
-}
-
-impl Default for SkippedList {
-    fn default() -> SkippedList {
-        SkippedList::Within(Vec::new())
-    }
-}
-
-/// Past the ceiling, remaining elements are counted but not kept, so the stored baseline holds at most the entry limit.
-fn capped_findings<'de, D>(deserializer: D) -> Result<Findings, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct Capped;
-
-    impl<'de> Visitor<'de> for Capped {
-        type Value = Findings;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a list of baseline findings")
-        }
-
-        fn visit_seq<A>(self, mut seq: A) -> Result<Findings, A::Error>
-        where
-            A: SeqAccess<'de>,
-        {
-            let mut entries = Vec::new();
-            while entries.len() < MAX_BASELINE_ENTRIES {
-                let Some(entry) = seq.next_element::<BaselineEntry>()? else {
-                    return Ok(Findings::Within(entries));
-                };
-                entries.push(entry);
-            }
-            let mut extra = 0usize;
-            while seq.next_element::<IgnoredAny>()?.is_some() {
-                extra += 1;
-            }
-            Ok(if extra == 0 {
-                Findings::Within(entries)
-            } else {
-                Findings::Over(MAX_BASELINE_ENTRIES + extra)
-            })
-        }
-    }
-
-    deserializer.deserialize_seq(Capped)
-}
-
-fn capped_skipped<'de, D>(deserializer: D) -> Result<SkippedList, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    struct CappedSkipped;
-
-    impl<'de> Visitor<'de> for CappedSkipped {
-        type Value = SkippedList;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a list of skipped paths")
-        }
-
-        fn visit_seq<A>(self, mut seq: A) -> Result<SkippedList, A::Error>
-        where
-            A: SeqAccess<'de>,
-        {
-            let mut entries = Vec::new();
-            while entries.len() < MAX_BASELINE_ENTRIES {
-                let Some(entry) = seq.next_element::<SkippedEntry>()? else {
-                    return Ok(SkippedList::Within(entries));
-                };
-                entries.push(entry);
-            }
-            let mut extra = 0usize;
-            while seq.next_element::<IgnoredAny>()?.is_some() {
-                extra += 1;
-            }
-            Ok(if extra == 0 {
-                SkippedList::Within(entries)
-            } else {
-                SkippedList::Over(MAX_BASELINE_ENTRIES + extra)
-            })
-        }
-    }
-
-    deserializer.deserialize_seq(CappedSkipped)
+    #[error(
+        "baseline version {0} stores no prior severities; rerun `sloplint baseline --ratchet-severity`"
+    )]
+    MissingSeverities(u32),
 }
 
 impl Baseline {
     pub fn from_json(s: &str) -> Result<Baseline, BaselineError> {
-        let doc: BaselineDocument =
-            sonic_rs::from_str(s).map_err(|error| BaselineError::Json(error.to_string()))?;
-        if doc.version != 1 {
-            return Err(BaselineError::Version(doc.version));
-        }
-        let entries = match doc.findings {
-            Findings::Within(entries) => entries,
-            Findings::Over(count) => {
-                return Err(BaselineError::TooManyEntries {
-                    count,
-                    limit: MAX_BASELINE_ENTRIES,
-                });
-            }
-        };
-        let skipped = match doc.skipped {
-            SkippedList::Within(entries) => entries,
-            SkippedList::Over(count) => {
-                return Err(BaselineError::TooManyEntries {
-                    count,
-                    limit: MAX_BASELINE_ENTRIES,
-                });
-            }
-        };
-        if !Baseline::entries_within_limit(entries.len(), skipped.len()) {
-            return Err(BaselineError::TooManyEntries {
-                count: entries.len().saturating_add(skipped.len()),
-                limit: MAX_BASELINE_ENTRIES,
-            });
-        }
-        Ok(Baseline {
-            entries: entries.into_iter().collect(),
-            skipped: skipped.into_iter().collect(),
-        })
+        Self::from_json_with_limit(s, MAX_BASELINE_ENTRIES)
+    }
+
+    pub fn from_json_with_limit(s: &str, limit: usize) -> Result<Baseline, BaselineError> {
+        codec::parse_json_with_limit(s, limit)
     }
 
     pub fn entries_within_limit(findings: usize, skipped: usize) -> bool {
         findings <= MAX_BASELINE_ENTRIES
             && skipped <= MAX_BASELINE_ENTRIES
             && findings.saturating_add(skipped) <= MAX_BASELINE_ENTRIES
+    }
+
+    pub fn supports_severity_ratchet(&self) -> bool {
+        self.version == 2 && self.entries.iter().all(|entry| entry.severity.is_some())
     }
 
     pub fn newly_skipped(&self, current: &[SkippedEntry]) -> Vec<SkippedEntry> {
@@ -217,21 +91,21 @@ impl Baseline {
 
     pub fn empty() -> Baseline {
         Baseline {
+            version: 1,
             entries: BTreeSet::new(),
             skipped: BTreeSet::new(),
         }
     }
 
+    pub fn write_json_to<W: io::Write>(&self, out: W) -> io::Result<()> {
+        codec::stream_json(self, out)
+    }
+
     pub fn to_json(&self) -> String {
-        let doc = BaselineFile {
-            version: 1,
-            findings: &self.entries,
-            skipped: &self.skipped,
-        };
-        let mut json =
-            sonic_rs::to_string_pretty(&doc).expect("baseline serialization cannot fail");
-        json.push('\n');
-        json
+        let mut bytes = Vec::new();
+        self.write_json_to(&mut bytes)
+            .expect("writing baseline JSON to memory cannot fail");
+        String::from_utf8(bytes).expect("serialized baseline JSON is valid UTF-8")
     }
 
     pub fn from_findings(findings: &[Finding]) -> Baseline {
@@ -239,7 +113,17 @@ impl Baseline {
     }
 
     pub fn from_findings_and_skipped(findings: &[Finding], skipped: &[SkippedEntry]) -> Baseline {
+        Self::from_findings_and_skipped_version(findings, skipped, 1)
+    }
+
+    pub fn from_findings_and_skipped_version(
+        findings: &[Finding],
+        skipped: &[SkippedEntry],
+        version: u32,
+    ) -> Baseline {
+        let store_severity = version >= 2;
         Baseline {
+            version,
             entries: findings
                 .iter()
                 .map(|finding| BaselineEntry {
@@ -247,10 +131,20 @@ impl Baseline {
                     rule: finding.rule.clone(),
                     owner: finding.owner.clone(),
                     fingerprint: finding.fingerprint.clone(),
+                    severity: store_severity.then_some(finding.severity),
                 })
                 .collect(),
             skipped: skipped.iter().cloned().collect(),
         }
+    }
+
+    pub fn try_build_with_limit(
+        findings: &[Finding],
+        skipped: &[SkippedEntry],
+        version: u32,
+        limit: usize,
+    ) -> Result<Baseline, BaselineError> {
+        codec::build_with_limit(findings, skipped, version, limit)
     }
 
     /// Input must be sorted by path then line, so equal findings get ascending occurrence numbers.
@@ -262,7 +156,7 @@ impl Baseline {
                 &*finding.rule,
                 finding.owner.as_deref(),
                 &*finding.path,
-                normalized_context(&finding.context),
+                identity_of(finding),
             );
             assigned.push(match seen.entry(key) {
                 Entry::Occupied(mut slot) => {
@@ -300,6 +194,15 @@ impl Baseline {
         findings: Vec<Finding>,
         in_scope: &dyn Fn(&str) -> bool,
     ) -> (Vec<Finding>, u32, u32) {
+        self.filter_with_severity(findings, in_scope, false)
+    }
+
+    pub fn filter_with_severity(
+        &self,
+        findings: Vec<Finding>,
+        in_scope: &dyn Fn(&str) -> bool,
+        ratchet_severity: bool,
+    ) -> (Vec<Finding>, u32, u32) {
         let ordered: Vec<&BaselineEntry> = self.entries.iter().collect();
         let mut matched = vec![false; ordered.len()];
         let mut kept = Vec::new();
@@ -322,8 +225,16 @@ impl Baseline {
             });
             match position {
                 Ok(index) => {
-                    baselined += 1;
                     matched[index] = true;
+                    let worsened = ratchet_severity
+                        && ordered[index]
+                            .severity
+                            .is_some_and(|prior| finding.severity > prior);
+                    if worsened {
+                        kept.push(finding);
+                    } else {
+                        baselined += 1;
+                    }
                 }
                 Err(_) => kept.push(finding),
             }
@@ -340,6 +251,16 @@ impl Baseline {
     }
 }
 
+/// An unclipped site is identified by its preview; a clipped line carries its
+/// normalized full-line digest so edits past column 160 remain visible.
+fn identity_of(finding: &Finding) -> Cow<'_, str> {
+    if finding.identity.is_empty() {
+        normalized_context(&finding.context)
+    } else {
+        Cow::Borrowed(&*finding.identity)
+    }
+}
+
 fn normalized_context(context: &str) -> Cow<'_, str> {
     if is_whitespace_normalized(context) {
         return Cow::Borrowed(context);
@@ -352,21 +273,6 @@ fn normalized_context(context: &str) -> Cow<'_, str> {
         joined.push_str(word);
     }
     Cow::Owned(joined)
-}
-
-fn is_whitespace_normalized(context: &str) -> bool {
-    let mut after_space = true;
-    for ch in context.chars() {
-        if ch.is_whitespace() {
-            if ch != ' ' || after_space {
-                return false;
-            }
-            after_space = true;
-        } else {
-            after_space = false;
-        }
-    }
-    context.is_empty() || !after_space
 }
 
 struct HashSink<'a>(&'a mut blake3::Hasher);
@@ -403,11 +309,24 @@ fn fingerprint(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use crate::finding::{Confidence, Finding, Severity};
     use proptest::prelude::*;
     use proptest::string::string_regex;
 
-    use super::{Baseline, MAX_BASELINE_ENTRIES, fingerprint};
+    use super::{
+        Baseline, BaselineEntry, BaselineError, MAX_BASELINE_ENTRIES, SkippedEntry, codec,
+        fingerprint,
+    };
+
+    #[derive(serde::Serialize)]
+    struct LegacyBaselineFile<'a> {
+        version: u32,
+        findings: &'a BTreeSet<BaselineEntry>,
+        #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+        skipped: &'a BTreeSet<SkippedEntry>,
+    }
 
     fn finding_strategy() -> impl Strategy<Value = Finding> {
         (
@@ -427,6 +346,7 @@ mod tests {
                 message: String::new(),
                 fix: String::new(),
                 context: context.into_boxed_str(),
+                identity: Box::from(""),
                 fingerprint: Box::from(""),
                 context_pending: false,
                 file_wide: false,
@@ -462,12 +382,22 @@ mod tests {
         }
 
         #[test]
-        fn baseline_json_roundtrip(findings in proptest::collection::vec(finding_strategy(), 1..10)) {
+        fn baseline_json_roundtrip_matches_exact_v1_bytes(
+            findings in proptest::collection::vec(finding_strategy(), 0..10),
+        ) {
             let mut findings = findings;
             findings.sort_by(|a, b| (&*a.path, a.line).cmp(&(&*b.path, b.line)));
             Baseline::assign_fingerprints(&mut findings);
             let baseline = Baseline::from_findings(&findings);
             let json = baseline.to_json();
+            let mut legacy = sonic_rs::to_string_pretty(&LegacyBaselineFile {
+                version: 1,
+                findings: &baseline.entries,
+                skipped: &baseline.skipped,
+            })
+            .unwrap();
+            legacy.push('\n');
+            prop_assert_eq!(&json, &legacy);
             let reparsed = Baseline::from_json(&json).unwrap();
             prop_assert_eq!(&reparsed.entries, &baseline.entries);
             prop_assert_eq!(reparsed.to_json(), json);
@@ -491,25 +421,60 @@ mod tests {
 
     #[test]
     fn entry_budget_counts_findings_and_skipped_together() {
-        assert!(
-            Baseline::entries_within_limit(MAX_BASELINE_ENTRIES, 0),
-            "findings alone may fill the budget"
-        );
-        assert!(
-            Baseline::entries_within_limit(0, MAX_BASELINE_ENTRIES),
-            "skipped paths alone may fill the budget"
-        );
-        assert!(
-            !Baseline::entries_within_limit(MAX_BASELINE_ENTRIES, 1),
-            "one entry past a full findings budget is refused"
-        );
-        assert!(
-            !Baseline::entries_within_limit(1, MAX_BASELINE_ENTRIES),
-            "one entry past a full skipped budget is refused"
-        );
-        assert!(
-            !Baseline::entries_within_limit(usize::MAX, 1),
-            "the total never wraps past the ceiling"
-        );
+        assert!(Baseline::entries_within_limit(MAX_BASELINE_ENTRIES, 0));
+        assert!(Baseline::entries_within_limit(0, MAX_BASELINE_ENTRIES));
+        assert!(!Baseline::entries_within_limit(MAX_BASELINE_ENTRIES, 1));
+        assert!(!Baseline::entries_within_limit(1, MAX_BASELINE_ENTRIES));
+        assert!(!Baseline::entries_within_limit(usize::MAX, 1));
+    }
+
+    #[test]
+    fn shared_input_budget_rejects_third_entry_in_all_field_orders_without_retaining_it() {
+        let f1 = r#"{"path":"a.rs","rule":"r","fingerprint":"11"}"#;
+        let f2 = r#"{"path":"b.rs","rule":"r","fingerprint":"22"}"#;
+        let s1 = r#"{"path":"c.rs","reason":"too large"}"#;
+        let s2 = r#"{"path":"d.rs","reason":"non-utf8"}"#;
+        for doc in [
+            format!(r#"{{"version":1,"findings":[{f1},{f2}],"skipped":[{s1}]}}"#),
+            format!(r#"{{"version":1,"skipped":[{s1}],"findings":[{f1},{f2}]}}"#),
+            format!(r#"{{"version":1,"findings":[{f1}],"skipped":[{s1},{s2}]}}"#),
+            format!(r#"{{"version":1,"skipped":[{s1},{s2}],"findings":[{f1}]}}"#),
+        ] {
+            let err = codec::parse_json_with_retained(&doc, 2)
+                .expect_err("three total entries must exceed a two-entry budget");
+            assert!(
+                matches!(err, BaselineError::TooManyEntries { count: 3, limit: 2 }),
+                "unexpected error for {doc}: {err:?}"
+            );
+        }
+        let within = format!(r#"{{"version":1,"skipped":[{s1}],"findings":[{f1}]}}"#);
+        let (parsed, retained) = codec::parse_json_with_retained(&within, 2).unwrap();
+        assert_eq!(retained, 2);
+        assert_eq!(parsed.entries.len() + parsed.skipped.len(), 2);
+    }
+
+    #[test]
+    fn streaming_v1_output_With_escapes_and_skipped_matches_legacy_bytes() {
+        let mut baseline = Baseline::empty();
+        baseline.entries.insert(BaselineEntry {
+            path: "dir/\"quoted\"\\file.rs".into(),
+            rule: "custom/check".into(),
+            owner: Some("custom/check".into()),
+            fingerprint: "00112233445566778899aabbccddeeff".into(),
+            severity: None,
+        });
+        baseline.skipped.insert(SkippedEntry {
+            path: "line\nfeed.rs".into(),
+            reason: "non-utf8".into(),
+        });
+        let streamed = baseline.to_json();
+        let mut legacy = sonic_rs::to_string_pretty(&LegacyBaselineFile {
+            version: 1,
+            findings: &baseline.entries,
+            skipped: &baseline.skipped,
+        })
+        .unwrap();
+        legacy.push('\n');
+        assert_eq!(streamed, legacy);
     }
 }

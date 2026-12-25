@@ -86,7 +86,7 @@ impl FileRule for UniquePatchAnchors {
         }
         let min_repeats = self.effective_min_repeats(facts.lang);
         let segments = kept_segments(facts.source);
-        for run in self.repeated_runs(&segments, min_repeats) {
+        for run in self.repeated_runs(facts, &segments, min_repeats) {
             self.report(facts, &segments, &run, min_repeats, out);
         }
     }
@@ -138,7 +138,12 @@ struct Run {
 }
 
 impl UniquePatchAnchors {
-    fn repeated_windows(&self, segments: &[Vec<Entry<'_>>]) -> HashMap<Vec<usize>, Starts> {
+    fn repeated_windows(
+        &self,
+        functions: &[Function<'_>],
+        segments: &[Vec<Entry<'_>>],
+    ) -> HashMap<Vec<usize>, Starts> {
+        let min_strong = self.window.min(MIN_STRONG_LINES);
         let mut interned: HashMap<&str, usize> = HashMap::new();
         let mut groups: HashMap<Vec<usize>, Starts> = HashMap::new();
         for (seg, entries) in segments.iter().enumerate() {
@@ -167,7 +172,12 @@ impl UniquePatchAnchors {
                     kept += usize::from(entries[at + self.window - 1].substantive);
                     kept -= usize::from(entries[at - 1].substantive);
                 }
-                if strong < MIN_STRONG_LINES || kept == 0 {
+                if strong < min_strong || kept == 0 {
+                    continue;
+                }
+                let first = entries[at].line;
+                let last = entries[at + self.window - 1].line;
+                if !body_contains(functions, first, last) {
                     continue;
                 }
                 groups
@@ -179,9 +189,14 @@ impl UniquePatchAnchors {
         groups
     }
 
-    fn repeated_runs(&self, segments: &[Vec<Entry<'_>>], min_repeats: usize) -> Vec<Run> {
+    fn repeated_runs(
+        &self,
+        facts: &FileFacts<'_>,
+        segments: &[Vec<Entry<'_>>],
+        min_repeats: usize,
+    ) -> Vec<Run> {
         let mut repeated: Vec<Vec<Occ>> = self
-            .repeated_windows(segments)
+            .repeated_windows(&facts.functions, segments)
             .into_values()
             .filter_map(|starts| match starts {
                 Starts::Many(starts) if starts.len() >= min_repeats => Some(starts),
@@ -208,9 +223,17 @@ impl UniquePatchAnchors {
             let first = group;
             if let Some(run) = (1..=lengths.len()).rev().find_map(|windows| {
                 let span = self.window + windows - 1;
-                let survivors = &first[..lengths[windows - 1]];
-                (non_overlapping(survivors, span).len() >= min_repeats).then(|| Run {
-                    starts: survivors.to_vec(),
+                let eligible: Vec<Occ> = first[..lengths[windows - 1]]
+                    .iter()
+                    .copied()
+                    .filter(|occ| {
+                        let first_line = segments[occ.seg][occ.at].line;
+                        let last_line = segments[occ.seg][occ.at + span - 1].line;
+                        body_contains(&facts.functions, first_line, last_line)
+                    })
+                    .collect();
+                (non_overlapping(&eligible, span).len() >= min_repeats).then_some(Run {
+                    starts: eligible,
                     span,
                 })
             }) {

@@ -1,5 +1,5 @@
 use crate::config::Strictness;
-use crate::facts::FileFacts;
+use crate::facts::{CopyOrigin, FileFacts};
 use crate::finding::{Confidence, Finding, Level, Severity};
 use crate::role::{RolePolicy, Shift};
 use crate::rules::{Build, Family, FileRule, Preset, RuleInfo, Settings, parse_options};
@@ -111,10 +111,16 @@ impl FileRule for FieldCopy {
             {
                 open.pop();
             }
-            let owned = open.iter().rev().any(|function| {
-                copy.pos.line <= function.end_line
-                    && function.receiver.is_some_and(|receiver| receiver == source)
-            }) && !shadowed_by_inner_function(&open, source, copy.pos.byte);
+            let owned = match facts.field_copy_origins.get(&copy.pos) {
+                Some(CopyOrigin::Receiver) => true,
+                Some(CopyOrigin::NonReceiver) => false,
+                None => {
+                    open.iter().rev().any(|function| {
+                        copy.pos.line <= function.end_line
+                            && function.receiver.is_some_and(|receiver| receiver == source)
+                    }) && !shadowed_by_inner_function(&open, source, copy.pos.byte)
+                }
+            };
             if owned {
                 continue;
             }
@@ -185,6 +191,15 @@ mod tests {
         functions: Vec<Function<'s>>,
         copies: Vec<crate::facts::FieldCopy<'s>>,
     ) -> usize {
+        flagged_with_origins(source, functions, copies, std::collections::HashMap::new())
+    }
+
+    fn flagged_with_origins<'s>(
+        source: &'s str,
+        functions: Vec<Function<'s>>,
+        copies: Vec<crate::facts::FieldCopy<'s>>,
+        origins: std::collections::HashMap<Pos, CopyOrigin>,
+    ) -> usize {
         let strict = preset(Strictness::Strict);
         let rule = build(strict.options, &Settings::default()).expect("strict preset builds");
         let owned = FileFacts {
@@ -192,6 +207,7 @@ mod tests {
             path: "pkg/cache.go",
             source,
             line_starts: line_starts(source),
+            line_identities: std::collections::HashMap::new(),
             role: crate::role::CodeRole::Library,
             regions: Vec::new(),
             line_count: 9,
@@ -211,6 +227,7 @@ mod tests {
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: copies,
+            field_copy_origins: origins,
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
             body_comments: Vec::new(),
@@ -228,6 +245,17 @@ mod tests {
         let functions = vec![method(Some("c"), 1, 9)];
         let copies = vec![rebuild(Some("c"), 6, 5)];
         assert_eq!(flagged("package probe\n", functions, copies), 0);
+    }
+
+    #[test]
+    fn resolved_non_receiver_origin_reports_even_under_receiver_name() {
+        let functions = vec![method(Some("c"), 1, 9)];
+        let copy = rebuild(Some("c"), 6, 5);
+        let origins = std::collections::HashMap::from([(copy.pos, CopyOrigin::NonReceiver)]);
+        assert_eq!(
+            flagged_with_origins("package probe\n", functions, vec![copy], origins),
+            1
+        );
     }
 
     #[test]

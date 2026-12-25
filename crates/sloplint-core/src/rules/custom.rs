@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::config::{Config, ConfigError};
 use crate::finding::{Confidence, Level, Severity};
-use crate::lang::ALL_CONFIG_KEYS;
+use crate::lang::{ALL_CONFIG_KEYS, Lang};
 
 fn default_confidence() -> Confidence {
     Confidence::Medium
@@ -17,6 +17,8 @@ fn default_confidence() -> Confidence {
 pub struct CustomRuleSpec {
     pub id: String,
     pub language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grammar: Option<String>,
     pub severity: Severity,
     #[serde(default = "default_confidence")]
     pub confidence: Confidence,
@@ -46,6 +48,22 @@ pub fn validate_custom_rule_spec(
     if !ALL_CONFIG_KEYS.contains(&spec.language.as_str()) {
         return Err(format!("unknown language `{}`", spec.language));
     }
+    if let Some(grammar) = &spec.grammar {
+        let Some(target) = Lang::from_grammar_key(grammar) else {
+            return Err(format!("unknown grammar `{grammar}`"));
+        };
+        if target.config_key() != spec.language {
+            let valid: Vec<&str> = Lang::grammars_for_config_key(&spec.language)
+                .iter()
+                .map(|lang| lang.grammar_key())
+                .collect();
+            return Err(format!(
+                "grammar `{grammar}` is incompatible with language `{}` (expected {})",
+                spec.language,
+                valid.join(" or ")
+            ));
+        }
+    }
     for (field, value) in [
         ("message", &spec.message),
         ("why", &spec.why),
@@ -61,6 +79,38 @@ pub fn validate_custom_rule_spec(
         Glob::new(pattern).map_err(|error| format!("invalid glob `{pattern}`: {error}"))?;
     }
     Ok(())
+}
+
+pub fn custom_options(spec: &CustomRuleSpec) -> toml::Table {
+    let mut options = toml::Table::new();
+    options.insert(
+        "language".to_string(),
+        toml::Value::String(spec.language.clone()),
+    );
+    if let Some(grammar) = &spec.grammar {
+        options.insert("grammar".to_string(), toml::Value::String(grammar.clone()));
+    }
+    options.insert(
+        "include".to_string(),
+        toml::Value::Array(
+            spec.include
+                .iter()
+                .cloned()
+                .map(toml::Value::String)
+                .collect(),
+        ),
+    );
+    options.insert(
+        "exclude".to_string(),
+        toml::Value::Array(
+            spec.exclude
+                .iter()
+                .cloned()
+                .map(toml::Value::String)
+                .collect(),
+        ),
+    );
+    options
 }
 
 fn valid_id(id: &str) -> bool {

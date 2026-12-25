@@ -207,6 +207,32 @@ impl Lang {
         self.identity().key
     }
 
+    pub const fn grammar_key(self) -> &'static str {
+        match self {
+            Lang::Tsx => "tsx",
+            Lang::OcamlInterface => "ocaml_interface",
+            _ => self.identity().key,
+        }
+    }
+
+    pub fn from_grammar_key(key: &str) -> Option<Lang> {
+        ALL_LANGS
+            .iter()
+            .copied()
+            .find(|lang| lang.grammar_key() == key)
+    }
+
+    pub fn grammars_for_config_key(key: &str) -> &'static [Lang] {
+        match key {
+            "typescript" => &[Lang::TypeScript, Lang::Tsx],
+            "ocaml" => &[Lang::Ocaml, Lang::OcamlInterface],
+            _ => match ALL_LANGS.iter().position(|lang| lang.config_key() == key) {
+                Some(index) => &ALL_LANGS[index..=index],
+                None => &[],
+            },
+        }
+    }
+
     pub fn namespace(self) -> Lang {
         match self {
             Lang::JavaScript | Lang::TypeScript | Lang::Tsx => Lang::JavaScript,
@@ -342,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn shares_config_keys() {
+    fn shares_config_keys_and_distinguishes_grammar_keys() {
         for key in ALL_CONFIG_KEYS {
             assert!(
                 Lang::from_config_key(key).is_some(),
@@ -353,25 +379,21 @@ mod tests {
                 *key,
                 "config key {key:?} must round-trip through its language"
             );
+            assert!(
+                !Lang::grammars_for_config_key(key).is_empty(),
+                "config key {key:?} must map to at least one grammar"
+            );
         }
-        let mut table = ALL_CONFIG_KEYS.to_vec();
-        table.sort_unstable();
-        let mut langs: Vec<&str> = ALL_LANGS.iter().map(|lang| lang.config_key()).collect();
-        langs.sort_unstable();
-        langs.dedup();
+        for lang in ALL_LANGS.iter().copied() {
+            assert_eq!(Lang::from_grammar_key(lang.grammar_key()), Some(lang));
+        }
         assert_eq!(
-            table, langs,
-            "the key table must hold exactly the distinct config keys of every language"
+            Lang::grammars_for_config_key("typescript"),
+            &[Lang::TypeScript, Lang::Tsx]
         );
         assert_eq!(
-            Lang::Tsx.config_key(),
-            "typescript",
-            "tsx shares the typescript key"
-        );
-        assert_eq!(
-            Lang::OcamlInterface.config_key(),
-            "ocaml",
-            "ocaml interface shares the ocaml key"
+            Lang::grammars_for_config_key("ocaml"),
+            &[Lang::Ocaml, Lang::OcamlInterface]
         );
     }
 }

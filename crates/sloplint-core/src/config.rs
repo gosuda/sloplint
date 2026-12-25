@@ -54,6 +54,7 @@ pub struct ProjectConfig {
     pub fail_on: FailOn,
     pub min_confidence: Confidence,
     pub fail_on_skipped: bool,
+    pub ratchet_severity: bool,
     pub exclude: Vec<String>,
     pub extend_exclude: Vec<String>,
     pub test_globs: Vec<String>,
@@ -79,6 +80,7 @@ impl Default for ProjectConfig {
             fail_on: FailOn::At(Severity::Major),
             min_confidence: Confidence::Low,
             fail_on_skipped: false,
+            ratchet_severity: false,
             exclude: split_csv(DEFAULT_EXCLUDE),
             extend_exclude: Vec::new(),
             test_globs: owned(DEFAULT_TEST_GLOBS),
@@ -178,6 +180,7 @@ struct RawProject {
     fail_on: Option<FailOn>,
     min_confidence: Option<Confidence>,
     fail_on_skipped: Option<bool>,
+    ratchet_severity: Option<bool>,
     exclude: Option<Vec<String>>,
     extend_exclude: Option<Vec<String>>,
     test_globs: Option<Vec<String>>,
@@ -257,6 +260,7 @@ fn merge_project(
     overwrite(&mut target.fail_on, project.fail_on);
     overwrite(&mut target.min_confidence, project.min_confidence);
     overwrite(&mut target.fail_on_skipped, project.fail_on_skipped);
+    overwrite(&mut target.ratchet_severity, project.ratchet_severity);
     overwrite(&mut target.exclude, project.exclude);
     overwrite(&mut target.extend_exclude, project.extend_exclude);
     overwrite(&mut target.test_globs, project.test_globs);

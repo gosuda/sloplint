@@ -4,7 +4,7 @@ use rayon::prelude::*;
 
 use super::*;
 use crate::finding::SourceText;
-use crate::role::{CodeRole, role_at};
+use crate::role::{CodeRole, role_at_position};
 
 pub struct RuleSet {
     file_rules: Vec<(&'static RuleInfo, Box<dyn FileRule>)>,
@@ -186,8 +186,7 @@ impl RuleSet {
                 _ => {}
             }
         }
-        let mut keeps = keep.into_iter();
-        findings.retain(|_| keeps.next().unwrap_or(false));
+        let mut keeps = keep.into_iter();\n        findings.retain(|_| keeps.next().unwrap_or(false));
     }
 
     pub fn check_world(&self, files: &[WorldFile<'_>]) -> Vec<Finding> {
@@ -211,6 +210,15 @@ impl RuleSet {
             .into_iter()
             .flatten()
             .collect()
+    }
+
+    /// True when the indexed custom rule is enabled in configuration and its
+    /// path globs match `rel_path`. Output `--rule` selectors are ignored so
+    /// cached per-file results remain reusable across selector invocations.
+    pub fn custom_eligible_at(&self, index: usize, rel_path: &str) -> bool {
+        self.custom
+            .get(index)
+            .is_some_and(|entry| entry.severity_at(rel_path).is_some())
     }
 
     pub fn custom_findings(&self, facts: &FileFacts<'_>, hits: &[CustomHit<'_>]) -> Vec<Finding> {
@@ -357,7 +365,7 @@ impl RuleSet {
             let role = if file_wide {
                 facts.role
             } else {
-                facts.role_at(finding.line)
+                role_at_position(facts.role, &facts.regions, finding.line, finding.column)
             };
             let shift = info.roles.shift(role);
             match shift.apply(finding.severity) {
@@ -393,7 +401,9 @@ impl RuleSet {
             let file_wide = finding.file_wide;
             let role = match index.get(&*finding.path) {
                 Some(facts) if file_wide => facts.role,
-                Some(facts) => role_at(facts.role, &facts.regions, finding.line),
+                Some(facts) => {
+                    role_at_position(facts.role, &facts.regions, finding.line, finding.column)
+                }
                 None => CodeRole::Library,
             };
             match info.roles.shift(role).apply(finding.severity) {

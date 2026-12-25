@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -10,9 +10,11 @@ use crate::role::{CodeRole, RoleRegion, role_at};
 mod body_comment;
 pub mod implementation;
 pub mod logos;
+mod package_scope;
 mod type_module;
 
 pub use body_comment::{BodyComment, CommentTarget};
+pub use package_scope::{ManifestKind, package_scope};
 pub use type_module::{TypeDeclaration, TypeModule, TypeSource, TypeTarget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -89,6 +91,12 @@ pub enum AssertShape {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyOrigin {
+    Receiver,
+    NonReceiver,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileFacts<'s> {
     pub function_symbols: FunctionSymbols<'s>,
@@ -97,6 +105,8 @@ pub struct FileFacts<'s> {
     pub path: &'s str,
     pub source: &'s str,
     pub line_starts: Vec<u32>,
+    /// Full-line identities for clipped lines; empty means compute on demand.
+    pub line_identities: HashMap<u32, Box<str>>,
     pub role: CodeRole,
     pub regions: Vec<RoleRegion>,
     pub line_count: u32,
@@ -116,6 +126,7 @@ pub struct FileFacts<'s> {
     pub blocking_sleeps: Vec<Pos>,
     pub assertions: Vec<Assertion>,
     pub field_copies: Vec<FieldCopy<'s>>,
+    pub field_copy_origins: HashMap<Pos, CopyOrigin>,
     pub dynamic_symbols: Vec<DynamicSymbol>,
     pub ambient: Vec<Ambient<'s>>,
     pub body_comments: Vec<BodyComment<'s>>,
@@ -379,8 +390,7 @@ pub struct Ambient<'s> {
     pub in_function: Option<u32>,
 }
 
-/// Each export lists candidate paths in priority order. For Dart each path is a required platform branch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Each export lists candidate paths in priority order. For Dart each path is a required platform branch.\n#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Barrel {
     pub targets: Vec<Vec<String>>,
 }
@@ -470,6 +480,7 @@ impl WorldFacts {
         }
     }
 }
+
 fn import_targets(facts: &FileFacts<'_>) -> Vec<Box<str>> {
     let file_test = matches!(facts.role, CodeRole::Test | CodeRole::Bench);
     let mut targets = Vec::new();
@@ -492,6 +503,7 @@ fn import_targets(facts: &FileFacts<'_>) -> Vec<Box<str>> {
     }
     targets
 }
+
 fn reexports_of(facts: &FileFacts<'_>) -> Vec<Reexport> {
     facts
         .imports
@@ -505,6 +517,7 @@ fn reexports_of(facts: &FileFacts<'_>) -> Vec<Reexport> {
         })
         .collect()
 }
+
 fn is_single_segment(module: &str) -> bool {
     !module.starts_with('.')
         && !module.contains('/')
@@ -517,81 +530,5 @@ fn named_site(facts: &FileFacts<'_>, pos: Pos, name: &str) -> NamedSite {
         name: name.to_owned().into_boxed_str(),
         line: pos.line,
         column: source_column(&facts.line_starts, facts.source, pos),
-    }
-}
-/// Which ecosystem a manifest file belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ManifestKind {
-    JavaScript,
-    Python,
-    Dart,
-}
-
-fn manifest_kind_for(lang: Lang) -> Option<ManifestKind> {
-    match lang {
-        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => Some(ManifestKind::JavaScript),
-        Lang::Python => Some(ManifestKind::Python),
-        Lang::Dart => Some(ManifestKind::Dart),
-        _ => None,
-    }
-}
-
-pub fn package_scope(
-    lang: Lang,
-    path: &str,
-    manifests: &BTreeSet<(ManifestKind, String)>,
-) -> (String, bool) {
-    if let Some(kind) = manifest_kind_for(lang)
-        && let Some(key) = nearest_manifest(path, manifests, kind)
-    {
-        return (key, true);
-    }
-    (legacy_package_key(lang, path), false)
-}
-
-fn nearest_manifest(
-    path: &str,
-    manifests: &BTreeSet<(ManifestKind, String)>,
-    kind: ManifestKind,
-) -> Option<String> {
-    if manifests.is_empty() {
-        return None;
-    }
-    let mut key = (
-        kind,
-        path.rsplit_once('/').map_or("", |(dir, _)| dir).to_owned(),
-    );
-    loop {
-        if manifests.contains(&key) {
-            return Some(key.1);
-        }
-        if key.1.is_empty() {
-            return None;
-        }
-        key.1.truncate(key.1.rfind('/').unwrap_or(0));
-    }
-}
-
-fn legacy_package_key(lang: Lang, path: &str) -> String {
-    match lang {
-        Lang::Rust => {
-            let mut parts = path.split('/');
-            if parts.next() == Some("crates")
-                && let Some(name) = parts.next()
-                && !name.is_empty()
-                && parts.next().is_some()
-            {
-                return ["crates", name].join("/");
-            }
-            String::new()
-        }
-        Lang::Go | Lang::Logos => match path.rfind('/') {
-            Some(i) => path[..i].to_string(),
-            None => String::new(),
-        },
-        _ => match path.find('/') {
-            Some(i) => path[..i].to_string(),
-            None => String::new(),
-        },
     }
 }
