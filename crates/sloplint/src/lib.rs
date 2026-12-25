@@ -18,7 +18,7 @@ mod terminal;
 pub mod update;
 pub use error::RunError;
 pub use store::read_source;
-pub use terminal::{TerminalText, next_control};
+pub use terminal::{TerminalText, escape_path, next_control, unescape_path};
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;

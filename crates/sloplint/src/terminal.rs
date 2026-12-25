@@ -132,6 +132,84 @@ fn command_colon(line: &str) -> Option<usize> {
         .then(|| line.len() - command.len())
 }
 
+/// Escapes a path for the agent header: controls become `\xNN`, and a literal
+/// backslash doubles so a name that spells `\x0a` stays distinct from a line feed.
+///
+/// This is the single encoding boundary for agent paths. JSON output carries the
+/// raw name, so a file-opening tool reads the JSON path, and [`unescape_path`]
+/// restores the original name from the header text.
+pub fn escape_path(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\\') && next_control(text.as_bytes(), 0).is_none() {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut run = 0;
+    let mut at = 0;
+    while at < text.len() {
+        let escaped = if text.as_bytes()[at] == b'\\' {
+            Some((at, 1, None))
+        } else {
+            next_control(text.as_bytes(), at).map(|(off, len, code)| (off, len, Some(code)))
+        };
+        let Some((off, len, code)) = escaped else {
+            at += 1;
+            continue;
+        };
+        out.push_str(&text[run..off]);
+        match code {
+            Some(code) if len == 1 => out.push_str(&format!("\\x{code:02x}")),
+            Some(code) => out.push_str(&format!("\\u{{{code:x}}}")),
+            None => out.push_str("\\\\"),
+        }
+        run = off + len;
+        at = run;
+    }
+    out.push_str(&text[run..]);
+    std::borrow::Cow::Owned(out)
+}
+
+/// Reverses [`escape_path`]. Returns `None` for a sequence the encoder cannot
+/// produce, so a caller that reads a header back can reject a forged name.
+pub fn unescape_path(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next()? {
+            '\\' => out.push('\\'),
+            'x' => {
+                let a = chars.next()?.to_digit(16)?;
+                let b = chars.next()?.to_digit(16)?;
+                out.push(char::from_u32(a * 16 + b)?);
+            }
+            'u' => {
+                if chars.next()? != '{' {
+                    return None;
+                }
+                let mut value = 0u32;
+                let mut digits = 0;
+                loop {
+                    let next = chars.next()?;
+                    if next == '}' {
+                        break;
+                    }
+                    value = value.checked_mul(16)?.checked_add(next.to_digit(16)?)?;
+                    digits += 1;
+                }
+                if digits == 0 {
+                    return None;
+                }
+                out.push(char::from_u32(value)?);
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
 fn escaped_controls(text: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     let bytes = text.as_bytes();
     let mut run = 0;
@@ -153,7 +231,7 @@ fn escaped_controls(text: &str, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 mod tests {
     use std::borrow::Cow;
 
-    use super::{TerminalText, next_control};
+    use super::{TerminalText, escape_path, next_control, unescape_path};
 
     #[test]
     fn line_escapes_controls_and_keeps_tab() {
@@ -246,5 +324,143 @@ mod tests {
         assert_eq!(next_control(b"clean", 0), None);
         assert_eq!(next_control(b"clean", 3), None);
         assert_eq!(next_control("x\u{202d}y".as_bytes(), 2), None);
+    }
+
+    #[test]
+    fn agent_path_round_trips_controls_and_literal_escapes() {
+        let originals = [
+            "",
+            "plain.txt",
+            "a\nb",
+            "a\x1bb",
+            "a\u{7f}b",
+            "a\u{9b}b",
+            "a\u{61c}b",
+            "a\u{202e}b",
+            "a\u{2069}b",
+            "a\tb",
+            r"a\x0ab",
+            r"a\nb",
+            r"a\\b",
+            r"a\u{202e}b",
+            "trailing\\",
+        ];
+        for original in originals {
+            let escaped = escape_path(original);
+            assert_eq!(
+                next_control(escaped.as_bytes(), 0),
+                None,
+                "the escaped form must carry no raw controls: {escaped:?}"
+            );
+            assert_eq!(
+                unescape_path(&escaped),
+                Some(original.to_string()),
+                "escape_path and unescape_path must round-trip {original:?} \
+                 (escaped: {escaped:?})"
+            );
+        }
+        assert_eq!(
+            escape_path("a\nb"),
+            r"a\x0ab",
+            "a real line feed becomes \\x0a"
+        );
+        assert_eq!(
+            escape_path(r"a\x0ab"),
+            r"a\\x0ab",
+            "a literal backslash spelling \\x0a must stay distinct from a line feed"
+        );
+        assert_eq!(escape_path("a\x1bb"), r"a\x1bb");
+        assert_eq!(
+            escape_path("a\u{9b}b"),
+            r"a\u{9b}b",
+            "a multi-byte control uses the \\u{{...}} form"
+        );
+        assert_eq!(escape_path("a\u{202e}b"), r"a\u{202e}b");
+        assert_eq!(escape_path("\\"), r"\\", "a literal backslash doubles");
+    }
+
+    #[test]
+    fn agent_path_leaves_plain_names_borrowed() {
+        for plain in ["", "src/main.rs", "plain \u{e9} name", "a\tb"] {
+            assert!(
+                matches!(escape_path(plain), Cow::Borrowed(_)),
+                "a plain name needs no escaping or allocation: {plain:?}"
+            );
+            assert_eq!(escape_path(plain), plain);
+        }
+        assert!(
+            matches!(escape_path("a\nb"), Cow::Owned(_)),
+            "a control forces an owned escaping"
+        );
+        assert!(
+            matches!(escape_path(r"a\b"), Cow::Owned(_)),
+            "a backslash forces an owned escaping"
+        );
+        assert!(
+            matches!(escape_path("a\u{202e}b"), Cow::Owned(_)),
+            "a bidi control forces an owned escaping"
+        );
+    }
+
+    #[test]
+    fn agent_path_keeps_a_colon_followed_by_digits() {
+        assert!(
+            matches!(escape_path("src/main.rs:42"), Cow::Borrowed(_)),
+            "a colon followed by digits is not a control and needs no escaping"
+        );
+        assert_eq!(escape_path("src/main.rs:42"), "src/main.rs:42");
+        assert_eq!(escape_path(":123"), ":123");
+        assert_eq!(escape_path("a::123"), "a::123");
+        assert_eq!(
+            unescape_path("src/main.rs:42"),
+            Some("src/main.rs:42".to_string()),
+            "the decoder also leaves a colon followed by digits untouched"
+        );
+        assert_eq!(
+            escape_path("a\nb:123"),
+            r"a\x0ab:123",
+            "the colon and digits survive when a neighbouring control is escaped"
+        );
+        assert_eq!(
+            escape_path(r"a\b:123"),
+            r"a\\b:123",
+            "the colon and digits survive when a neighbouring backslash is escaped"
+        );
+        assert_eq!(unescape_path(r"a\x0ab:123"), Some("a\nb:123".to_string()));
+        assert_eq!(unescape_path(r"a\\b:123"), Some(r"a\b:123".to_string()));
+        assert_eq!(
+            escape_path(r"\x3a123"),
+            r"\\x3a123",
+            "a literal spelling of an escaped colon is not collapsed to a colon"
+        );
+        assert_eq!(unescape_path(r"\\x3a123"), Some(r"\x3a123".to_string()));
+    }
+
+    #[test]
+    fn agent_path_decoder_rejects_a_sequence_the_encoder_never_writes() {
+        let rejected = [
+            r"a\qb",
+            r"a\nb",
+            r"a\:b",
+            "a\\",
+            r"a\x",
+            r"a\x0",
+            r"a\xzzb",
+            r"a\x0gb",
+            r"a\u202eb",
+            r"a\u{}b",
+            r"a\u{zz}b",
+            r"a\u{202e",
+            r"a\u{d800}b",
+            r"a\u{110000}b",
+            r"a\u{fffffffff}b",
+        ];
+        for encoded in rejected {
+            assert_eq!(
+                unescape_path(encoded),
+                None,
+                "the encoder never writes {encoded:?}, so the decoder must reject it"
+            );
+        }
     }
 }
