@@ -246,7 +246,7 @@ Suppress inline only where you cannot fix the code yet. A reason is required. A 
 // sloplint-allow(complexity/cognitive-depth): state machine is one place by design
 ```
 
-A directive covers its own comment and the next line. `sloplint-allow-file(rule): reason` covers the whole file.
+A directive covers its own comment and the next line. `sloplint-allow-file(rule): reason` covers the whole file. Selecting only the audit (`--rule meta/unused-suppression` or `--rule meta/*`) inspects every enabled rule, so a directive naming an enabled rule this run did not check is reported and an existing audit command can begin failing; a selector that also names an ordinary rule keeps the filtered behaviour.
 
 When `complexity/cognitive-depth` and `complexity/nesting-depth` report the same function, only the cognitive-depth finding is kept. Suppressing one of the two rules leaves the other in place.
 
