@@ -392,6 +392,8 @@ cp "$work/fakebin" "$work/stage/sloplint.exe"
 chmod +x "$work/stage/sloplint" "$work/stage/sloplint.exe"
 cp "$work/stage/sloplint" "$work/orig-unix"
 cp "$work/stage/sloplint.exe" "$work/orig-win"
+cmp -s "$work/stage/sloplint" "$work/orig-unix" ||
+  { printf '%s\n' "selftest-release-scripts: fixture broke its own reference before archiving" >&2; exit 1; }
 repack_unix
 repack_win
 expect_ok "unpacked executables pass version and self-lint" \
