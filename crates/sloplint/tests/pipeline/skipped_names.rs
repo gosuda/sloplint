@@ -277,7 +277,7 @@ fn an_explicit_source_link_keeps_the_skip_identity_its_directory_reports() {
         let execution = sloplint::execute(&scoped(&root, paths))
             .unwrap_or_else(|e| panic!("{context}: run failed: {e}"));
         assert!(
-            execution.failed,
+            execution.decision.failed,
             "{context}: a skipped source must fail the opted-in gate"
         );
         assert_eq!(
@@ -300,7 +300,7 @@ fn an_explicit_source_link_keeps_the_skip_identity_its_directory_reports() {
     let real = sloplint::execute(&scoped(&root, vec![root.join("shared/lib.rs")]))
         .unwrap_or_else(|e| panic!("the real file: run failed: {e}"));
     assert!(
-        !real.failed,
+        !real.decision.failed,
         "the real file alone reports no skip and passes"
     );
     assert_eq!(counts(&real.report), (1, 0), "the real file is analyzed");
@@ -333,7 +333,11 @@ fn an_explicit_link_to_a_non_regular_target_keeps_the_skip_identity() {
         .arg(&fifo)
         .status()
         .unwrap_or_else(|e| panic!("spawn mkfifo: {e}"));
-    assert!(status.success(), "mkfifo {} failed: {status}", fifo.display());
+    assert!(
+        status.success(),
+        "mkfifo {} failed: {status}",
+        fifo.display()
+    );
     symlink("../shared/pipe", root.join("src/lib.rs"))
         .unwrap_or_else(|e| panic!("symlink failed: {e}"));
 
@@ -344,7 +348,7 @@ fn an_explicit_link_to_a_non_regular_target_keeps_the_skip_identity() {
         let execution = sloplint::execute(&scoped(&root, paths))
             .unwrap_or_else(|e| panic!("{context}: run failed: {e}"));
         assert!(
-            execution.failed,
+            execution.decision.failed,
             "{context}: a skipped source must fail the opted-in gate"
         );
         assert_eq!(
@@ -436,7 +440,7 @@ fn threshold_gate_fails_on_any_skip_only_when_opted_in() {
     let gated =
         sloplint::execute(&scoped(&root, vec![])).unwrap_or_else(|e| panic!("run failed: {e}"));
     assert!(
-        gated.failed,
+        gated.decision.failed,
         "a generated skip must fail the opted-in threshold gate"
     );
     assert_eq!(
@@ -457,7 +461,10 @@ fn threshold_gate_fails_on_any_skip_only_when_opted_in() {
     put(&root, "sloplint.toml", "[project]\nfail_on = \"never\"\n");
     let passed =
         sloplint::execute(&scoped(&root, vec![])).unwrap_or_else(|e| panic!("run failed: {e}"));
-    assert!(!passed.failed, "the same skip passes when the gate is off");
+    assert!(
+        !passed.decision.failed,
+        "the same skip passes when the gate is off"
+    );
     assert_eq!(
         passed.report.summary.skipped, 1,
         "the summary still counts the skip: {:?}",
@@ -481,7 +488,7 @@ fn ratchet_gate_fails_only_on_newly_skipped_paths() {
     gated.fail_on_skipped = true;
     let failed = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
     assert!(
-        failed.failed,
+        failed.decision.failed,
         "a file that gained a marker since the baseline must fail the ratchet gate"
     );
     assert_eq!(
@@ -497,7 +504,7 @@ fn ratchet_gate_fails_only_on_newly_skipped_paths() {
     sloplint::execute(&writing).unwrap_or_else(|e| panic!("baseline rewrite failed: {e}"));
     let settled = sloplint::execute(&gated).unwrap_or_else(|e| panic!("run failed: {e}"));
     assert!(
-        !settled.failed,
+        !settled.decision.failed,
         "a long-standing generated file recorded in the baseline must not fail"
     );
 }

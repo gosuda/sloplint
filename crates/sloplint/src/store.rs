@@ -1,13 +1,13 @@
 mod prior;
 
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 
 use crate::error::{RunError, io_error};
 use crate::{fileio, project};
 use sloplint_core::Finding;
-use sloplint_core::baseline::{Baseline, MAX_BASELINE_ENTRIES, SkippedEntry};
+use sloplint_core::baseline::{Baseline, BaselineError, MAX_BASELINE_ENTRIES, SkippedEntry};
 
 pub(crate) fn load_baseline(root: &Path, name: &str) -> Result<Baseline, RunError> {
     let path = project::resolve_within_root(root, name)?;
@@ -61,49 +61,46 @@ pub(crate) fn record_baseline(
     findings: &[Finding],
     skipped: &[SkippedEntry],
 ) -> Result<(), RunError> {
-    ensure_prior_baseline(path)?;
-    let baseline = Baseline::from_findings_and_skipped(findings, skipped);
-    let json = baseline.to_json();
-    validate_baseline_limits(
+    record_baseline_within(
         path,
-        baseline
-            .entries
-            .len()
-            .saturating_add(baseline.skipped.len()),
-        json.len(),
+        findings,
+        skipped,
         MAX_BASELINE_ENTRIES,
         project::MAX_BASELINE_BYTES,
-    )?;
-    write_replacing(path, json.as_bytes()).map_err(|source| io_error(path, source))
+    )
 }
 
-fn validate_baseline_limits(
+pub(crate) fn record_baseline_within(
     path: &Path,
-    entries: usize,
-    bytes: usize,
+    findings: &[Finding],
+    skipped: &[SkippedEntry],
     max_entries: usize,
     max_bytes: u64,
 ) -> Result<(), RunError> {
-    if entries > max_entries {
-        return Err(RunError::Io {
+    ensure_prior_baseline(path)?;
+    let baseline = Baseline::try_from_findings_and_skipped(findings, skipped, max_entries)
+        .map_err(|error| RunError::Io {
             path: path.to_path_buf(),
-            source: io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                format!("baseline has {entries} entries, more than the limit of {max_entries}"),
-            ),
-        });
+            source: baseline_io(error),
+        })?;
+    write_json_replacing(path, |file| {
+        baseline
+            .write_json_within(file, max_entries, max_bytes)
+            .map_err(baseline_io)
+    })
+    .map_err(|source| io_error(path, source))
+}
+
+fn baseline_io(error: BaselineError) -> io::Error {
+    match error {
+        BaselineError::Io(source) => source,
+        BaselineError::TooManyEntries { .. } | BaselineError::TooManyBytes { .. } => {
+            io::Error::new(io::ErrorKind::FileTooLarge, error.to_string())
+        }
+        BaselineError::Json(_) | BaselineError::Version(_) | BaselineError::MissingSeverity => {
+            io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+        }
     }
-    let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
-    if bytes > max_bytes {
-        return Err(RunError::Io {
-            path: path.to_path_buf(),
-            source: io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                format!("baseline of {bytes} bytes exceeds ceiling of {max_bytes} bytes"),
-            ),
-        });
-    }
-    Ok(())
 }
 
 fn ensure_prior_baseline(path: &Path) -> Result<(), RunError> {
@@ -131,7 +128,10 @@ fn ensure_prior_baseline(path: &Path) -> Result<(), RunError> {
 }
 
 // sync_all before the rename: a crash never exposes a partially written baseline.
-fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write_json_replacing(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let existing = fs::metadata(path).map(Some).or_else(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             Ok(None)
@@ -158,8 +158,7 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .write(true)
         .create_new(true)
         .open(&tmp)?;
-    let written = file
-        .write_all(bytes)
+    let written = write(&mut file)
         .and_then(|()| match permissions {
             Some(permissions) => file.set_permissions(permissions),
             None => Ok(()),
@@ -285,29 +284,6 @@ mod tests {
     }
 
     #[test]
-    fn a_baseline_document_at_the_limits_is_accepted_and_past_them_refused() {
-        use super::validate_baseline_limits;
-        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
-        let path = tmp.path().join("baseline.json");
-        let (max_entries, max_bytes) = (2usize, 64u64);
-        validate_baseline_limits(&path, max_entries, 64, max_entries, max_bytes)
-            .unwrap_or_else(|e| panic!("a document at both limits must record: {e}"));
-        let over_entries =
-            validate_baseline_limits(&path, max_entries + 1, 8, max_entries, max_bytes)
-                .expect_err("past the entry limit must be refused");
-        assert!(
-            format!("{over_entries:?}").contains("FileTooLarge"),
-            "the entry refusal must be a ceiling error: {over_entries:?}"
-        );
-        let over_bytes = validate_baseline_limits(&path, 1, 65, max_entries, max_bytes)
-            .expect_err("past the byte ceiling must be refused");
-        assert!(
-            format!("{over_bytes:?}").contains("FileTooLarge"),
-            "the byte refusal must be a ceiling error: {over_bytes:?}"
-        );
-    }
-
-    #[test]
     fn a_recorded_baseline_roundtrips_through_the_load_parser_and_deduplicates() {
         use super::{Baseline, record_baseline};
         use sloplint_core::finding::{Confidence, Finding, Severity};
@@ -322,6 +298,7 @@ mod tests {
             message: "rename handle".to_string(),
             fix: String::new(),
             context: "fn handle".into(),
+            identity: Box::from(""),
             fingerprint: "0123456789abcdef0123456789abcdef".into(),
             context_pending: false,
             file_wide: false,
@@ -365,6 +342,7 @@ mod tests {
             message: "custom/a returned 1025 matches, more than the cap of 1024".to_string(),
             fix: String::new(),
             context: "".into(),
+            identity: Box::from(""),
             fingerprint: "fedcba9876543210fedcba9876543210".into(),
             context_pending: false,
             file_wide: false,

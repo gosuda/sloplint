@@ -1,5 +1,6 @@
 use sloplint_core::facts::{
-    AmbientKind, Assertion, CallKind, ClosureScope, FieldCopy, Handler, Import, Pos, WildcardArm,
+    AmbientKind, Assertion, CallKind, ClosureScope, CopyOrigin, FieldCopy, Handler, Import, Pos,
+    WildcardArm,
 };
 use tree_sitter::Node;
 
@@ -192,6 +193,14 @@ impl LangHooks for GoHooks {
 
     fn struct_lit<'s>(&self, n: Node<'_>, cx: &Cx<'_, 's>) -> Option<FieldCopy<'s>> {
         stmts::go_struct_lit(cx, n)
+    }
+
+    fn struct_lit_with_origin<'s>(
+        &self,
+        n: Node<'_>,
+        cx: &Cx<'_, 's>,
+    ) -> Option<(FieldCopy<'s>, Option<CopyOrigin>)> {
+        stmts::go_struct_lit_with_origin(cx, n)
     }
 
     fn ambient<'s>(

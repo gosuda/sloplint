@@ -68,6 +68,7 @@ mod tests {
             path: "pkg/mod.py",
             source: "",
             line_starts: vec![0],
+            line_identities: std::collections::HashMap::new(),
             role: CodeRole::Library,
             regions: Vec::new(),
             line_count: 1,
@@ -87,6 +88,7 @@ mod tests {
             blocking_sleeps: Vec::new(),
             assertions: Vec::new(),
             field_copies: Vec::new(),
+            field_copy_origins: std::collections::HashMap::new(),
             dynamic_symbols: vec![DynamicSymbol {
                 pos: Pos { line: 1, byte: 0 },
                 what: "getattr",

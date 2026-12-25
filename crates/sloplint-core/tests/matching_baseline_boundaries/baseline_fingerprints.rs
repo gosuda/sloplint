@@ -15,6 +15,7 @@ fn finding(rule: &str, path: &str, line: u32, context: &str) -> Finding {
         message: String::new(),
         fix: String::new(),
         context: context.into(),
+        identity: Box::from(""),
         fingerprint: Box::from(""),
         context_pending: false,
         file_wide: false,
@@ -196,6 +197,7 @@ fn entry(path: &str, rule: &str, fingerprint: &str) -> BaselineEntry {
         rule: rule.into(),
         owner: None,
         fingerprint: fingerprint.into(),
+        severity: None,
     }
 }
 
@@ -214,6 +216,7 @@ fn filter_counts_duplicates_and_stale_entries_by_scope() {
             entry("other/c.rs", "r/one", "aa"),
         ]),
         skipped: BTreeSet::new(),
+        graded: false,
     };
     let findings = vec![
         with_fingerprint(finding("r/one", "src/a.rs", 1, "x"), "aa"),
@@ -241,6 +244,7 @@ fn filter_requires_every_identity_component_to_match() {
     let baseline = Baseline {
         entries: BTreeSet::from([entry("src/a.rs", "r/one", "aa")]),
         skipped: BTreeSet::new(),
+        graded: false,
     };
     let findings = vec![
         with_fingerprint(finding("r/one", "src/a.rs", 1, ""), "aa"),
@@ -264,6 +268,7 @@ fn filter_handles_empty_baseline_and_empty_findings() {
     let empty = Baseline {
         entries: BTreeSet::new(),
         skipped: BTreeSet::new(),
+        graded: false,
     };
     let findings = vec![with_fingerprint(finding("r", "p", 1, ""), "aa")];
     let (kept, baselined, stale) = empty.filter(findings.clone(), &|_| true);
@@ -272,6 +277,7 @@ fn filter_handles_empty_baseline_and_empty_findings() {
     let one = Baseline {
         entries: BTreeSet::from([entry("p", "r", "aa")]),
         skipped: BTreeSet::new(),
+        graded: false,
     };
     let (kept, baselined, stale) = one.filter(Vec::new(), &|_| true);
     assert_eq!((kept.len(), baselined, stale), (0, 0, 1));
@@ -296,6 +302,39 @@ fn baseline_written_for_findings_consumes_them_after_a_json_round_trip() {
     assert_eq!((baselined, stale), (3, 0));
 }
 
+#[test]
+fn a_version_1_entry_with_an_unrecognized_severity_is_ignored() {
+    let json = r#"{
+        "version": 1,
+        "findings": [{
+            "path": "src/a.rs",
+            "rule": "r/one",
+            "fingerprint": "aa",
+            "severity": "warning"
+        }]
+    }"#;
+    let baseline = Baseline::from_json(json).expect("v1 entries ignore severity");
+    assert!(!baseline.graded);
+    assert_eq!(baseline.entries.len(), 1);
+    assert!(baseline.entries.iter().next().unwrap().severity.is_none());
+    let v2 = json.replace(r#""version": 1"#, r#""version": 2"#);
+    assert!(matches!(
+        Baseline::from_json(&v2),
+        Err(sloplint_core::baseline::BaselineError::MissingSeverity)
+    ));
+    for severity in ["5", "[1]", r#"{"level":"high"}"#] {
+        let doc = json.replace(r#""severity": "warning""#, &format!(r#""severity": {severity}"#));
+        let baseline = Baseline::from_json(&doc).expect("v1 ignores any severity value");
+        assert!(!baseline.graded);
+        assert!(baseline.entries.iter().next().unwrap().severity.is_none());
+        let v2 = doc.replace(r#""version": 1"#, r#""version": 2"#);
+        assert!(matches!(
+            Baseline::from_json(&v2),
+            Err(sloplint_core::baseline::BaselineError::MissingSeverity)
+        ));
+    }
+}
+
 fn small_entry() -> impl Strategy<Value = BaselineEntry> {
     (
         prop::sample::select(vec!["src/a", "src/a.rs", "src/ab.rs", "src/b.rs", "z"]),
@@ -315,6 +354,7 @@ proptest! {
         let baseline = Baseline {
             entries: entries.iter().cloned().collect(),
             skipped: BTreeSet::new(),
+            graded: false,
         };
         let findings: Vec<Finding> = probes
             .iter()
@@ -348,4 +388,27 @@ proptest! {
         prop_assert_eq!(baselined, expected_baselined);
         prop_assert_eq!(stale as usize, expected_stale);
     }
+}
+
+#[test]
+fn a_clipped_identity_separates_sites_that_share_a_preview() {
+    let rule = "grep/generic-name";
+    let preview = "0".repeat(160);
+    let renamed = |name: &str| {
+        let mut finding = finding(rule, "src/lib.rs", 1, &preview);
+        finding.identity = format!("full-line:{name}").into();
+        finding
+    };
+    let handle = assigned(vec![renamed("handle")]).remove(0);
+    let process = assigned(vec![renamed("process")]).remove(0);
+    assert_ne!(
+        handle.fingerprint, process.fingerprint,
+        "a rename the preview cannot show must still change the fingerprint"
+    );
+
+    let repeated = assigned(vec![renamed("handle"), renamed("handle")]);
+    assert_ne!(
+        repeated[0].fingerprint, repeated[1].fingerprint,
+        "identical identities are told apart by occurrence numbering"
+    );
 }

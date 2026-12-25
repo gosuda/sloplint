@@ -38,11 +38,12 @@ impl Strictness {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Mode {
     #[default]
     Threshold,
     Ratchet,
+    RatchetSeverity,
 }
 
 #[derive(Clone, Debug, Serialize)]

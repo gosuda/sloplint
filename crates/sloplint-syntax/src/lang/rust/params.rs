@@ -4,6 +4,7 @@ use tree_sitter::Node;
 use super::boundary::resolves_to_bool;
 use super::identifier;
 use crate::hooks::{Cx, child_by_field, has_child_kind, named_children, pos_of, text};
+use crate::shadow::MatchStep;
 
 pub(super) fn push_ident_tree<'a>(root: Node<'a>, out: &mut Vec<Node<'a>>) {
     let mut stack = vec![root];
@@ -192,9 +193,9 @@ pub(super) fn decl_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s st
                 push_flow_binder_names(cx, pat, out);
             }
         }
-        "if_expression" | "while_expression" => {
-            if let Some(cond) = child_by_field(n, "condition") {
-                push_let_condition_names(cx, cond, out);
+        "let_condition" => {
+            if let Some(pat) = child_by_field(n, "pattern") {
+                push_flow_binder_names(cx, pat, out);
             }
         }
         "match_pattern" => {
@@ -210,19 +211,40 @@ pub(super) fn decl_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<(&'s st
     }
 }
 
-pub(super) fn decl_scope_parent(depth: usize, node: Node<'_>, cx: &Cx<'_, '_>) -> usize {
-    match node.kind() {
-        "if_expression" | "while_expression" | "for_expression" | "match_arm" => depth,
-        "block" => then_block_scope(depth, node, cx),
-        _ => depth.saturating_sub(1),
+pub(super) fn decl_scope_parent(depth: usize, node: Node<'_>) -> usize {
+    if node.kind() == "match_arm" {
+        depth
+    } else {
+        depth.saturating_sub(1)
+    }
+}
+
+pub(super) fn match_step(node: Node<'_>, cx: &Cx<'_, '_>) -> Option<MatchStep> {
+    let parent = cx.parent_of(node)?;
+    let is_field =
+        |field| child_by_field(parent, field).is_some_and(|child| child.id() == node.id());
+    match (node.kind(), parent.kind()) {
+        ("let_condition", _) => {
+            let mut cur = parent;
+            let mut owner = 1;
+            while cur.kind() == "let_chain" {
+                cur = cx.parent_of(cur)?;
+                owner += 1;
+            }
+            matches!(cur.kind(), "if_expression" | "while_expression")
+                .then_some(MatchStep::Publish { holder: 0, owner })
+        }
+        ("block", "if_expression") if is_field("consequence") => Some(MatchStep::Close),
+        (_, "for_expression") if is_field("value") => Some(MatchStep::Publish {
+            holder: 1,
+            owner: 1,
+        }),
+        _ => None,
     }
 }
 
 pub(super) fn shadow_decl_kind(kind: &str) -> bool {
-    matches!(
-        kind,
-        "for_expression" | "while_expression" | "match_arm" | "block"
-    )
+    kind == "match_arm"
 }
 
 pub(super) fn shadow_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&'s str>) {
@@ -232,9 +254,9 @@ pub(super) fn shadow_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&'s s
                 push_shadow_pattern_names(cx, pat, out);
             }
         }
-        "while_expression" => {
-            if let Some(cond) = child_by_field(n, "condition") {
-                push_shadow_condition_names(cx, cond, out);
+        "let_condition" => {
+            if let Some(pat) = child_by_field(n, "pattern") {
+                push_shadow_pattern_names(cx, pat, out);
             }
         }
         "match_arm" => {
@@ -242,23 +264,7 @@ pub(super) fn shadow_names<'s>(n: Node<'_>, cx: &Cx<'_, 's>, out: &mut Vec<&'s s
                 push_shadow_arm_names(cx, pat, out);
             }
         }
-        "block" => {
-            push_then_block_names(cx, n, out);
-        }
         _ => {}
-    }
-}
-
-fn then_block_scope(depth: usize, node: Node<'_>, cx: &Cx<'_, '_>) -> usize {
-    let Some(parent) = cx.parent_of(node) else {
-        return depth.saturating_sub(1);
-    };
-    if parent.kind() == "if_expression"
-        && child_by_field(parent, "consequence").is_some_and(|first| first.id() == node.id())
-    {
-        depth
-    } else {
-        depth.saturating_sub(1)
     }
 }
 
@@ -279,18 +285,6 @@ fn push_flow_binder_names<'s>(cx: &Cx<'_, 's>, root: Node<'_>, out: &mut Vec<(&'
     }
 }
 
-fn push_let_condition_names<'s>(cx: &Cx<'_, 's>, cond: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
-    let mut stack = vec![cond];
-    while let Some(cur) = stack.pop() {
-        if cur.kind() == "let_condition" {
-            if let Some(pat) = child_by_field(cur, "pattern") {
-                push_flow_binder_names(cx, pat, out);
-            }
-        } else if cur.kind() == "let_chain" {
-            stack.extend(named_children(cur));
-        }
-    }
-}
 fn push_shadow_pattern_names<'s>(cx: &Cx<'_, 's>, root: Node<'_>, out: &mut Vec<&'s str>) {
     let mut stack = vec![root];
     while let Some(cur) = stack.pop() {
@@ -310,19 +304,6 @@ fn push_shadow_pattern_names<'s>(cx: &Cx<'_, 's>, root: Node<'_>, out: &mut Vec<
     }
 }
 
-fn push_shadow_condition_names<'s>(cx: &Cx<'_, 's>, cond: Node<'_>, out: &mut Vec<&'s str>) {
-    let mut stack = vec![cond];
-    while let Some(cur) = stack.pop() {
-        if cur.kind() == "let_condition"
-            && let Some(pat) = child_by_field(cur, "pattern")
-        {
-            push_shadow_pattern_names(cx, pat, out);
-        } else if cur.kind() == "let_chain" {
-            stack.extend(named_children(cur));
-        }
-    }
-}
-
 fn push_shadow_arm_names<'s>(cx: &Cx<'_, 's>, pat: Node<'_>, out: &mut Vec<&'s str>) {
     let guard = child_by_field(pat, "condition").map(|node| node.id());
     for child in named_children(pat) {
@@ -331,20 +312,4 @@ fn push_shadow_arm_names<'s>(cx: &Cx<'_, 's>, pat: Node<'_>, out: &mut Vec<&'s s
         }
         push_shadow_pattern_names(cx, child, out);
     }
-}
-
-fn push_then_block_names<'s>(cx: &Cx<'_, 's>, body: Node<'_>, out: &mut Vec<&'s str>) {
-    let Some(parent) = cx.parent_of(body) else {
-        return;
-    };
-    if parent.kind() != "if_expression" {
-        return;
-    }
-    if child_by_field(parent, "consequence").is_none_or(|first| first.id() != body.id()) {
-        return;
-    }
-    let Some(cond) = child_by_field(parent, "condition") else {
-        return;
-    };
-    push_shadow_condition_names(cx, cond, out);
 }

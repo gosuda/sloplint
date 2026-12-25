@@ -1,7 +1,8 @@
 use sloplint_core::facts::{MutBinding, Pos};
+use sloplint_core::lang::Lang;
 
-use crate::hooks::ShadowKind;
-use crate::shadow::FrameDecl;
+use crate::hooks::{ShadowKind, narrow};
+use crate::shadow::{FrameDecl, MatchStep};
 use crate::walk::WalkState;
 
 impl<'s, 'a> WalkState<'s, 'a, '_> {
@@ -12,6 +13,68 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         {
             self.collect_ambient(node);
             self.apply_bind(node);
+        }
+    }
+
+    pub(crate) fn apply_match_step(&mut self, node: tree_sitter::Node<'_>) {
+        if self.fn_stack.is_empty() {
+            return;
+        }
+        match self.hooks.match_step(node, &self.make_cx()) {
+            Some(MatchStep::Publish { holder, owner }) => self.publish_matched(node, holder, owner),
+            Some(MatchStep::Close) => self.close_scope(self.depth.saturating_sub(1), node),
+            None => {}
+        }
+    }
+
+    /// Ends the bindings declared at `scope`, dating them to the end of `node`.
+    pub(crate) fn close_scope(&mut self, scope: usize, node: tree_sitter::Node<'_>) {
+        let end_line = narrow(node.end_position().row) + 1;
+        if let Some(frame) = self.fn_stack.last_mut() {
+            for binding in frame.release(scope) {
+                let binding = &mut self.facts.bindings[binding];
+                binding.end_line = end_line;
+                let start = match &binding.visibility_bytes {
+                    Some(range) => range.start,
+                    None if self.lang.namespace() == Lang::JavaScript => narrow(node.start_byte()),
+                    None => binding.pos.byte,
+                };
+                binding.visibility_bytes = Some(start..narrow(node.end_byte()));
+            }
+        }
+    }
+
+    /// Declares the binders of a pattern that just matched, so that neither the
+    /// matched expression nor a failed alternative can see them.
+    fn publish_matched(&mut self, node: tree_sitter::Node<'_>, holder_up: usize, owner_up: usize) {
+        let hooks = self.hooks;
+        let mut shadows = Vec::new();
+        let mut names = Vec::new();
+        {
+            let cx = self.make_cx();
+            let mut holder = node;
+            for _ in 0..holder_up {
+                let Some(parent) = cx.parent_of(holder) else {
+                    return;
+                };
+                holder = parent;
+            }
+            hooks.shadow_names(holder, &cx, &mut shadows);
+            hooks.decl_names(holder, &cx, &mut names);
+        }
+        let scope = self.depth.saturating_sub(owner_up);
+        if let Some(frame) = self.fn_stack.last_mut() {
+            for name in shadows {
+                let order = frame.take_order();
+                frame.shadow.register(name, scope, order);
+                frame.only.register(name, scope, order);
+            }
+        }
+        let first = self.facts.bindings.len();
+        self.insert_decls(names, scope);
+        let start = narrow(node.end_byte());
+        for binding in &mut self.facts.bindings[first..] {
+            binding.visibility_bytes = Some(start..u32::MAX);
         }
     }
 
@@ -53,14 +116,16 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                 loop_depth: 0,
             });
             if let Some(frame) = self.fn_stack.last_mut() {
+                let order = frame.take_order();
                 frame.decls.entry(name).or_default().push(FrameDecl {
                     binding: index,
                     frames_at_decl: at_frames,
                     scope: parent,
+                    order,
                     read_only: false,
                 });
                 *frame.decl_scope_count.entry(parent).or_insert(0) += 1;
-                frame.shadow.register(name, parent);
+                frame.shadow.register(name, parent, order);
             }
         }
     }
@@ -142,15 +207,17 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         });
         let at_frames = frame.frames;
         let scoped = self.hooks.shadow_filter() == ShadowKind::DeclsAndBinds;
+        let order = frame.take_order();
         frame.decls.entry(name).or_default().push(FrameDecl {
             binding: index,
             frames_at_decl: at_frames,
             scope: parent,
+            order,
             read_only: false,
         });
         *frame.decl_scope_count.entry(parent).or_insert(0) += 1;
         if scoped {
-            frame.shadow.register(name, parent);
+            frame.shadow.register(name, parent, order);
         }
         true
     }
@@ -158,12 +225,15 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
     fn apply_write(&mut self, name: &str, pos: Pos) {
         let mut target = None;
         for frame in self.fn_stack.iter().rev() {
-            if frame.only.top_scope(name).is_some_and(|scope| {
+            if frame.only.top_entry(name).is_some_and(|entry| {
                 frame
                     .decls
                     .get(name)
                     .and_then(|stack| stack.last())
-                    .is_none_or(|decl| scope > decl.scope)
+                    .is_none_or(|decl| {
+                        entry.scope > decl.scope
+                            || entry.scope == decl.scope && entry.order > decl.order
+                    })
             }) {
                 return;
             }
