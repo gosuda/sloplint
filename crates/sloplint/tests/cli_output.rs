@@ -10,6 +10,8 @@ mod default_scope;
 mod human_source_lines;
 #[path = "cli_output/output_stream.rs"]
 mod output_stream;
+#[path = "cli_output/suppression_audit.rs"]
+mod suppression_audit;
 #[path = "cli_output/terminal_escapes.rs"]
 mod terminal_escapes;
 #[path = "cli_output/terminal_text.rs"]
