@@ -477,75 +477,182 @@ fn unwrap_nominal_type(mut node: Node<'_>, allow_pointer: bool) -> Option<Node<'
     .then_some(node)
 }
 
-fn collect_unqualified_types<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
-    if node.kind() == "qualified_type" {
-        return;
-    }
-    if node.kind() == "type_identifier" {
-        out.push(node);
-        return;
-    }
-    for child in named_children(node) {
-        collect_unqualified_types(child, out);
-    }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TypeResolution {
+    Package,
+    PackageType(usize),
+    Local(usize),
+    TypeParameter(usize),
 }
 
-fn matching_type_spec(cx: &Cx<'_, '_>, stmt: Node<'_>, name: &str, at: usize) -> Option<usize> {
-    match stmt.kind() {
-        "type_declaration" => {
-            for spec in named_children(stmt).into_iter().rev() {
-                if matches!(spec.kind(), "type_spec" | "type_alias")
-                    && spec.end_byte() <= at
-                    && child_by_field(spec, "name").is_some_and(|id| text(cx, id) == name)
-                {
-                    return Some(spec.start_byte());
+#[derive(Clone, Copy)]
+struct TypeBinding<'t> {
+    resolution: TypeResolution,
+    spec: Option<Node<'t>>,
+}
+
+fn type_parameter_declaration<'t>(
+    cx: &Cx<'t, '_>,
+    name: &str,
+    usage: Node<'t>,
+) -> Option<Node<'t>> {
+    let mut current = usage;
+    while let Some(parent) = current.parent() {
+        if parent.kind() == "function_declaration" {
+            if let Some(parameters) = child_by_field(parent, "type_parameters") {
+                for declaration in named_children(parameters) {
+                    if declaration.kind() != "type_parameter_declaration" {
+                        continue;
+                    }
+                    let mut cursor = declaration.walk();
+                    for identifier in declaration.children_by_field_name("name", &mut cursor) {
+                        if text(cx, identifier) == name {
+                            return Some(identifier);
+                        }
+                    }
                 }
             }
-            None
+            return None;
         }
-        "labeled_statement" => named_children(stmt)
+        current = parent;
+    }
+    None
+}
+
+fn package_type_declaration<'t>(cx: &Cx<'t, '_>, name: &str, usage: Node<'t>) -> Option<Node<'t>> {
+    let mut root = usage;
+    while let Some(parent) = root.parent() {
+        root = parent;
+    }
+    if root.kind() != "source_file" {
+        return None;
+    }
+    for declaration in named_children(root) {
+        if declaration.kind() != "type_declaration" {
+            continue;
+        }
+        for spec in named_children(declaration) {
+            if matches!(spec.kind(), "type_spec" | "type_alias")
+                && child_by_field(spec, "name").is_some_and(|id| text(cx, id) == name)
+            {
+                return Some(spec);
+            }
+        }
+    }
+    None
+}
+
+fn type_declaration_spec<'t>(
+    cx: &Cx<'t, '_>,
+    declaration: Node<'t>,
+    name: &str,
+) -> Option<Node<'t>> {
+    named_children(declaration).into_iter().find(|spec| {
+        matches!(spec.kind(), "type_spec" | "type_alias")
+            && child_by_field(*spec, "name").is_some_and(|node| text(cx, node) == name)
+    })
+}
+
+fn statement_type_declaration(statement: Node<'_>) -> Option<Node<'_>> {
+    match statement.kind() {
+        "type_declaration" => Some(statement),
+        "labeled_statement" => named_children(statement)
             .into_iter()
-            .find(|c| c.kind() != "label_name" && c.kind() != "comment")
-            .and_then(|inner| matching_type_spec(cx, inner, name, at)),
+            .find(|child| child.kind() != "label_name" && child.kind() != "comment")
+            .and_then(statement_type_declaration),
         _ => None,
     }
 }
 
-fn find_type_in_siblings(
-    cx: &Cx<'_, '_>,
-    earlier: &[Node<'_>],
-    name: &str,
-    at: usize,
-) -> Option<usize> {
-    for &sibling in earlier.iter().rev() {
-        if sibling.end_byte() <= at
-            && let Some(found) = matching_type_spec(cx, sibling, name, at)
-        {
-            return Some(found);
+fn local_type_declaration<'t>(cx: &Cx<'t, '_>, name: &str, usage: Node<'t>) -> Option<Node<'t>> {
+    let mut child = usage;
+    let mut ancestor = usage.parent();
+    while let Some(scope) = ancestor {
+        if scope.kind() == "statement_list" {
+            for sibling in named_children(scope) {
+                if sibling.id() == child.id() {
+                    break;
+                }
+                if sibling.end_byte() <= usage.start_byte()
+                    && let Some(declaration) = statement_type_declaration(sibling)
+                    && let Some(spec) = type_declaration_spec(cx, declaration, name)
+                {
+                    return Some(spec);
+                }
+            }
         }
+        if scope.kind() == "source_file" {
+            return None;
+        }
+        child = scope;
+        ancestor = scope.parent();
     }
     None
 }
 
-fn resolve_local_type_decl(cx: &Cx<'_, '_>, id: Node<'_>) -> Option<usize> {
-    let name = text(cx, id);
-    let at = id.start_byte();
-    for (depth, level) in cx.levels.iter().enumerate().rev() {
-        if depth == 0 {
-            continue;
-        }
-        let Some((_, earlier)) = level.split_last() else {
-            continue;
+fn direct_type_binding<'t>(cx: &Cx<'t, '_>, name: &str, usage: Node<'t>) -> TypeBinding<'t> {
+    if let Some(spec) = local_type_declaration(cx, name, usage) {
+        return TypeBinding {
+            resolution: TypeResolution::Local(spec.id()),
+            spec: Some(spec),
         };
-        let parent = cx.levels[depth - 1].last().copied();
-        if is_stmt_container(parent)
-            && parent.is_some_and(|p| p.start_byte() <= at && at <= p.end_byte())
-            && let Some(found) = find_type_in_siblings(cx, earlier, name, at)
-        {
-            return Some(found);
-        }
     }
-    None
+    if let Some(declaration) = type_parameter_declaration(cx, name, usage) {
+        return TypeBinding {
+            resolution: TypeResolution::TypeParameter(declaration.id()),
+            spec: None,
+        };
+    }
+    if let Some(spec) = package_type_declaration(cx, name, usage) {
+        return TypeBinding {
+            resolution: TypeResolution::PackageType(spec.id()),
+            spec: Some(spec),
+        };
+    }
+    TypeBinding {
+        resolution: TypeResolution::Package,
+        spec: None,
+    }
+}
+
+fn simple_alias_target(mut target: Node<'_>) -> Option<Node<'_>> {
+    while target.kind() == "parenthesized_type" {
+        target = first_named_child(target)?;
+    }
+    (target.kind() == "type_identifier").then_some(target)
+}
+
+fn type_resolution(cx: &Cx<'_, '_>, name: &str, usage: Node<'_>) -> TypeResolution {
+    let mut binding = direct_type_binding(cx, name, usage);
+    let mut seen = Vec::new();
+    while let Some(spec) = binding.spec {
+        if spec.kind() != "type_alias" || seen.contains(&spec.id()) {
+            break;
+        }
+        seen.push(spec.id());
+        let Some(target) = child_by_field(spec, "type").and_then(simple_alias_target) else {
+            break;
+        };
+        binding = direct_type_binding(cx, text(cx, target), target);
+    }
+    binding.resolution
+}
+
+fn collect_type_resolutions(
+    cx: &Cx<'_, '_>,
+    node: Node<'_>,
+    resolutions: &mut Vec<TypeResolution>,
+) {
+    if node.kind() == "qualified_type" {
+        return;
+    }
+    if node.kind() == "type_identifier" {
+        resolutions.push(type_resolution(cx, text(cx, node), node));
+        return;
+    }
+    for child in named_children(node) {
+        collect_type_resolutions(cx, child, resolutions);
+    }
 }
 
 fn same_declared_type(cx: &Cx<'_, '_>, bind_ty: Node<'_>, lit_ty: Node<'_>) -> bool {
@@ -562,17 +669,9 @@ fn same_declared_type(cx: &Cx<'_, '_>, bind_ty: Node<'_>, lit_ty: Node<'_>) -> b
     {
         return false;
     }
-    let mut lhs_ids = Vec::new();
-    let mut rhs_ids = Vec::new();
-    collect_unqualified_types(lhs, &mut lhs_ids);
-    collect_unqualified_types(rhs, &mut rhs_ids);
-    if lhs_ids.len() != rhs_ids.len() {
-        return false;
-    }
-    for (lhs_id, rhs_id) in lhs_ids.into_iter().zip(rhs_ids) {
-        if resolve_local_type_decl(cx, lhs_id) != resolve_local_type_decl(cx, rhs_id) {
-            return false;
-        }
-    }
-    true
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    collect_type_resolutions(cx, lhs, &mut left);
+    collect_type_resolutions(cx, rhs, &mut right);
+    left == right
 }

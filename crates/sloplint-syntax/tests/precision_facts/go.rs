@@ -734,3 +734,50 @@ _ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
         ]
     );
 }
+
+#[test]
+fn aliased_local_type_with_the_same_target_stays_suppressed() {
+    let analysis = facts_of(
+        "package sample\n\
+type Original struct{ A, B, C, D, E, F int }\n\
+type Row = Original\n\
+func AliasSameTarget(r Row) {\n\
+type Row = Original\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    assert!(
+        analysis.facts.field_copies.is_empty(),
+        "both aliases resolve to Original: {:?}",
+        analysis.facts.field_copies
+    );
+}
+
+#[test]
+fn aliased_local_type_with_a_different_target_is_reported() {
+    let analysis = facts_of(
+        "package sample\n\
+type Original struct{ A, B, C, D, E, F int }\n\
+type Other struct{ A, B, C, D, E, F int }\n\
+type Row = Original\n\
+func AliasDifferentTarget(r Row) {\n\
+type Row = Other\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n",
+    );
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    assert_eq!(
+        analysis.facts.field_copies.len(),
+        1,
+        "the local alias resolves to Other rather than Original"
+    );
+}
