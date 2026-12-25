@@ -510,7 +510,7 @@ fn snapshot(root: &Path, skip: &Path) -> Vec<(PathBuf, Option<std::time::SystemT
 /// Subprocess entry point for the cache-pool tests in `cache_tests.rs`.
 ///
 /// Modes, from `SLOPLINT_CACHE_PROBE_MODE` or a trailing `-- <mode>`:
-/// - `open`: opens the real cache the way `execute` does, then requires
+/// - `open`: runs the cached `run()` at one worker, then requires
 ///   `build_global()` to succeed, proving the executable hash never touched
 ///   the global pool.
 /// - `parallel`: the same check at four workers through `run()`, plus
@@ -582,23 +582,24 @@ pub fn pool_probe(args: &[String]) {
         std::process::exit(0);
     }
 
+    let options = |use_cache: bool, jobs: usize| crate::RunOptions {
+        cwd: project_root.clone(),
+        root: Some(project_root.clone()),
+        use_cache,
+        cache_root: Some(cache_home.clone()),
+        jobs,
+        ..crate::RunOptions::default()
+    };
+
     if mode == "parallel" {
-        let options = |use_cache: bool| crate::RunOptions {
-            cwd: project_root.clone(),
-            root: Some(project_root.clone()),
-            use_cache,
-            cache_root: Some(cache_home.clone()),
-            jobs: workers,
-            ..crate::RunOptions::default()
-        };
-        let cold = crate::run(&options(false)).expect("cold run");
-        let warm = crate::run(&options(true)).expect("warm run");
+        let cold = crate::run(&options(false, workers)).expect("cold run");
+        let warm = crate::run(&options(true, workers)).expect("warm run");
         assert_eq!(
             format!("{:?}", cold.findings),
             format!("{:?}", warm.findings),
             "cached findings must equal the cold findings"
         );
-        let warm_again = crate::run(&options(true)).expect("warm rerun");
+        let warm_again = crate::run(&options(true, workers)).expect("warm rerun");
         assert_eq!(
             format!("{:?}", warm.findings),
             format!("{:?}", warm_again.findings),
@@ -610,7 +611,7 @@ pub fn pool_probe(args: &[String]) {
             !after_warm.is_empty(),
             "the warm run must have stored cache shards"
         );
-        let warm_rerun = crate::run(&options(true)).expect("second warm rerun");
+        let warm_rerun = crate::run(&options(true, workers)).expect("second warm rerun");
         assert_eq!(
             format!("{:?}", warm_again.findings),
             format!("{:?}", warm_rerun.findings),
@@ -622,14 +623,10 @@ pub fn pool_probe(args: &[String]) {
             "a cache hit must not rewrite shard files"
         );
     } else {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(workers)
-            .build()
-            .expect("local pool for cache::open");
+        crate::run(&options(true, 1)).expect("one-worker cached run");
         assert!(
-            pool.install(|| open(Some(cache_home.clone()), &project_root, &config, &[]))
-                .is_some(),
-            "cache::open must succeed"
+            !snapshot(&cache_home.join(NAMESPACE), &project_root).is_empty(),
+            "the one-worker run must have stored cache shards"
         );
     }
 
