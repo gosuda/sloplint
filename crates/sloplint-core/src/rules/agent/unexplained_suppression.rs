@@ -220,7 +220,9 @@ fn shellcheck_keyed(rest: &str) -> Option<usize> {
     for token in command.split_whitespace() {
         let start = offset + command[offset..].find(token)?;
         offset = start + token.len();
-        let end = token.find('=').unwrap_or(token.len());
+        let Some(end) = token.find('=') else {
+            break;
+        };
         if &token[..end] == "disable" {
             return Some(base + start + end);
         }
@@ -263,8 +265,27 @@ fn reasons(text: &str) -> bool {
     let text = text.trim();
     worded(text)
         && !text.starts_with("!/")
-        && !text.contains(suppress::MARKER)
+        && !waiver_marker(text)
         && !comments::directive_line(text)
+}
+
+fn waiver_marker(text: &str) -> bool {
+    text.match_indices(suppress::MARKER).any(|(start, _)| {
+        if start > 0 && is_ident(text.as_bytes()[start - 1]) {
+            return false;
+        }
+        let tail = &text[start..];
+        if tail.starts_with("sloplint-allow-file") {
+            return true;
+        }
+        tail.as_bytes()[suppress::MARKER.len()..]
+            .first()
+            .is_none_or(|&byte| !is_ident(byte) && byte != b'-')
+    })
+}
+
+fn is_ident(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 /// Three letters in a row, or any letter outside ASCII. A template slot such as `<explanation>` is not a word.
@@ -397,6 +418,7 @@ mod tests {
             "mypy: ignore-errors=0",
             "mypy: strict-equality, ignore-errors=False, warn-return-any",
             "pyright: basic",
+            "shellcheck source=./lib.sh # disable=SC2086 because vendored",
             "rubocop:enable Metrics/MethodLength",
             "pylint: enable=broad-except",
             "NOLINTEND",
@@ -467,5 +489,29 @@ mod tests {
                 "{first} must not explain the suppression"
             );
         }
+    }
+
+    #[test]
+    fn shellcheck_notes_do_not_hide_the_next_suppression() {
+        let run = [
+            comment(
+                "# shellcheck source=./lib.sh # disable=SC2086 because vendored",
+                1,
+            ),
+            comment("# shellcheck disable=SC2034", 2),
+        ];
+        assert!(unexplained(Lang::Bash, &run).is_some());
+    }
+
+    #[test]
+    fn mentioning_the_allowlist_is_a_real_explanation() {
+        let run = [
+            comment("# type: ignore", 1),
+            comment(
+                "# uses the sloplint-allowlist because the migration is staged",
+                2,
+            ),
+        ];
+        assert!(unexplained(Lang::Python, &run).is_none());
     }
 }
