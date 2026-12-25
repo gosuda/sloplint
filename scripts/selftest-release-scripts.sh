@@ -354,17 +354,19 @@ verify_archive() {
 }
 
 repack_unix() {
-  tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$work/stage" sloplint LICENSE
+  tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.part" -C "$work/stage" sloplint LICENSE
+  mv -f "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.part" "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz"
   (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz >sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.sha256)
 }
 
 repack_win() {
-  python3 - "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip" "$work/stage" <<'PY'
+  python3 - "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.part" "$work/stage" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.write(sys.argv[2] + "/sloplint.exe", "sloplint.exe")
     z.write(sys.argv[2] + "/LICENSE", "LICENSE")
 PY
+  mv -f "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.part" "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip"
   (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-pc-windows-msvc.zip >sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.sha256)
 }
 
