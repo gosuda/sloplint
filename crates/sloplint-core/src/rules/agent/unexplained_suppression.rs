@@ -7,6 +7,7 @@ use crate::rules::slop::comments;
 use crate::rules::{
     Build, EmptyOptions, Family, FileRule, Preset, RuleInfo, Settings, parse_options,
 };
+use crate::suppress;
 
 pub(crate) const INFO: RuleInfo = RuleInfo {
     id: "agent/unexplained-suppression",
@@ -140,34 +141,91 @@ fn keyed(lang: Lang, name: &str, rest: &str) -> Option<usize> {
         "ignore" | "ignore_for_file" if lang == Lang::Dart => {
             return rest.starts_with(':').then_some(1);
         }
-        "mypy" => &["ignore-errors", "disable-error-code"],
+        "mypy" => return mypy_keyed(rest),
         "pyright" => &["ignore"],
         "pylint" => &["disable", "disable-next", "skip-file"],
         "ruff" | "flake8" => &["noqa"],
         "rubocop" => &["disable", "todo"],
-        "swiftlint" | "shellcheck" => &["disable"],
+        "shellcheck" => return shellcheck_keyed(rest),
+        "swiftlint" => &["disable"],
         _ => return None,
     };
-    let lead = if name == "shellcheck" { ' ' } else { ':' };
-    let command = rest.strip_prefix(lead)?.trim_start();
+    let command = rest.strip_prefix(':')?.trim_start();
     let end = command
         .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
         .unwrap_or(command.len());
-    if &command[..end] == "ignore-errors" {
-        let tail = command[end..].trim_start();
-        if let Some(value) = tail.strip_prefix('=') {
-            let suppression_disabled = value
-                .split_whitespace()
-                .next()
-                .is_some_and(|value| value.eq_ignore_ascii_case("false"));
-            if suppression_disabled {
-                return None;
-            }
-        }
-    }
     commands
         .contains(&&command[..end])
         .then_some(rest.len() - command.len() + end)
+}
+
+fn mypy_keyed(rest: &str) -> Option<usize> {
+    let command = rest.strip_prefix(':')?.trim_start();
+    let base = rest.len() - command.len();
+    for (start, field) in comma_fields(command) {
+        let end = field
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .unwrap_or(field.len());
+        let key = &field[..end];
+        if key == "disable-error-code" || key == "ignore-errors" && !disabled_bool(&field[end..]) {
+            return Some(base + start + end);
+        }
+    }
+    None
+}
+
+fn comma_fields(text: &str) -> Vec<(usize, &str)> {
+    let mut fields = Vec::new();
+    let mut start = 0;
+    let mut quote = None;
+    for (index, c) in text.char_indices() {
+        if let Some(mark) = quote {
+            if c == mark {
+                quote = None;
+            }
+        } else if matches!(c, '"' | '\'') {
+            quote = Some(c);
+        } else if c == ',' {
+            push_field(&mut fields, text, start, index);
+            start = index + 1;
+        }
+    }
+    push_field(&mut fields, text, start, text.len());
+    fields
+}
+
+fn push_field<'a>(fields: &mut Vec<(usize, &'a str)>, text: &'a str, start: usize, end: usize) {
+    let raw = &text[start..end];
+    let field = raw.trim();
+    if !field.is_empty() {
+        fields.push((start + raw.len() - raw.trim_start().len(), field));
+    }
+}
+
+fn disabled_bool(tail: &str) -> bool {
+    let Some(value) = tail.trim_start().strip_prefix('=') else {
+        return false;
+    };
+    let value = value.split_whitespace().next().unwrap_or_default();
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "0" | "false" | "no" | "off"
+    )
+}
+
+fn shellcheck_keyed(rest: &str) -> Option<usize> {
+    let command = rest.strip_prefix(' ')?.trim_start();
+    let base = rest.len() - command.len();
+    let mut offset = 0;
+    for token in command.split_whitespace() {
+        let start = offset + command[offset..].find(token)?;
+        offset = start + token.len();
+        let end = token.find('=').unwrap_or(token.len());
+        if &token[..end] == "disable" {
+            return Some(base + start + end);
+        }
+    }
+    None
 }
 
 fn after_checks(rest: &str) -> &str {
@@ -202,7 +260,11 @@ fn separated(rest: &str) -> Option<&str> {
 
 /// A second directive after the separator is not a reason.
 fn reasons(text: &str) -> bool {
-    worded(text) && !comments::directive_line(text.trim())
+    let text = text.trim();
+    worded(text)
+        && !text.starts_with("!/")
+        && !text.contains(suppress::MARKER)
+        && !comments::directive_line(text)
 }
 
 /// Three letters in a row, or any letter outside ASCII. A template slot such as `<explanation>` is not a word.
@@ -276,7 +338,10 @@ mod tests {
             "pylint: disable=broad-except",
             "mypy: ignore-errors",
             "mypy: ignore-errors=True",
+            "mypy: strict-equality, ignore-errors",
+            "mypy: enable-error-code=\"type-arg, valid-type\", ignore-errors",
             "shellcheck disable=SC2086",
+            "shellcheck shell=bash disable=SC2086",
         ] {
             assert_eq!(reason(Lang::TypeScript, line), Some(false), "{line}");
         }
@@ -329,6 +394,8 @@ mod tests {
             "tslint:disable-next-line",
             "mypy: ignore-errors=False",
             "mypy: ignore-errors = false",
+            "mypy: ignore-errors=0",
+            "mypy: strict-equality, ignore-errors=False, warn-return-any",
             "pyright: basic",
             "rubocop:enable Metrics/MethodLength",
             "pylint: enable=broad-except",
@@ -386,5 +453,19 @@ mod tests {
             unexplained(Lang::TypeScript, &stacked).map(|(found, _)| found.pos.line),
             Some(3)
         );
+    }
+
+    #[test]
+    fn shebangs_and_waivers_do_not_explain_a_suppression() {
+        for first in [
+            "#!/usr/bin/env python",
+            "# sloplint-allow(agent/unexplained-suppression): legacy",
+        ] {
+            let run = [comment(first, 1), comment("# type: ignore", 2)];
+            assert!(
+                unexplained(Lang::Python, &run).is_some(),
+                "{first} must not explain the suppression"
+            );
+        }
     }
 }
