@@ -123,6 +123,7 @@ fn query_spec(language: &str, query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: "custom/probe".to_string(),
         language: language.to_string(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: "probe".to_string(),

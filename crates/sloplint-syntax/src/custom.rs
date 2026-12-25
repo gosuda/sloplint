@@ -46,14 +46,35 @@ impl CustomRules {
     pub fn compile(specs: &[CustomRuleSpec]) -> Result<CustomRules, ConfigError> {
         let mut entries = Vec::new();
         for (index, rule) in specs.iter().enumerate() {
-            let langs = langs_for_key(&rule.language);
-            if langs.is_empty() {
-                return Err(ConfigError::UnknownLanguage {
-                    value: rule.language.clone(),
-                });
-            }
+            let langs = match select_langs(&rule.language, rule.grammar.as_deref()) {
+                LangSelection::Langs(langs) => langs,
+                LangSelection::UnknownLanguage => {
+                    return Err(ConfigError::UnknownLanguage {
+                        value: rule.language.clone(),
+                    });
+                }
+                LangSelection::UnknownGrammar => {
+                    return Err(custom_error(
+                        rule,
+                        &format!(
+                            "unknown grammar `{}`",
+                            rule.grammar.as_deref().unwrap_or("")
+                        ),
+                    ));
+                }
+                LangSelection::Incompatible => {
+                    return Err(custom_error(
+                        rule,
+                        &format!(
+                            "grammar `{}` is not a variant of language `{}`",
+                            rule.grammar.as_deref().unwrap_or(""),
+                            rule.language
+                        ),
+                    ));
+                }
+            };
             for lang in langs {
-                let query = compile_query(lang, rule)?;
+                let query = compile_query(lang, lang.grammar_key(), rule)?;
                 entries.push((
                     lang,
                     CompiledQuery {
@@ -113,27 +134,63 @@ fn capped_hits<'s>(
     over_hit_cap || cursor.did_exceed_match_limit()
 }
 
-fn langs_for_key(key: &str) -> Vec<Lang> {
-    ALL_LANGS
+enum LangSelection {
+    Langs(Vec<Lang>),
+    UnknownLanguage,
+    UnknownGrammar,
+    Incompatible,
+}
+
+fn select_langs(key: &str, grammar: Option<&str>) -> LangSelection {
+    let family: Vec<Lang> = ALL_LANGS
         .iter()
         .copied()
         .filter(|lang| lang.config_key() == key)
-        .collect()
+        .collect();
+    if family.is_empty() {
+        return LangSelection::UnknownLanguage;
+    }
+    let Some(grammar) = grammar else {
+        return LangSelection::Langs(family);
+    };
+    if Lang::from_grammar_key(grammar).is_none() {
+        return LangSelection::UnknownGrammar;
+    }
+    let langs: Vec<Lang> = family
+        .into_iter()
+        .filter(|lang| lang.grammar_key() == grammar)
+        .collect();
+    if langs.is_empty() {
+        LangSelection::Incompatible
+    } else {
+        LangSelection::Langs(langs)
+    }
 }
 
-fn compile_query(lang: Lang, rule: &CustomRuleSpec) -> Result<Query, ConfigError> {
+fn compile_query(
+    lang: Lang,
+    grammar: &'static str,
+    rule: &CustomRuleSpec,
+) -> Result<Query, ConfigError> {
+    let prefix = |message: &str| format!("grammar `{grammar}`: {message}");
     let language = spec(lang).language.clone();
     let query = Query::new(&language, &rule.query).map_err(|error| {
         custom_error(
             rule,
-            &format!(
+            &prefix(&format!(
                 "query error {:?} at row {} column {}: {}",
                 error.kind, error.row, error.column, error.message
-            ),
+            )),
         )
     })?;
     let names = query.capture_names();
-    validate_shape(&query, rule)?;
+    validate_shape(&query, rule).map_err(|error| match error {
+        ConfigError::CustomRule { id, message } => ConfigError::CustomRule {
+            id,
+            message: prefix(&message),
+        },
+        other => other,
+    })?;
     let placeholders = message_placeholders(&rule.message)
         .map_err(|error| custom_error(rule, &error.to_string()))?;
     for placeholder in placeholders {

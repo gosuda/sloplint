@@ -236,6 +236,8 @@ query = '''
 '''
 ```
 
+The optional `grammar` field names the tree-sitter grammar variant the `query` is compiled for and run against. Some `language` values cover more than one grammar: `typescript` covers the `typescript` and `tsx` grammars, and `ocaml` covers `ocaml` and `ocaml-interface`. Without `grammar`, the query must compile for every grammar of the language. With `grammar`, only that variant is used, so a query that needs TSX-only nodes such as `jsx_element` can be written as `language = "typescript"`, `grammar = "tsx"`; the rule then runs only on files whose grammar is `tsx` (the `.tsx` spelling), while `include` and `exclude` keep filtering paths as before. An unknown grammar name, or one that is not a variant of `language`, is a configuration error (exit 2).
+
 Files named by `project.custom_rule_files` load even when hidden or gitignored. `project.exclude` and `project.extend_exclude` do not apply to custom rule files, and files under `.git/` are never loaded. An unreadable directory inside the selection fails the run. An absolute pattern, a pattern containing `..`, or a symlinked rule file is a configuration error.
 
 ### Suppressions

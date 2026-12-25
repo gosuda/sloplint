@@ -13,6 +13,7 @@ fn spec(query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: "custom/probe".into(),
         language: "rust".into(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: sloplint_core::Confidence::Medium,
         message: "found {match}".into(),

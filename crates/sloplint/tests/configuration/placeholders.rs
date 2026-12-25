@@ -21,6 +21,7 @@ fn spec(message: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: "custom/x".to_string(),
         language: "rust".to_string(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: message.to_string(),

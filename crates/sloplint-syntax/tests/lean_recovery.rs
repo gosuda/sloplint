@@ -389,6 +389,7 @@ fn query_rule(language: &str, query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: format!("custom/{language}-hit"),
         language: language.to_string(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: "hit".to_string(),
