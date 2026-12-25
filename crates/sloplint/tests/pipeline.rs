@@ -1,5 +1,7 @@
 //! Pipeline I/O, scope, cache, and root-resolution boundaries, observed through `run`, `execute`, and the real binary.
 
+#[path = "pipeline/baseline_destination_over_input.rs"]
+mod baseline_destination_over_input;
 #[path = "pipeline/baseline_directory.rs"]
 mod baseline_directory;
 #[path = "pipeline/baseline_replace.rs"]
@@ -8,6 +10,10 @@ mod baseline_replace;
 mod baseline_target;
 #[path = "pipeline/cache_location.rs"]
 mod cache_location;
+#[path = "pipeline/custom_cap_owner.rs"]
+mod custom_cap_owner;
+#[path = "pipeline/custom_query_anchor.rs"]
+mod custom_query_anchor;
 #[path = "pipeline/custom_rule_cap.rs"]
 mod custom_rule_cap;
 #[path = "pipeline/gitignore_boundary.rs"]

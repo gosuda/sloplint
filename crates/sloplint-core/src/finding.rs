@@ -160,6 +160,8 @@ impl<'de> Deserialize<'de> for FailOn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finding {
     pub rule: Box<str>,
+    #[serde(default)]
+    pub owner: Option<Box<str>>,
     pub severity: Severity,
     pub confidence: Confidence,
     pub path: Box<str>,
@@ -232,6 +234,7 @@ impl Finding {
     ) -> Finding {
         Finding {
             rule: rule.into(),
+            owner: None,
             severity,
             confidence: Confidence::Medium,
             path: path.into(),
@@ -257,6 +260,7 @@ impl Finding {
         let (column, context) = source_site_indexed(text.line_starts, text.source, pos);
         Finding {
             rule: rule.into(),
+            owner: None,
             severity,
             confidence: Confidence::Medium,
             path: text.path.into(),

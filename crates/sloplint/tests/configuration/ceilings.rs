@@ -203,6 +203,7 @@ fn absolute_and_dotdot_custom_rule_patterns_rejected() {
         "/rules/*.toml",
         "../rules.toml",
         "rules/../../outside.toml",
+        "./../escape.toml",
     ] {
         let (_tmp, root) = project(&format!("[project]\ncustom_rule_files = [\"{pattern}\"]\n"));
         let opts = options(&root);
@@ -322,6 +323,98 @@ fn custom_rule_glob_regular_file_still_loads() {
     assert!(
         result.is_ok(),
         "regular custom rule file must load: {result:?}"
+    );
+}
+
+const CUSTOM_FN_RULE: &str = "[[custom_rules]]\nid = \"custom/fn\"\nlanguage = \"rust\"\nseverity = \"major\"\nmessage = \"test function\"\nwhy = \"test\"\nfix = \"test\"\nquery = \"(function_item) @match\"\n";
+
+#[test]
+fn custom_rule_files_match_with_a_leading_dot_slash() {
+    for patterns in [
+        &["rules/*.toml"][..],
+        &["./rules/*.toml"][..],
+        &["rules/rule.toml"][..],
+        &["./rules/rule.toml"][..],
+        &["rules/*.toml", "./rules/*.toml"][..],
+    ] {
+        let custom_rule_files = patterns
+            .iter()
+            .map(|pattern| format!("\"{pattern}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (_tmp, root) = project(&format!(
+            "[project]\ncustom_rule_files = [{custom_rule_files}]\n"
+        ));
+        let rules_dir = root.join("rules");
+        fs::create_dir_all(&rules_dir).expect("create rules dir");
+        fs::write(rules_dir.join("rule.toml"), CUSTOM_FN_RULE).expect("write rule.toml");
+
+        let opts = options(&root);
+        let report = run(&opts)
+            .unwrap_or_else(|error| panic!("patterns `{patterns:?}` must load: {error:?}"));
+        let custom_findings: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|finding| finding.rule.as_ref() == "custom/fn")
+            .collect();
+        assert_eq!(
+            custom_findings.len(),
+            1,
+            "patterns `{patterns:?}` must yield exactly one custom/fn finding: {:?}",
+            report.findings
+        );
+        assert_eq!(
+            custom_findings[0].path.as_ref(),
+            "src/lib.rs",
+            "patterns `{patterns:?}` custom/fn finding must be at src/lib.rs: {:?}",
+            custom_findings[0]
+        );
+    }
+}
+
+#[test]
+fn custom_rule_files_keep_hidden_directories() {
+    let (_tmp, root) = project("[project]\ncustom_rule_files = [\"./.rules/*.toml\"]\n");
+    let rules_dir = root.join(".rules");
+    fs::create_dir_all(&rules_dir).expect("create hidden rules dir");
+    fs::write(rules_dir.join("rule.toml"), CUSTOM_FN_RULE).expect("write rule.toml");
+
+    let opts = options(&root);
+    let report = run(&opts).expect("hidden custom rule directory must load");
+    let custom_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.rule.as_ref() == "custom/fn")
+        .collect();
+    assert_eq!(
+        custom_findings.len(),
+        1,
+        "hidden custom rule directory must yield exactly one custom/fn finding: {:?}",
+        report.findings
+    );
+    assert_eq!(
+        custom_findings[0].path.as_ref(),
+        "src/lib.rs",
+        "hidden custom rule finding must be at src/lib.rs: {:?}",
+        custom_findings[0]
+    );
+}
+
+#[test]
+fn leading_dot_glob_without_matches_stays_allowed() {
+    let (_tmp, root) = project("[project]\ncustom_rule_files = [\"./absent/*.toml\"]\n");
+
+    let opts = options(&root);
+    let report = run(&opts).expect("absent leading-dot glob must run cleanly");
+    let custom_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.rule.as_ref() == "custom/fn")
+        .collect();
+    assert!(
+        custom_findings.is_empty(),
+        "absent leading-dot glob must yield no custom/fn finding: {:?}",
+        report.findings
     );
 }
 
