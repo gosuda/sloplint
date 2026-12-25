@@ -1,2 +1,0 @@
-a.go:18 minor slop/field-copy
-a.go:37 minor slop/field-copy
