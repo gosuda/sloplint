@@ -568,3 +568,42 @@ fn method_receiver_binding_reaches_function_fact() {
         .expect("has Free");
     assert_eq!(free.receiver, None, "a free function has no receiver");
 }
+
+#[test]
+fn a_shadowing_closure_is_a_function_whose_param_names_the_receiver() {
+    let source = "package sample\n\
+type Row struct{ A, B int }\n\
+func (r Row) Copy() Row {\n\
+reset := func(r Row) Row { return Row{A: r.A, B: r.B} }\n\
+_ = reset\n\
+return Row{A: r.A, B: r.B}\n\
+}\n";
+    let analysis = facts_of(source);
+    assert!(
+        analysis.parse_error.is_none(),
+        "no parse findings: {:?}",
+        analysis.parse_error
+    );
+    assert_eq!(analysis.facts.field_copies.len(), 2, "both literals");
+    let inner = analysis
+        .facts
+        .functions
+        .iter()
+        .find(|f| f.params.iter().any(|p| p.name == "r"))
+        .expect("the closure is a function whose parameter shadows the receiver");
+    assert!(
+        analysis
+            .facts
+            .field_copies
+            .iter()
+            .any(|copy| inner.pos.line <= copy.pos.line && copy.pos.line <= inner.end_line),
+        "the shadowing function covers one literal: functions {:?} copies {:?}",
+        analysis
+            .facts
+            .functions
+            .iter()
+            .map(|f| (f.name, f.pos.line, f.end_line, f.params.iter().map(|p| p.name).collect::<Vec<_>>()))
+            .collect::<Vec<_>>(),
+        analysis.facts.field_copies
+    );
+}

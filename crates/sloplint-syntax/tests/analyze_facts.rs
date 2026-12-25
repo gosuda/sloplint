@@ -78,6 +78,8 @@ mod racket_requires;
 mod redundant_else;
 #[path = "analyze_facts/ruby_scopes.rs"]
 mod ruby_scopes;
+#[path = "analyze_facts/rust_imports.rs"]
+mod rust_imports;
 #[path = "analyze_facts/rust_scopes.rs"]
 mod rust_scopes;
 #[path = "analyze_facts/rust_test_sleeps.rs"]
