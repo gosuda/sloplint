@@ -90,3 +90,60 @@ fn the_report_and_the_warning_are_stable_across_worker_counts() {
     assert_eq!(one.stderr, four.stderr, "the warning is worker-independent");
     assert_eq!(files_in(&one.stdout), 1);
 }
+
+#[test]
+fn checkout_controlled_terminal_controls_are_escaped_in_the_warning() {
+    let (_tmp, root) = project("{foo\u{1b}[2J\nomitted.rs\n", true);
+    let out = check(&root, "1");
+    assert!(out.status.success());
+    assert!(
+        !out.stderr.contains(&0x1b),
+        "stderr must not contain a raw escape byte: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("\\x1b"),
+        "stderr must show the escape byte: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_full_stderr_does_not_prevent_the_json_report() {
+    use std::fs::OpenOptions;
+    use std::process::Stdio;
+
+    let (_tmp, root) = project("{foo\nomitted.rs\n", true);
+    let full = OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap_or_else(|e| panic!("open /dev/full: {e}"));
+    let out = Command::new(env!("CARGO_BIN_EXE_sloplint"))
+        .current_dir(&root)
+        .args(["check", "--no-cache", "--format", "json", "--fail-on", "never"])
+        .stderr(Stdio::from(full))
+        .output()
+        .unwrap_or_else(|e| panic!("spawn sloplint: {e}"));
+    assert!(
+        out.status.success(),
+        "warning output must not panic or change the exit status: {out:?}"
+    );
+    assert_eq!(files_in(&out.stdout), 1, "the report is still written");
+}
+
+#[test]
+fn the_baseline_command_reports_the_malformed_pattern() {
+    let (_tmp, root) = project("{foo\nomitted.rs\n", true);
+    let out = Command::new(env!("CARGO_BIN_EXE_sloplint"))
+        .current_dir(&root)
+        .args(["baseline", "--no-cache"])
+        .output()
+        .unwrap_or_else(|e| panic!("spawn sloplint: {e}"));
+    assert!(out.status.success(), "baseline failed: {out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(".ignore") && stderr.contains("line 1"),
+        "baseline must report the malformed pattern: {stderr}"
+    );
+}

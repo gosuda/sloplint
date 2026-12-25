@@ -124,6 +124,7 @@ fn baseline(cwd: &Path, args: &BaselineArgs) -> ExitCode {
     };
     match sloplint::execute(&options) {
         Ok(execution) => {
+            emit_warnings(&execution.report.warnings);
             let status: u8 = match execution.baseline_written.as_deref() {
                 Some(path) => {
                     let text = format!(
@@ -189,10 +190,14 @@ fn with_buffered_stdout(write: impl FnOnce(&mut dyn Write) -> io::Result<()>) ->
     }
 }
 
-fn emit(execution: &Execution, format: Format) -> io::Result<()> {
-    for warning in &execution.report.warnings {
-        eprintln!("sloplint: {warning}");
+fn emit_warnings(warnings: &[String]) {
+    for warning in warnings {
+        let _ = writeln!(io::stderr(), "sloplint: {}", TerminalText::line(warning));
     }
+}
+
+fn emit(execution: &Execution, format: Format) -> io::Result<()> {
+    emit_warnings(&execution.report.warnings);
     match format {
         Format::Agent => with_plain_stdout(|out| write_agent(execution, out)),
         Format::Human => with_buffered_stdout(|out| write_human(execution, out)),
