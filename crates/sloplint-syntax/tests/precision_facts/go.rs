@@ -670,3 +670,67 @@ Box[int]{A: b.A, B: b.B, C: b.C, D: b.D}\n\
         ]
     );
 }
+
+#[test]
+fn local_type_declarations_distinguish_shadowed_and_shared_rebuilds() {
+    let source = "package sample\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+type Box[T any] struct{ A, B, C, D, E, F int }\n\
+func ShadowedParam(r Row) {\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+func SharedLocal() {\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+var r Row\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+func InnerShadowsOuterLocal() {\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+var r Row\n\
+if true {\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+}\n\
+func ShadowedGenericArg(r Box[Row]) {\n\
+type Row int\n\
+_ = Box[Row]{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+func SharedLocalGenericArg() {\n\
+type Row int\n\
+var r Box[Row]\n\
+_ = Box[Row]{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n\
+func MidBlockShadow() {\n\
+r := Row{}\n\
+type Row struct{ A, B, C, D, E, F int }\n\
+_ = Row{A: r.A, B: r.B, C: r.C, D: r.D, E: r.E, F: r.F}\n\
+}\n";
+    let analysis = facts_of(source);
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    let origins: Vec<_> = analysis
+        .facts
+        .field_copies
+        .iter()
+        .map(|copy| {
+            (
+                copy.pos.line,
+                analysis.facts.field_copy_origins.get(&copy.pos).copied(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        origins,
+        [
+            (6, Some(CopyOrigin::NonReceiver)),
+            (18, Some(CopyOrigin::NonReceiver)),
+            (23, Some(CopyOrigin::NonReceiver)),
+            (33, Some(CopyOrigin::NonReceiver)),
+        ]
+    );
+}

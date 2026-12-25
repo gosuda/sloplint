@@ -70,8 +70,7 @@ pub(crate) fn go_struct_lit_with_origin<'s>(
 }
 
 fn go_keyed<'s>(cx: &Cx<'_, 's>, el: Node<'_>) -> Option<&'s str> {
-    let key = unwrap_literal_element(child_by_field(el, "key")?);
-    if key.kind() != "identifier" {
+    let key = unwrap_literal_element(child_by_field(el, "key")?);\n    if key.kind() != "identifier" {
         return None;
     }
     let val = unwrap_literal_element(child_by_field(el, "value")?);
@@ -477,6 +476,77 @@ fn unwrap_nominal_type(mut node: Node<'_>, allow_pointer: bool) -> Option<Node<'
     .then_some(node)
 }
 
+fn collect_unqualified_types<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
+    if node.kind() == "qualified_type" {
+        return;
+    }
+    if node.kind() == "type_identifier" {
+        out.push(node);
+        return;
+    }
+    for child in named_children(node) {
+        collect_unqualified_types(child, out);
+    }
+}
+
+fn matching_type_spec(cx: &Cx<'_, '_>, stmt: Node<'_>, name: &str, at: usize) -> Option<usize> {
+    match stmt.kind() {
+        "type_declaration" => {
+            for spec in named_children(stmt).into_iter().rev() {
+                if matches!(spec.kind(), "type_spec" | "type_alias")
+                    && spec.end_byte() <= at
+                    && child_by_field(spec, "name").is_some_and(|id| text(cx, id) == name)
+                {
+                    return Some(spec.start_byte());
+                }
+            }
+            None
+        }
+        "labeled_statement" => named_children(stmt)
+            .into_iter()
+            .find(|c| c.kind() != "label_name" && c.kind() != "comment")
+            .and_then(|inner| matching_type_spec(cx, inner, name, at)),
+        _ => None,
+    }
+}
+
+fn find_type_in_siblings(
+    cx: &Cx<'_, '_>,
+    earlier: &[Node<'_>],
+    name: &str,
+    at: usize,
+) -> Option<usize> {
+    for &sibling in earlier.iter().rev() {
+        if sibling.end_byte() <= at
+            && let Some(found) = matching_type_spec(cx, sibling, name, at)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn resolve_local_type_decl(cx: &Cx<'_, '_>, id: Node<'_>) -> Option<usize> {
+    let name = text(cx, id);
+    let at = id.start_byte();
+    for (depth, level) in cx.levels.iter().enumerate().rev() {
+        if depth == 0 {
+            continue;
+        }
+        let Some((_, earlier)) = level.split_last() else {
+            continue;
+        };
+        let parent = cx.levels[depth - 1].last().copied();
+        if is_stmt_container(parent)
+            && parent.is_some_and(|p| p.start_byte() <= at && at <= p.end_byte())
+            && let Some(found) = find_type_in_siblings(cx, earlier, name, at)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn same_declared_type(cx: &Cx<'_, '_>, bind_ty: Node<'_>, lit_ty: Node<'_>) -> bool {
     let Some(lhs) = unwrap_nominal_type(bind_ty, true) else {
         return false;
@@ -484,8 +554,24 @@ fn same_declared_type(cx: &Cx<'_, '_>, bind_ty: Node<'_>, lit_ty: Node<'_>) -> b
     let Some(rhs) = unwrap_nominal_type(lit_ty, false) else {
         return false;
     };
-    text(cx, lhs)
+    if !text(cx, lhs)
         .chars()
         .filter(|ch| !ch.is_whitespace())
         .eq(text(cx, rhs).chars().filter(|ch| !ch.is_whitespace()))
+    {
+        return false;
+    }
+    let mut lhs_ids = Vec::new();
+    let mut rhs_ids = Vec::new();
+    collect_unqualified_types(lhs, &mut lhs_ids);
+    collect_unqualified_types(rhs, &mut rhs_ids);
+    if lhs_ids.len() != rhs_ids.len() {
+        return false;
+    }
+    for (lhs_id, rhs_id) in lhs_ids.into_iter().zip(rhs_ids) {
+        if resolve_local_type_decl(cx, lhs_id) != resolve_local_type_decl(cx, rhs_id) {
+            return false;
+        }
+    }
+    true
 }

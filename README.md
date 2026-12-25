@@ -365,7 +365,7 @@ than log-message evidence.
 Role shifts lower findings by role (K = keep, L1 = lower one rung, L2 = lower two rungs, O = off):
 
 | Rule | minimal | basic | standard | strict | conf | entry | test | support | bench | example | Predicate |
-|---|---|---|---|---|---|---|---|---|---|---|...|
+|---|---|---|---|---|---|---|---|---|---|---|---|
 | complexity/cognitive-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Scores if/loop/catch with depth weight; flags iff score >= cut and max depth >= 2; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/nesting-depth | Off | Off | Off | info | low | K | L1 | K | L1 | K | Flags control nesting depth >= cut; JS and TS closures bound to a name score as their own function, and unbound callbacks score as unnamed functions |
 | complexity/function-length | Off | Off | Off | info | low | K | L1 | K | L1 | K | Counts the code lines of a function body, from the line where the body starts to the last line of the function; flags iff the count >= cut. Signature lines above the body, blank lines, own-line comments, a leading Python or Starlark docstring and the lines of nested functions that span more than one line do not count. The strict cuts are 80/120/200/300 |

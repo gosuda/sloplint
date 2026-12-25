@@ -48,7 +48,11 @@ fn check(root: &Path, mode: &str, extra: &[&str]) -> Output {
     cli(root, &args)
 }
 
-fn exit_findings_baselined_stale(root: &Path, mode: &str, extra: &[&str]) -> (Option<i32>, u32, u32, u32) {
+fn exit_findings_baselined_stale(
+    root: &Path,
+    mode: &str,
+    extra: &[&str],
+) -> (Option<i32>, u32, u32, u32) {
     let out = check(root, mode, extra);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let summary = stdout
@@ -80,7 +84,11 @@ fn ratchet_severity_reports_only_a_rise_and_gates_it_by_the_current_policy() {
     let (_tmp, root) = project();
     record(&root);
 
-    assert_eq!(exit_findings_baselined_stale(&root, SEVERITY, &[]), (Some(0), 0, 1, 0), "unchanged");
+    assert_eq!(
+        exit_findings_baselined_stale(&root, SEVERITY, &[]),
+        (Some(0), 0, 1, 0),
+        "unchanged"
+    );
     put(&root, "sample.rs", MINOR_WITH_BLANK);
     assert_eq!(
         exit_findings_baselined_stale(&root, SEVERITY, &[]),
@@ -112,7 +120,11 @@ fn ratchet_severity_reports_only_a_rise_and_gates_it_by_the_current_policy() {
 
     record(&root);
     put(&root, "sample.rs", MINOR);
-    assert_eq!(exit_findings_baselined_stale(&root, SEVERITY, &[]), (Some(0), 0, 1, 0), "decrease");
+    assert_eq!(
+        exit_findings_baselined_stale(&root, SEVERITY, &[]),
+        (Some(0), 0, 1, 0),
+        "decrease"
+    );
 }
 
 #[test]
@@ -141,7 +153,11 @@ fn ratchet_severity_needs_recorded_severities() {
         assert!(stderr.contains("sloplint baseline"), "{case}: {stderr}");
     }
     put(&root, BASELINE, &v1);
-    assert_eq!(exit_findings_baselined_stale(&root, "ratchet", &[]), (Some(0), 0, 1, 0), "v1");
+    assert_eq!(
+        exit_findings_baselined_stale(&root, "ratchet", &[]),
+        (Some(0), 0, 1, 0),
+        "v1"
+    );
 
     let ungraded = v1.replace("\"version\": 1", "\"version\": 2");
     put(&root, BASELINE, &ungraded);
