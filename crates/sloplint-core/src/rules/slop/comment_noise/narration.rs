@@ -14,7 +14,11 @@ pub(super) fn restates(facts: &FileFacts<'_>, comment: &BodyComment<'_>, text: &
     }
     let start = start as usize;
     let (code, end) = match comment.target {
-        Some(CommentTarget::Predicate(end) | CommentTarget::Argument(end)) => {
+        Some(
+            CommentTarget::Predicate(end)
+            | CommentTarget::Argument(end)
+            | CommentTarget::Expression(end),
+        ) => {
             let end = end as usize;
             (facts.source[start..end].trim_start(), end)
         }
