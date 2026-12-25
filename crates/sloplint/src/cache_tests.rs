@@ -139,3 +139,157 @@ fn mismatched_owners_are_refused() {
         "mismatched uids must be refused"
     );
 }
+
+fn file_output(tag: &str) -> super::FileOutput {
+    super::FileOutput {
+        hash: *blake3::hash(tag.as_bytes()).as_bytes(),
+        parsed: true,
+        timed_out: false,
+        findings: Vec::new(),
+        suppressions: Vec::new(),
+        world: sloplint_core::facts::WorldFacts {
+            lang: sloplint_core::lang::Lang::Rust,
+            role: sloplint_core::role::CodeRole::Library,
+            regions: Vec::new(),
+            package: String::new(),
+            package_from_manifest: false,
+            has_inline_tests: false,
+            public_functions: 0,
+            definitions: Vec::new(),
+            abstractions: Vec::new(),
+            impls: Vec::new(),
+            barrel: None,
+            type_module: None,
+            imports: Vec::new(),
+            reexports: Vec::new(),
+        },
+        swift_scopes: sloplint_syntax::SwiftScopes::default(),
+        implementation: None,
+    }
+}
+
+fn write_shard_once(
+    cache: &super::Cache,
+    shard_path: &std::path::Path,
+    rel: &str,
+    output: &super::FileOutput,
+    staged: &std::sync::Barrier,
+    publish: &std::sync::Barrier,
+) -> std::io::Result<()> {
+    let entries = vec![(rel, output)];
+    let bytes = postcard::to_allocvec(&super::ShardWrite {
+        version: super::VERSION,
+        config_key: &cache.key,
+        files: &entries,
+    })
+    .unwrap();
+    let tmp_path = cache
+        .stage_shard(shard_path, &bytes)
+        .expect("staging must succeed");
+    staged.wait();
+    publish.wait();
+    super::Cache::publish_staged_shard(&tmp_path, shard_path)
+}
+
+/// Two same-process writers of one shard stage under barriers: each stages fully, both wait,
+/// then each publishes. A shared staging path lets one rename consume the other's file, so the
+/// loser used to fail `ENOENT` or publish an empty shard. Readers racing the renames must see
+/// only the old shard or one complete new shard, never a torn or mixed one.
+#[test]
+fn concurrent_writers_stage_independent_shards() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let shards = tmp.path().join(super::SHARD_DIR);
+    super::dirs::create_private(&shards).unwrap();
+    let cache = super::Cache {
+        dir: tmp.path().to_path_buf(),
+        key: [7u8; 32],
+    };
+    let rel = "src/a.rs";
+    let byte = super::shard_byte(rel);
+    let shard_path = shards.join(super::shard_file(byte));
+
+    let old = file_output("old");
+    let old_entries = vec![(rel, &old)];
+    cache.write_shard(&shard_path, &old_entries).unwrap();
+    let (old_decoded, _) = cache.decode_shard(&shards, byte);
+    let old_decoded = old_decoded.expect("the seeded shard must decode");
+
+    let staged = Barrier::new(2);
+    let publish = Barrier::new(2);
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader_stop = Arc::clone(&stop);
+    let cache_ref = &cache;
+    let shard_ref = &shard_path;
+    let staged_ref = &staged;
+    let publish_ref = &publish;
+    let results: Vec<std::io::Result<()>> = std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            while !reader_stop.load(Ordering::Relaxed) {
+                let (decoded, _) = cache.decode_shard(&shards, byte);
+                if let Some(entries) = decoded {
+                    assert!(
+                        entries.values().all(|slot| slot.output.is_some()),
+                        "a committed shard must decode every staged output"
+                    );
+                    let matches_old = entries.len() == old_decoded.len()
+                        && entries.iter().all(|(name, slot)| {
+                            old_decoded
+                                .get(name.as_ref())
+                                .is_some_and(|old_slot| old_slot.hash == slot.hash)
+                        });
+                    let is_new = entries.len() == 1
+                        && entries.values().all(|slot| {
+                            slot.hash == *blake3::hash(b"new-a").as_bytes()
+                                || slot.hash == *blake3::hash(b"new-b").as_bytes()
+                        });
+                    assert!(
+                        matches_old || is_new,
+                        "a reader must see the old shard or one complete new shard"
+                    );
+                } else {
+                    assert!(
+                        std::fs::symlink_metadata(&shard_path).is_err(),
+                        "an undecodable read must mean the shard file is absent"
+                    );
+                }
+            }
+        });
+        let new_a = file_output("new-a");
+        let new_b = file_output("new-b");
+        let a = scope.spawn(move || {
+            write_shard_once(cache_ref, shard_ref, rel, &new_a, staged_ref, publish_ref)
+        });
+        let b = scope.spawn(move || {
+            write_shard_once(cache_ref, shard_ref, rel, &new_b, staged_ref, publish_ref)
+        });
+        let results = vec![
+            a.join().unwrap_or_else(|_| panic!("writer a panicked")),
+            b.join().unwrap_or_else(|_| panic!("writer b panicked")),
+        ];
+        stop.store(true, Ordering::Relaxed);
+        reader.join().unwrap_or_else(|_| panic!("reader panicked"));
+        results
+    });
+    for result in results {
+        result.unwrap_or_else(|error| panic!("both writers must publish: {error}"));
+    }
+
+    let leftovers: Vec<_> = std::fs::read_dir(&shards)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "no staging file may be abandoned");
+    let (decoded, _) = cache.decode_shard(&shards, byte);
+    let decoded = decoded.expect("the winning shard must still decode");
+    assert_eq!(decoded.len(), 1);
+    let slot = decoded.values().next().unwrap();
+    assert!(
+        slot.hash == *blake3::hash(b"new-a").as_bytes()
+            || slot.hash == *blake3::hash(b"new-b").as_bytes(),
+        "the published shard must be one writer's complete output"
+    );
+}
