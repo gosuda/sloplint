@@ -161,10 +161,7 @@ fn ratchet_severity_needs_recorded_severities() {
 
     let ungraded = v1.replace("\"version\": 1", "\"version\": 2");
     put(&root, BASELINE, &ungraded);
-    for out in [
-        check(&root, "ratchet", &[]),
-        cli(&root, &["baseline"]),
-    ] {
+    for out in [check(&root, "ratchet", &[]), cli(&root, &["baseline"])] {
         assert_eq!(
             out.status.code(),
             Some(2),

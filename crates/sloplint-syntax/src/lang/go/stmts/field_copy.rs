@@ -70,7 +70,8 @@ pub(crate) fn go_struct_lit_with_origin<'s>(
 }
 
 fn go_keyed<'s>(cx: &Cx<'_, 's>, el: Node<'_>) -> Option<&'s str> {
-    let key = unwrap_literal_element(child_by_field(el, "key")?);\n    if key.kind() != "identifier" {
+    let key = unwrap_literal_element(child_by_field(el, "key")?);
+    if key.kind() != "identifier" {
         return None;
     }
     let val = unwrap_literal_element(child_by_field(el, "value")?);
