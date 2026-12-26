@@ -72,7 +72,7 @@ fn unexplained<'a, 's>(
 ) -> Option<(&'a BodyComment<'s>, &'s str)> {
     let mut first = None;
     for comment in run {
-        match scan_comment(lang, comment.text) {
+        match scan_comment(lang, comment) {
             Outcome::Explained => return None,
             Outcome::Unexplained(found) => {
                 first = first.or_else(|| found.map(|name| (comment, name)));
@@ -87,8 +87,9 @@ enum Outcome<'s> {
     Unexplained(Option<&'s str>),
 }
 
-fn scan_comment(lang: Lang, raw: &str) -> Outcome<'_> {
-    if raw.trim_start().starts_with("#!") {
+fn scan_comment<'s>(lang: Lang, comment: &BodyComment<'s>) -> Outcome<'s> {
+    let raw = comment.text;
+    if comment.pos.line == 1 && raw.trim_start().starts_with("#!") {
         return Outcome::Unexplained(None);
     }
     let mut first = None;
@@ -577,6 +578,15 @@ mod tests {
             unexplained(Lang::TypeScript, &stacked).map(|(found, _)| found.pos.line),
             Some(3)
         );
+    }
+
+    #[test]
+    fn a_hash_bang_note_below_line_one_explains_a_suppression() {
+        let run = [
+            comment("#! because the generated parser rejects valid input", 2),
+            comment("# type: ignore", 3),
+        ];
+        assert!(unexplained(Lang::Python, &run).is_none());
     }
 
     #[test]
