@@ -24,3 +24,7 @@ describe.skip("remove", () => {
 test.fixme("wide layout", () => {
   expect(find("a")).toBe("a");
 });
+
+it.skip("reads https://example.com/users", () => {
+  expect(find("a")).toBe("a");
+});

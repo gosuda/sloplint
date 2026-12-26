@@ -12,4 +12,8 @@ RSpec.describe Users do
       expect(Users.remove("a")).to be(true)
     end
   end
+
+  xit "keeps the # sign in an id" do
+    expect(Users.find("#a")).to eq("#a")
+  end
 end

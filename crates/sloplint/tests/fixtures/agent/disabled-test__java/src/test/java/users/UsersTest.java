@@ -17,4 +17,10 @@ class UsersTest {
     void trimsTheId() {
         assertEquals("a", Users.find(" a "));
     }
+
+    @Test
+    @Disabled()
+    void removesTheUser() {
+        assertEquals(true, Users.remove("a"));
+    }
 }

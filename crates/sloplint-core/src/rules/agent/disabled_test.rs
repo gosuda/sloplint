@@ -136,10 +136,15 @@ fn skips(call: &Call<'_>) -> bool {
 
 /// A switched off test with an empty body only reports the skip. Its name says why.
 fn placeholder(facts: &FileFacts<'_>, call: &Call<'_>) -> bool {
+    let last = call
+        .args
+        .iter()
+        .map(|arg| arg.end_line)
+        .fold(call.pos.line, u32::max);
     let body = facts
         .functions
         .iter()
-        .filter(|function| function.pos.line == call.pos.line && function.pos.byte > call.pos.byte)
+        .filter(|function| function.pos.byte > call.pos.byte && function.pos.line <= last)
         .min_by_key(|function| function.pos.byte)
         .and_then(|function| {
             facts
@@ -185,31 +190,117 @@ fn marker<'s>(facts: &FileFacts<'s>, function: &Function<'s>) -> Option<Site<'s>
     })
 }
 
-/// Finds `@Disabled`, `@Ignore` or `#[ignore]` without a reason argument among the annotations
-/// that open a line.
+/// Finds `@Disabled`, `@Ignore` or `#[ignore]` without a reason among the annotations that
+/// open a line.
 fn bare_marker(lang: Lang, line: &str) -> Option<(usize, &str)> {
-    let opener = match lang {
-        Lang::Java | Lang::Kotlin => "@",
-        Lang::Rust => "#[",
-        _ => return None,
-    };
+    if !matches!(lang, Lang::Java | Lang::Kotlin | Lang::Rust) {
+        return None;
+    }
     let mut rest = line.trim_start();
     loop {
-        let token = rest.split_whitespace().next()?;
-        if !token.starts_with(opener) || token.contains('(') {
-            return None;
-        }
-        let after = &rest[token.len()..];
-        let found = match lang {
-            Lang::Rust => token == "#[ignore]",
-            _ => matches!(token.rsplit(['@', '.']).next(), Some("Disabled" | "Ignore")),
+        let found = annotation(lang, rest)?;
+        let disables = match lang {
+            Lang::Rust => found.name == "ignore",
+            _ => matches!(found.name.rsplit('.').next(), Some("Disabled" | "Ignore")),
         };
-        if found {
-            let reasoned = after.trim_start().starts_with('(');
-            return (!reasoned).then_some((line.len() - rest.len(), token));
+        if disables {
+            let token = match lang {
+                Lang::Rust => &rest[..found.len],
+                _ => &rest[..1 + found.name.len()],
+            };
+            let bare = found.args.trim().is_empty();
+            return bare.then_some((line.len() - rest.len(), token));
         }
-        rest = after.trim_start();
+        rest = rest[found.len..].trim_start();
     }
+}
+
+struct Annotation<'s> {
+    name: &'s str,
+    args: &'s str,
+    len: usize,
+}
+
+/// The annotation or attribute that opens `text`. Arguments that do not close on the line
+/// give `None`, because the reason may follow on the next line.
+fn annotation(lang: Lang, text: &str) -> Option<Annotation<'_>> {
+    let word = |text: &str| {
+        text.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.')))
+            .unwrap_or(text.len())
+    };
+    if lang == Lang::Rust {
+        let list = text
+            .strip_prefix('#')
+            .filter(|list| list.starts_with('['))?;
+        let close = closing(lang, list)?;
+        let body = list[1..close].trim();
+        let name = &body[..word(body)];
+        return Some(Annotation {
+            name,
+            args: &body[name.len()..],
+            len: close + 2,
+        });
+    }
+    let named = text.strip_prefix('@')?;
+    let name = &named[..word(named)];
+    let after = &named[name.len()..];
+    let gap = after.len() - after.trim_start().len();
+    if name.is_empty() || !after[gap..].starts_with('(') {
+        return (!name.is_empty()).then_some(Annotation {
+            name,
+            args: "",
+            len: 1 + name.len(),
+        });
+    }
+    let close = closing(lang, &after[gap..])?;
+    Some(Annotation {
+        name,
+        args: &after[gap + 1..gap + close],
+        len: 1 + name.len() + gap + close + 1,
+    })
+}
+
+/// Offset of the bracket that closes the bracket `text` opens with.
+fn closing(lang: Lang, text: &str) -> Option<usize> {
+    let mut depth = 0_u32;
+    for (at, ch) in code_chars(lang, text) {
+        match ch {
+            '(' | '[' => depth += 1,
+            ')' | ']' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The characters of `text` outside string literals, with their byte offsets.
+fn code_chars(lang: Lang, text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    // A Rust `'` opens a lifetime more often than a character.
+    let quotes: &[char] = match lang {
+        Lang::Rust => &['"'],
+        _ => &['"', '\'', '`'],
+    };
+    let mut open = None;
+    let mut escaped = false;
+    text.char_indices().filter(move |&(_, ch)| {
+        let Some(quote) = open else {
+            open = quotes.contains(&ch).then_some(ch);
+            return open.is_none();
+        };
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == quote {
+            open = None;
+        }
+        false
+    })
 }
 
 /// A comment right above the head, inside it, or after the switch on its line is the reason.
@@ -222,11 +313,23 @@ fn explained(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
     let rest = rest
         .and_then(|rest| rest.lines().next())
         .unwrap_or_default();
-    let trailing = match facts.lang {
-        Lang::Ruby => rest.contains(" # "),
-        _ => rest.contains("//") || rest.contains("/*"),
-    };
-    near || trailing
+    near || trailing_comment(facts.lang, rest)
+}
+
+fn trailing_comment(lang: Lang, rest: &str) -> bool {
+    let mut slash = None;
+    for (at, ch) in code_chars(lang, rest) {
+        let opens = match (lang, ch) {
+            (Lang::Ruby, _) => ch == '#',
+            (_, '/' | '*') => slash == Some(at),
+            _ => false,
+        };
+        if opens {
+            return true;
+        }
+        slash = (ch == '/').then_some(at + 1);
+    }
+    false
 }
 
 #[cfg(test)]
@@ -248,6 +351,18 @@ mod tests {
                 Some((0, "@org.junit.Ignore")),
             ),
             (Lang::Kotlin, "  @Disabled // flaky", Some((2, "@Disabled"))),
+            (Lang::Java, "@Disabled()", Some((0, "@Disabled"))),
+            (Lang::Kotlin, "@Ignore( )", Some((0, "@Ignore"))),
+            (
+                Lang::Java,
+                "@Test(timeout = 1000) @Ignore",
+                Some((22, "@Ignore")),
+            ),
+            (
+                Lang::Java,
+                "@Tag(\"slow (db)\") @Disabled void x() {",
+                Some((18, "@Disabled")),
+            ),
             (Lang::Rust, "    #[ignore]", Some((4, "#[ignore]"))),
             (
                 Lang::Rust,
@@ -265,6 +380,8 @@ mod tests {
         let cases = [
             (Lang::Java, "@Disabled(\"flaky on CI\")"),
             (Lang::Java, "@Ignore (\"flaky on CI\")"),
+            (Lang::Java, "@Disabled(value = \"flaky (CI)\")"),
+            (Lang::Java, "@Disabled("),
             (Lang::Java, "@DisabledOnOs(OS.WINDOWS)"),
             (Lang::Java, "@DisabledIfApiServerTest"),
             (Lang::Java, "@Tag(\"about @Ignore\") void x() {"),
@@ -272,10 +389,41 @@ mod tests {
             (Lang::Kotlin, "@Test fun disabled() {"),
             (Lang::Rust, "#[ignore = \"needs a database\"]"),
             (Lang::Rust, "#[cfg_attr(windows, ignore)]"),
+            (Lang::Rust, "#[cfg(feature = \"a]b\")] #[ignore = \"slow\"]"),
             (Lang::Python, "@Ignore"),
         ];
         for (lang, line) in cases {
             assert_eq!(bare_marker(lang, line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_comment_opener_inside_a_string_is_not_a_comment() {
+        let cases = [
+            (
+                Lang::TypeScript,
+                "it.skip(\"https://example.com\", () => {",
+                false,
+            ),
+            (Lang::TypeScript, "it.skip('a /* b */ c', () => {", false),
+            (
+                Lang::TypeScript,
+                "it.skip(\"trims\", () => { // waits for the parser",
+                true,
+            ),
+            (
+                Lang::TypeScript,
+                "it.skip(\"doesn't trim\", () => { /* flaky */",
+                true,
+            ),
+            (Lang::TypeScript, "it.skip(\"a\", () => 6 / 3 * 2);", false),
+            (Lang::Ruby, "xit \"keeps the # sign\" do", false),
+            (Lang::Ruby, "xit \"trims\" do # waits for the parser", true),
+            (Lang::Rust, "#[ignore] fn keeps<'a>() {} // slow", true),
+            (Lang::Java, "@Disabled // flaky", true),
+        ];
+        for (lang, rest, expected) in cases {
+            assert_eq!(trailing_comment(lang, rest), expected, "{rest}");
         }
     }
 }

@@ -14,6 +14,11 @@ describe("find", () => {
   it.todo("rejects an empty id");
 
   it.skip("skipped, the lookup service is not deployed", () => {});
+
+  it.skip(
+    "skipped, the report service is not deployed",
+    () => {},
+  );
 });
 
 test("wide layout", ({ browserName }) => {

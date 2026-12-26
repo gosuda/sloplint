@@ -15,4 +15,8 @@ public class LegacyUsersTest {
     @Test @org.junit.Ignore public void listsTheUsers() {
         assertEquals(0, Users.list().size());
     }
+
+    @Test(timeout = 1000) @Ignore public void countsTheUsers() {
+        assertEquals(0, Users.list().size());
+    }
 }
