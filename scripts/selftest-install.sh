@@ -140,6 +140,7 @@ make_release 1.2.5 "printf 'sloplint 1.2.5\n'"
 make_release 1.2.6 "printf 'sloplint 1.2.3\n'"
 make_release 1.2.7 "printf 'sloplint 1.2.7\n'"
 make_release 1.2.8 "printf 'sloplint 1.2.8\n'"
+make_release 1.2.9 "printf 'sloplint 1.2.9\n'"
 printf '%064d  %s\n' 0 "$(archive_name 1.2.5)" \
   >"$site/repo/releases/download/v1.2.5/$(archive_name 1.2.5).sha256"
 printf 'not-a-sha256  %s\n' "$(archive_name 1.2.7)" \
@@ -147,6 +148,9 @@ printf 'not-a-sha256  %s\n' "$(archive_name 1.2.7)" \
 valid_128="$("${checksum[@]}" "$site/repo/releases/download/v1.2.8/$(archive_name 1.2.8)" | cut -d ' ' -f 1)"
 printf '%s  %s\n' "$valid_128" "other-archive.tar.gz" \
   >"$site/repo/releases/download/v1.2.8/$(archive_name 1.2.8).sha256"
+valid_129="$("${checksum[@]}" "$site/repo/releases/download/v1.2.9/$(archive_name 1.2.9)" | cut -d ' ' -f 1)"
+printf '%s  %s\r\n' "$valid_129" "$(archive_name 1.2.9)" \
+  >"$site/repo/releases/download/v1.2.9/$(archive_name 1.2.9).sha256"
 
 base="http://127.0.0.1:8080/repo"
 run_install() {
@@ -156,6 +160,8 @@ run_install() {
 expect_text "installs the verified release binary" "Installed sloplint to" \
   run_install SLOPLINT_VERSION=1.2.3 SLOPLINT_BASE_URL="$base" SLOPLINT_INSTALL_DIR="$work/dest-ok"
 expect_ok "installed binary reports its version" "$work/dest-ok/sloplint" --version
+expect_text "accepts a CRLF checksum file" "Installed sloplint to" \
+  run_install SLOPLINT_VERSION=1.2.9 SLOPLINT_BASE_URL="$base" SLOPLINT_INSTALL_DIR="$work/dest-crlf"
 expect_text "accepts a version written with a leading v" "Downloading sloplint v1.2.3" \
   run_install SLOPLINT_VERSION=v1.2.3 SLOPLINT_BASE_URL="$base" SLOPLINT_INSTALL_DIR="$work/dest-v"
 expect_text "resolves the latest release from its redirect" "Downloading sloplint v1.2.3" \
