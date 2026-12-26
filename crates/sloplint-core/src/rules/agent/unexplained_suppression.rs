@@ -491,6 +491,7 @@ mod tests {
             "@ts-expect-error: testing invalid input",
             "eslint-disable-next-line no-console -- the CLI prints its result",
             "eslint-disable-next-line no-console --the CLI prints its result",
+            "eslint-disable-next-line no-undef -- eslint expected: \"off\" actual: \"error\"",
             "biome-ignore lint/suspicious/noExplicitAny: the SDK returns any",
             "nolint:gocyclo // legacy parser, split planned",
             "nolint:gocyclo //legacy parser",
@@ -668,6 +669,7 @@ mod tests {
             "/* eslint\n   crashes on generated bindings */",
             "/* eslint v8\n   cannot see the host globals */",
             "/* eslint crashes -- generated bindings confuse its parser */",
+            "/* eslint expected: \"off\" actual: \"error\" */",
         ] {
             let run = [comment(first, 1), comment("// @ts-ignore", 3)];
             assert!(
@@ -682,9 +684,9 @@ mod tests {
         for raw in [
             "// eslint",
             "/* eslint no-console : \"off\" */",
+            "/* eslint local/no.foo: \"off\" */",
             "/* eslint no-console: 0 no-alert: 0 */",
             "/* eslint no-console: [2] no-alert: \"off\" */",
-            "/* eslint {no-console: 0} */",
             "/* eslint no-console: \"off\" -- settings are documented */",
             "/* eslint\n   no-console: \"off\" */",
             "/* eslint no-console:\n   \"off\" */",

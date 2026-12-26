@@ -185,30 +185,44 @@ fn eslint_directive_part(config: &str) -> &str {
             end += 1;
             hyphens += 1;
         }
-        if hyphens >= 2 && config[end..].chars().next().is_none_or(char::is_whitespace) {
+        if hyphens >= 2
+            && config[end..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace)
+        {
             return config[..index].trim_end();
         }
     }
     config
 }
 
+fn eslint_rule_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/' | b'@' | b'.')
+}
+
 fn eslint_rule_name(rule: &str) -> bool {
-    let name = match rule.as_bytes() {
-        [quote @ (b'\'' | b'"'), ..]
-            if rule.len() >= 2 && rule.as_bytes()[rule.len() - 1] == *quote =>
-        {
-            &rule[1..rule.len() - 1]
-        }
-        _ => rule,
-    };
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/' | b'@'))
+    let bytes = rule.as_bytes();
+    if let Some(&quote @ (b'\'' | b'"')) = bytes.first() {
+        let closed = eslint_quoted_end(bytes, quote) == Some(rule.len());
+        return rule.len() > 2 && closed;
+    }
+    !rule.is_empty() && bytes.iter().copied().all(eslint_rule_byte)
+}
+
+fn eslint_numeric(token: &str) -> bool {
+    matches!(token, "0" | "1" | "2")
 }
 
 fn eslint_scalar(token: &str) -> bool {
-    matches!(token, "0" | "1" | "2" | "off" | "warn" | "error")
+    eslint_numeric(token) || matches!(token, "off" | "warn" | "error")
+}
+
+fn eslint_boundary(rest: &str) -> bool {
+    if rest.is_empty() || rest.starts_with(',') {
+        return true;
+    }
+    rest.starts_with(char::is_whitespace)
 }
 
 fn eslint_quoted_end(bytes: &[u8], quote: u8) -> Option<usize> {
@@ -248,50 +262,44 @@ fn eslint_balanced_end(bytes: &[u8]) -> Option<usize> {
     None
 }
 
-fn eslint_entry(text: &str) -> Option<&str> {
+fn eslint_value(value: &str) -> Option<(usize, bool)> {
+    let bytes = value.as_bytes();
+    match *bytes.first()? {
+        quote @ (b'\'' | b'"') => {
+            let end = eslint_quoted_end(bytes, quote)?;
+            eslint_scalar(&value[1..end - 1]).then_some((end, false))
+        }
+        b'[' => eslint_balanced_end(bytes).map(|end| (end, true)),
+        _ => {
+            let stop = |ch: char| ch.is_whitespace() || ch == ',';
+            let end = value.find(stop).unwrap_or(value.len());
+            let token = &value[..end];
+            eslint_scalar(token).then_some((end, eslint_numeric(token)))
+        }
+    }
+}
+
+fn eslint_entry(text: &str) -> Option<(&str, bool)> {
     let (head, value) = text.split_once(':')?;
-    let mut head = head.split_whitespace();
-    let rule = head.next()?;
-    if head.next().is_some() || !eslint_rule_name(rule) {
+    let mut words = head.split_whitespace();
+    let rule = words.next()?;
+    if words.next().is_some() || !eslint_rule_name(rule) {
         return None;
     }
     let value = value.trim_start();
-    let bytes = value.as_bytes();
-    let end = match *bytes.first()? {
-        quote @ (b'\'' | b'"') => {
-            let end = eslint_quoted_end(bytes, quote)?;
-            eslint_scalar(&value[1..end - 1]).then_some(end)?
-        }
-        b'[' => eslint_balanced_end(bytes)?,
-        _ => {
-            let end = value
-                .find(|ch: char| ch.is_whitespace() || ch == ',')
-                .unwrap_or(value.len());
-            eslint_scalar(&value[..end]).then_some(end)?
-        }
-    };
+    let (end, comma_optional) = eslint_value(value)?;
     let rest = &value[end..];
-    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) && !rest.starts_with(',') {
-        return None;
-    }
-    Some(rest.trim_start())
-}
-
-fn eslint_unwrap_object(config: &str) -> &str {
-    if !config.starts_with('{') || eslint_balanced_end(config.as_bytes()) != Some(config.len()) {
-        return config;
-    }
-    config[1..config.len() - 1].trim()
+    eslint_boundary(rest).then_some((rest.trim_start(), comma_optional))
 }
 
 fn eslint_config(rest: &str) -> bool {
-    let config = eslint_unwrap_object(eslint_directive_part(rest.trim()));
+    let config = eslint_directive_part(rest.trim());
     if config.is_empty() {
         return true;
     }
     let mut remaining = config;
     while !remaining.is_empty() {
-        let Some(tail) = eslint_entry(remaining) else {
+        let Some((tail, comma_optional)) = eslint_entry(remaining) else {
             return false;
         };
         if let Some(after_comma) = tail.strip_prefix(',') {
@@ -299,8 +307,10 @@ fn eslint_config(rest: &str) -> bool {
             if remaining.starts_with(',') {
                 return false;
             }
-        } else {
+        } else if comma_optional {
             remaining = tail;
+        } else {
+            return tail.is_empty();
         }
     }
     true
@@ -493,10 +503,9 @@ mod tests {
         assert!(directive_line("eslint"));
         assert!(directive_line("eslint no-console: \"off\""));
         assert!(directive_line("eslint no-console : \"off\""));
+        assert!(directive_line("eslint local/no.foo: \"off\""));
         assert!(directive_line("eslint no-console: 0 no-alert: 0"));
-        assert!(directive_line("eslint no-console: [2] no-alert: \"off\""));
-        assert!(directive_line("eslint {no-console: 0}"));
-        assert!(directive_line("eslint { no-console: 0, no-alert: 2 }"));
+        assert!(directive_line("eslint a: [2] b: 0"));
         assert!(directive_line(
             "eslint no-console: \"off\", no-alert: [\"warn\", \"always\"]"
         ));
@@ -509,10 +518,13 @@ mod tests {
         ));
         assert!(eslint_comment("/* eslint\n   no-console: \"off\" */"));
         assert!(eslint_comment("/* eslint no-console:\n   \"off\" */"));
-        assert!(eslint_comment("/* eslint no-console: 0\n   no-alert: 0 */"));
+        assert!(eslint_comment("/* eslint a: 0\n   b: 0 */"));
         assert!(!directive_line("eslint crashes"));
         assert!(!directive_line("eslint cannot see the host globals"));
         assert!(!directive_line("eslint v8"));
+        assert!(!directive_line(
+            "eslint expected: \"off\" actual: \"error\" -- host global"
+        ));
         assert!(!directive_line(
             "eslint crashes -- generated bindings confuse its parser"
         ));

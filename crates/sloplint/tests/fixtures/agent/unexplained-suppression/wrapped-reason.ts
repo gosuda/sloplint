@@ -23,3 +23,6 @@ const dashed: string = 1;
 // eslint crashes
 // @ts-ignore
 const shortReason: string = 1;
+
+// eslint-disable-next-line no-undef -- eslint expected: "off" actual: "error" -- the browser injects this global
+alert("global");

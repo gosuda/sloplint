@@ -19,7 +19,6 @@ const four: string = 4;
 // @ts-ignore
 const five: string = 5;
 
-
-/* eslint {no-console: 0} */
+/* eslint local/no.foo: "off" */
 // @ts-ignore
 const six: string = 6;
