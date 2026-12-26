@@ -497,7 +497,7 @@ yq '.jobs.publish.steps[] | select(.name == "Publish release") | .run' "$workflo
 [ -s "$work/publish.sh" ] || { printf '%s\n' "selftest-release-scripts: Publish release step not found in $workflow" >&2; exit 1; }
 
 publish() {
-  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash "$here/publish-release.sh"
+  (cd "$here/.." && RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash --noprofile --norc -eo pipefail "$work/publish.sh")
 }
 
 scenario() {
