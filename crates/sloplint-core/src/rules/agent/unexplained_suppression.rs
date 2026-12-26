@@ -72,21 +72,77 @@ fn unexplained<'a, 's>(
 ) -> Option<(&'a BodyComment<'s>, &'s str)> {
     let mut first = None;
     for comment in run {
-        for line in comments::lines(comment.text) {
-            match suppression(lang, line) {
-                Some(found) if found.reason => return None,
-                Some(found) => first = first.or(Some((comment, found.name))),
-                None if reasons(line) => return None,
-                None => {}
+        match scan_comment(lang, comment.text) {
+            Outcome::Explained => return None,
+            Outcome::Unexplained(found) => {
+                first = first.or_else(|| found.map(|name| (comment, name)));
             }
         }
     }
     first
 }
 
+enum Outcome<'s> {
+    Explained,
+    Unexplained(Option<&'s str>),
+}
+
+fn scan_comment(lang: Lang, raw: &str) -> Outcome<'_> {
+    if raw.trim_start().starts_with("#!") {
+        return Outcome::Unexplained(None);
+    }
+    let mut first = None;
+    let mut pending = None;
+    for line in comments::lines(raw) {
+        if scan_line(lang, line, &mut first, &mut pending) {
+            return Outcome::Explained;
+        }
+    }
+    Outcome::Unexplained(first)
+}
+
+fn scan_line<'s>(
+    lang: Lang,
+    line: &'s str,
+    first: &mut Option<&'s str>,
+    pending: &mut Option<Pending>,
+) -> bool {
+    if let Some(found) = suppression(lang, line) {
+        *first = first.or(Some(found.name));
+        *pending = found.pending;
+        return found.reason;
+    }
+    let Some(unfinished) = *pending else {
+        return reasons(line);
+    };
+    let Some(tail) = unfinished.split(line) else {
+        return false;
+    };
+    *pending = None;
+    reasons(tail)
+}
+
 struct Suppression<'s> {
     name: &'s str,
     reason: bool,
+    pending: Option<Pending>,
+}
+
+#[derive(Clone, Copy)]
+enum Pending {
+    CloseParen,
+    Colon,
+    Separator,
+}
+
+impl Pending {
+    fn split(self, line: &str) -> Option<&str> {
+        match self {
+            Self::CloseParen => line.split_once(')').map(|(_, reason)| reason),
+            Self::Colon => line.split_once(':').map(|(_, reason)| reason),
+            Self::Separator => separated(line),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -114,15 +170,25 @@ fn suppression(lang: Lang, line: &str) -> Option<Suppression<'_>> {
         "nolint" | "noqa" | "NOQA" | "nosec" if bare(rest) => (Reason::AfterSeparator, 0),
         _ => (Reason::AfterSeparator, keyed(lang, name, rest)?),
     };
-    let reason = match style {
-        Reason::Text => Some(rest),
-        Reason::AfterChecks => Some(after_checks(rest)),
-        Reason::AfterColon => rest.split_once(':').map(|(_, reason)| reason),
-        Reason::AfterSeparator => separated(rest),
+    let (reason, pending) = match style {
+        Reason::Text => (Some(rest), None),
+        Reason::AfterChecks => match after_checks(rest) {
+            Some(reason) => (Some(reason), None),
+            None => (None, Some(Pending::CloseParen)),
+        },
+        Reason::AfterColon => match rest.split_once(':') {
+            Some((_, reason)) => (Some(reason), None),
+            None => (None, Some(Pending::Colon)),
+        },
+        Reason::AfterSeparator => match separated(rest) {
+            Some(reason) => (Some(reason), None),
+            None => (None, Some(Pending::Separator)),
+        },
     };
     Some(Suppression {
         name: &text[..name.len() + command],
         reason: reason.is_some_and(reasons),
+        pending,
     })
 }
 
@@ -262,10 +328,11 @@ fn shell_token_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-fn after_checks(rest: &str) -> &str {
-    rest.strip_prefix('(')
-        .and_then(|list| list.split_once(')'))
-        .map_or(rest, |(_, reason)| reason)
+fn after_checks(rest: &str) -> Option<&str> {
+    let Some(list) = rest.strip_prefix('(') else {
+        return Some(rest);
+    };
+    list.split_once(')').map(|(_, reason)| reason)
 }
 
 fn separator(token: &str) -> bool {
@@ -297,6 +364,7 @@ fn reasons(text: &str) -> bool {
     let text = text.trim();
     worded(text)
         && !text.starts_with("!/")
+        && !text.starts_with("! /")
         && !waiver_marker(text)
         && !comments::directive_line(text)
 }
@@ -515,12 +583,41 @@ mod tests {
     fn shebangs_and_waivers_do_not_explain_a_suppression() {
         for first in [
             "#!/usr/bin/env python",
+            "#! /usr/bin/env python",
             "# sloplint-allow(agent/unexplained-suppression): legacy",
         ] {
             let run = [comment(first, 1), comment("# type: ignore", 2)];
             assert!(
                 unexplained(Lang::Python, &run).is_some(),
                 "{first} must not explain the suppression"
+            );
+        }
+    }
+
+    #[test]
+    fn wrapped_check_lists_do_not_explain_themselves() {
+        for raw in [
+            "/* eslint-disable no-alert,\n   no-console */",
+            "/*\n * eslint-disable\n *   no-alert,\n *   no-console\n */",
+            "/* biome-ignore\n *   lint/suspicious/noExplicitAny */",
+            "/* NOLINTNEXTLINE(\n *   bugprone-branch-clone) */",
+        ] {
+            let run = [comment(raw, 1)];
+            assert!(
+                unexplained(Lang::TypeScript, &run).is_some(),
+                "{raw} must still require a reason"
+            );
+        }
+        for raw in [
+            "/* eslint-disable no-alert,\n   no-console -- the kiosk has no other channel */",
+            "/* eslint-disable\n   no-alert,\n   no-console --\n   debug output */",
+            "/* biome-ignore\n *   lint/suspicious/noExplicitAny: the SDK returns any */",
+            "/* NOLINTNEXTLINE(\n *   bugprone-branch-clone): intentional duplicate */",
+        ] {
+            let run = [comment(raw, 1)];
+            assert!(
+                unexplained(Lang::TypeScript, &run).is_none(),
+                "{raw} gives a reason after the check list"
             );
         }
     }
@@ -548,6 +645,7 @@ mod tests {
         ];
         assert!(unexplained(Lang::Python, &run).is_none());
     }
+
     #[test]
     fn shell_tokens_do_not_overrun_a_trailing_escape() {
         let text = "source=foo\\";
