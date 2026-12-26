@@ -96,12 +96,18 @@ case "$1" in
     expr="."
     paginate=0
     slurp=0
+    method=GET
+    fields='{}'
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --paginate) paginate=1; shift ;;
         --slurp) slurp=1; shift ;;
         --jq) expr="$2"; shift 2 ;;
         -H) shift 2 ;;
+        --method) method="$2"; shift 2 ;;
+        -f) fields="$(jq -c --arg k "${2%%=*}" --arg v "${2#*=}" '.[$k] = $v' <<<"$fields")"; shift 2 ;;
+        -F) fields="$(jq -c --arg k "${2%%=*}" --argjson v "${2#*=}" '.[$k] = $v' <<<"$fields")"; shift 2 ;;
+        --silent) shift ;;
         *) path="$1"; shift ;;
       esac
     done
@@ -147,7 +153,16 @@ case "$1" in
         fi
         ;;
       repos/*/releases/assets/*) cat "$state/blobs/${path##*/}" ;;
-      repos/*/releases/*) jq -c --argjson id "${path##*/}" '.[] | select(.id == $id)' "$state/releases.json" ;;
+      repos/*/releases/*)
+        if [ "$method" = PATCH ]; then
+          edit --argjson id "${path##*/}" --argjson f "$fields" 'map(if .id == $id then . + {tag_name: "untagged"} + $f else . end)'
+        else
+          jq -c --argjson id "${path##*/}" '.[] | select(.id == $id)' "$state/releases.json"
+          if [ -e "$state/after-verified.jq" ]; then
+            edit -f "$state/after-verified.jq"
+          fi
+        fi
+        ;;
       *) exit 1 ;;
     esac
     ;;
@@ -185,7 +200,7 @@ case "$1" in
         edit --arg t "$tag" --arg n "$4" \
           'map(if .tag_name == $t then .assets |= map(select(.name != $n)) else . end)'
         ;;
-      edit) edit --arg t "$tag" 'map(if .tag_name == $t then .draft = false else . end)' ;;
+      edit) edit --arg t "$tag" '([.[] | select(.tag_name == $t) | .id] | max) as $id | map(if .id == $id then .draft = false else . end)' ;;
       *) exit 1 ;;
     esac
     ;;
@@ -339,17 +354,19 @@ verify_archive() {
 }
 
 repack_unix() {
-  tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$work/stage" sloplint LICENSE
+  tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.part" -C "$work/stage" sloplint LICENSE
+  mv -f "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.part" "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz"
   (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz >sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.sha256)
 }
 
 repack_win() {
-  python3 - "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip" "$work/stage" <<'PY'
+  python3 - "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.part" "$work/stage" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.write(sys.argv[2] + "/sloplint.exe", "sloplint.exe")
     z.write(sys.argv[2] + "/LICENSE", "LICENSE")
 PY
+  mv -f "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.part" "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip"
   (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-pc-windows-msvc.zip >sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.sha256)
 }
 
@@ -377,6 +394,8 @@ cp "$work/fakebin" "$work/stage/sloplint.exe"
 chmod +x "$work/stage/sloplint" "$work/stage/sloplint.exe"
 cp "$work/stage/sloplint" "$work/orig-unix"
 cp "$work/stage/sloplint.exe" "$work/orig-win"
+cmp -s "$work/stage/sloplint" "$work/orig-unix" ||
+  { printf '%s\n' "selftest-release-scripts: fixture broke its own reference before archiving" >&2; exit 1; }
 repack_unix
 repack_win
 expect_ok "unpacked executables pass version and self-lint" \
@@ -493,6 +512,9 @@ called() {
 last_called() {
   tail -n 1 "$state/calls.log" | grep -qF -- "$1"
 }
+edited() {
+  called "release edit" || called "--method PATCH"
+}
 
 asset() {
   printf '{"id":%s,"name":"%s","state":"%s","digest":%s}' "$1" "$2" "$3" "$4"
@@ -500,7 +522,7 @@ asset() {
 
 scenario '[]'
 expect_ok "absent release is created as draft, filled, and published" publish
-if called "release create v1.0.0 --draft --verify-tag" && called "release edit v1.0.0 --draft=false"; then
+if called "release create v1.0.0 --draft --verify-tag" && called "--method PATCH repos/owner/repo/releases/1 "; then
   record ok "creation uses a verified-tag draft and ends with publication"
 else
   record bad "creation flow calls"
@@ -509,7 +531,7 @@ fi
 scenario '[]'
 touch "$state/lag-on-create"
 expect_ok "a new draft missing from the lagging release list is awaited" publish
-if called "release edit v1.0.0 --draft=false" && called "releases/1"; then
+if called "--method PATCH repos/owner/repo/releases/1 " && grep -qxF "api repos/owner/repo/releases/1" "$state/calls.log"; then
   record ok "lagging list still ends with publication, checked by release id"
 else
   record bad "lagging list flow calls"
@@ -526,7 +548,7 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 a.txt uploaded '"sha256:deadbeef"')]}]"
 expect_fail "draft asset with different content fails" "with different content" publish
-if ! called "release upload" && ! called "release edit" && ! called "delete-asset"; then
+if ! called "release upload" && ! edited && ! called "delete-asset"; then
   record ok "mismatch changes nothing"
 else
   record bad "mismatch mutated the release"
@@ -534,7 +556,7 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":false,\"assets\":[$(asset 11 a.txt uploaded "\"$sum_a\""),$(asset 12 b.txt uploaded "\"$sum_b\"")]}]"
 expect_ok "published release with identical assets is a no-op" publish
-if ! called "release create" && ! called "release upload" && ! called "release edit"; then
+if ! called "release create" && ! called "release upload" && ! edited; then
   record ok "published release is untouched"
 else
   record bad "published release was modified"
@@ -600,7 +622,7 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 old.txt uploaded '"sha256:00"')]}]"
 expect_fail "unexpected asset on the draft fails" "holds assets this run did not build" publish
-if ! called "release edit"; then
+if ! edited; then
   record ok "unexpected asset blocks publication"
 else
   record bad "published with unexpected asset"
@@ -608,7 +630,7 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 a.txt starter null),$(asset 12 b.txt uploaded '"sha256:deadbeef"')]}]"
 expect_fail "a known conflict on a later asset fails before any upload" "with different content" publish
-if ! called "release upload" && ! called "delete-asset" && ! called "release edit"; then
+if ! called "release upload" && ! called "delete-asset" && ! edited; then
   record ok "known late conflict produces zero uploads and zero deletions"
 else
   record bad "known late conflict still mutated the release"
@@ -618,7 +640,7 @@ scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
 printf '%s\n' b.txt >"$state/upload-conflict"
 expect_fail "an upload-time conflict aborts the run" "conflict on b.txt" publish
 rm -f "$state/upload-conflict"
-if ! called "release edit"; then
+if ! edited; then
   record ok "upload-time conflict blocks publication"
 else
   record bad "published after an upload conflict"
@@ -627,7 +649,7 @@ fi
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
 echo '.[0].assets += [{id: 999, name: "old.txt", state: "uploaded", digest: "sha256:00"}]' >"$state/after-upload.jq"
 expect_fail "an asset appearing during upload blocks publication" "holds assets this run did not build after upload: old.txt" publish
-if called "release upload v1.0.0 $work/pub/a.txt" && called "release upload v1.0.0 $work/pub/b.txt" && ! called "release edit"; then
+if called "release upload v1.0.0 $work/pub/a.txt" && called "release upload v1.0.0 $work/pub/b.txt" && ! edited; then
   record ok "an asset appearing during upload leaves the draft unpublished"
 else
   record bad "unexpected refreshed asset was not handled"
@@ -641,16 +663,34 @@ fi
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
 echo '.[0].tag_name = "v1.0.0-retagged" | . + [{id: 8, tag_name: "v1.0.0", draft: true, assets: []}]' >"$state/after-upload.jq"
 expect_fail "a draft retagged during the run fails" "was retagged to v1.0.0-retagged during the run" publish
-if ! called "release edit" && ! called "release create" && jq -e 'length == 2 and all(.[]; .draft)' "$state/releases.json" >/dev/null; then
+if ! edited && ! called "release create" && jq -e 'length == 2 and all(.[]; .draft)' "$state/releases.json" >/dev/null; then
   record ok "neither the retagged draft nor the new draft on its old tag is published"
 else
   record bad "published after the draft tag changed"
 fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '. + [{id: 8, tag_name: "v1.0.0", draft: true, assets: []}]' >"$state/after-upload.jq"
+expect_ok "a second release on the same tag during the run is left alone" publish
+if jq -e 'map([.id, .tag_name, .draft]) == [[7, "v1.0.0", false], [8, "v1.0.0", true]]' "$state/releases.json" >/dev/null; then
+  record ok "only the verified release is published, and it keeps its tag"
+else
+  record bad "expected only release 7 published, got $(jq -c 'map([.id, .tag_name, .draft])' "$state/releases.json")"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '.[0].tag_name = "v1.0.1"' >"$state/after-verified.jq"
+expect_fail "a draft retagged after verification fails" "immediately before publication" publish
+if ! edited && jq -e '.[0] | .draft and .tag_name == "v1.0.1"' "$state/releases.json" >/dev/null; then
+  record ok "a draft retagged after verification stays unpublished on its new tag"
+else
+  record bad "published over a post-verification retag"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
 echo '.[0].draft = false' >"$state/after-upload.jq"
 expect_fail "a draft published by someone else during the run fails" "draft state changed from true to false during the run" publish
-if ! called "release edit"; then
+if ! edited; then
   record ok "a changed draft state is not published over"
 else
   record bad "edited a release whose draft state changed"
@@ -658,7 +698,7 @@ fi
 
 scenario '[{"id":7,"tag_name":"v1.0.0","draft":true,"assets":[]},{"id":8,"tag_name":"v1.0.0","draft":true,"assets":[]}]'
 expect_fail "duplicate releases for one tag fail" "more than one release uses tag" publish
-if ! called "release create" && ! called "release edit"; then
+if ! called "release create" && ! edited; then
   record ok "duplicate releases change nothing"
 else
   record bad "duplicate releases mutated the release"
@@ -668,7 +708,7 @@ scenario '[]'
 export STUB_UPLOAD_DIGEST="sha256:ffff"
 expect_fail "upload that lands with another digest fails" "after upload" publish
 unset STUB_UPLOAD_DIGEST
-if ! called "release edit"; then
+if ! edited; then
   record ok "bad upload digest blocks publication"
 else
   record bad "published after bad digest"
@@ -690,7 +730,7 @@ fi
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 a.txt uploaded null),$(asset 12 b.txt uploaded "\"$sum_b\"")]}]"
 printf '%s\n' stale >"$state/blobs/11"
 expect_fail "draft asset without digest but different content fails" "with different content" publish
-if ! called "release upload" && ! called "delete-asset" && ! called "release edit"; then
+if ! called "release upload" && ! called "delete-asset" && ! edited; then
   record ok "mismatched download changes nothing"
 else
   record bad "mismatched download mutated the release"
@@ -704,7 +744,7 @@ else
 fi
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":false,\"assets\":[$(asset 11 a.txt uploaded '"sha256:deadbeef"'),$(asset 12 b.txt uploaded "\"$sum_b\"")]}]"
 expect_fail "published release with different content fails" "with different content" publish
-if ! called "release upload" && ! called "delete-asset" && ! called "release edit" && ! called --clobber; then
+if ! called "release upload" && ! called "delete-asset" && ! edited && ! called --clobber; then
   record ok "different content on a published release changes nothing"
 else
   record bad "different content on a published release mutated it"
@@ -720,7 +760,7 @@ fi
 scenario '[]'
 touch "$state/ref-moving"
 expect_fail "tag that moves mid-run fails before publication" "but this run built" publish
-if ! called "release edit"; then
+if ! edited; then
   record ok "moved tag blocks publication"
 else
   record bad "published after the tag moved"

@@ -59,6 +59,17 @@ reload_release() {
   release="$(gh api "repos/$repo/releases/$(jq -r '.id' <<<"$release")")"
 }
 
+require_release_identity() {
+  local when="$1" tag_now draft_now
+  reload_release
+  tag_now="$(jq -r '.tag_name' <<<"$release")"
+  [ "$tag_now" = "$tag" ] ||
+    die "release $tag was retagged to $tag_now $when; leaving it for review"
+  draft_now="$(jq -r '.draft' <<<"$release")"
+  [ "$draft_now" = "$is_draft" ] ||
+    die "release $tag draft state changed from $is_draft to $draft_now $when; leaving it for review"
+}
+
 asset_state=""
 classify_asset() {
   local name="$1" file="$2" asset id remote local_digest
@@ -125,13 +136,7 @@ for ((i = 0; i < ${#files[@]}; i++)); do
 done
 
 require_tag_at_sha
-reload_release
-tag_after="$(jq -r '.tag_name' <<<"$release")"
-[ "$tag_after" = "$tag" ] ||
-  die "release $tag was retagged to $tag_after during the run; leaving it for review"
-is_draft_after="$(jq -r '.draft' <<<"$release")"
-[ "$is_draft_after" = "$is_draft" ] ||
-  die "release $tag draft state changed from $is_draft to $is_draft_after during the run; leaving it for review"
+require_release_identity "during the run"
 names_json="$(printf '%s\n' "${names[@]}" | jq -R . | jq -sc .)"
 unexpected="$(jq -r --argjson names "$names_json" '.assets[].name | select(. as $n | $names | index($n) | not)' <<<"$release")"
 [ -z "$unexpected" ] || die "release $tag holds assets this run did not build after upload: $(tr '\n' ' ' <<<"$unexpected")"
@@ -141,7 +146,9 @@ for file in "${files[@]}"; do
 done
 
 if [ "$is_draft" = true ]; then
-  gh release edit "$tag" --draft=false
+  require_release_identity "immediately before publication"
+  gh api --method PATCH "repos/$repo/releases/$(jq -r '.id' <<<"$release")" \
+    -f tag_name="$tag" -F draft=false --silent
   printf '%s\n' "publish: published $tag"
 else
   printf '%s\n' "publish: $tag was already published with identical assets"
