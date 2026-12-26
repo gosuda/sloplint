@@ -77,13 +77,19 @@ sha256_of() {
 }
 
 verify_checksum() {
-  local archive="$1" base expected="" name="" rest="" actual
+  local archive="$1" base line="" candidate="" expected="" name="" rest="" actual
   base="${archive##*/}"
-  [ "$(grep -c . "$archive.sha256" || true)" = 1 ] \
-    || die "invalid checksum format in $base.sha256"
-  { read -r expected name rest || true; } <"$archive.sha256"
-  [[ "$expected" =~ ^[0-9A-Fa-f]{64}$ ]] && [ -n "$name" ] && [ -z "$rest" ] \
-    || die "invalid checksum format in $base.sha256"
+  while IFS= read -r candidate || [ -n "$candidate" ]; do
+    candidate="${candidate%$'\r'}"
+    [[ "$candidate" =~ [^[:space:]] ]] || continue
+    [ -z "$line" ] || die "invalid checksum format in $base.sha256"
+    line="$candidate"
+  done <"$archive.sha256"
+  [ -n "$line" ] || die "invalid checksum format in $base.sha256"
+  IFS=$' \t' read -r expected name rest <<<"$line" || true
+  [[ "$expected" =~ ^[0-9A-Fa-f]{64}$ ]] || die "invalid checksum format in $base.sha256"
+  [ -n "$name" ] || die "invalid checksum format in $base.sha256"
+  [ -z "$rest" ] || die "invalid checksum format in $base.sha256"
   [ "${name#\*}" = "$base" ] \
     || die "checksum file $base.sha256 names '${name#\*}', expected '$base'"
   expected="$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')"
