@@ -94,7 +94,15 @@ fn scan_comment<'s>(lang: Lang, comment: &BodyComment<'s>) -> Outcome<'s> {
     }
     let mut first = None;
     let mut pending = None;
+    let mut eslint_config = false;
     for line in comments::lines(raw) {
+        if eslint_config {
+            continue;
+        }
+        if comments::eslint_directive(line) {
+            eslint_config = true;
+            continue;
+        }
         if scan_line(lang, line, &mut first, &mut pending) {
             return Outcome::Explained;
         }
@@ -639,6 +647,20 @@ mod tests {
             1,
         )];
         assert!(unexplained(Lang::TypeScript, &run).is_none());
+    }
+
+    #[test]
+    fn an_eslint_configuration_does_not_explain_a_neighbor() {
+        for raw in [
+            "/* eslint no-console : \"off\" */",
+            "/* eslint\n   no-console: \"off\" */",
+        ] {
+            let run = [comment(raw, 1), comment("// @ts-ignore", 3)];
+            assert!(
+                unexplained(Lang::TypeScript, &run).is_some(),
+                "{raw} is configuration, not an explanation"
+            );
+        }
     }
 
     #[test]

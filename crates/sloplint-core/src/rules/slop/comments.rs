@@ -174,13 +174,29 @@ pub(in crate::rules) fn directive_line(text: &str) -> bool {
 }
 
 fn eslint_config(rest: &str) -> bool {
-    rest.strip_prefix(char::is_whitespace)
-        .is_some_and(|config| {
-            config
-                .split_whitespace()
-                .next()
-                .is_some_and(|token| token.contains(':'))
-        })
+    let config = rest.trim_start();
+    if config.is_empty() {
+        return true;
+    }
+    let mut tokens = config.split_whitespace();
+    let Some(rule) = tokens.next() else {
+        return true;
+    };
+    let name = rule.split_once(':').map_or(rule, |(name, _)| name);
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/' | b'@'))
+    {
+        return false;
+    }
+    rule.contains(':') || tokens.next().is_some_and(|token| token.starts_with(':'))
+}
+
+pub(in crate::rules) fn eslint_directive(text: &str) -> bool {
+    let text = text.strip_prefix('#').unwrap_or(text).trim_start();
+    let (name, rest) = text.split_at(text.find([':', '=', '(', ' ', '\t']).unwrap_or(text.len()));
+    name == "eslint" && eslint_config(rest)
 }
 
 fn tool_command(name: &str, rest: &str) -> bool {
@@ -352,7 +368,9 @@ mod tests {
 
     #[test]
     fn eslint_configuration_is_distinct_from_eslint_prose() {
+        assert!(directive_line("eslint"));
         assert!(directive_line("eslint no-console: \"off\""));
+        assert!(directive_line("eslint no-console : \"off\""));
         assert!(directive_line(
             "eslint @typescript-eslint/no-explicit-any: \"off\""
         ));
