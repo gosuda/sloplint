@@ -29,3 +29,6 @@ alert("global");
 
 // eslint-disable-next-line no-undef -- eslint v9.0: error -- the browser injects this global
 alert("versionedGlobal");
+
+// eslint-disable-next-line no-undef -- eslint "window is not defined": error -- the browser injects this global
+alert("quotedDiagnostic");

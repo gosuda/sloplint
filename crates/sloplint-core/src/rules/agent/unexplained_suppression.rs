@@ -89,15 +89,16 @@ enum Outcome<'s> {
 
 fn scan_comment<'s>(lang: Lang, comment: &BodyComment<'s>) -> Outcome<'s> {
     let raw = comment.text;
+    let block = raw.trim_start().starts_with("/*");
     if (comment.pos.line == 1 && raw.trim_start().starts_with("#!"))
-        || comments::eslint_comment(raw)
+        || (block && comments::eslint_comment(raw))
     {
         return Outcome::Unexplained(None);
     }
     let mut first = None;
     let mut pending = None;
     for line in comments::lines(raw) {
-        if scan_line(lang, line, &mut first, &mut pending) {
+        if scan_line(lang, line, block, &mut first, &mut pending) {
             return Outcome::Explained;
         }
     }
@@ -107,6 +108,7 @@ fn scan_comment<'s>(lang: Lang, comment: &BodyComment<'s>) -> Outcome<'s> {
 fn scan_line<'s>(
     lang: Lang,
     line: &'s str,
+    block: bool,
     first: &mut Option<&'s str>,
     pending: &mut Option<Pending>,
 ) -> bool {
@@ -116,7 +118,11 @@ fn scan_line<'s>(
         return found.reason;
     }
     let Some(unfinished) = *pending else {
-        return reasons(line);
+        return if block && first.is_none() {
+            standalone_reasons(line)
+        } else {
+            reasons(line)
+        };
     };
     let Some(tail) = unfinished.split(line) else {
         return false;
@@ -364,12 +370,20 @@ fn separated(rest: &str) -> Option<&str> {
 
 /// A second directive after the separator is not a reason.
 fn reasons(text: &str) -> bool {
+    reasons_with(text, comments::reason_directive)
+}
+
+fn standalone_reasons(text: &str) -> bool {
+    reasons_with(text, comments::directive_line)
+}
+
+fn reasons_with(text: &str, is_directive: fn(&str) -> bool) -> bool {
     let text = text.trim();
     worded(text)
         && !text.starts_with("!/")
         && !text.starts_with("! /")
         && !waiver_marker(text)
-        && !comments::directive_line(text)
+        && !is_directive(text)
 }
 
 fn waiver_marker(text: &str) -> bool {
@@ -493,6 +507,7 @@ mod tests {
             "eslint-disable-next-line no-console --the CLI prints its result",
             "eslint-disable-next-line no-undef -- eslint expected: \"off\" actual: \"error\"",
             "eslint-disable-next-line no-undef -- eslint v9.0: error -- host global",
+            "eslint-disable-next-line no-undef -- eslint \"window is not defined\": error -- the browser injects this global",
             "biome-ignore lint/suspicious/noExplicitAny: the SDK returns any",
             "nolint:gocyclo // legacy parser, split planned",
             "nolint:gocyclo //legacy parser",
@@ -667,6 +682,8 @@ mod tests {
     fn short_or_wrapped_eslint_prose_explains_a_neighbor() {
         for first in [
             "// eslint crashes",
+            "// eslint v9.0: error -- the browser injects this global",
+            "// eslint \"window is not defined\": error -- the browser injects this global",
             "/* eslint\n   crashes on generated bindings */",
             "/* eslint v8\n   cannot see the host globals */",
             "/* eslint crashes -- generated bindings confuse its parser */",
@@ -685,6 +702,10 @@ mod tests {
         for raw in [
             "// eslint",
             "/* eslint no-console : \"off\" */",
+            "/* eslint no-console: [\"WARN\"] */",
+            "/* eslint v2: off */",
+            "/* eslint no-console: 0.0 */",
+            "/* eslint no-console: 0e0, no-alert: -0 */",
             "/* eslint { \"no-console\": 0 } */",
             "/* eslint local/no.foo: \"off\" */",
             "/* eslint \"local/my rule\": \"off\" */",

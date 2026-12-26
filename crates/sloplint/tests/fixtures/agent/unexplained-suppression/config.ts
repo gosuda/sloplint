@@ -30,3 +30,15 @@ const seven: string = 7;
 /* eslint "local/my rule": "off" */
 // @ts-ignore
 const eight: string = 8;
+
+/* eslint no-console: ["WARN"] */
+// @ts-ignore
+const nine: string = 9;
+
+/* eslint v2: off */
+// @ts-ignore
+const ten: string = 10;
+
+/* eslint no-console: 0.0 */
+// @ts-ignore
+const eleven: string = 11;
