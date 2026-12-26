@@ -1,6 +1,6 @@
 [package]
 name = "sloplint-grammar-alloy"
-version = "0.2.0"
+version = "0.3.0"
 description = "Alloy grammar for tree-sitter, patched for sloplint"
 readme = "README.md"
 keywords = [
