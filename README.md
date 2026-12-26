@@ -59,11 +59,11 @@ irm https://raw.githubusercontent.com/gosuda/sloplint/main/install.ps1 | iex
 The script picks the archive for your platform, checks it against the release's `.sha256` file, and puts `sloplint` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows). On Linux and macOS, it prints the `PATH` line to add when that directory is not on your `PATH`. On Windows, it adds the directory to your user `PATH`; set `SLOPLINT_NO_MODIFY_PATH=1` to skip that. Set `SLOPLINT_VERSION` to pin a release and `SLOPLINT_INSTALL_DIR` to choose the directory:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/gosuda/sloplint/main/install.sh | SLOPLINT_VERSION=v0.2.0 bash
+curl -fsSL https://raw.githubusercontent.com/gosuda/sloplint/main/install.sh | SLOPLINT_VERSION=v0.3.0 bash
 ```
 
 ```powershell
-$env:SLOPLINT_VERSION = 'v0.2.0'; irm https://raw.githubusercontent.com/gosuda/sloplint/main/install.ps1 | iex
+$env:SLOPLINT_VERSION = 'v0.3.0'; irm https://raw.githubusercontent.com/gosuda/sloplint/main/install.ps1 | iex
 ```
 
 The Linux archives link against glibc, so musl systems such as Alpine need `cargo install` instead. The `.sha256` file comes from the same release as the archive, so it detects a damaged download but not a tampered release. To check provenance, run `gh attestation verify` on the archive, as described below.
