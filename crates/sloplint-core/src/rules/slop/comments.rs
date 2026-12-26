@@ -124,7 +124,6 @@ pub(in crate::rules) fn directive_line(text: &str) -> bool {
         | "prettier-ignore-end"
         | "biome-ignore"
         | "biome-ignore-all"
-        | "eslint"
         | "eslint-env"
         | "eslint-disable"
         | "eslint-enable"
@@ -139,6 +138,7 @@ pub(in crate::rules) fn directive_line(text: &str) -> bool {
         | "NOQA"
         | "noinspection"
         | "nosec" => true,
+        "eslint" => eslint_config(rest),
         "vi" | "vim" | "ex" | "Vim" => editor_modeline(rest),
         "-*-" => rest.contains("-*-"),
         "line" => line_location(rest.trim_start()),
@@ -171,6 +171,16 @@ pub(in crate::rules) fn directive_line(text: &str) -> bool {
         | "sourcery" => rest.starts_with(':'),
         _ => tool_command(name, rest),
     }
+}
+
+fn eslint_config(rest: &str) -> bool {
+    rest.strip_prefix(char::is_whitespace)
+        .is_some_and(|config| {
+            config
+                .split_whitespace()
+                .next()
+                .is_some_and(|token| token.contains(':'))
+        })
 }
 
 fn tool_command(name: &str, rest: &str) -> bool {
@@ -334,4 +344,19 @@ pub(super) fn decoration(text: &str) -> bool {
         && rest.len() - caption.len() >= 3 * mark.len_utf8()
         && caption.contains(char::is_alphanumeric)
         && !caption.contains(['|', '<', '>'])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eslint_configuration_is_distinct_from_eslint_prose() {
+        assert!(directive_line("eslint no-console: \"off\""));
+        assert!(directive_line(
+            "eslint @typescript-eslint/no-explicit-any: \"off\""
+        ));
+        assert!(!directive_line("eslint cannot see the host globals"));
+        assert!(!directive_line("eslint: cannot see the host globals"));
+    }
 }

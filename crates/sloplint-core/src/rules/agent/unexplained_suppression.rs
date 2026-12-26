@@ -633,6 +633,15 @@ mod tests {
     }
 
     #[test]
+    fn eslint_prose_after_a_wrapped_separator_is_a_reason() {
+        let run = [comment(
+            "/* eslint-disable no-alert,\n   no-console -- eslint cannot see the host globals */",
+            1,
+        )];
+        assert!(unexplained(Lang::TypeScript, &run).is_none());
+    }
+
+    #[test]
     fn shellcheck_notes_do_not_hide_the_next_suppression() {
         let run = [
             comment(
