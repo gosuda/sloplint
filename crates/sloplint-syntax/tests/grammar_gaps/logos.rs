@@ -822,6 +822,7 @@ fn query_rule(language: &str, query: &str) -> sloplint_core::CustomRuleSpec {
     sloplint_core::CustomRuleSpec {
         id: format!("custom/{language}-probe"),
         language: language.to_string(),
+        grammar: None,
         severity: sloplint_core::Severity::Minor,
         confidence: sloplint_core::Confidence::Medium,
         message: "hit".to_string(),

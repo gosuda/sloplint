@@ -123,6 +123,7 @@ fn query_spec(language: &str, query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: "custom/probe".to_string(),
         language: language.to_string(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: "probe".to_string(),
@@ -589,7 +590,7 @@ fn reserved_words_as_jsx_names_parse() {
 #[test]
 fn jsx_ampersands_keep_complete_entities_distinct() {
     let source = concat!(
-        r#"const a = <a href="?x=1&lang=en&amp;y=2&&#128512;&#0000038;&#X1F600;&CounterClockwiseContourIntegral;&sup2;&frac12;&#;&#x;&123;" "#,
+        r#"const a = <a href="?x=1&lang=en&amp;y=2&&&#128512;&#0000038;&#X1F600;&CounterClockwiseContourIntegral;&sup2;&frac12;&#;&#x;&123;" "#,
         r#"title='A&B&&&&#128512;&#x00000026;&CounterClockwiseContourIntegral;&there4;&'>"#,
         r#"A & B &&amp; &#38; &#x26; &#128512; &#0000038; &#X1F600; &CounterClockwiseContourIntegral; &sup2; &frac12; &#; &#x; &123;"#,
         r#"</a>;"#,

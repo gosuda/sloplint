@@ -2,7 +2,7 @@ use sloplint_core::facts::{BodyComment, CommentTarget};
 use sloplint_core::lang::Lang;
 use tree_sitter::Node;
 
-use crate::hooks::{Cx, child_by_field, narrow, pos_of, slice};
+use crate::hooks::{Cx, child_by_field, named_children, narrow, pos_of, slice};
 use crate::spec::Role;
 use crate::walk::WalkState;
 
@@ -52,7 +52,7 @@ impl WalkState<'_, '_, '_> {
 
 fn comment_target(cx: &Cx<'_, '_>, comment: Node<'_>, end_line: u32) -> Option<CommentTarget> {
     let argument = matches!(cx.parent()?.kind(), "arguments" | "argument_list");
-    if !argument && cx.lang != Lang::Rust {
+    if !argument && !matches!(cx.lang, Lang::Rust | Lang::Php) {
         return None;
     }
     let next = comment.next_named_sibling()?;
@@ -76,6 +76,13 @@ fn comment_target(cx: &Cx<'_, '_>, comment: Node<'_>, end_line: u32) -> Option<C
             let condition = child_by_field(expression, "condition")?;
             return Some(CommentTarget::Predicate(narrow(condition.end_byte())));
         }
+    }
+    if cx.lang == Lang::Php && next.kind() == "return_statement" {
+        let expr = named_children(next)
+            .into_iter()
+            .rev()
+            .find(|child| child.kind() != "comment")?;
+        return Some(CommentTarget::Expression(narrow(expr.end_byte())));
     }
     argument.then(|| CommentTarget::Argument(narrow(next.end_byte())))
 }

@@ -250,6 +250,7 @@ fn custom_call_rules(query: &str) -> CustomRules {
     CustomRules::compile(&[CustomRuleSpec {
         id: "custom/zig-call-shape".to_string(),
         language: "zig".to_string(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: "call hit".to_string(),

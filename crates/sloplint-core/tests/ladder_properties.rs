@@ -43,6 +43,7 @@ fn file_facts(line_count: u32) -> FileFacts<'static> {
         path: "src/big.rs",
         source: "",
         line_starts: vec![0],
+        line_identities: std::collections::HashMap::new(),
         role: CodeRole::Library,
         regions: Vec::new(),
         line_count,
@@ -62,6 +63,7 @@ fn file_facts(line_count: u32) -> FileFacts<'static> {
         blocking_sleeps: Vec::new(),
         assertions: Vec::new(),
         field_copies: Vec::new(),
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
         body_comments: Vec::new(),
@@ -205,7 +207,9 @@ fn test_role_finding_lowers_one_rung() {
         CodeRole::Library,
         vec![RoleRegion {
             start_line: 1,
+            start_column: 1,
             end_line: 10,
+            end_column: u32::MAX,
             role: CodeRole::Test,
         }],
     );

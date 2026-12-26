@@ -1,5 +1,5 @@
 #!/bin/sh
-# Replay B1, B2, B3 and B5 on the reviewed revision. A nonzero exit means
+# Replay B1, B2, B3 and B5. A nonzero exit means
 # an observation changed or setup failed. Compare fixes with 02-ratchet.md.
 set -eu
 case "${1:?pass the path to the sloplint executable}" in
@@ -20,7 +20,7 @@ observe() {
     cat ../output
     printf 'status %d   %s\n' "$status" "$*"
     if [ "$status" -ne "$expected" ]; then
-        printf 'Expected status %d on 7e64618\n' "$expected" >&2
+        printf 'Expected status %d\n' "$expected" >&2
         exit 1
     fi
 }
@@ -65,11 +65,11 @@ blocker_at = 30
 CONF
     observe 1 check --rule complexity/nesting-depth
     grep -Fq 'major=1' ../output
-    observe 0 check --rule complexity/nesting-depth --rule complexity/cognitive-depth
-    grep -Fq 'info=1' ../output
-    observe 0 baseline
-    observe 1 check --mode ratchet --rule complexity/nesting-depth
+    observe 1 check --rule complexity/nesting-depth --rule complexity/cognitive-depth
     grep -Fq 'major=1' ../output
+    observe 0 baseline
+    observe 0 check --mode ratchet --rule complexity/nesting-depth
+    grep -Fq 'baselined=1' ../output
 )
 
 (

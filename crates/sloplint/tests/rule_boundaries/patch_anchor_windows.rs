@@ -2,6 +2,7 @@
 
 use sloplint::{RunOptions, execute};
 use sloplint_core::config::{Mode, Strictness};
+use sloplint_core::finding::Severity;
 use sloplint_core::rules::RuleFilter;
 use sloplint_core::suppress::RulePattern;
 
@@ -45,7 +46,14 @@ fn wrapped(source: &str) -> String {
     out
 }
 fn findings_for(strictness: Strictness, ready: &str) -> Vec<(u32, String)> {
+    configured_findings(strictness, "", ready)
+}
+
+const TWO_LINE_WINDOW: &str = "[rules.\"agent/unique-patch-anchors\"]\nwindow = 2\n";
+
+fn configured_findings(strictness: Strictness, config: &str, ready: &str) -> Vec<(u32, String)> {
     let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("sloplint.toml"), config).unwrap();
     std::fs::write(tmp.path().join("a.py"), ready).unwrap();
     let execution = execute(&RunOptions {
         cwd: tmp.path().to_path_buf(),
@@ -390,4 +398,127 @@ fn a_fourth_block_truncated_by_the_file_end_is_not_claimed_past_it() {
          the last kept line"
     );
     assert_reported_regions_are_identical_and_in_bounds(&wrapped(&source), &found);
+}
+
+/// `record_value(1)` to `record_value(6)`, one indented statement per line.
+fn recorded_body(indent: &str) -> String {
+    (1..=6)
+        .map(|n| format!("{indent}record_value({n})\n"))
+        .collect()
+}
+
+#[test]
+fn a_shared_call_after_each_body_keeps_the_repeated_bodies() {
+    for calls in [
+        ["notify_ready"; 3],
+        ["notify_alpha", "notify_beta", "notify_gamma"],
+    ] {
+        let source: String = ["alpha", "beta", "gamma"]
+            .into_iter()
+            .zip(calls)
+            .map(|(name, call)| format!("def {name}():\n{}{call}()\n", recorded_body("    ")))
+            .collect();
+        for config in ["", TWO_LINE_WINDOW] {
+            assert_eq!(
+                configured_findings(Strictness::Strict, config, &source),
+                three_blocks_at_lines_2_10_18(),
+                "trailing calls {calls:?}, config {config:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_shared_call_before_each_function_keeps_the_repeated_functions() {
+    let unit = format!(
+        "register_handler()\ndef handle():\n{}",
+        recorded_body("    ")
+    );
+    assert_eq!(
+        findings_for(Strictness::Strict, &unit.repeat(3)),
+        vec![(2, "3 identical 7-line blocks (lines 2, 10, 18)".to_string())],
+        "the run starts at module scope, so the block must start at the first line inside a body"
+    );
+}
+
+#[test]
+fn a_block_leaving_a_nested_body_stays_inside_the_outer_function() {
+    let source: String = ["alpha", "beta", "gamma"]
+        .into_iter()
+        .map(|name| {
+            format!(
+                "def {name}():\n    def inner():\n{}    notify_ready()\n",
+                recorded_body("        ")
+            )
+        })
+        .collect();
+    assert_eq!(
+        findings_for(Strictness::Strict, &source),
+        vec![(2, "3 identical 8-line blocks (lines 2, 11, 20)".to_string())]
+    );
+}
+
+#[test]
+fn a_two_line_window_needs_both_lines_strong() {
+    let found = |second: &str| {
+        let pair = format!("strong_value_one = compute_one(first_input)\n{second}\n");
+        let source = wrapped(&three_copies(|_| pair.clone()));
+        configured_findings(Strictness::Strict, TWO_LINE_WINDOW, &source)
+    };
+    assert_eq!(
+        found("strong_value_two = compute_two(second_input)"),
+        vec![(2, "3 identical 2-line blocks (lines 2, 6, 10)".to_string())]
+    );
+    assert_eq!(found("wa = 1"), vec![], "one of the two lines is weak");
+}
+
+/// `(line, column, severity)` of every finding for three modules that each hold the same
+/// indented `fn check`, its declaration prefixed by `attribute` on the same line. The line
+/// after each function differs, so the repeated block ends inside the function.
+fn repeated_rust_functions(attribute: &str) -> Vec<(u32, u32, Severity)> {
+    let body: String = (0..6)
+        .map(|k| {
+            format!("        let result_{k} = helper_function_{k}(alpha_argument, beta_argument);\n")
+        })
+        .collect();
+    let source: String = ["a", "b", "c"]
+        .map(|name| {
+            format!("mod {name} {{\n    {attribute}fn check() {{\n{body}    }}\n    use {name};\n}}\n\n")
+        })
+        .concat();
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("a.rs"), source).unwrap();
+    let execution = execute(&RunOptions {
+        cwd: tmp.path().to_path_buf(),
+        root: Some(tmp.path().to_path_buf()),
+        strictness: Some(Strictness::Strict),
+        mode: Some(Mode::Threshold),
+        rule_filter: RuleFilter(vec![RulePattern::parse(RULE).unwrap()]),
+        use_cache: false,
+        jobs: 2,
+        ..RunOptions::default()
+    })
+    .unwrap();
+    assert_eq!(execution.report.summary.files, 1, "a.rs must be analyzed");
+    execution
+        .report
+        .findings
+        .iter()
+        .inspect(|finding| assert_eq!(&*finding.rule, RULE))
+        .map(|finding| (finding.line, finding.column, finding.severity))
+        .collect()
+}
+
+#[test]
+fn a_block_starting_on_an_indented_test_declaration_takes_the_test_role() {
+    assert_eq!(
+        repeated_rust_functions(""),
+        vec![(2, 1, Severity::Info)],
+        "library copies are reported at column 1 of the first block"
+    );
+    assert_eq!(
+        repeated_rust_functions("#[test] "),
+        vec![],
+        "the test role lowers an info finding away"
+    );
 }

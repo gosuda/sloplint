@@ -494,3 +494,109 @@ fn uppercase_const_pattern_registers_nothing() {
         );
     });
 }
+
+/// (write_lines, first_write_line, last_write_line) of every binding of `name`.
+fn write_spans(found: &[MutBinding<'_>], name: &str) -> Vec<(u32, u32, u32)> {
+    named_all(found, name)
+        .iter()
+        .map(|b| (b.write_lines, b.first_write_line, b.last_write_line))
+        .collect()
+}
+
+#[test]
+fn if_let_binder_ends_before_the_else_branch() {
+    let source = "pub fn choose(input: Option<i32>) -> i32 {\n    let mut count = 10;\n    if let Some(mut count) = input {\n        count += 1;\n        return count;\n    } else {\n        count += 5;\n    }\n    count += 1;\n    count\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(
+            write_spans(found, "count"),
+            [(2, 7, 9), (1, 4, 4)],
+            "the else write and the later write belong to the outer binding: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn conditional_initializer_writes_reach_the_outer_binding() {
+    let source = "fn f(input: Option<i32>) -> i32 {\n    let mut a = 0;\n    let mut b = 0;\n    let mut c = 0;\n    if let Some(mut a) = {\n        a += 1;\n        input\n    } {\n        a += 2;\n    }\n    while let Some(mut b) = {\n        b += 1;\n        input\n    } {\n        b += 2;\n    }\n    for mut c in {\n        c += 1;\n        [c]\n    } {\n        c += 2;\n    }\n    a + b + c\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(write_spans(found, "a"), [(1, 6, 6), (1, 9, 9)], "{found:?}");
+        assert_eq!(write_spans(found, "b"), [(1, 12, 12), (1, 15, 15)], "{found:?}");
+        assert_eq!(write_spans(found, "c"), [(1, 18, 18), (1, 21, 21)], "{found:?}");
+    });
+}
+
+#[test]
+fn immutable_loop_binder_does_not_hide_iterator_writes() {
+    let source = "fn f() -> i32 {\n    let mut c = 0;\n    for c in {\n        c += 1;\n        [c]\n    } {\n        drop(c);\n    }\n    c\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(write_spans(found, "c"), [(1, 4, 4)], "{found:?}");
+    });
+}
+
+#[test]
+fn let_chain_binders_reach_later_conditions_and_the_success_block() {
+    let source = "fn f(input: Option<i32>, mut o: Option<P>) -> i32 {\n    let mut count = 10;\n    let mut n = P::default();\n    if let Some(mut count) = input\n        && let Some(n) = o.as_mut()\n        && {\n            count += 1;\n            n.total = 1;\n            count > 0\n        }\n    {\n        count += 2;\n    } else {\n        count += 3;\n        n.total = 2;\n    }\n    count\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(
+            write_spans(found, "count"),
+            [(1, 14, 14), (2, 7, 12)],
+            "later conditions and the success block see the chain binder: {found:?}"
+        );
+        assert_eq!(
+            write_spans(found, "n"),
+            [(1, 15, 15)],
+            "the immutable chain binder hides n until the else branch: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn later_immutable_chain_binder_hides_earlier_mutable_binder() {
+    let source = "pub struct P { pub total: i32 }\nfn f(input: Option<P>, mut other: Option<P>) {\n    if let Some(mut n) = input\n        && let Some(n) = other.as_mut()\n    {\n        n.total = 1;\n    }\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(
+            write_spans(found, "n"),
+            [(0, 3, 3)],
+            "the later immutable binder hides the earlier mutable binder: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn later_mutable_chain_binder_overrides_earlier_immutable_binder() {
+    let source = "pub struct P { pub total: i32 }\nfn f(input: Option<P>, other: Option<P>) {\n    if let Some(n) = input\n        && let Some(mut n) = other\n    {\n        n.total = 1;\n    }\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(
+            write_spans(found, "n"),
+            [(1, 6, 6)],
+            "the later mutable binder receives the write: {found:?}"
+        );
+    });
+}
+
+#[test]
+fn struct_assignment_writes_each_field_target() {
+    let source = "pub struct Pair { pub x: u8, pub y: u8 }\npub fn unpack(pair: Pair) -> (u8, u8) {\n    let mut x = 0;\n    let mut result = 0;\n    std::hint::black_box((x, result));\n    Pair { x, y: result } = pair;\n    (x, result)\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(write_spans(found, "x"), [(1, 6, 6)], "{found:?}");
+        assert_eq!(write_spans(found, "result"), [(1, 6, 6)], "{found:?}");
+    });
+}
+
+#[test]
+fn struct_assignment_reads_type_label_and_right_hand_side() {
+    let source = "fn f(outer: Outer) {\n    let mut x = 0;\n    let mut y = 0;\n    let mut a = 0;\n    Outer {\n        pair: Pair { x, y: a },\n        tag: (a, _),\n    } = Outer { pair: Pair { x: y, y }, tag: (y, y) };\n}\n";
+    with_rust_bindings(source, |found| {
+        assert_eq!(write_spans(found, "x"), [(1, 6, 6)], "{found:?}");
+        assert_eq!(
+            write_spans(found, "a"),
+            [(2, 6, 7)],
+            "nested targets are written in source order: {found:?}"
+        );
+        assert_eq!(
+            write_spans(found, "y"),
+            [(0, 3, 3)],
+            "neither the label nor the right-hand struct writes y: {found:?}"
+        );
+    });
+}

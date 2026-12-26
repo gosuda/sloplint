@@ -202,3 +202,111 @@ fn audit_custom_files_project_root_symlink_is_followed() {
         "project root symlink must still load its selections"
     );
 }
+
+#[test]
+fn audit_custom_files_an_empty_array_in_the_main_file_still_loads_external_queries() {
+    for header in ["", "custom_rules = []\n", "custom_rules = [{ id = \"custom/placeholder\", language = \"rust\", severity = \"minor\", message = \"m\", why = \"w\", fix = \"f\", query = \"(call_expression) @match\" }]\n"] {
+        let (_tmp, root) = tempdir();
+        write(&root, "src/main.rs", "fn main() { foo(); }\nfn foo() {}\n");
+        write(&root, "extra.toml", &custom_rule("custom/from-file"));
+        write(
+            &root,
+            "sloplint.toml",
+            &format!("{header}[project]\ncustom_rule_files = [\"extra.toml\"]\n"),
+        );
+        let report = run_ok(&standard(&root));
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| &*f.rule == "custom/from-file"),
+            "external query must load beside `{header}`"
+        );
+        if header.is_empty() {
+            assert!(
+                !report
+                    .findings
+                    .iter()
+                    .any(|f| &*f.rule == "custom/placeholder"),
+                "the placeholder main rule must not fire on calls it does not name"
+            );
+        }
+    }
+}
+
+#[test]
+fn audit_custom_files_a_level_override_may_name_an_external_rule() {
+    let (_tmp, root) = tempdir();
+    write(&root, "src/main.rs", "fn main() { foo(); }\nfn foo() {}\n");
+    write(&root, "extra.toml", &custom_rule("custom/from-file"));
+    write(
+        &root,
+        "sloplint.toml",
+        "[project]\ncustom_rule_files = [\"extra.toml\"]\n\n[rules.\"custom/from-file\"]\nlevel = \"off\"\n",
+    );
+    let report = run_ok(&standard(&root));
+    assert!(
+        !report
+            .findings
+            .iter()
+            .any(|f| &*f.rule == "custom/from-file"),
+        "an override naming an external rule must switch it off"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_custom_files_a_duplicate_id_in_an_explicit_config_names_that_config() {
+    let (_tmp, root) = tempdir();
+    write(&root, "src/main.rs", "fn main() { foo(); }\nfn foo() {}\n");
+    write(&root, "extra.toml", &custom_rule("custom/twice"));
+    write(
+        &root,
+        "team.toml",
+        &format!(
+            "[project]\ncustom_rule_files = [\"extra.toml\"]\n\n{}",
+            custom_rule("custom/twice")
+        ),
+    );
+    let options = sloplint::RunOptions {
+        config: Some(std::path::PathBuf::from("team.toml")),
+        ..standard(&root)
+    };
+    let error = run(&options).expect_err("a duplicate id must fail");
+    let text = error.to_string();
+    assert!(
+        text.contains("team.toml") && text.contains("extra.toml"),
+        "the diagnostic must name the explicit config and external file, got {text}"
+    );
+    assert!(
+        !text.contains("sloplint.toml"),
+        "the diagnostic must not invent the default config path, got {text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn audit_custom_files_a_duplicate_id_across_files_names_both_sources() {
+    let (_tmp, root) = tempdir();
+    write(&root, "src/main.rs", "fn main() { foo(); }\nfn foo() {}\n");
+    write(&root, "one.toml", &custom_rule("custom/twice"));
+    write(&root, "two.toml", &custom_rule("custom/twice"));
+    write(
+        &root,
+        "sloplint.toml",
+        "[project]\ncustom_rule_files = [\"one.toml\", \"two.toml\"]\n",
+    );
+    let error = run(&standard(&root)).expect_err("a duplicate id must fail");
+    let text = error.to_string();
+    assert!(
+        text.contains("one.toml") && text.contains("two.toml"),
+        "the diagnostic must name both files, got {text}"
+    );
+    let RunError::Config(source) = &error else {
+        panic!("expected a config error, got {error}");
+    };
+    assert!(
+        matches!(source, ConfigError::CustomRule { id, .. } if id == "custom/twice"),
+        "the diagnostic must name the duplicate id, got {source}"
+    );
+}

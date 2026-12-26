@@ -16,6 +16,14 @@ def g(x: bool = False, y: str = "s", z: int = 3):
 
 def h(first, /):
     return first
+
+
+def k(first, **kw):
+    return first
+
+
+def t(first, **kw: int):
+    return first
 "#;
 
 fn params_of(function: &str) -> Vec<(String, bool, bool, bool, PrimitiveKind, bool)> {
@@ -76,6 +84,18 @@ fn double_star_kwargs_are_variadic() {
     let params = params_of("f");
     let kw = params.iter().find(|p| p.0 == "kw").expect("has kw");
     assert!(kw.2);
+}
+
+#[test]
+fn double_star_kwargs_are_keyword_only_without_a_star() {
+    for function in ["k", "t"] {
+        let params = params_of(function);
+        let kw = params.iter().find(|p| p.0 == "kw").expect("has kw");
+        assert!(kw.1, "{function}");
+        assert!(kw.2, "{function}");
+        let first = params.iter().find(|p| p.0 == "first").expect("has first");
+        assert!(!first.1, "{function}");
+    }
 }
 
 #[test]

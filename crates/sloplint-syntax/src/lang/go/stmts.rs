@@ -1,6 +1,6 @@
 //! Go bindings, writes, handlers, literals, and ambient facts.
 
-use sloplint_core::facts::{AmbientKind, CallKind, ClosureScope, FieldCopy, Handler, Pos, Stmt};
+use sloplint_core::facts::{AmbientKind, CallKind, ClosureScope, Handler, Pos, Stmt};
 use tree_sitter::Node;
 
 use super::calls::go_callee;
@@ -10,6 +10,9 @@ use crate::hooks::{
 };
 
 mod cleanup;
+mod field_copy;
+
+pub(crate) use field_copy::{go_struct_lit, go_struct_lit_with_origin};
 
 pub(crate) fn go_decl_names<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
     if n.kind() == "var_spec" {
@@ -351,65 +354,6 @@ pub(crate) fn go_handler<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Handler<'s>
         has_else: child_by_field(n, "alternative").is_some(),
         try_imports_only: false,
         in_cleanup: cleanup::go_in_deferred_closure(cx),
-    })
-}
-
-fn go_keyed<'s>(cx: &Cx<'_, 's>, el: Node<'_>) -> Option<&'s str> {
-    let key = unwrap_literal_element(child_by_field(el, "key")?);
-    if key.kind() != "identifier" {
-        return None;
-    }
-    let val = unwrap_literal_element(child_by_field(el, "value")?);
-    if val.kind() != "selector_expression" {
-        return None;
-    }
-    let obj = child_by_field(val, "operand")?;
-    if obj.kind() != "identifier" {
-        return None;
-    }
-    if child_by_field(val, "field").map_or("", |f| text(cx, f)) != text(cx, key) {
-        return None;
-    }
-    Some(text(cx, obj))
-}
-
-fn unwrap_literal_element(n: Node<'_>) -> Node<'_> {
-    if n.kind() == "literal_element" && n.named_child_count() == 1 {
-        return n.named_child(0).unwrap_or(n);
-    }
-    n
-}
-
-pub(crate) fn go_struct_lit<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FieldCopy<'s>> {
-    if n.kind() != "composite_literal" {
-        return None;
-    }
-    let body = child_by_field(n, "body")?;
-    let mut fields = 0u32;
-    let mut source: Option<&'s str> = None;
-    let mut poisoned = false;
-    for el in named_children(body) {
-        if el.kind() == "comment" {
-            continue;
-        }
-        if el.kind() != "keyed_element" {
-            poisoned = true;
-            continue;
-        }
-        fields += 1;
-        match (source, go_keyed(cx, el)) {
-            (None, Some(s)) => source = Some(s),
-            (Some(a), Some(b)) if a == b => {}
-            _ => poisoned = true,
-        }
-    }
-    if fields == 0 {
-        return None;
-    }
-    Some(FieldCopy {
-        pos: pos_of(n),
-        fields,
-        source: if poisoned { None } else { source },
     })
 }
 

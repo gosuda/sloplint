@@ -1,0 +1,1 @@
+src/sync.dart:1 info complexity/function-length

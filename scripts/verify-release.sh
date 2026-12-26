@@ -21,15 +21,13 @@ fail() {
 }
 
 verify_tag() {
-  local tag="$1" metadata versions package_version
+  local tag="$1" package_version
   [[ "$tag" == v?* ]] || fail "tag '$tag' must be v followed by the sloplint package version"
-  metadata="$(cargo metadata --no-deps --format-version 1 --locked)"
-  versions="$(jq -r '.packages[] | select(.name == "sloplint") | .version' <<<"$metadata")"
-  [ "$(grep -c . <<<"$versions")" = 1 ] || fail "expected exactly one sloplint package in cargo metadata"
-  package_version="$versions"
-  [ "${tag#v}" = "$package_version" ] \
-    || fail "tag $tag does not match sloplint package version $package_version"
-  printf '%s\n' "verify-release: tag $tag matches sloplint package version $package_version"
+  package_version="${tag#v}"
+  # shellcheck disable=SC1091 # sourced next to this script at run time
+  source "$(dirname "$0")/release-units.sh"
+  release_units "$package_version" >/dev/null || exit 1
+  printf '%s\n' "verify-release: tag $tag matches every publishable unit at $package_version"
 }
 
 check_checksum_file() {
@@ -57,6 +55,34 @@ check_members() {
     *) fail "unsupported archive $archive" ;;
   esac
   [ "$got" = "$want" ] || fail "$archive holds [$(tr '\n' ' ' <<<"$got")] instead of [$(tr '\n' ' ' <<<"$want")]"
+}
+
+check_executable() {
+  local dir="$1" archive="$2" member
+  case "$archive" in
+    *.tar.gz) member=sloplint ;;
+    *.zip) member=sloplint.exe ;;
+    *) return 0 ;;
+  esac
+  python3 - "$dir/$archive" "$member" <<'PY' || fail "$archive: $member is not a nonempty executable"
+import sys
+import tarfile
+import zipfile
+
+archive, member = sys.argv[1], sys.argv[2]
+try:
+    if archive.endswith(".tar.gz"):
+        with tarfile.open(archive, "r:gz") as tf:
+            info = tf.getmember(member)
+            ok = info.isreg() and info.size > 0 and bool(info.mode & 0o111)
+    else:
+        with zipfile.ZipFile(archive) as zf:
+            info = zf.getinfo(member)
+            ok = not info.is_dir() and info.file_size > 0
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+PY
 }
 
 check_sbom() {
@@ -101,6 +127,7 @@ verify_dist() {
       *)
         check_checksum_file "$dir" "$archive"
         check_members "$dir" "$archive"
+        check_executable "$dir" "$archive"
         ;;
     esac
   done

@@ -10,7 +10,6 @@ pub struct RoleSets {
     support: GlobSet,
     entry: GlobSet,
     test: GlobSet,
-    data: GlobSet,
 }
 
 impl RoleSets {
@@ -41,18 +40,10 @@ impl RoleSets {
                 "project.test_globs",
                 Separators::Literal,
             )?,
-            data: glob_set(
-                &config.project.data_globs,
-                "project.data_globs",
-                Separators::Literal,
-            )?,
         })
     }
 
     pub fn role(&self, rel: &str) -> CodeRole {
-        if self.data.is_match(rel) {
-            return CodeRole::Library;
-        }
         if self.bench.is_match(rel) {
             return CodeRole::Bench;
         }

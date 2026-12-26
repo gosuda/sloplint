@@ -336,3 +336,42 @@ fn audit_config_rejects_legacy_severity_words() {
         );
     }
 }
+
+#[test]
+fn partial_cut_point_names_the_effective_profile_in_the_ordering_error() {
+    let rule = "complexity/cognitive-depth";
+    let src = table(rule, "", "minor_at = 21\n");
+    for (strictness, profile) in [
+        (Strictness::Standard, "standard"),
+        (Strictness::Strict, "strict"),
+    ] {
+        let context = format!("{rule} minor_at=21 {strictness:?}");
+        let error = rejected(&src, strictness, &context);
+        rule_option(&error, rule, None, &context);
+        let message = error.to_string().to_lowercase();
+        assert!(
+            message.contains(profile),
+            "{context}: ordering error `{message}` does not name profile `{profile}`"
+        );
+    }
+    for strictness in [Strictness::Basic, Strictness::Minimal] {
+        let context = format!("{rule} minor_at=21 {strictness:?}");
+        accepted(&src, strictness, &context);
+    }
+}
+
+#[test]
+fn zero_cut_point_is_rejected_under_every_profile_even_when_filtered() {
+    let rule = "complexity/cognitive-depth";
+    let src = table(rule, "", "minor_at = 0\n");
+    let mut config = parse_config(&src, "sloplint.toml").unwrap_or_else(|e| panic!("{e}"));
+    let filter = selector("complexity/nesting-depth");
+    for strictness in PROFILES {
+        config.project.strictness = strictness;
+        let context = format!("{rule} minor_at=0 {strictness:?} filtered");
+        let Err(error) = RuleSet::new(&config, &filter) else {
+            panic!("{context}: zero cut point hidden by filter");
+        };
+        rule_option(&error, rule, None, &context);
+    }
+}

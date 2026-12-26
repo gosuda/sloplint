@@ -11,6 +11,7 @@ fn captures(source: &str, query: &str) -> Vec<(u32, String)> {
     let spec = CustomRuleSpec {
         id: "custom/separator-ownership".to_owned(),
         language: "powershell".to_owned(),
+        grammar: None,
         severity: Severity::Info,
         confidence: Confidence::High,
         message: "Captured {match}".to_owned(),

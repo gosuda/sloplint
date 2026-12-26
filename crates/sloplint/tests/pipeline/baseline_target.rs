@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use sloplint::{Report, RunOptions, run};
+use sloplint::{Report, RunError, RunOptions, run};
 use sloplint_core::baseline::Baseline;
 use sloplint_core::config::{Mode, Strictness};
 
@@ -86,24 +86,29 @@ fn temporaries(root: &Path) -> Vec<String> {
 
 fn stored_entries(root: &Path) -> usize {
     let bytes = read(&root.join(BASELINE));
-    let text = std::str::from_utf8(&bytes).unwrap_or_else(|e| panic!("baseline is not UTF-8: {e}"));
+    let text =
+        std::str::from_utf8(&bytes).unwrap_or_else(|e| panic!("baseline is not UTF-8: {e}"));
     Baseline::from_json(text)
         .unwrap_or_else(|e| panic!("baseline does not parse: {e}"))
         .entries
         .len()
 }
 
-/// Asserts that recording over `target` is refused as not a baseline, through the library and the CLI, with exit 2,
-/// and that `target` keeps exactly the bytes in `before`.
+/// Asserts that recording over `target` is refused through the library and the CLI, with
+/// exit 2 — as `NotABaseline`, or as `BaselineIsInput` identifying the source when `case`
+/// is "source" — and that `target` keeps exactly the bytes in `before`.
 fn assert_refused(root: &Path, target: &str, before: &[u8], case: &str) {
     let path = root.join(target);
     let error = run(&recording(root)).expect_err(&format!(
         "{case}: recording over a non-baseline must be refused"
     ));
-    assert!(
-        format!("{error:?}").starts_with("NotABaseline"),
-        "{case}: expected NotABaseline, got {error}"
-    );
+    match &error {
+        RunError::NotABaseline { .. } if case != "source" => {}
+        RunError::BaselineIsInput { role, .. } if case == "source" && *role == "source" => {}
+        other => {
+            panic!("{case}: expected NotABaseline, or BaselineIsInput as source, got {other}")
+        }
+    }
     assert_eq!(
         error.exit_code(),
         2,
@@ -292,7 +297,7 @@ fn an_existing_file_that_is_not_a_baseline_is_refused_and_left_alone() {
         ),
         (
             "unsupported version",
-            br#"{"version":2,"findings":[]}"#.to_vec(),
+            br#"{"version":3,"findings":[]}"#.to_vec(),
         ),
         ("not UTF-8", vec![0xff, 0xfe, 0x00, 0x80]),
     ];

@@ -1,3 +1,7 @@
+mod eslint;
+
+pub(in crate::rules) use eslint::{eslint_comment, is_eslint_block_opener, starts_with_eslint};
+
 use crate::facts::{BodyComment, FileFacts};
 use crate::suppress;
 
@@ -13,7 +17,7 @@ pub(super) fn groups<'a, 's>(
     })
 }
 
-pub(super) fn lines(raw: &str) -> impl Iterator<Item = &str> {
+pub(in crate::rules) fn lines(raw: &str) -> impl Iterator<Item = &str> {
     let raw = raw.trim();
     let blocks = [
         ("/*", "*/"),
@@ -65,10 +69,12 @@ fn line_body(raw: &str) -> &str {
 }
 
 pub(super) fn is_directive(raw: &str) -> bool {
+    let allow_eslint = is_eslint_block_opener(raw);
     raw.starts_with("#!")
         || raw.contains(suppress::MARKER)
         || region(raw)
-        || lines(raw).any(directive_line)
+        || eslint_comment(raw)
+        || lines(raw).any(|line| directive_line_mode(line, allow_eslint))
 }
 
 fn region(text: &str) -> bool {
@@ -102,12 +108,31 @@ fn editor_modeline(rest: &str) -> bool {
         || options.ends_with(':')
 }
 
-fn directive_line(text: &str) -> bool {
+pub(in crate::rules) fn directive_line(text: &str) -> bool {
+    directive_line_mode(text, true)
+}
+
+pub(in crate::rules) fn reason_directive(text: &str) -> bool {
+    directive_line_mode(text, false)
+}
+
+fn directive_line_mode(text: &str, allow_eslint_config: bool) -> bool {
     if region(text) {
         return true;
     }
     let text = text.strip_prefix('#').unwrap_or(text).trim_start();
     let (name, rest) = text.split_at(text.find([':', '=', '(', ' ', '\t']).unwrap_or(text.len()));
+    if name == "eslint" {
+        return if allow_eslint_config {
+            eslint::config(rest)
+        } else {
+            eslint::reason_is_directive(rest)
+        };
+    }
+    named_directive(name, rest)
+}
+
+fn named_directive(name: &str, rest: &str) -> bool {
     match name {
         "@flow"
         | "@noflow"
@@ -124,7 +149,8 @@ fn directive_line(text: &str) -> bool {
         | "prettier-ignore-end"
         | "biome-ignore"
         | "biome-ignore-all"
-        | "eslint"
+        | "biome-ignore-start"
+        | "biome-ignore-end"
         | "eslint-env"
         | "eslint-disable"
         | "eslint-enable"
@@ -171,6 +197,43 @@ fn directive_line(text: &str) -> bool {
         | "sourcery" => rest.starts_with(':'),
         _ => tool_command(name, rest),
     }
+}
+
+/// Three letters in a row, or any letter outside ASCII. A template slot such as `<explanation>` is not a word.
+pub(in crate::rules) fn worded(text: &str) -> bool {
+    text.split_whitespace()
+        .filter(|token| !(token.starts_with('<') && token.ends_with('>')))
+        .any(|token| {
+            let mut letters = 0;
+            token.chars().any(|c| {
+                letters = if c.is_alphabetic() { letters + 1 } else { 0 };
+                letters == 3 || (c.is_alphabetic() && !c.is_ascii())
+            })
+        })
+}
+
+pub(in crate::rules) fn reason_prose(text: &str) -> bool {
+    let text = text.trim();
+    worded(text) && !text.starts_with("!/") && !text.starts_with("! /") && !waiver_marker(text)
+}
+
+fn waiver_marker(text: &str) -> bool {
+    text.match_indices(suppress::MARKER).any(|(start, _)| {
+        if start > 0 && is_ident(text.as_bytes()[start - 1]) {
+            return false;
+        }
+        let tail = &text[start..];
+        if tail.starts_with("sloplint-allow-file") {
+            return true;
+        }
+        tail.as_bytes()[suppress::MARKER.len()..]
+            .first()
+            .is_none_or(|&byte| !is_ident(byte) && byte != b'-')
+    })
+}
+
+fn is_ident(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
 fn tool_command(name: &str, rest: &str) -> bool {
@@ -334,4 +397,90 @@ pub(super) fn decoration(text: &str) -> bool {
         && rest.len() - caption.len() >= 3 * mark.len_utf8()
         && caption.contains(char::is_alphanumeric)
         && !caption.contains(['|', '<', '>'])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eslint_configuration_is_distinct_from_eslint_prose() {
+        assert!(directive_line("eslint"));
+        assert!(directive_line("eslint -- documented"));
+        assert!(directive_line("eslint {}"));
+        assert!(directive_line("eslint { \"no-console\": 0 }"));
+        assert!(directive_line("eslint no-console: \"off\""));
+        assert!(directive_line("eslint no-console : \"off\""));
+        assert!(directive_line("eslint no-console: [\"WARN\"]"));
+        assert!(directive_line(
+            "eslint no-console: \"OFF\", no-alert: ERROR"
+        ));
+        assert!(directive_line("eslint v2: off"));
+        assert!(directive_line("eslint no-console: 0.0"));
+        assert!(directive_line("eslint no-console: 0e0 no-alert: -0"));
+        assert!(directive_line("eslint no-console: 0x2, no-alert: 0b10"));
+        assert!(directive_line("eslint local/no.foo: \"off\""));
+        assert!(directive_line("eslint \"local/my rule\": \"off\""));
+        assert!(directive_line("eslint no-console: 0 no-alert: 0"));
+        assert!(directive_line("eslint a: [2] b: 0"));
+        assert!(directive_line(
+            "eslint no-console: \"off\", no-alert: [\"warn\", \"always\"]"
+        ));
+        assert!(directive_line(
+            "eslint no-console: \"off\" -- settings are documented"
+        ));
+        assert!(directive_line("eslint \"no-console\": \"off\""));
+        assert!(directive_line(
+            "eslint @typescript-eslint/no-explicit-any: \"off\""
+        ));
+        assert!(directive_line("biome-ignore-start lint/style/useConst"));
+        assert!(directive_line("biome-ignore-end lint/style/useConst"));
+        assert!(eslint_comment("/* eslint\n   no-console: \"off\" */"));
+        assert!(eslint_comment("/* eslint no-console:\n   \"off\" */"));
+        assert!(eslint_comment("/* eslint { \"a\": 0,\n   \"b\": 2 } */"));
+        assert!(!eslint_comment("// eslint no-console: \"off\""));
+        assert!(!eslint_comment("/** eslint no-console: \"off\" */"));
+        assert!(!eslint_comment(
+            "/** eslint v9.0: error -- the browser injects this global */"
+        ));
+        assert!(is_eslint_block_opener("/* eslint no-console: \"off\" */"));
+        assert!(!is_eslint_block_opener("/** eslint no-console: \"off\" */"));
+        assert!(!is_eslint_block_opener("/**/"));
+        assert!(reason_directive("eslint"));
+        assert!(reason_directive("eslint no-console: off"));
+        assert!(reason_directive("eslint no-console: \"off\""));
+        assert!(reason_directive("eslint { \"no-console\": 0 }"));
+        assert!(reason_directive("eslint no-console: off --"));
+        assert!(reason_directive("eslint no-console: off -- TS2345"));
+        assert!(reason_directive("eslint no-console: off -- <explanation>"));
+        assert!(reason_directive("eslint no-console: off -- @ts-ignore"));
+        assert!(reason_directive(
+            "eslint no-console: off -- eslint no-alert: warn"
+        ));
+        assert!(!reason_directive("eslint v9.0: error -- host global"));
+        assert!(!reason_directive(
+            "eslint \"window is not defined\": error -- the browser injects this global"
+        ));
+        assert!(!reason_directive(
+            "eslint no-console: off -- eslint no-alert: warn -- the kiosk has no other channel"
+        ));
+        assert!(!directive_line("eslint crashes"));
+        assert!(!directive_line("eslint cannot see the host globals"));
+        assert!(!directive_line("eslint v8"));
+        assert!(!directive_line("eslint no-console: -0x0"));
+        assert!(!directive_line("eslint no-console: [2}"));
+        assert!(!directive_line(
+            "eslint expected: \"off\" actual: \"error\" -- host global"
+        ));
+        assert!(!directive_line(
+            "eslint crashes -- generated bindings confuse its parser"
+        ));
+        assert!(!directive_line(
+            "eslint \"no-console\": the CLI owns console output"
+        ));
+        assert!(!directive_line("eslint: cannot see the host globals"));
+        assert!(!eslint_comment(
+            "/* eslint\n   crashes on generated bindings */"
+        ));
+    }
 }

@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use super::unique_patch_lines::{is_comment_line, is_strong_line, is_substantive, normalize_line};
 use crate::config::Strictness;
 use crate::facts::{FileFacts, Function, Pos};
-use crate::finding::{Confidence, Finding, Level, Severity};
+use crate::finding::{Confidence, Finding, Level, Severity, source_column};
 use crate::lang::Lang;
-use crate::role::{RolePolicy, Shift, role_at};
+use crate::role::{RolePolicy, Shift, role_at, role_at_position};
 use crate::rules::{Build, Family, FileRule, Preset, RuleInfo, Settings, parse_options};
 
 const LOGOS_MIN_REPEATS: usize = 5;
@@ -85,9 +85,10 @@ impl FileRule for UniquePatchAnchors {
             return;
         }
         let min_repeats = self.effective_min_repeats(facts.lang);
-        let segments = kept_segments(facts.source);
+        let mut segments = kept_segments(facts.source);
+        mark_body_room(&mut segments, &facts.functions);
         for run in self.repeated_runs(&segments, min_repeats) {
-            self.report(facts, &segments, &run, min_repeats, out);
+            report(facts, &segments, &run, out);
         }
     }
 }
@@ -113,6 +114,8 @@ struct Entry<'s> {
     text: Cow<'s, str>,
     strong: bool,
     substantive: bool,
+    /// Kept lines of this segment, this one first, that one function body holds.
+    room: usize,
 }
 
 enum Starts {
@@ -132,6 +135,8 @@ impl Starts {
     }
 }
 
+/// A repeated block: `starts` are copies of `span` kept lines, each inside one function body,
+/// none overlapping another.
 struct Run {
     starts: Vec<Occ>,
     span: usize,
@@ -141,6 +146,7 @@ impl UniquePatchAnchors {
     fn repeated_windows(&self, segments: &[Vec<Entry<'_>>]) -> HashMap<Vec<usize>, Starts> {
         let mut interned: HashMap<&str, usize> = HashMap::new();
         let mut groups: HashMap<Vec<usize>, Starts> = HashMap::new();
+        let required_strong = self.window.min(MIN_STRONG_LINES);
         for (seg, entries) in segments.iter().enumerate() {
             if entries.len() < self.window {
                 continue;
@@ -167,7 +173,7 @@ impl UniquePatchAnchors {
                     kept += usize::from(entries[at + self.window - 1].substantive);
                     kept -= usize::from(entries[at - 1].substantive);
                 }
-                if strong < MIN_STRONG_LINES || kept == 0 {
+                if strong < required_strong || kept == 0 {
                     continue;
                 }
                 groups
@@ -193,88 +199,107 @@ impl UniquePatchAnchors {
         }
         repeated.sort_unstable_by_key(|starts| starts[0]);
         let mut runs = Vec::new();
-        for (index, group) in repeated.iter().enumerate() {
+        let mut chain = Vec::new();
+        for index in 0..repeated.len() {
             if continues_run(&repeated, index) {
                 continue;
             }
-            let mut lengths = vec![group.len()];
+            chain.clear();
+            chain.push(index);
             let mut current = index;
             while let Some(next) = group_starting_at(&repeated, shifted(repeated[current][0]))
                 .filter(|&next| slides_into(&repeated[current], &repeated[next]))
             {
-                lengths.push(repeated[next].len());
+                chain.push(next);
                 current = next;
             }
-            let first = group;
-            if let Some(run) = (1..=lengths.len()).rev().find_map(|windows| {
-                let span = self.window + windows - 1;
-                let survivors = &first[..lengths[windows - 1]];
-                (non_overlapping(survivors, span).len() >= min_repeats).then(|| Run {
-                    starts: survivors.to_vec(),
+            // The longest block of this run that enough copies hold inside a function body, the
+            // earliest on a tie. Lengthening a block only loses copies, so each offset only has
+            // to beat the best length so far.
+            let mut best = None;
+            let mut extra = 0;
+            for offset in 0..chain.len() {
+                while offset + extra < chain.len() {
+                    let span = self.window + extra;
+                    let copies = &repeated[chain[offset]][..repeated[chain[offset + extra]].len()];
+                    if body_copies(segments, copies, span).count() < min_repeats {
+                        break;
+                    }
+                    best = Some((copies, span));
+                    extra += 1;
+                }
+            }
+            if let Some((copies, span)) = best {
+                runs.push(Run {
+                    starts: body_copies(segments, copies, span).collect(),
                     span,
-                })
-            }) {
-                runs.push(run);
+                });
             }
         }
         runs
     }
+}
 
-    fn report(
-        &self,
-        facts: &FileFacts<'_>,
-        segments: &[Vec<Entry<'_>>],
-        run: &Run,
-        min_repeats: usize,
-        out: &mut Vec<Finding>,
-    ) {
-        let starts: Vec<u32> = non_overlapping(&run.starts, run.span)
-            .into_iter()
-            .filter(|occ| {
-                let first = segments[occ.seg][occ.at].line;
-                let last = segments[occ.seg][occ.at + run.span - 1].line;
-                body_contains(&facts.functions, first, last)
-            })
-            .map(|occ| segments[occ.seg][occ.at].line)
-            .collect();
-        if starts.len() < min_repeats {
-            return;
-        }
-        let Some(least_lowered) = starts
-            .iter()
-            .copied()
-            .min_by_key(|&line| Reverse(severity_at(facts, line)))
-        else {
-            return;
-        };
-        let lines = starts
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let message = format!(
-            "{} identical {}-line blocks (lines {lines})",
-            starts.len(),
-            run.span
-        );
-        out.push(Finding::at(
-            facts,
-            Pos {
-                line: least_lowered,
-                byte: 0,
-            },
-            INFO.id,
-            Severity::Minor,
-            message,
-            FIX.to_string(),
-        ));
-    }
+fn report(facts: &FileFacts<'_>, segments: &[Vec<Entry<'_>>], run: &Run, out: &mut Vec<Finding>) {
+    let starts: Vec<u32> = run
+        .starts
+        .iter()
+        .map(|occ| segments[occ.seg][occ.at].line)
+        .collect();
+    let Some(least_lowered) = starts
+        .iter()
+        .copied()
+        .min_by_key(|&line| Reverse(severity_at(facts, line)))
+    else {
+        return;
+    };
+    let lines = starts
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let message = format!(
+        "{} identical {}-line blocks (lines {lines})",
+        starts.len(),
+        run.span
+    );
+    out.push(Finding::at(
+        facts,
+        anchor(facts, least_lowered),
+        INFO.id,
+        Severity::Minor,
+        message,
+        FIX.to_string(),
+    ));
 }
 
 fn severity_at(facts: &FileFacts<'_>, line: u32) -> Option<Severity> {
     INFO.roles
         .shift(role_at(facts.role, &facts.regions, line))
         .apply(Severity::Minor)
+}
+
+/// Where a block starting on `line` is reported: column 1, unless column 1 has another role
+/// than the line's first code, as it does before an indented `#[test] fn`.
+fn anchor(facts: &FileFacts<'_>, line: u32) -> Pos {
+    let index = usize::try_from(line.saturating_sub(1)).unwrap_or(usize::MAX);
+    let start = facts.line_starts.get(index).copied().unwrap_or(0);
+    let rest = facts
+        .source
+        .get(usize::try_from(start).unwrap_or(usize::MAX)..)
+        .unwrap_or("");
+    let indent = u32::try_from(rest.len() - rest.trim_start().len()).unwrap_or(0);
+    let code = Pos {
+        line,
+        byte: start.saturating_add(indent),
+    };
+    let column = source_column(&facts.line_starts, facts.source, code);
+    let role_of = |column| role_at_position(facts.role, &facts.regions, line, column);
+    if role_of(column) == role_of(1) {
+        Pos { line, byte: 0 }
+    } else {
+        code
+    }
 }
 
 fn shifted(occ: Occ) -> Occ {
@@ -315,28 +340,44 @@ fn continues_run(repeated: &[Vec<Occ>], index: usize) -> bool {
         .is_some_and(|earlier| slides_into(&repeated[earlier], starts))
 }
 
-fn non_overlapping(starts: &[Occ], span: usize) -> Vec<Occ> {
-    let mut accepted = Vec::new();
-    let mut free_in = usize::MAX;
-    let mut next_free = 0;
-    for &occ in starts {
-        if occ.seg != free_in {
-            free_in = occ.seg;
-            next_free = 0;
+/// The copies, in `(seg, at)` order, whose `span` kept lines sit inside one function body and
+/// overlap no earlier accepted copy.
+fn body_copies(
+    segments: &[Vec<Entry<'_>>],
+    starts: &[Occ],
+    span: usize,
+) -> impl Iterator<Item = Occ> {
+    let mut free = Occ { seg: 0, at: 0 };
+    starts.iter().copied().filter(move |&occ| {
+        let accepted = occ >= free && span <= segments[occ.seg][occ.at].room;
+        if accepted {
+            free = Occ {
+                seg: occ.seg,
+                at: occ.at + span,
+            };
         }
-        if occ.at < next_free {
-            continue;
-        }
-        accepted.push(occ);
-        next_free = occ.at + span;
-    }
-    accepted
+        accepted
+    })
 }
 
-fn body_contains(functions: &[Function<'_>], first: u32, last: u32) -> bool {
-    functions
+fn mark_body_room(segments: &mut [Vec<Entry<'_>>], functions: &[Function<'_>]) {
+    let mut bodies: Vec<(u32, u32)> = functions
         .iter()
-        .any(|function| function.pos.line <= first && last <= function.end_line)
+        .map(|function| (function.pos.line, function.end_line))
+        .collect();
+    bodies.sort_unstable();
+    let mut bodies = bodies.into_iter().peekable();
+    // Segments hold ascending lines, so one sweep finds how far the bodies open at a line reach.
+    let mut reach = 0;
+    for entries in segments {
+        for at in 0..entries.len() {
+            let line = entries[at].line;
+            while let Some((_, end)) = bodies.next_if(|&(first, _)| first <= line) {
+                reach = reach.max(end);
+            }
+            entries[at].room = entries[at..].partition_point(|entry| entry.line <= reach);
+        }
+    }
 }
 
 fn kept_segments(source: &str) -> Vec<Vec<Entry<'_>>> {
@@ -359,6 +400,7 @@ fn kept_segments(source: &str) -> Vec<Vec<Entry<'_>>> {
                 text: normalized,
                 strong,
                 substantive,
+                room: 0,
             });
         }
     }

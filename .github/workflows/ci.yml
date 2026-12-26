@@ -141,14 +141,7 @@ jobs:
       - name: Require Rosetta for macOS x64 execution
         if: matrix.target == 'x86_64-apple-darwin'
         run: arch -x86_64 /usr/bin/true
-      - name: Add target unless preinstalled
-        run: |
-          target='${{ matrix.target }}'
-          found=
-          for d in "$HOME"/.rustup/toolchains/*/lib/rustlib/"$target"; do
-            [ -d "$d" ] && found=1 && break
-          done
-          [ -n "$found" ] || rustup target add "$target"
+      - run: rustup target add ${{ matrix.target }}
       - name: Preserve vendor dependency fingerprints
         id: vendor
         run: TZ=UTC find vendor -exec touch -t 200001010000 {} +

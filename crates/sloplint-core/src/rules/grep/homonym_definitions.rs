@@ -138,7 +138,9 @@ fn add_definitions<'a>(
     }
     let package = facts.package.as_str();
     for site in &facts.definitions {
-        if INFO.roles.eligible(facts.role, &facts.regions, site.line)
+        if INFO
+            .roles
+            .eligible_at(facts.role, &facts.regions, site.line, site.column)
             && let Some((_, _, name)) = reported.get(&key(facts.lang, package, &site.name))
         {
             flat.push((
@@ -197,7 +199,12 @@ impl HomonymDefinitions {
                     let package = facts.package.as_str();
                     for site in &facts.definitions {
                         if self.allowed(facts.lang, &site.name)
-                            || !INFO.roles.eligible(facts.role, &facts.regions, site.line)
+                            || !INFO.roles.eligible_at(
+                                facts.role,
+                                &facts.regions,
+                                site.line,
+                                site.column,
+                            )
                         {
                             continue;
                         }

@@ -389,6 +389,7 @@ fn query_rule(language: &str, query: &str) -> CustomRuleSpec {
     CustomRuleSpec {
         id: format!("custom/{language}-hit"),
         language: language.to_string(),
+        grammar: None,
         severity: Severity::Minor,
         confidence: Confidence::Medium,
         message: "hit".to_string(),
@@ -418,10 +419,7 @@ fn a_stray_token_keeps_the_declaration_on_its_row() {
         [("after", 1)],
         "the declaration beside the stray token survives"
     );
-    assert!(
-        analysis.tainted.contains(1),
-        "the stray token row is marked"
-    );
+    assert!(!analysis.tainted.contains(1), "a separator truncates nothing");
     assert!(
         !analysis.tainted.contains(2),
         "the declaration body is not blanked"
@@ -432,6 +430,132 @@ fn a_stray_token_keeps_the_declaration_on_its_row() {
         .map(|hit| hit.pos.line)
         .collect();
     assert_eq!(hits, [2], "the body stays available to rules");
+}
+
+fn query_hits<'s>(analysis: &Analysis<'s>) -> Vec<(u32, &'s str)> {
+    analysis
+        .custom_hits
+        .iter()
+        .map(|hit| (hit.pos.line, hit.captures[0].1))
+        .collect()
+}
+
+#[test]
+fn custom_captures_skip_leaves_the_normalizer_wrote() {
+    const NAME: &str = "(let name: (identifier) @match)";
+    let pipes =
+        "example (h : (True ∨ True) ∧ True) : True := by\n  obtain ⟨a | a, b⟩ := h\n  · exact a\n";
+    let cases = [
+        ("def pick : Nat := let := 4; this\n", NAME, &[][..]),
+        ("def pick : Nat := let x := 4; x\n", NAME, &["x"][..]),
+        (
+            "def pick : Nat := let := 4; let x := this; x\n",
+            NAME,
+            &["x"],
+        ),
+        (
+            "def pick : Nat := letI := 4; let x := this; x\n",
+            NAME,
+            &["x"],
+        ),
+        (
+            "def pick : Nat := let : Nat := 4; let x := this; x\n",
+            NAME,
+            &["x"],
+        ),
+        (
+            "def pick : Nat := let := 4; this\n",
+            "(let name: (identifier) @name) @match",
+            &[],
+        ),
+        (
+            "def pick : Nat := let := 4; this\n",
+            "(let) @match",
+            &["let := 4; this"],
+        ),
+        ("def pick : Nat := let := 4; this\n", "\":=\" @match", &[":="]),
+        (pipes, "\",\" @match", &[","]),
+    ];
+    let mut found = Vec::new();
+    let mut expected = Vec::new();
+    for (source, query, texts) in cases {
+        let rules = CustomRules::compile(&[query_rule("lean", query)]).expect("query compiles");
+        let input = FileInput {
+            lang: Lang::Lean,
+            path: "src/recovery.lean",
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &rules);
+        assert!(analysis.parse_error.is_none(), "{source}");
+        let hits: Vec<String> = query_hits(&analysis)
+            .into_iter()
+            .map(|(_, text)| text.to_string())
+            .collect();
+        found.push((source, query, hits));
+        expected.push((
+            source,
+            query,
+            texts.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ));
+    }
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn rewritten_captures_do_not_consume_the_hit_budget() {
+    let mut source = "def pick : Nat := let := 4; this\n".repeat(1_100);
+    source.push_str("def last : Nat := let x := 4; x\n");
+    let rules = CustomRules::compile(&[query_rule("lean", "(let name: (identifier) @match)")])
+        .expect("query compiles");
+    let input = FileInput {
+        lang: Lang::Lean,
+        path: "src/recovery.lean",
+        source: &source,
+        role: CodeRole::Library,
+    };
+    let analysis = analyze(&mut Parsers::new(), &input, &rules);
+    assert_eq!(query_hits(&analysis), [(1_101, "x")]);
+    assert!(
+        analysis.custom_capped.is_empty(),
+        "{:?}",
+        analysis.custom_capped
+    );
+}
+
+#[test]
+fn stray_tokens_keep_healthy_declarations_and_taint_severed_tails() {
+    let rules = CustomRules::compile(&[query_rule("lean", "(declaration) @match")])
+        .expect("query compiles");
+    let cases = [
+        ("; def after : True := by\n  sorry\n", &[1][..]),
+        (";\ndef after : True := by\n  sorry\n", &[2][..]),
+        (") def after : True := trivial\n", &[1]),
+        ("def after : True := trivial ;\n", &[1]),
+        ("def after : True :=\n  trivial ;\ndef b : Nat := 1\n", &[1, 3]),
+        ("def after : True := trivial\n  ;\ndef b : Nat := 1\n", &[1, 3]),
+        ("def a : Nat := 1 + ;\ndef b : Nat := 2\n", &[2]),
+    ];
+    let mut found = Vec::new();
+    let mut expected = Vec::new();
+    for (source, lines) in cases {
+        let input = FileInput {
+            lang: Lang::Lean,
+            path: "src/recovery.lean",
+            source,
+            role: CodeRole::Library,
+        };
+        let analysis = analyze(&mut Parsers::new(), &input, &rules);
+        assert!(analysis.partial && analysis.parse_error.is_some(), "{source}");
+        let untainted: Vec<u32> = query_hits(&analysis)
+            .into_iter()
+            .map(|(line, _)| line)
+            .filter(|&line| !analysis.tainted.contains(line))
+            .collect();
+        found.push((source, untainted));
+        expected.push((source, lines.to_vec()));
+    }
+    assert_eq!(found, expected);
 }
 
 #[test]

@@ -1,0 +1,2 @@
+src/sync.ts:1 info complexity/function-length
+src/sync.ts:84 info complexity/function-length

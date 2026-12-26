@@ -77,8 +77,8 @@ fn baseline_corruption_fails_closed_with_exit_2() {
     corrupt(&root, "no findings key", r#"{"version":1}"#, bad);
     corrupt(&root, "no fingerprint", partial, bad);
     corrupt(&root, "v0", &baseline_doc("0", &real, ""), "version 0");
-    corrupt(&root, "v2", &baseline_doc("2", &real, ""), "version 2");
-    assert_cli_failure(&root, &RATCHET, 2, &["version 2"]);
+    corrupt(&root, "v3", &baseline_doc("3", &real, ""), "version 3");
+    assert_cli_failure(&root, &RATCHET, 2, &["version 3"]);
     put(&root, BASELINE, &baseline_doc("1", "", ""));
     let open = run_ok(&ratchet(&root));
     assert_eq!(tally(&open), (n, 0, 0), "version 1 with no entries");
@@ -102,7 +102,10 @@ fn baseline_duplicates_unknown_rules_and_extra_fields() {
     let stale = gate(baseline_doc("1", &format!("{real},{unknown}"), ""));
     assert_eq!(tally(&stale), (0, n, 1), "unknown rule is stale");
     let execution = execute(&ratchet(&root)).unwrap_or_else(|e| panic!("execute: {e}"));
-    assert!(!execution.failed, "stale entries must not fail the gate");
+    assert!(
+        !execution.decision.failed,
+        "stale entries must not fail the gate"
+    );
     let noted = real.replace('}', r#","note":"hand edit"}"#);
     let extra = gate(baseline_doc("1", &noted, r#","generator":"hand","x":[1]"#));
     assert_eq!(tally(&extra), (0, n, 0), "extra fields are ignored");

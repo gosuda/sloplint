@@ -6,7 +6,7 @@
 //! directly: that case plants its link with `symlink(2)` on unix and `symlink_file` on Windows,
 //! where an account without the link privilege skips unless SLOPLINT_REQUIRE_FS_CAPS demands
 //! the capability. A unix socket at a source path cannot be opened at all, so its refusal is
-//! pinned too.
+//! pinned too; its fixture bind may skip only on a recognized setup denial.
 
 use std::path::{Path, PathBuf};
 
@@ -58,6 +58,42 @@ fn skip_unless_fs_caps_required(context: &str, error: &std::io::Error) {
         panic!("SLOPLINT_REQUIRE_FS_CAPS is set but the capability is missing: {context}: {error}");
     }
     eprintln!("SKIP (capability unavailable) {context}: {error}");
+}
+
+/// Whether a `bind` failure is a recognized setup restriction rather than a
+/// defect: the sandbox refused the operation (`EPERM`/`EACCES`) or the platform
+/// reports no unix-socket support (`EOPNOTSUPP`/`ENOSYS`). Every other errno
+/// still surfaces as a test failure.
+#[cfg(unix)]
+fn socket_bind_restricted(error: &std::io::Error) -> bool {
+    match error.raw_os_error() {
+        Some(libc::EPERM) | Some(libc::EACCES) => true,
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        Some(libc::EOPNOTSUPP) | Some(libc::ENOSYS) => true,
+        _ => error.kind() == std::io::ErrorKind::PermissionDenied,
+    }
+}
+
+/// Binds the socket fixture at `dir/sock.rs`: returns `None` only when
+/// `SLOPLINT_REQUIRE_FS_CAPS` is unset and the bind failure is a recognized
+/// setup restriction (the bind-outcome decision `fileio.rs` unit-tests as
+/// `socket_bind_outcome_permitted`/`socket_bind_outcome_required`); any other
+/// error panics, as does every bind failure when the environment variable
+/// demands the capability.
+#[cfg(unix)]
+fn bind_socket_fixture(dir: &Path) -> Option<std::os::unix::net::UnixListener> {
+    match std::os::unix::net::UnixListener::bind(dir.join("sock.rs")) {
+        Ok(listener) => Some(listener),
+        Err(e)
+            if !std::env::var_os("SLOPLINT_REQUIRE_FS_CAPS")
+                .is_some_and(|value| !value.is_empty())
+                && socket_bind_restricted(&e) =>
+        {
+            eprintln!("SKIP (capability unavailable) bind unix socket fixture: {e}");
+            None
+        }
+        Err(e) => panic!("bind socket fixture: {e}"),
+    }
 }
 
 /// Plants a file symlink at `link` pointing to `target`; Windows needs a link privilege
@@ -186,15 +222,24 @@ fn read_source_refuses_a_symlink_to_outside_content_and_reads_a_regular_file() {
 }
 
 /// A unix socket at a source path cannot be opened at all (`ENXIO`); the read must count it
-/// as the non-regular refusal instead of surfacing the raw open error.
+/// as the non-regular refusal instead of surfacing the raw open error. The regular
+/// file is read before the fixture bind, so the control runs in every Unix case; only
+/// the socket fixture may skip on a recognized setup denial.
 #[cfg(unix)]
 #[test]
 fn read_source_refuses_a_socket_instead_of_failing_with_its_open_error() {
-    use std::os::unix::net::UnixListener;
     let (_tmp, root) = project();
-    let listener =
-        UnixListener::bind(root.join("sock.rs")).unwrap_or_else(|e| panic!("bind socket: {e}"));
+    put(&root, "sample.rs", "pub fn sample() {}\n");
+    let regular = sloplint::read_source(&root.join("sample.rs"), 4096)
+        .unwrap_or_else(|e| panic!("a regular source must still be read: {e}"));
+    assert_eq!(
+        regular, "pub fn sample() {}\n",
+        "the regular file must be read in full"
+    );
 
+    let Some(listener) = bind_socket_fixture(&root) else {
+        return;
+    };
     let error = sloplint::read_source(&root.join("sock.rs"), 4096)
         .expect_err("read_source must refuse a socket, not read it or fail as a raw open");
     let message = error.to_string();

@@ -2,12 +2,13 @@ mod entered;
 mod flow;
 
 use sloplint_core::facts::FileFacts;
-use sloplint_core::finding::line_starts;
+use sloplint_core::finding::{line_identity_index, line_starts};
 use sloplint_core::lang::Lang;
 use sloplint_core::role::{CodeRole, RoleRegion};
 use sloplint_core::suppress::CommentText;
 use tree_sitter::Node;
 
+use crate::emit::Columns;
 use crate::hooks::{
     ChainRoots, Container, Cx, FileNameSets, LangHooks, MemberStates, narrow, pos_of,
 };
@@ -53,6 +54,7 @@ impl LangSpec {
             lang: self.lang,
             collect_facts,
             facts: empty_facts(input, self.lang),
+            columns: Columns::default(),
             function_references: Vec::new(),
             comments: Vec::new(),
             fn_stack: Vec::new(),
@@ -82,13 +84,17 @@ impl LangSpec {
 
 /// The `lang` field is the grammar that produced the facts.
 pub(crate) fn empty_facts<'s>(input: &crate::FileInput<'s>, lang: Lang) -> FileFacts<'s> {
+    let starts = line_starts(input.source);
+    let identities = line_identity_index(&starts, input.source);
     FileFacts {
         lang,
         path: input.path,
         closure_scopes: Vec::new(),
         function_symbols: Default::default(),
         source: input.source,
-        line_starts: line_starts(input.source),
+        line_starts: starts,
+        line_identities: identities,
+        field_copy_origins: Default::default(),
         role: input.role,
         regions: Vec::new(),
         line_count: line_count(input.source),
@@ -127,6 +133,7 @@ pub(crate) struct WalkState<'s, 'a, 't> {
     pub lang: Lang,
     pub collect_facts: bool,
     pub facts: FileFacts<'s>,
+    pub columns: Columns,
     pub function_references: Vec<sloplint_core::facts::FunctionReference<'s>>,
     pub comments: Vec<CommentText<'s>>,
     pub fn_stack: Vec<FnFrame<'s>>,
@@ -266,8 +273,9 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
         let in_function = !self.fn_stack.is_empty();
         if let Some(frame) = self.fn_stack.last_mut() {
             for &name in &names {
-                frame.shadow.register(name, parent);
-                frame.only.register(name, parent);
+                let order = frame.take_order();
+                frame.shadow.register(name, parent, order);
+                frame.only.register(name, parent, order);
             }
         }
         if node.kind() == "catch_clause"
@@ -427,19 +435,7 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             self.publish_piece(node);
         }
         self.publish_deferred(node);
-        let end_line = node.end_position().row as u32 + 1;
-        if let Some(frame) = self.fn_stack.last_mut() {
-            for binding in frame.release(self.depth) {
-                let binding = &mut self.facts.bindings[binding];
-                binding.end_line = end_line;
-                let start = match &binding.visibility_bytes {
-                    Some(range) => range.start,
-                    None if self.lang.namespace() == Lang::JavaScript => narrow(node.start_byte()),
-                    None => binding.pos.byte,
-                };
-                binding.visibility_bytes = Some(start..narrow(node.end_byte()));
-            }
-        }
+        self.close_scope(self.depth, node);
         while let Some(&(mark_node, mark)) = self.marks.last() {
             if mark_node != id {
                 break;
@@ -447,6 +443,7 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
             self.marks.pop();
             self.apply_mark(mark);
         }
+        self.apply_match_step(node);
     }
 
     fn publish_deferred(&mut self, node: Node<'_>) {
@@ -564,6 +561,9 @@ impl<'s, 'a, 't> WalkState<'s, 'a, 't> {
     }
 
     pub(crate) fn push_region(&mut self, region: RoleRegion) {
+        let region = self
+            .columns
+            .characters(self.src, &self.facts.line_starts, region);
         self.facts.regions.push(region);
     }
 

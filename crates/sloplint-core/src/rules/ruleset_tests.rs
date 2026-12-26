@@ -122,13 +122,14 @@ fn world_findings_shift_by_file_role() {
 }
 
 #[test]
-fn nesting_drops_only_for_the_same_function_after_suppression() {
+fn overlapping_depth_collapses_to_one_identity_per_site() {
     let source = "fn reconcile_ledger() {}\n";
     let facts = FileFacts {
         lang: Lang::Rust,
         path: "src/ledger.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role: CodeRole::Library,
         regions: Vec::new(),
         line_count: 1,
@@ -176,6 +177,7 @@ fn nesting_drops_only_for_the_same_function_after_suppression() {
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
@@ -201,9 +203,9 @@ fn nesting_drops_only_for_the_same_function_after_suppression() {
             .filter(|f| f.rule.as_ref() == "complexity/nesting-depth")
             .count(),
         1,
-        "the cached output keeps the nesting finding beside it"
+        "the cached output keeps the nesting identity beside it"
     );
-    rules.drop_shadowed_nesting(&mut found);
+    rules.collapse_overlapping_depth(&mut found);
     assert!(
         found
             .iter()
@@ -214,10 +216,10 @@ fn nesting_drops_only_for_the_same_function_after_suppression() {
         found
             .iter()
             .all(|f| f.rule.as_ref() != "complexity/nesting-depth"),
-        "nesting stays silent on the function cognitive flags"
+        "display keeps one identity for the flagged function"
     );
     let mut cousins = nesting_pair(1, 3, 20);
-    rules.drop_shadowed_nesting(&mut cousins);
+    rules.collapse_overlapping_depth(&mut cousins);
     assert_eq!(
         cousins.len(),
         2,
@@ -231,13 +233,92 @@ fn nesting_drops_only_for_the_same_function_after_suppression() {
     )
     .expect("the catalog rules resolve");
     let mut kept = rules.check_file(&facts);
-    filtered.drop_shadowed_nesting(&mut kept);
+    filtered.collapse_overlapping_depth(&mut kept);
     assert_eq!(
         kept.iter()
             .filter(|f| f.rule.as_ref() == "complexity/nesting-depth")
             .count(),
         1,
         "a run that does not select cognitive keeps nesting"
+    );
+}
+
+fn depth_finding(rule: &str, severity: Severity, confidence: Confidence) -> Finding {
+    let mut finding = Finding::at_file(
+        "src/ledger.rs",
+        rule,
+        severity,
+        "m".to_string(),
+        "f".to_string(),
+    );
+    finding.line = 1;
+    finding.column = 1;
+    finding.confidence = confidence;
+    finding.file_wide = false;
+    finding
+}
+
+#[test]
+fn overlapping_depth_keeps_the_strongest_and_prefers_cognitive_on_ties() {
+    let rules = strict_rules();
+    let remaining = |nesting_severity: Severity,
+                     nesting_confidence: Confidence,
+                     cognitive_severity: Severity,
+                     cognitive_confidence: Confidence|
+     -> Vec<String> {
+        let mut found = vec![
+            depth_finding(
+                "complexity/nesting-depth",
+                nesting_severity,
+                nesting_confidence,
+            ),
+            depth_finding(
+                "complexity/cognitive-depth",
+                cognitive_severity,
+                cognitive_confidence,
+            ),
+        ];
+        rules.collapse_overlapping_depth(&mut found);
+        found
+            .iter()
+            .map(|finding| finding.rule.to_string())
+            .collect()
+    };
+    assert_eq!(
+        remaining(
+            Severity::Major,
+            Confidence::Medium,
+            Severity::Info,
+            Confidence::High,
+        ),
+        vec!["complexity/nesting-depth".to_string()]
+    );
+    assert_eq!(
+        remaining(
+            Severity::Info,
+            Confidence::High,
+            Severity::Major,
+            Confidence::Low,
+        ),
+        vec!["complexity/cognitive-depth".to_string()]
+    );
+    assert_eq!(
+        remaining(
+            Severity::Major,
+            Confidence::High,
+            Severity::Major,
+            Confidence::Low,
+        ),
+        vec!["complexity/nesting-depth".to_string()]
+    );
+    assert_eq!(
+        remaining(
+            Severity::Major,
+            Confidence::Medium,
+            Severity::Major,
+            Confidence::Medium,
+        ),
+        vec!["complexity/cognitive-depth".to_string()]
     );
 }
 
@@ -271,6 +352,7 @@ fn oversized_facts(source: &str, role: CodeRole, regions: Vec<RoleRegion>) -> Fi
         path: "src/ledger.rs",
         source,
         line_starts: line_starts(source),
+        line_identities: std::collections::HashMap::new(),
         role,
         regions,
         line_count: u32::try_from(source.lines().count()).expect("lines fit u32"),
@@ -290,6 +372,7 @@ fn oversized_facts(source: &str, role: CodeRole, regions: Vec<RoleRegion>) -> Fi
         blocking_sleeps: Vec::new(),
         assertions: vec![],
         field_copies: vec![],
+        field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: vec![],
         ambient: vec![],
         body_comments: vec![],
@@ -322,7 +405,9 @@ fn file_budget_survives_a_leading_test_region() {
         CodeRole::Library,
         vec![RoleRegion {
             start_line: 1,
+            start_column: 1,
             end_line: 3,
+            end_column: u32::MAX,
             role: CodeRole::Test,
         }],
     );
@@ -364,7 +449,9 @@ fn barrel_finding_survives_a_leading_test_region() {
     library.lang = Lang::TypeScript;
     library.regions = vec![RoleRegion {
         start_line: 1,
+        start_column: 1,
         end_line: 3,
+        end_column: u32::MAX,
         role: CodeRole::Test,
     }];
     library.barrel = Some(vec![vec!["src/prelude.ts".to_string()]]);
@@ -431,7 +518,9 @@ fn fan_out_severity(role: CodeRole, regions: Vec<RoleRegion>) -> Option<Severity
 fn import_fan_out_is_graded_by_the_role_of_the_file() {
     let leading_test = vec![RoleRegion {
         start_line: 1,
+        start_column: 1,
         end_line: 1,
+        end_column: u32::MAX,
         role: CodeRole::Test,
     }];
     let plain = fan_out_severity(CodeRole::Library, Vec::new());

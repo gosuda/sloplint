@@ -550,3 +550,31 @@ fn narration_requires_a_real_comment_and_operation_without_an_added_reason() {
         &[("boot.ts", 10, NOISE)],
     );
 }
+
+#[test]
+fn narration_requires_the_whole_php_return_across_comments_and_indexes() {
+    let source = "<?php
+function read($token, $size) {
+    // Return token
+    return token();
+    // Return token
+    return token()
+        + $size;
+    // Return token
+    return token() + $size;
+    // Return token
+    return token()
+        // Include the frame header.
+        + $size;
+    // Return token
+    return token()
+        [0];
+    // Return token
+    return $token;
+}";
+    assert_findings(
+        Strictness::Strict,
+        &[("read.php", source)],
+        &[("read.php", 3, NOISE), ("read.php", 17, NOISE)],
+    );
+}
