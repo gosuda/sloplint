@@ -36,6 +36,7 @@ $env:SLOPLINT_NO_MODIFY_PATH = '1'
 $env:SLOPLINT_INSTALL_DIR = Join-Path $root 'destination'
 $env:SLOPLINT_BASE_URL = 'https://example.invalid/test'
 $asset = 'sloplint-v1.2.3-x86_64-pc-windows-msvc.zip'
+$checksumLine = ''
 $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
 $digest = '0' * 64
 
@@ -43,7 +44,7 @@ function Invoke-WebRequest {
     param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile)
     $url = "$env:SLOPLINT_BASE_URL/releases/download/v1.2.3/$asset"
     if ($Uri -eq $url) { Copy-Item $fixtureZip $OutFile }
-    elseif ($Uri -eq "$url.sha256") { Set-Content -Path $OutFile -Value "$digest  $asset" -Encoding ascii }
+    elseif ($Uri -eq "$url.sha256") { Set-Content -Path $OutFile -Value $checksumLine -Encoding ascii }
     else { throw "Unexpected release URL: $Uri" }
 }
 
@@ -52,7 +53,8 @@ function Set-Release([string]$Binary) {
     Copy-Item $Binary (Join-Path $root 'sloplint.exe') -Force
     if (Test-Path $fixtureZip) { Remove-Item $fixtureZip }
     Compress-Archive -Path (Join-Path $root 'sloplint.exe') -DestinationPath $fixtureZip
-    $script:digest = (Get-FileHash $fixtureZip).Hash
+    $script:digest = (Get-FileHash $fixtureZip).Hash.ToLowerInvariant()
+    $script:checksumLine = "$($script:digest)  $asset"
 }
 
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -64,7 +66,7 @@ try {
     $destination = Join-Path $env:SLOPLINT_INSTALL_DIR 'sloplint.exe'
 
     Set-Release $good
-    $digest = '0' * 64
+    $checksumLine = "$('0' * 64)  $asset"
     try {
         & $installer
         throw 'Installer accepted an invalid checksum'
@@ -72,6 +74,26 @@ try {
         if ($_.Exception.Message -notlike 'checksum mismatch*') { throw }
     }
     if (Test-Path $destination) { throw 'Installer wrote an unverified file' }
+
+    Set-Release $good
+    $checksumLine = 'not-a-sha256'
+    try {
+        & $installer
+        throw 'Installer accepted a malformed checksum file'
+    } catch {
+        if ($_.Exception.Message -notlike 'invalid checksum format*') { throw }
+    }
+    if (Test-Path $destination) { throw 'Installer wrote a file from a malformed checksum' }
+
+    Set-Release $good
+    $checksumLine = "$digest  wrong-archive.zip"
+    try {
+        & $installer
+        throw 'Installer accepted a checksum naming another archive'
+    } catch {
+        if ($_.Exception.Message -notlike "*names 'wrong-archive.zip'*") { throw }
+    }
+    if (Test-Path $destination) { throw 'Installer wrote a file from a wrong-name checksum' }
 
     Set-Release $good
     & $installer
@@ -89,6 +111,10 @@ try {
     }
     if ((Get-FileHash $destination).Hash -ne $before) {
         throw 'Wrong-version binary replaced the previous file'
+    }
+    $leftovers = @(Get-ChildItem -Force -Path $env:SLOPLINT_INSTALL_DIR | Where-Object { $_.Name -ne 'sloplint.exe' })
+    if ($leftovers.Count -ne 0) {
+        throw "Failed staging left files behind: $($leftovers.Name -join ', ')"
     }
 
     Remove-Item -Force $destination

@@ -7,7 +7,6 @@ use crate::rules::slop::comments;
 use crate::rules::{
     Build, EmptyOptions, Family, FileRule, Preset, RuleInfo, Settings, parse_options,
 };
-use crate::suppress;
 
 pub(crate) const INFO: RuleInfo = RuleInfo {
     id: "agent/unexplained-suppression",
@@ -89,51 +88,85 @@ enum Outcome<'s> {
 
 fn scan_comment<'s>(lang: Lang, comment: &BodyComment<'s>) -> Outcome<'s> {
     let raw = comment.text;
-    let block = raw.trim_start().starts_with("/*");
-    if (comment.pos.line == 1 && raw.trim_start().starts_with("#!"))
-        || (block && comments::eslint_comment(raw))
+    let trimmed = raw.trim_start();
+    let is_block = trimmed.starts_with("/*");
+    let eslint_block = comments::is_eslint_block_opener(raw);
+    if (comment.pos.line == 1 && trimmed.starts_with("#!"))
+        || (eslint_block && comments::eslint_comment(raw))
     {
         return Outcome::Unexplained(None);
     }
+    let lines: Vec<&str> = comments::lines(raw).collect();
+    let block_lines = is_block.then_some(lines.as_slice());
     let mut first = None;
     let mut pending = None;
-    for line in comments::lines(raw) {
-        if scan_line(lang, line, block, &mut first, &mut pending) {
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        index += 1;
+        if let Some(found) = suppression(lang, line) {
+            first = first.or(Some(found.name));
+            pending = found.pending;
+            if let Some(tail) = found.reason
+                && eval_reason(lang, tail, block_lines, &mut index, reasons)
+            {
+                return Outcome::Explained;
+            }
+            continue;
+        }
+        let Some(unfinished) = pending else {
+            let check = if eslint_block && first.is_none() {
+                standalone_reasons
+            } else {
+                reasons
+            };
+            if eval_reason(lang, line, block_lines, &mut index, check) {
+                return Outcome::Explained;
+            }
+            continue;
+        };
+        let Some(tail) = unfinished.split(line) else {
+            continue;
+        };
+        pending = None;
+        if eval_reason(lang, tail, block_lines, &mut index, reasons) {
             return Outcome::Explained;
         }
     }
     Outcome::Unexplained(first)
 }
 
-fn scan_line<'s>(
+fn eval_reason(
     lang: Lang,
-    line: &'s str,
-    block: bool,
-    first: &mut Option<&'s str>,
-    pending: &mut Option<Pending>,
+    head: &str,
+    block_lines: Option<&[&str]>,
+    index: &mut usize,
+    check: fn(&str) -> bool,
 ) -> bool {
-    if let Some(found) = suppression(lang, line) {
-        *first = first.or(Some(found.name));
-        *pending = found.pending;
-        return found.reason;
+    let Some(lines) =
+        block_lines.filter(|lines| comments::starts_with_eslint(head) && *index < lines.len())
+    else {
+        return check(head);
+    };
+    let mut combined = head.trim().to_owned();
+    while *index < lines.len() {
+        let next = lines[*index];
+        if suppression(lang, next).is_some()
+            || comments::starts_with_eslint(next)
+            || comments::directive_line(next)
+        {
+            break;
+        }
+        combined.push(' ');
+        combined.push_str(next.trim());
+        *index += 1;
     }
-    let Some(unfinished) = *pending else {
-        return if block && first.is_none() {
-            standalone_reasons(line)
-        } else {
-            reasons(line)
-        };
-    };
-    let Some(tail) = unfinished.split(line) else {
-        return false;
-    };
-    *pending = None;
-    reasons(tail)
+    check(&combined)
 }
 
 struct Suppression<'s> {
     name: &'s str,
-    reason: bool,
+    reason: Option<&'s str>,
     pending: Option<Pending>,
 }
 
@@ -196,7 +229,7 @@ fn suppression(lang: Lang, line: &str) -> Option<Suppression<'_>> {
     };
     Some(Suppression {
         name: &text[..name.len() + command],
-        reason: reason.is_some_and(reasons),
+        reason,
         pending,
     })
 }
@@ -325,7 +358,8 @@ fn shell_token_spans(text: &str) -> Vec<(usize, usize)> {
             } else if byte.is_ascii_whitespace() {
                 break;
             } else if byte == b'\\' && quote != Some(b'\'') {
-                index = (index + 2).min(bytes.len());
+                let escaped = text[index + 1..].chars().next().map_or(0, char::len_utf8);
+                index += 1 + escaped;
                 continue;
             } else if matches!(byte, b'\'' | b'"') {
                 quote = Some(byte);
@@ -379,51 +413,16 @@ fn standalone_reasons(text: &str) -> bool {
 
 fn reasons_with(text: &str, is_directive: fn(&str) -> bool) -> bool {
     let text = text.trim();
-    worded(text)
-        && !text.starts_with("!/")
-        && !text.starts_with("! /")
-        && !waiver_marker(text)
-        && !is_directive(text)
-}
-
-fn waiver_marker(text: &str) -> bool {
-    text.match_indices(suppress::MARKER).any(|(start, _)| {
-        if start > 0 && is_ident(text.as_bytes()[start - 1]) {
-            return false;
-        }
-        let tail = &text[start..];
-        if tail.starts_with("sloplint-allow-file") {
-            return true;
-        }
-        tail.as_bytes()[suppress::MARKER.len()..]
-            .first()
-            .is_none_or(|&byte| !is_ident(byte) && byte != b'-')
-    })
-}
-
-fn is_ident(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-/// Three letters in a row, or any letter outside ASCII. A template slot such as `<explanation>` is not a word.
-fn worded(text: &str) -> bool {
-    text.split_whitespace()
-        .filter(|token| !(token.starts_with('<') && token.ends_with('>')))
-        .any(|token| {
-            let mut letters = 0;
-            token.chars().any(|c| {
-                letters = if c.is_alphabetic() { letters + 1 } else { 0 };
-                letters == 3 || (c.is_alphabetic() && !c.is_ascii())
-            })
-        })
+    comments::reason_prose(text) && !is_directive(text)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::slop::comments::worded;
 
     fn reason(lang: Lang, line: &str) -> Option<bool> {
-        suppression(lang, line).map(|found| found.reason)
+        suppression(lang, line).map(|found| found.reason.is_some_and(reasons))
     }
 
     fn name(lang: Lang, line: &str) -> Option<&str> {
@@ -462,6 +461,12 @@ mod tests {
             "eslint-disable",
             "eslint-disable-next-line no-console, no-alert",
             "eslint-disable-next-line @typescript-eslint/no-explicit-any",
+            "eslint-disable-next-line no-console -- eslint no-console: off",
+            "eslint-disable-next-line no-console -- eslint no-console: \"off\"",
+            "eslint-disable-next-line no-console -- eslint { \"no-console\": 0 }",
+            "eslint-disable-next-line no-console -- eslint no-console: off -- TS2345",
+            "eslint-disable-next-line no-console -- eslint no-console: off -- @ts-ignore",
+            "eslint-disable-next-line no-console -- eslint no-console: off -- eslint no-alert: warn",
             "biome-ignore lint/suspicious/noExplicitAny: <explanation>",
             "biome-ignore lint/suspicious/noExplicitAny",
             "noinspection unchecked",
@@ -482,6 +487,7 @@ mod tests {
             "shellcheck shell=bash disable=SC2086",
             "shellcheck source='my file' disable=SC2086",
             "shellcheck source-path=\"my dir\" disable=SC2086",
+            "shellcheck source=caf\\é disable=SC2086",
         ] {
             assert_eq!(reason(Lang::TypeScript, line), Some(false), "{line}");
         }
@@ -628,6 +634,11 @@ mod tests {
         for raw in [
             "/* eslint-disable no-alert,\n   no-console */",
             "/*\n * eslint-disable\n *   no-alert,\n *   no-console\n */",
+            "/* eslint-disable no-console --\n   eslint no-console: off */",
+            "/* eslint-disable no-console --\n   eslint\n   no-console: \"off\" */",
+            "/* eslint-disable no-console -- eslint\n   no-console: off */",
+            "/* eslint-disable no-console --\n   eslint no-console:\n   \"off\" */",
+            "/* eslint-disable no-console --\n   eslint no-console: \"off\"\n   eslint no-alert: \"off\" */",
             "/* biome-ignore\n *   lint/suspicious/noExplicitAny */",
             "/* NOLINTNEXTLINE(\n *   bugprone-branch-clone) */",
         ] {
@@ -684,12 +695,14 @@ mod tests {
             "// eslint crashes",
             "// eslint v9.0: error -- the browser injects this global",
             "// eslint \"window is not defined\": error -- the browser injects this global",
+            "/** eslint v9.0: error -- the browser injects this global */",
+            "/**\n * eslint v9.0: error --\n *   the browser injects this global\n */",
             "/* eslint\n   crashes on generated bindings */",
             "/* eslint v8\n   cannot see the host globals */",
             "/* eslint crashes -- generated bindings confuse its parser */",
             "/* eslint expected: \"off\" actual: \"error\" */",
         ] {
-            let run = [comment(first, 1), comment("// @ts-ignore", 3)];
+            let run = [comment(first, 1), comment("// @ts-ignore", 5)];
             assert!(
                 unexplained(Lang::TypeScript, &run).is_none(),
                 "{first} explains the neighboring suppression"
@@ -701,6 +714,9 @@ mod tests {
     fn an_eslint_configuration_does_not_explain_a_neighbor() {
         for raw in [
             "// eslint",
+            "// eslint no-console: \"off\"",
+            "/** eslint no-console: \"off\" */",
+            "/**\n * eslint\n *   no-console: \"off\"\n */",
             "/* eslint no-console : \"off\" */",
             "/* eslint no-console: [\"WARN\"] */",
             "/* eslint v2: off */",
@@ -715,7 +731,7 @@ mod tests {
             "/* eslint\n   no-console: \"off\" */",
             "/* eslint no-console:\n   \"off\" */",
         ] {
-            let run = [comment(raw, 1), comment("// @ts-ignore", 3)];
+            let run = [comment(raw, 1), comment("// @ts-ignore", 5)];
             assert!(
                 unexplained(Lang::TypeScript, &run).is_some(),
                 "{raw} is configuration, not an explanation"
@@ -748,8 +764,14 @@ mod tests {
     }
 
     #[test]
-    fn shell_tokens_do_not_overrun_a_trailing_escape() {
-        let text = "source=foo\\";
-        assert_eq!(shell_token_spans(text), vec![(0, text.len())]);
+    fn shell_tokens_preserve_utf8_boundaries_across_escapes() {
+        let trailing = "source=foo\\";
+        assert_eq!(shell_token_spans(trailing), vec![(0, trailing.len())]);
+        let multibyte = "source=\\한글 disable=SC2086";
+        let tokens: Vec<&str> = shell_token_spans(multibyte)
+            .into_iter()
+            .map(|(start, end)| &multibyte[start..end])
+            .collect();
+        assert_eq!(tokens, vec!["source=\\한글", "disable=SC2086"]);
     }
 }
