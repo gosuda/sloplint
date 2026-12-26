@@ -222,6 +222,7 @@ pub static CATALOG: &[RuleInfo] = &[
     agent::no_sleep_in_tests::INFO,
     agent::stringly_api::INFO,
     agent::typed_error_boundary::INFO,
+    agent::unexplained_suppression::INFO,
     agent::unique_patch_anchors::INFO,
     complexity::boolean_params::INFO,
     complexity::cognitive_depth::INFO,
