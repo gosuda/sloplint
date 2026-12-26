@@ -19,3 +19,7 @@ const versioned: string = 1;
 /* eslint crashes -- generated bindings confuse its parser */
 // @ts-ignore
 const dashed: string = 1;
+
+// eslint crashes
+// @ts-ignore
+const shortReason: string = 1;

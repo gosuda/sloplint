@@ -68,6 +68,7 @@ pub(super) fn is_directive(raw: &str) -> bool {
     raw.starts_with("#!")
         || raw.contains(suppress::MARKER)
         || region(raw)
+        || eslint_comment(raw)
         || lines(raw).any(directive_line)
 }
 
@@ -196,16 +197,6 @@ fn eslint_directive_part(config: &str) -> &str {
     config
 }
 
-fn eslint_version_word(rule: &str) -> bool {
-    let Some(version) = rule.strip_prefix('v') else {
-        return false;
-    };
-    !version.is_empty()
-        && version
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || byte == b'.')
-}
-
 fn eslint_rule_name(rule: &str) -> bool {
     let name = match rule.as_bytes() {
         [quote @ (b'\'' | b'"'), ..]
@@ -222,11 +213,7 @@ fn eslint_rule_name(rule: &str) -> bool {
 }
 
 fn eslint_scalar(token: &str) -> bool {
-    !token.is_empty()
-        && (matches!(token, "off" | "warn" | "error" | "true" | "false" | "null")
-            || token
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || byte == b'.'))
+    matches!(token, "0" | "1" | "2" | "off" | "warn" | "error")
 }
 
 fn eslint_quoted_end(bytes: &[u8], quote: u8) -> Option<usize> {
@@ -248,11 +235,9 @@ fn eslint_balanced_end(bytes: &[u8]) -> Option<usize> {
     while index < bytes.len() {
         match bytes[index] {
             quote @ (b'\'' | b'"') => {
-                if let Some(end) = eslint_quoted_end(&bytes[index..], quote) {
-                    index += end;
-                    continue;
-                }
-                return None;
+                let end = eslint_quoted_end(&bytes[index..], quote)?;
+                index += end;
+                continue;
             }
             b'[' | b'{' => depth += 1,
             b']' | b'}' => {
@@ -268,57 +253,62 @@ fn eslint_balanced_end(bytes: &[u8]) -> Option<usize> {
     None
 }
 
-fn eslint_value_configuration(value: &str) -> bool {
-    let value = value.trim_start();
-    if value.is_empty() {
-        return true;
+fn eslint_entry(text: &str) -> Option<&str> {
+    let (head, value) = text.split_once(':')?;
+    let mut head = head.split_whitespace();
+    let rule = head.next()?;
+    if head.next().is_some() || !eslint_rule_name(rule) {
+        return None;
     }
+    let value = value.trim_start();
     let bytes = value.as_bytes();
-    let end = match bytes[0] {
-        quote @ (b'\'' | b'"') => eslint_quoted_end(bytes, quote).unwrap_or(bytes.len()),
-        b'[' | b'{' => eslint_balanced_end(bytes).unwrap_or(bytes.len()),
+    let end = match *bytes.first()? {
+        quote @ (b'\'' | b'"') => {
+            let end = eslint_quoted_end(bytes, quote)?;
+            eslint_scalar(&value[1..end - 1]).then_some(end)?
+        }
+        b'[' | b'{' => eslint_balanced_end(bytes)?,
         _ => {
             let end = value
                 .find(|ch: char| ch.is_whitespace() || ch == ',')
                 .unwrap_or(value.len());
-            if !eslint_scalar(&value[..end]) {
-                return false;
-            }
-            end
+            eslint_scalar(&value[..end]).then_some(end)?
         }
     };
-    let rest = value[end..].trim_start();
-    rest.is_empty() || rest.starts_with(',')
+    Some(value[end..].trim_start())
 }
 
 fn eslint_config(rest: &str) -> bool {
-    let trimmed = rest.trim();
-    let config = eslint_directive_part(trimmed);
+    let config = eslint_directive_part(rest.trim());
     if config.is_empty() {
         return true;
     }
-    if config.len() != trimmed.len() && !config.contains(':') {
-        return false;
+    let mut remaining = config;
+    while !remaining.is_empty() {
+        let Some(tail) = eslint_entry(remaining) else {
+            return false;
+        };
+        let Some(next) = tail.strip_prefix(',') else {
+            return tail.is_empty();
+        };
+        remaining = next.trim_start();
     }
-    let Some((head, value)) = config.split_once(':') else {
-        return config.split_whitespace().count() == 1
-            && eslint_rule_name(config)
-            && !eslint_version_word(config);
-    };
-    let mut head = head.split_whitespace();
-    let Some(rule) = head.next() else {
-        return false;
-    };
-    if head.next().is_some() || !eslint_rule_name(rule) {
-        return false;
-    }
-    eslint_value_configuration(value)
+    true
 }
 
-pub(in crate::rules) fn eslint_directive(text: &str) -> bool {
-    let text = text.strip_prefix('#').unwrap_or(text).trim_start();
-    let (name, rest) = text.split_at(text.find([':', '=', '(', ' ', '\t']).unwrap_or(text.len()));
-    name == "eslint" && eslint_config(rest)
+pub(in crate::rules) fn eslint_comment(raw: &str) -> bool {
+    let joined: Vec<&str> = lines(raw).collect();
+    let Some(&first) = joined.first() else {
+        return false;
+    };
+    let text = first.strip_prefix('#').unwrap_or(first).trim_start();
+    let end = text.find([':', '=', '(', ' ', '\t']).unwrap_or(text.len());
+    if &text[..end] != "eslint" {
+        return false;
+    }
+    let combined = joined.join(" ");
+    let body = combined.strip_prefix('#').unwrap_or(&combined).trim_start();
+    eslint_config(&body["eslint".len()..])
 }
 
 fn tool_command(name: &str, rest: &str) -> bool {
@@ -494,12 +484,18 @@ mod tests {
         assert!(directive_line("eslint no-console: \"off\""));
         assert!(directive_line("eslint no-console : \"off\""));
         assert!(directive_line(
+            "eslint no-console: \"off\", no-alert: [\"warn\", \"always\"]"
+        ));
+        assert!(directive_line(
             "eslint no-console: \"off\" -- settings are documented"
         ));
         assert!(directive_line("eslint \"no-console\": \"off\""));
         assert!(directive_line(
             "eslint @typescript-eslint/no-explicit-any: \"off\""
         ));
+        assert!(eslint_comment("/* eslint\n   no-console: \"off\" */"));
+        assert!(eslint_comment("/* eslint no-console:\n   \"off\" */"));
+        assert!(!directive_line("eslint crashes"));
         assert!(!directive_line("eslint cannot see the host globals"));
         assert!(!directive_line("eslint v8"));
         assert!(!directive_line(
@@ -509,5 +505,8 @@ mod tests {
             "eslint \"no-console\": the CLI owns console output"
         ));
         assert!(!directive_line("eslint: cannot see the host globals"));
+        assert!(!eslint_comment(
+            "/* eslint\n   crashes on generated bindings */"
+        ));
     }
 }

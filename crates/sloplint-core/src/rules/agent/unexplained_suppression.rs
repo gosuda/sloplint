@@ -89,23 +89,14 @@ enum Outcome<'s> {
 
 fn scan_comment<'s>(lang: Lang, comment: &BodyComment<'s>) -> Outcome<'s> {
     let raw = comment.text;
-    if comment.pos.line == 1 && raw.trim_start().starts_with("#!") {
+    if (comment.pos.line == 1 && raw.trim_start().starts_with("#!"))
+        || comments::eslint_comment(raw)
+    {
         return Outcome::Unexplained(None);
     }
     let mut first = None;
     let mut pending = None;
-    let mut eslint_config = false;
-    let mut opening = true;
     for line in comments::lines(raw) {
-        if eslint_config {
-            continue;
-        }
-        if opening && comments::eslint_directive(line) {
-            eslint_config = true;
-            opening = false;
-            continue;
-        }
-        opening = false;
         if scan_line(lang, line, &mut first, &mut pending) {
             return Outcome::Explained;
         }
@@ -671,32 +662,29 @@ mod tests {
     }
 
     #[test]
-    fn eslint_version_prose_does_not_hide_the_following_reason() {
-        let run = [
-            comment("/* eslint v8\n   cannot see the host globals */", 1),
-            comment("// @ts-ignore", 3),
-        ];
-        assert!(unexplained(Lang::TypeScript, &run).is_none());
-    }
-
-    #[test]
-    fn dashed_eslint_prose_is_a_reason() {
-        let run = [
-            comment(
-                "/* eslint crashes -- generated bindings confuse its parser */",
-                1,
-            ),
-            comment("// @ts-ignore", 3),
-        ];
-        assert!(unexplained(Lang::TypeScript, &run).is_none());
+    fn short_or_wrapped_eslint_prose_explains_a_neighbor() {
+        for first in [
+            "// eslint crashes",
+            "/* eslint\n   crashes on generated bindings */",
+            "/* eslint v8\n   cannot see the host globals */",
+            "/* eslint crashes -- generated bindings confuse its parser */",
+        ] {
+            let run = [comment(first, 1), comment("// @ts-ignore", 3)];
+            assert!(
+                unexplained(Lang::TypeScript, &run).is_none(),
+                "{first} explains the neighboring suppression"
+            );
+        }
     }
 
     #[test]
     fn an_eslint_configuration_does_not_explain_a_neighbor() {
         for raw in [
+            "// eslint",
             "/* eslint no-console : \"off\" */",
             "/* eslint no-console: \"off\" -- settings are documented */",
             "/* eslint\n   no-console: \"off\" */",
+            "/* eslint no-console:\n   \"off\" */",
         ] {
             let run = [comment(raw, 1), comment("// @ts-ignore", 3)];
             assert!(
