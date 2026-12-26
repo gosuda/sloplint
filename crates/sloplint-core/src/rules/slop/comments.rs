@@ -189,7 +189,7 @@ fn eslint_directive_part(config: &str) -> &str {
             && config[end..]
                 .chars()
                 .next()
-                .is_some_and(char::is_whitespace)
+                .is_none_or(char::is_whitespace)
         {
             return config[..index].trim_end();
         }
@@ -267,7 +267,7 @@ fn eslint_entry(text: &str) -> Option<&str> {
             let end = eslint_quoted_end(bytes, quote)?;
             eslint_scalar(&value[1..end - 1]).then_some(end)?
         }
-        b'[' | b'{' => eslint_balanced_end(bytes)?,
+        b'[' => eslint_balanced_end(bytes)?,
         _ => {
             let end = value
                 .find(|ch: char| ch.is_whitespace() || ch == ',')
@@ -275,7 +275,11 @@ fn eslint_entry(text: &str) -> Option<&str> {
             eslint_scalar(&value[..end]).then_some(end)?
         }
     };
-    Some(value[end..].trim_start())
+    let rest = &value[end..];
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) && !rest.starts_with(',') {
+        return None;
+    }
+    Some(rest.trim_start())
 }
 
 fn eslint_config(rest: &str) -> bool {
@@ -288,10 +292,14 @@ fn eslint_config(rest: &str) -> bool {
         let Some(tail) = eslint_entry(remaining) else {
             return false;
         };
-        let Some(next) = tail.strip_prefix(',') else {
-            return tail.is_empty();
-        };
-        remaining = next.trim_start();
+        if let Some(after_comma) = tail.strip_prefix(',') {
+            remaining = after_comma.trim_start();
+            if remaining.starts_with(',') {
+                return false;
+            }
+        } else {
+            remaining = tail;
+        }
     }
     true
 }
@@ -483,6 +491,8 @@ mod tests {
         assert!(directive_line("eslint"));
         assert!(directive_line("eslint no-console: \"off\""));
         assert!(directive_line("eslint no-console : \"off\""));
+        assert!(directive_line("eslint no-console: 0 no-alert: 0"));
+        assert!(directive_line("eslint no-console: [2] no-alert: \"off\""));
         assert!(directive_line(
             "eslint no-console: \"off\", no-alert: [\"warn\", \"always\"]"
         ));
@@ -495,6 +505,7 @@ mod tests {
         ));
         assert!(eslint_comment("/* eslint\n   no-console: \"off\" */"));
         assert!(eslint_comment("/* eslint no-console:\n   \"off\" */"));
+        assert!(eslint_comment("/* eslint no-console: 0\n   no-alert: 0 */"));
         assert!(!directive_line("eslint crashes"));
         assert!(!directive_line("eslint cannot see the host globals"));
         assert!(!directive_line("eslint v8"));

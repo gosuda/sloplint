@@ -14,3 +14,7 @@ const three: string = 3;
 /* eslint no-console: "off" -- settings are documented */
 // @ts-ignore
 const four: string = 4;
+
+/* eslint no-console: 0 no-alert: 0 */
+// @ts-ignore
+const five: string = 5;
