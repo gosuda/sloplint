@@ -95,14 +95,17 @@ fn scan_comment<'s>(lang: Lang, comment: &BodyComment<'s>) -> Outcome<'s> {
     let mut first = None;
     let mut pending = None;
     let mut eslint_config = false;
+    let mut opening = true;
     for line in comments::lines(raw) {
         if eslint_config {
             continue;
         }
-        if comments::eslint_directive(line) {
+        if opening && comments::eslint_directive(line) {
             eslint_config = true;
+            opening = false;
             continue;
         }
+        opening = false;
         if scan_line(lang, line, &mut first, &mut pending) {
             return Outcome::Explained;
         }
@@ -644,6 +647,15 @@ mod tests {
     fn eslint_prose_after_a_wrapped_separator_is_a_reason() {
         let run = [comment(
             "/* eslint-disable no-alert,\n   no-console -- eslint cannot see the host globals */",
+            1,
+        )];
+        assert!(unexplained(Lang::TypeScript, &run).is_none());
+    }
+
+    #[test]
+    fn eslint_prose_starting_on_its_own_line_is_a_reason() {
+        let run = [comment(
+            "/* eslint-disable no-alert,\n   no-console --\n   eslint\n   cannot see the host globals */",
             1,
         )];
         assert!(unexplained(Lang::TypeScript, &run).is_none());

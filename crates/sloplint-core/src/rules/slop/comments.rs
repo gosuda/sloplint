@@ -183,6 +183,10 @@ fn eslint_config(rest: &str) -> bool {
         return true;
     };
     let name = rule.split_once(':').map_or(rule, |(name, _)| name);
+    let name = name
+        .strip_prefix(['\'', '"'])
+        .and_then(|quoted| quoted.strip_suffix(name.as_bytes()[0] as char))
+        .unwrap_or(name);
     if name.is_empty()
         || !name
             .bytes()
@@ -371,6 +375,7 @@ mod tests {
         assert!(directive_line("eslint"));
         assert!(directive_line("eslint no-console: \"off\""));
         assert!(directive_line("eslint no-console : \"off\""));
+        assert!(directive_line("eslint \"no-console\": \"off\""));
         assert!(directive_line(
             "eslint @typescript-eslint/no-explicit-any: \"off\""
         ));
