@@ -337,7 +337,8 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         name_pos,
         visibility,
         signature_forced: modifiers.is_override,
-        entry_point: name == "main" && cx.parent().is_some_and(|p| p.kind() == "source_file"),
+        entry_point: name == "main"
+            && (modifiers.jvm_static || cx.parent().is_some_and(|p| p.kind() == "source_file")),
         in_test: modifiers.role.is_some(),
         is_overload: false,
         is_deprecated: modifiers.is_deprecated,

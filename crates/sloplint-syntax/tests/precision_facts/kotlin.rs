@@ -131,6 +131,24 @@ fn override_forces_signature_open_method_does_not() {
 }
 
 #[test]
+fn a_jvm_static_main_is_an_entry_point() {
+    let source = "object App {\n    @JvmStatic\n    fun main(args: Array<String>) {}\n}\n\nclass Runner {\n    companion object {\n        @JvmStatic fun main(args: Array<String>) {}\n    }\n\n    fun main() {}\n}\n";
+    with_facts(source, "case.kt", |facts| {
+        let entries: Vec<u32> = facts
+            .functions
+            .iter()
+            .filter(|f| f.name == "main" && f.entry_point)
+            .map(|f| f.pos.line)
+            .collect();
+        assert_eq!(
+            entries,
+            [3, 8],
+            "only the two JvmStatic mains are entry points"
+        );
+    });
+}
+
+#[test]
 fn main_is_entry_point_other_functions_are_not() {
     with_facts(SOURCE, "case.kt", |facts| {
         let main = facts

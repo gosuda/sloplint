@@ -99,7 +99,7 @@ fn leftover(facts: &FileFacts<'_>, call: &Call<'_>) -> Option<Leftover> {
         let in_entry = enclosing(facts, call).any(|function| function.entry_point);
         return (library && !in_entry).then_some(Leftover::StackTrace);
     }
-    if prints(facts.lang, call) && opening(facts.source, call).is_some_and(marked) {
+    if prints(facts.lang, call) && opening(facts, call).is_some_and(marked) {
         // A function named for logging is the logger that writes the level tag.
         let in_logger = enclosing(facts, call).any(|function| logs(function.name));
         return (!in_logger).then_some(Leftover::MarkedPrint);
@@ -213,15 +213,39 @@ fn prints(lang: Lang, call: &Call<'_>) -> bool {
 }
 
 /// The text that opens a string literal passed as the first argument.
-fn opening<'s>(source: &'s str, call: &Call<'_>) -> Option<&'s str> {
-    let rest = source.get(call.pos.byte as usize..)?;
+fn opening<'s>(facts: &FileFacts<'s>, call: &Call<'_>) -> Option<&'s str> {
+    let rest = facts.source.get(call.pos.byte as usize..)?;
     let rest = rest.strip_prefix(call.callee)?;
     let rest = rest.strip_prefix('!').unwrap_or(rest).trim_start();
-    let rest = rest.strip_prefix('(').unwrap_or(rest).trim_start();
+    let openers: &[char] = match call.kind {
+        CallKind::Macro => &['(', '[', '{'],
+        _ => &['('],
+    };
+    let rest = past_comments(facts.lang, rest.strip_prefix(openers).unwrap_or(rest));
     // Prefixes such as `f"`, `s"`, `$"` and `r#"` come before the quote.
     let rest = rest.trim_start_matches(|ch: char| ch.is_ascii_alphabetic() || "$@#".contains(ch));
     let quote = rest.chars().next().filter(|ch| "\"'`".contains(*ch))?;
     Some(rest.trim_start_matches(quote))
+}
+
+fn past_comments(lang: Lang, mut rest: &str) -> &str {
+    let line = match lang {
+        Lang::Python | Lang::Ruby => "#",
+        _ => "//",
+    };
+    loop {
+        rest = rest.trim_start();
+        let comment = if rest.starts_with(line) {
+            rest.split_once('\n')
+        } else {
+            rest.strip_prefix("/*")
+                .and_then(|block| block.split_once("*/"))
+        };
+        let Some((_, after)) = comment else {
+            return rest;
+        };
+        rest = after;
+    }
 }
 
 fn marked(text: &str) -> bool {
@@ -476,6 +500,23 @@ mod tests {
                 "console.log(`DEBUG ${total}`)",
                 CallKind::Plain,
             ),
+            (
+                Lang::TypeScript,
+                "console.log(/* temporary */ \"DEBUG: total\")",
+                CallKind::Plain,
+            ),
+            (
+                Lang::TypeScript,
+                "console.log(\n  // temporary\n  \"DEBUG: total\")",
+                CallKind::Plain,
+            ),
+            (
+                Lang::Python,
+                "print(\n    # temporary\n    \"DEBUG:\", total)",
+                CallKind::Plain,
+            ),
+            (Lang::Rust, "println![\"DEBUG: total\"]", CallKind::Macro),
+            (Lang::Rust, "eprintln! {\"DEBUG: total\"}", CallKind::Macro),
         ] {
             assert_eq!(
                 found(lang, source, kind, 1),
@@ -500,6 +541,9 @@ mod tests {
             (Lang::Python, "print(\"sync: DEBUG\")"),
             (Lang::Go, "log.Printf(\"[DEBUG] total\")"),
             (Lang::Php, "error_log(\"DEBUG: total\")"),
+            (Lang::TypeScript, "console.log(/* DEBUG: sizes */ total)"),
+            (Lang::Python, "print(\n    # DEBUG: sizes\n    total)"),
+            (Lang::Kotlin, "println [\"DEBUG: total\"]"),
         ] {
             assert_eq!(found(lang, source, CallKind::Plain, 1), None, "{source}");
         }

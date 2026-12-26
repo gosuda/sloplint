@@ -3,5 +3,7 @@ pub fn total(items: &[u32]) -> u32 {
     dbg!(sum);
     eprintln!("DEBUG: total is {sum}");
     println!("[DEBUG] {} items", items.len());
+    println!["DEBUG: total is {sum}"];
+    eprintln! {"DEBUG: total is {sum}"};
     sum
 }
