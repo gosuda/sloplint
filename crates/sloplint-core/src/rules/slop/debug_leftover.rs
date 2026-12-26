@@ -240,6 +240,8 @@ fn past_comments(lang: Lang, mut rest: &str) -> &str {
         } else {
             rest.strip_prefix("/*")
                 .and_then(|block| block.split_once("*/"))
+                // A nested comment may still be open after its first closer.
+                .filter(|(body, _)| !body.contains("/*"))
         };
         let Some((_, after)) = comment else {
             return rest;
@@ -542,6 +544,10 @@ mod tests {
             (Lang::Go, "log.Printf(\"[DEBUG] total\")"),
             (Lang::Php, "error_log(\"DEBUG: total\")"),
             (Lang::TypeScript, "console.log(/* DEBUG: sizes */ total)"),
+            (
+                Lang::Kotlin,
+                "println(/* a /* b */ \"DEBUG: total\" */ \"ready\")",
+            ),
             (Lang::Python, "print(\n    # DEBUG: sizes\n    total)"),
             (Lang::Kotlin, "println [\"DEBUG: total\"]"),
         ] {

@@ -296,6 +296,20 @@ fn scope_flags(cx: &Cx<'_, '_>) -> (Visibility, bool) {
     (cap, nested)
 }
 
+/// The JVM starts `main(args: Array<String>)` or `main(vararg args: String)` that returns nothing.
+fn takes_program_arguments(params: &[Param<'_>], return_type: Option<&str>) -> bool {
+    let [only] = params else {
+        return false;
+    };
+    let ty = only.ty.map(|ty| ty.replace(' ', ""));
+    let arguments = match ty.as_deref() {
+        Some("Array<String>") => !only.is_variadic,
+        Some("String") => only.is_variadic,
+        _ => false,
+    };
+    arguments && return_type.is_none_or(|ty| ty.trim() == "Unit")
+}
+
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
     let (name, name_pos) = match n.kind() {
         "function_declaration" => {
@@ -331,6 +345,8 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         Some(crate::hooks::Container::Trait { .. })
     );
     let (doc, doc_pos) = preceding_comments(cx, n, COMMENTS, &[]);
+    let params = function_params(cx, n);
+    let jvm_main = modifiers.jvm_static && takes_program_arguments(&params, return_type);
     Some(FunctionHead {
         shadow_params: Vec::new(),
         name,
@@ -338,7 +354,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         visibility,
         signature_forced: modifiers.is_override,
         entry_point: name == "main"
-            && (modifiers.jvm_static || cx.parent().is_some_and(|p| p.kind() == "source_file")),
+            && (jvm_main || cx.parent().is_some_and(|p| p.kind() == "source_file")),
         in_test: modifiers.role.is_some(),
         is_overload: false,
         is_deprecated: modifiers.is_deprecated,
@@ -346,7 +362,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         is_trait_item: in_trait,
         region: modifiers.role.map(|role| region_of(n, role)),
         receiver: None,
-        params: function_params(cx, n),
+        params,
         return_type,
         missing_annotations: missing,
         doc,
