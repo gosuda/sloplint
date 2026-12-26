@@ -18,3 +18,8 @@ const four: string = 4;
 /* eslint no-console: 0 no-alert: 0 */
 // @ts-ignore
 const five: string = 5;
+
+
+/* eslint {no-console: 0} */
+// @ts-ignore
+const six: string = 6;

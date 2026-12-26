@@ -185,12 +185,7 @@ fn eslint_directive_part(config: &str) -> &str {
             end += 1;
             hyphens += 1;
         }
-        if hyphens >= 2
-            && config[end..]
-                .chars()
-                .next()
-                .is_none_or(char::is_whitespace)
-        {
+        if hyphens >= 2 && config[end..].chars().next().is_none_or(char::is_whitespace) {
             return config[..index].trim_end();
         }
     }
@@ -282,8 +277,15 @@ fn eslint_entry(text: &str) -> Option<&str> {
     Some(rest.trim_start())
 }
 
+fn eslint_unwrap_object(config: &str) -> &str {
+    if !config.starts_with('{') || eslint_balanced_end(config.as_bytes()) != Some(config.len()) {
+        return config;
+    }
+    config[1..config.len() - 1].trim()
+}
+
 fn eslint_config(rest: &str) -> bool {
-    let config = eslint_directive_part(rest.trim());
+    let config = eslint_unwrap_object(eslint_directive_part(rest.trim()));
     if config.is_empty() {
         return true;
     }
@@ -493,6 +495,8 @@ mod tests {
         assert!(directive_line("eslint no-console : \"off\""));
         assert!(directive_line("eslint no-console: 0 no-alert: 0"));
         assert!(directive_line("eslint no-console: [2] no-alert: \"off\""));
+        assert!(directive_line("eslint {no-console: 0}"));
+        assert!(directive_line("eslint { no-console: 0, no-alert: 2 }"));
         assert!(directive_line(
             "eslint no-console: \"off\", no-alert: [\"warn\", \"always\"]"
         ));

@@ -684,6 +684,7 @@ mod tests {
             "/* eslint no-console : \"off\" */",
             "/* eslint no-console: 0 no-alert: 0 */",
             "/* eslint no-console: [2] no-alert: \"off\" */",
+            "/* eslint {no-console: 0} */",
             "/* eslint no-console: \"off\" -- settings are documented */",
             "/* eslint\n   no-console: \"off\" */",
             "/* eslint no-console:\n   \"off\" */",
