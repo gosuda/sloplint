@@ -4,3 +4,9 @@
    cannot see the host globals */
 alert("ready");
 console.log("ready");
+
+/* eslint-disable no-alert,
+   no-console --
+   eslint "no-console": the CLI owns console output */
+alert("done");
+console.log("done");

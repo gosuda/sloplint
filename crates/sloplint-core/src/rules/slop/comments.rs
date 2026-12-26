@@ -173,28 +173,107 @@ pub(in crate::rules) fn directive_line(text: &str) -> bool {
     }
 }
 
+fn eslint_rule_name(rule: &str) -> bool {
+    let name = match rule.as_bytes() {
+        [quote @ (b'\'' | b'"'), ..]
+            if rule.len() >= 2 && rule.as_bytes()[rule.len() - 1] == *quote =>
+        {
+            &rule[1..rule.len() - 1]
+        }
+        _ => rule,
+    };
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/' | b'@'))
+}
+
+fn eslint_scalar(token: &str) -> bool {
+    !token.is_empty()
+        && (matches!(token, "off" | "warn" | "error" | "true" | "false" | "null")
+            || token
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || byte == b'.'))
+}
+
+fn eslint_quoted_end(bytes: &[u8], quote: u8) -> Option<usize> {
+    let mut index = 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 1,
+            byte if byte == quote => return Some(index + 1),
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn eslint_balanced_end(bytes: &[u8]) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            quote @ (b'\'' | b'"') => {
+                if let Some(end) = eslint_quoted_end(&bytes[index..], quote) {
+                    index += end;
+                    continue;
+                }
+                return None;
+            }
+            b'[' | b'{' => depth += 1,
+            b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn eslint_value_configuration(value: &str) -> bool {
+    let value = value.trim_start();
+    if value.is_empty() {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    let end = match bytes[0] {
+        quote @ (b'\'' | b'"') => eslint_quoted_end(bytes, quote).unwrap_or(bytes.len()),
+        b'[' | b'{' => eslint_balanced_end(bytes).unwrap_or(bytes.len()),
+        _ => {
+            let end = value
+                .find(|ch: char| ch.is_whitespace() || ch == ',')
+                .unwrap_or(value.len());
+            if !eslint_scalar(&value[..end]) {
+                return false;
+            }
+            end
+        }
+    };
+    let rest = value[end..].trim_start();
+    rest.is_empty() || rest.starts_with(',')
+}
+
 fn eslint_config(rest: &str) -> bool {
-    let config = rest.trim_start();
+    let config = rest.trim();
     if config.is_empty() {
         return true;
     }
-    let mut tokens = config.split_whitespace();
-    let Some(rule) = tokens.next() else {
-        return true;
+    let Some((head, value)) = config.split_once(':') else {
+        return config.split_whitespace().count() == 1 && eslint_rule_name(config);
     };
-    let name = rule.split_once(':').map_or(rule, |(name, _)| name);
-    let name = name
-        .strip_prefix(['\'', '"'])
-        .and_then(|quoted| quoted.strip_suffix(name.as_bytes()[0] as char))
-        .unwrap_or(name);
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/' | b'@'))
-    {
+    let mut head = head.split_whitespace();
+    let Some(rule) = head.next() else {
+        return false;
+    };
+    if head.next().is_some() || !eslint_rule_name(rule) {
         return false;
     }
-    rule.contains(':') || tokens.next().is_some_and(|token| token.starts_with(':'))
+    eslint_value_configuration(value)
 }
 
 pub(in crate::rules) fn eslint_directive(text: &str) -> bool {
@@ -380,6 +459,9 @@ mod tests {
             "eslint @typescript-eslint/no-explicit-any: \"off\""
         ));
         assert!(!directive_line("eslint cannot see the host globals"));
+        assert!(!directive_line(
+            "eslint \"no-console\": the CLI owns console output"
+        ));
         assert!(!directive_line("eslint: cannot see the host globals"));
     }
 }

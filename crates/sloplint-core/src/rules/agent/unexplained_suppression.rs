@@ -662,6 +662,15 @@ mod tests {
     }
 
     #[test]
+    fn eslint_prose_after_a_quoted_rule_name_is_a_reason() {
+        let run = [comment(
+            "/* eslint-disable no-alert,\n   no-console --\n   eslint \"no-console\": the CLI owns console output */",
+            1,
+        )];
+        assert!(unexplained(Lang::TypeScript, &run).is_none());
+    }
+
+    #[test]
     fn an_eslint_configuration_does_not_explain_a_neighbor() {
         for raw in [
             "/* eslint no-console : \"off\" */",
