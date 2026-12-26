@@ -189,19 +189,25 @@ pub(crate) fn write_assignment<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(
     let Some(left) = child_by_field(n, "left") else {
         return;
     };
-    if left.kind() == "identifier" {
-        push_single_outer(cx, left, out);
-        return;
+    pattern_writes(cx, left, out);
+}
+
+fn pattern_writes<'s>(cx: &Cx<'_, 's>, node: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {
+    match node.kind() {
+        "identifier" => push_single_outer(cx, node, out),
+        "attribute" | "subscript" => {
+            if let Some(root) = py_root(cx, node)
+                && !global_target(cx, root.0)
+            {
+                out.push(root);
+            }
+        }
+        _ => {
+            for child in named_children(node) {
+                pattern_writes(cx, child, out);
+            }
+        }
     }
-    if matches!(left.kind(), "attribute" | "subscript")
-        && let Some(root) = py_root(cx, left)
-        && !global_target(cx, root.0)
-    {
-        out.push(root);
-    }
-    let mut names = Vec::new();
-    py_pat_names(cx, left, &mut names);
-    push_outers(cx, names, out);
 }
 
 pub(crate) fn write_augmented<'s>(cx: &Cx<'_, 's>, n: Node<'_>, out: &mut Vec<(&'s str, Pos)>) {

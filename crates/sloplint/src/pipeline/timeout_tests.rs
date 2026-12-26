@@ -105,6 +105,16 @@ fn a_timed_out_file_stays_out_of_the_cache_so_the_next_run_parses_it() {
             files[1].output.timed_out,
             "the output carries the analysis' timeout status"
         );
+        assert_eq!(
+            super::first_timeout(&files),
+            Some("slow.lean"),
+            "the baseline guard names the file whose parse ran out of budget"
+        );
+        assert_eq!(
+            super::first_timeout(&files[..1]),
+            None,
+            "a completed file never blocks a baseline"
+        );
         store_if_touched(&store, &files, &Loaded::empty());
     });
     let reloaded = store.load();

@@ -47,29 +47,24 @@ tag="v$version"
 [ "$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)" = "$(git rev-parse HEAD)" ] \
   || fail "HEAD is not tagged $tag; publish crates only from the released commit"
 
+# shellcheck disable=SC1091 # resolved from this checkout at run time
+source "$root/scripts/release-units.sh"
+units="$(release_units "$version")" || exit 1
 grammar_manifests=()
-for manifest in vendor/tree-sitter-*/Cargo.toml; do
-  dir="${manifest%/Cargo.toml}"
-  want="sloplint-grammar-${dir#vendor/tree-sitter-}"
-  package="$(cargo metadata --no-deps --format-version 1 --manifest-path "$manifest" \
-    | jq -c '.packages[0] | {name, version}')"
-  [ "$(jq -r .name <<<"$package")" = "$want" ] || fail "$manifest must name package $want"
-  [ "$(jq -r .version <<<"$package")" = "$version" ] \
-    || fail "$manifest has version $(jq -r .version <<<"$package"), workspace has $version"
-  grammar_manifests+=("$manifest")
-done
-
-# Workspace crates in dependency order: a crate follows every member it uses.
+grammar_names=()
 workspace_crates=()
-remaining="$(jq -c '[.packages[] | {name, deps: [.dependencies[] | select(.path != null) | .name]}]' <<<"$metadata")"
-while [ "$(jq length <<<"$remaining")" -gt 0 ]; do
-  ready="$(jq -r '[.[].name] as $left | .[] | select([.deps[] | select(. as $d | $left | index($d))] | length == 0) | .name' <<<"$remaining")"
-  [ -n "$ready" ] || fail "workspace crates have a dependency cycle"
-  while IFS= read -r name; do
-    workspace_crates+=("$name")
-  done <<<"$ready"
-  remaining="$(jq -c --arg ready "$ready" '($ready | split("\n")) as $r | [.[] | select(.name as $n | $r | index($n) | not)]' <<<"$remaining")"
-done
+while IFS=$'\t' read -r kind first rest; do
+  case "$kind" in
+    grammar)
+      grammar_manifests+=("$first")
+      grammar_names+=("$rest")
+      ;;
+    crate) workspace_crates+=("$first") ;;
+    *) fail "unexpected release unit '$kind'" ;;
+  esac
+done <<<"$units"
+[ "${#grammar_manifests[@]}" -gt 0 ] || fail "no vendored grammar crates found"
+[ "${#workspace_crates[@]}" -gt 0 ] || fail "no publishable workspace crates found"
 
 registry_status() {
   curl --silent --output /dev/null --write-out '%{http_code}' --retry 3 \
@@ -93,11 +88,7 @@ require_trusted_owner() {
     || fail "$1 on crates.io is owned by $owners, none of the sloplint owners $trusted_owners"
 }
 
-all_crates=()
-for manifest in "${grammar_manifests[@]}"; do
-  dir="${manifest%/Cargo.toml}"
-  all_crates+=("sloplint-grammar-${dir#vendor/tree-sitter-}")
-done
+all_crates=("${grammar_names[@]}")
 all_crates+=("${workspace_crates[@]}")
 for name in "${all_crates[@]}"; do
   case "$(registry_status "$name")" in
@@ -135,9 +126,8 @@ publish() {
   cargo publish "$@"
 }
 
-for manifest in "${grammar_manifests[@]}"; do
-  dir="${manifest%/Cargo.toml}"
-  publish "sloplint-grammar-${dir#vendor/tree-sitter-}" --manifest-path "$manifest"
+for i in "${!grammar_manifests[@]}"; do
+  publish "${grammar_names[$i]}" --manifest-path "${grammar_manifests[$i]}"
 done
 for name in "${workspace_crates[@]}"; do
   publish "$name" --locked -p "$name"

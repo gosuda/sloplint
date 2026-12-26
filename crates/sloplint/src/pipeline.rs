@@ -7,7 +7,7 @@ mod objc;
 mod swift;
 mod world;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -19,12 +19,13 @@ use sloplint_syntax::{
 
 use sloplint_core::baseline::Baseline;
 use sloplint_core::facts::{ManifestKind, package_scope};
-use sloplint_core::finding::{SourceText, line_context, line_starts};
+use sloplint_core::finding::{SourceText, line_context, line_starts, site_identity};
 use sloplint_core::lang::Lang;
 use sloplint_core::rules::{CATALOG, RuleSet};
 use sloplint_core::suppress::{self, RulePattern, Suppression};
 use sloplint_core::{Config, Finding};
 
+use crate::SourcePin;
 use crate::cache::{self, Cache, FileOutput, Loaded};
 use crate::discover::Entry;
 use crate::error::{RunError, io_error};
@@ -54,8 +55,8 @@ impl Pipeline<'_> {
     fn is_operand_active(&self, pattern: &RulePattern) -> bool {
         let active = self.active_rules();
         match pattern {
-            RulePattern::Exact(id) => active.ids.contains(&**id),
-            RulePattern::Family(family) => active.families.contains(&**family),
+            RulePattern::Exact(id) => active.operand_ids.contains(&**id),
+            RulePattern::Family(family) => active.operand_families.contains(&**family),
         }
     }
 
@@ -66,26 +67,38 @@ impl Pipeline<'_> {
 }
 
 pub(crate) struct ActiveRules {
-    ids: HashSet<String>,
-    families: HashSet<String>,
+    /// Operands for the unused-suppression audit. An audit-only selector sees every
+    /// enabled rule, because the directive's operand never runs under that filter.
+    operand_ids: HashSet<String>,
+    operand_families: HashSet<String>,
 }
 
 fn build_active_rules(rules: &RuleSet, config: &Config) -> ActiveRules {
-    let mut ids = HashSet::with_capacity(CATALOG.len() + config.custom_rules.len());
-    let mut families = HashSet::with_capacity(CATALOG.len() + config.custom_rules.len());
-    for id in CATALOG
+    let audit_only = rules.selects("meta/unused-suppression")
+        && !CATALOG
+            .iter()
+            .map(|info| info.id)
+            .chain(config.custom_rules.iter().map(|spec| spec.id.as_str()))
+            .any(|id| !id.starts_with("meta/") && rules.selects(id));
+    let all = CATALOG
         .iter()
         .map(|info| info.id)
-        .chain(config.custom_rules.iter().map(|spec| spec.id.as_str()))
-    {
-        if rules.is_active(id) && rules.selects(id) {
-            for (at, _) in id.match_indices('/') {
-                families.insert(id[..at].to_string());
-            }
-            ids.insert(id.to_string());
+        .chain(config.custom_rules.iter().map(|spec| spec.id.as_str()));
+    let mut operand_ids = HashSet::with_capacity(CATALOG.len() + config.custom_rules.len());
+    let mut operand_families = HashSet::with_capacity(CATALOG.len() + config.custom_rules.len());
+    for id in all {
+        if !rules.is_active(id) || (!audit_only && !rules.selects(id)) {
+            continue;
         }
+        for (at, _) in id.match_indices('/') {
+            operand_families.insert(id[..at].to_string());
+        }
+        operand_ids.insert(id.to_string());
     }
-    ActiveRules { ids, families }
+    ActiveRules {
+        operand_ids,
+        operand_families,
+    }
 }
 
 enum Outcome {
@@ -106,6 +119,13 @@ struct Probe<'a> {
 }
 
 pub(crate) type SkippedFile = (String, &'static str);
+
+pub(crate) fn first_timeout(analyzed: &[Analyzed]) -> Option<&str> {
+    analyzed
+        .iter()
+        .find(|file| file.output.timed_out)
+        .map(|file| file.rel.as_str())
+}
 
 pub(crate) fn run(
     entries: &[Entry],
@@ -301,6 +321,7 @@ fn rule_findings(pipe: &Pipeline<'_>, analysis: &Analysis<'_>) -> Vec<Finding> {
     );
     found
 }
+
 fn split_outcomes(outcomes: Vec<Outcome>) -> (Vec<Analyzed>, Vec<SkippedFile>) {
     let mut analyzed = Vec::with_capacity(outcomes.len());
     let mut skipped = Vec::new();
@@ -320,6 +341,27 @@ pub(crate) fn count_in_scope(analyzed: &[Analyzed], scopes: &Scopes) -> u32 {
             .filter(|file| scopes.contains(Path::new(&file.rel)))
             .count(),
     )
+}
+
+/// Digest and interface-shadow flag for every analyzed file, captured before
+/// merge consumes the outputs. The human renderer re-reads sources after the
+/// run; this pin proves the re-read still matches what was analyzed.
+pub(crate) fn source_pins(
+    pipe: &Pipeline<'_>,
+    analyzed: &[Analyzed],
+) -> BTreeMap<String, SourcePin> {
+    analyzed
+        .iter()
+        .map(|file| {
+            (
+                file.rel.clone(),
+                SourcePin {
+                    hash: file.output.hash,
+                    interface: pipe.shadowed.contains(file.rel.as_str()),
+                },
+            )
+        })
+        .collect()
 }
 
 /// A timed-out analysis reflects host load as much as the source: stored,
@@ -385,7 +427,7 @@ pub(crate) fn merge<'a>(
         all.extend(findings?);
     }
     all.extend(orphans);
-    all.retain(|finding| pipe.rules.selects(&finding.rule));
+    all.retain(|finding| pipe.rules.finding_selected(finding));
     pool.install(|| all.par_sort_by(report_order));
     Ok(all)
 }
@@ -433,8 +475,16 @@ fn fill_site_context(
         return;
     }
     let starts = line_starts(&text);
+    let mut identities: HashMap<u32, Box<str>> = HashMap::new();
     for finding in group.iter_mut().filter(|finding| finding.context_pending) {
         finding.context = line_context(&starts, &text, finding.line);
+        if let Some(identity) = identities.get(&finding.line) {
+            finding.identity = identity.clone();
+        } else {
+            let identity = site_identity(&starts, &text, finding.line, &finding.context);
+            identities.insert(finding.line, identity.clone());
+            finding.identity = identity;
+        }
         finding.context_pending = false;
     }
 }
@@ -458,7 +508,6 @@ fn finalize(pipe: &Pipeline<'_>, file: Analyzed) -> Result<Vec<Finding>, RunErro
         ..
     } = file.output;
     suppress::apply(&mut findings, &mut suppressions);
-    pipe.rules.drop_shadowed_nesting(&mut findings);
     if parsed && pipe.reports_unused() {
         findings.extend(unused_findings(
             pipe,
@@ -574,6 +623,38 @@ mod tests {
         assert!(
             !group[0].context_pending,
             "a filled site finding must clear its pending flag"
+        );
+    }
+
+    #[test]
+    fn a_pending_site_on_a_clipped_line_receives_its_full_line_identity() {
+        use sloplint_core::baseline::Baseline;
+
+        let zeros = "0".repeat(170);
+        let handle = format!("/*{zeros}*/ pub fn handle() {{}}\n");
+        let process = format!("/*{zeros}*/ pub fn process() {{}}\n");
+        let fingerprints = |body: &str| {
+            let (_tmp, root) = root_for(Some(body));
+            let mut group = vec![site_finding()];
+            group[0].path = "sample.rs".into();
+            fill_site_context(
+                &root,
+                u64::MAX,
+                false,
+                crate::cache::source_hash(body),
+                &mut group,
+            );
+            assert!(
+                !group[0].identity.is_empty(),
+                "a clipped site must carry an identity: {group:?}"
+            );
+            Baseline::assign_fingerprints(&mut group);
+            group[0].fingerprint.to_string()
+        };
+        assert_ne!(
+            fingerprints(&handle),
+            fingerprints(&process),
+            "a rename past the preview must change a site finding's fingerprint"
         );
     }
 

@@ -1,4 +1,6 @@
+mod column_index;
 mod comments;
+mod regions;
 
 use std::collections::{HashMap, HashSet};
 
@@ -6,7 +8,10 @@ use sloplint_core::facts::{
     Ambient, AmbientKind, Call, ClosureScope, DynamicSymbol, Function, Pos,
 };
 use sloplint_core::lang::Lang;
-use sloplint_core::role::{CodeRole, RoleRegion};
+use sloplint_core::role::CodeRole;
+
+pub(crate) use column_index::Columns;
+pub(crate) use regions::{attributed_region, region_of};
 
 use crate::hooks::{Container, FunctionHead, ShadowKind, is_directive_segment, narrow, pos_of};
 use crate::shadow::{FnFrame, Mark, ScopedShadow};
@@ -212,6 +217,7 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
             scored: vec![false],
             block_scoped: self.hooks.block_scoped_decls(),
             body_start,
+            next_order: 1,
         });
         self.assert_mark_entered(node.id());
         self.marks.push((node.id(), Mark::Fn));
@@ -299,11 +305,14 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
 
     pub(crate) fn push_struct_lit(&mut self, node: tree_sitter::Node<'_>) {
         let hooks = self.hooks;
-        let copy = {
+        let found = {
             let cx = self.make_cx();
-            hooks.struct_lit(node, &cx)
+            hooks.struct_lit_with_origin(node, &cx)
         };
-        if let Some(copy) = copy {
+        if let Some((copy, origin)) = found {
+            if let Some(origin) = origin {
+                self.facts.field_copy_origins.insert(copy.pos, origin);
+            }
             self.facts.field_copies.push(copy);
         }
     }
@@ -490,8 +499,9 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         }
         if let Some(frame) = self.fn_stack.last_mut() {
             for &name in &names {
-                frame.shadow.register(name, self.depth);
-                frame.only.register(name, self.depth);
+                let order = frame.take_order();
+                frame.shadow.register(name, self.depth, order);
+                frame.only.register(name, self.depth, order);
             }
         }
         self.facts.closure_scopes.push(ClosureScope {
@@ -535,28 +545,5 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
         if frame.closure_base == depth {
             self.facts.functions[frame.index].has_value_return = true;
         }
-    }
-}
-
-pub(crate) fn region_of(n: tree_sitter::Node<'_>, role: CodeRole) -> RoleRegion {
-    RoleRegion {
-        start_line: narrow(n.start_position().row) + 1,
-        end_line: narrow(n.end_position().row) + 1,
-        role,
-    }
-}
-pub(crate) fn attributed_region(
-    item: tree_sitter::Node<'_>,
-    leading: Option<tree_sitter::Node<'_>>,
-    role: CodeRole,
-) -> RoleRegion {
-    let mut start = item.start_position().row;
-    if let Some(extra) = leading {
-        start = start.min(extra.start_position().row);
-    }
-    RoleRegion {
-        start_line: narrow(start) + 1,
-        end_line: narrow(item.end_position().row) + 1,
-        role,
     }
 }

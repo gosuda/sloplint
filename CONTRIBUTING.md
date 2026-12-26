@@ -47,12 +47,14 @@ Debug assertions and overflow checks remain enabled; local and release
 profiles are unchanged.
 
 Test CI caches registry and vendored grammar dependencies, excluding
-first-party builds. The cache is partitioned by ref, target, toolchain,
-compiler settings, manifests, root lockfile and vendored source content.
-The `crates -> ../target` workspace setting keeps `vendor/` outside the
-cache action's first-party cleanup scope. Explicit vendor and root-lockfile
-hashes remain in the restore prefix even when vendor timestamps are normalized.
-All build and test commands still run on cache hits.
+first-party builds. The cache key omits the git ref and partitions by target,
+toolchain, compiler settings, manifests, root lockfile, and vendored source
+content so pull requests can restore the default-branch cache, while `save-if`
+saves only on `main` schedule and manual-dispatch runs. The `crates -> ../target`
+workspace setting keeps `vendor/` outside the cache action's first-party cleanup
+scope. Explicit vendor and root-lockfile hashes remain in the restore prefix
+even when vendor timestamps are normalized. All build and test commands still
+run on cache hits.
 
 Release packaging deliberately restores no CI Rust cache because Depot's
 repository cache lacks GitHub's branch isolation. Tagged releases reuse CI

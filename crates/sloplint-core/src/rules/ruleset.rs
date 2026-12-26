@@ -4,7 +4,7 @@ use rayon::prelude::*;
 
 use super::*;
 use crate::finding::SourceText;
-use crate::role::{CodeRole, role_at};
+use crate::role::{CodeRole, role_at_position};
 
 pub struct RuleSet {
     file_rules: Vec<(&'static RuleInfo, Box<dyn FileRule>)>,
@@ -81,9 +81,10 @@ impl RuleSet {
             if !wanted && !overridden {
                 continue;
             }
+            let profile = config.project.strictness.as_str();
             let option_err = |message: String| ConfigError::RuleOption {
                 rule: entry.info.id.to_string(),
-                message,
+                message: format!("under strictness `{profile}`: {message}"),
             };
             match entry.info.build {
                 Build::File(build) => {
@@ -112,7 +113,7 @@ impl RuleSet {
             graded,
             active,
             filter: filter.clone(),
-            custom: custom::entries(config)?,
+            custom: custom::entries(config),
         };
         let custom_levels: Vec<(String, Level)> = set
             .custom
@@ -139,30 +140,54 @@ impl RuleSet {
         out
     }
 
-    pub fn drop_shadowed_nesting(&self, findings: &mut Vec<Finding>) {
+    /// Both identities keep their fingerprints through baseline matching
+    /// and gating, display collapses to the stronger severity then
+    /// confidence, and a full tie keeps cognitive depth.
+    pub fn collapse_overlapping_depth(&self, findings: &mut Vec<Finding>) {
         if !self.is_active("complexity/cognitive-depth")
             || !self.selects("complexity/cognitive-depth")
+            || !self.selects("complexity/nesting-depth")
         {
             return;
         }
-        let mut fired = BTreeSet::new();
+        let mut cognitive: BTreeMap<(&str, u32, u32), (Severity, Confidence)> = BTreeMap::new();
+        let mut nesting: BTreeMap<(&str, u32, u32), (Severity, Confidence)> = BTreeMap::new();
         for finding in findings.iter() {
-            if finding.rule.as_ref() == "complexity/cognitive-depth" {
-                fired.insert((&*finding.path, finding.line, finding.column));
+            let site = (&*finding.path, finding.line, finding.column);
+            let rank = (finding.severity, finding.confidence);
+            let strongest = match finding.rule.as_ref() {
+                "complexity/cognitive-depth" => &mut cognitive,
+                "complexity/nesting-depth" => &mut nesting,
+                _ => continue,
+            };
+            let entry = strongest.entry(site).or_insert(rank);
+            if rank > *entry {
+                *entry = rank;
             }
         }
-        if fired.is_empty() {
+        if cognitive.is_empty() || nesting.is_empty() {
             return;
         }
-        let mut drop = vec![false; findings.len()];
+        let mut keep = vec![true; findings.len()];
         for (index, finding) in findings.iter().enumerate() {
-            if finding.rule.as_ref() != "complexity/nesting-depth" {
-                continue;
+            let site = (&*finding.path, finding.line, finding.column);
+            let rank = (finding.severity, finding.confidence);
+            match finding.rule.as_ref() {
+                "complexity/cognitive-depth" => {
+                    if let Some(&nesting_rank) = nesting.get(&site) {
+                        keep[index] = rank >= nesting_rank;
+                    }
+                }
+                "complexity/nesting-depth" => {
+                    if let Some(&cognitive_rank) = cognitive.get(&site) {
+                        keep[index] = rank > cognitive_rank;
+                    }
+                }
+                _ => {}
             }
-            drop[index] = fired.contains(&(&*finding.path, finding.line, finding.column));
         }
-        let mut drops = drop.into_iter();
-        findings.retain(|_| !drops.next().unwrap_or(false));
+        let mut keeps = keep.into_iter();
+        findings.retain(|_| keeps.next().unwrap_or(false));
     }
 
     pub fn check_world(&self, files: &[WorldFile<'_>]) -> Vec<Finding> {
@@ -197,7 +222,7 @@ impl RuleSet {
             else {
                 continue;
             };
-            let Some(severity) = entry.severity_at(facts.path) else {
+            let Some(severity) = entry.level.rung() else {
                 continue;
             };
             let message = custom::interpolate(&entry.message, &hit.captures);
@@ -245,13 +270,8 @@ impl RuleSet {
         let mut findings: Vec<Finding> = capped
             .iter()
             .copied()
-            .filter(|rule| {
-                self.custom
-                    .iter()
-                    .any(|entry| &*entry.id == *rule && entry.severity_at(facts.path).is_some())
-            })
             .map(|rule| {
-                Finding::at(
+                let mut finding = Finding::at(
                     facts,
                     Pos { line: 1, byte: 0 },
                     meta::CUSTOM_CAP.id,
@@ -259,7 +279,9 @@ impl RuleSet {
                     format!("custom rule {rule} hit the per-file query cap; its matches for this file are partial"),
                     "anchor the query to specific parents or add predicates so it cannot match unbounded sibling combinations"
                         .to_string(),
-                )
+                );
+                finding.owner = Some(rule.into());
+                finding
             })
             .collect();
         self.stamp_meta(&mut findings);
@@ -330,7 +352,7 @@ impl RuleSet {
             let role = if file_wide {
                 facts.role
             } else {
-                facts.role_at(finding.line)
+                role_at_position(facts.role, &facts.regions, finding.line, finding.column)
             };
             let shift = info.roles.shift(role);
             match shift.apply(finding.severity) {
@@ -366,7 +388,9 @@ impl RuleSet {
             let file_wide = finding.file_wide;
             let role = match index.get(&*finding.path) {
                 Some(facts) if file_wide => facts.role,
-                Some(facts) => role_at(facts.role, &facts.regions, finding.line),
+                Some(facts) => {
+                    role_at_position(facts.role, &facts.regions, finding.line, finding.column)
+                }
                 None => CodeRole::Library,
             };
             match info.roles.shift(role).apply(finding.severity) {
@@ -401,6 +425,14 @@ impl RuleSet {
 
     pub fn selects(&self, id: &str) -> bool {
         self.filter.matches(id)
+    }
+
+    pub fn finding_selected(&self, finding: &Finding) -> bool {
+        self.selects(&finding.rule)
+            || finding
+                .owner
+                .as_deref()
+                .is_some_and(|owner| self.selects(owner))
     }
 
     pub fn resolved(&self) -> &[ResolvedRule] {

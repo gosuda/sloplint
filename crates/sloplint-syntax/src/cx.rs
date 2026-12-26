@@ -225,6 +225,7 @@ pub(crate) struct FileNameSets<'s> {
     odin_procedures: OnceCell<crate::lang::odin::flow::Procedures<'s>>,
     csharp_partial_parts: OnceCell<crate::lang::csharp::partials::PartialParts<'s>>,
     rust_boundary_names: OnceCell<crate::lang::rust::boundary::Names<'s>>,
+    rust_module_children: OnceCell<crate::lang::rust::ModuleChildren<'s>>,
     lean_variables: OnceCell<crate::lang::lean::variables::Variables<'s>>,
 }
 
@@ -385,6 +386,13 @@ impl<'s> Cx<'_, 's> {
         compute: impl FnOnce() -> crate::lang::rust::boundary::Names<'s>,
     ) -> &crate::lang::rust::boundary::Names<'s> {
         self.name_sets.rust_boundary_names.get_or_init(compute)
+    }
+    /// Per-file index built on first use, shared by every Cx of the file.
+    pub(crate) fn rust_module_children(
+        &self,
+        compute: impl FnOnce() -> crate::lang::rust::ModuleChildren<'s>,
+    ) -> &crate::lang::rust::ModuleChildren<'s> {
+        self.name_sets.rust_module_children.get_or_init(compute)
     }
     pub(crate) fn literal_targets<R>(
         &self,

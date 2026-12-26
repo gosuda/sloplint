@@ -77,22 +77,44 @@ sha256_of() {
 }
 
 verify_checksum() {
-  local archive="$1" expected actual
-  { read -r expected _ || true; } <"$archive.sha256"
+  local archive="$1" base line="" candidate="" expected="" name="" rest="" actual
+  base="${archive##*/}"
+  while IFS= read -r candidate || [ -n "$candidate" ]; do
+    candidate="${candidate%$'\r'}"
+    [[ "$candidate" =~ [^[:space:]] ]] || continue
+    [ -z "$line" ] || die "invalid checksum format in $base.sha256"
+    line="$candidate"
+  done <"$archive.sha256"
+  [ -n "$line" ] || die "invalid checksum format in $base.sha256"
+  IFS=$' \t' read -r expected name rest <<<"$line" || true
+  [[ "$expected" =~ ^[0-9A-Fa-f]{64}$ ]] || die "invalid checksum format in $base.sha256"
+  [ -n "$name" ] || die "invalid checksum format in $base.sha256"
+  [ -z "$rest" ] || die "invalid checksum format in $base.sha256"
+  [ "${name#\*}" = "$base" ] \
+    || die "checksum file $base.sha256 names '${name#\*}', expected '$base'"
+  expected="$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')"
   actual="$(sha256_of "$archive")"
   [ "$expected" = "$actual" ] \
-    || die "checksum mismatch for ${archive##*/}: expected '$expected', got '$actual'"
+    || die "checksum mismatch for $base: expected '$expected', got '$actual'"
 }
 
 install_binary() {
-  local source="$1" dir="$2" staged
+  local source="$1" dir="$2" version="$3" staged report want
+  want="sloplint $version"
   staged="$dir/.sloplint.$$"
+  [ ! -d "$dir/sloplint" ] || die "destination $dir/sloplint is a directory"
   install -m 0755 -- "$source" "$staged"
-  if ! "$staged" --version; then
+  report="$("$staged" --version 2>/dev/null)" || {
     rm -f -- "$staged"
     die "the downloaded binary does not run on this system"
-  fi
+  }
+  [ "$report" = "$want" ] || {
+    rm -f -- "$staged"
+    die "the downloaded binary reports '$report', want '$want'"
+  }
   mv -f -- "$staged" "$dir/sloplint"
+  report="$("$dir/sloplint" --version 2>/dev/null)" || die "the installed binary does not run"
+  [ "$report" = "$want" ] || die "the installed binary reports '$report', want '$want'"
 }
 
 main() {
@@ -118,7 +140,7 @@ main() {
   tar -xzf "$work/$archive" -C "$work" sloplint
   mkdir -p -- "$install_dir"
   install_dir="$(cd -- "$install_dir" && pwd)" || die "cannot use the install directory $install_dir"
-  install_binary "$work/sloplint" "$install_dir"
+  install_binary "$work/sloplint" "$install_dir" "${tag#v}"
 
   printf 'Installed sloplint to %s\n' "$install_dir/sloplint"
 

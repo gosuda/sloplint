@@ -5,6 +5,9 @@ use super::Pos;
 pub enum CommentTarget {
     Predicate(u32),
     Argument(u32),
+    /// The parsed end of the expression the next line's operation evaluates,
+    /// for languages whose statement can continue past the first line.
+    Expression(u32),
 }
 
 /// A parser-recognized comment occupying its own line or lines, in source order.

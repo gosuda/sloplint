@@ -38,11 +38,12 @@ impl Strictness {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Mode {
     #[default]
     Threshold,
     Ratchet,
+    RatchetSeverity,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -206,6 +207,16 @@ struct RawConfig {
 }
 
 pub fn parse_config(toml_src: &str, origin: &str) -> Result<Config, ConfigError> {
+    let config = parse_config_deferred(toml_src, origin)?;
+    finish_config(&config, origin)?;
+    Ok(config)
+}
+
+pub fn finish_config(config: &Config, origin: &str) -> Result<(), ConfigError> {
+    validate(config, origin)
+}
+
+pub fn parse_config_deferred(toml_src: &str, origin: &str) -> Result<Config, ConfigError> {
     let raw: RawConfig = toml::from_str(toml_src)
         .map_err(|error| ConfigError::from_toml(origin, toml_src, &error))?;
     let mut config = Config::default();
@@ -221,7 +232,6 @@ pub fn parse_config(toml_src: &str, origin: &str) -> Result<Config, ConfigError>
     if let Some(custom_rules) = raw.custom_rules {
         config.custom_rules = custom_rules;
     }
-    validate(&config, origin)?;
     Ok(config)
 }
 

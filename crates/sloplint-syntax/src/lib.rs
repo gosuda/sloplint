@@ -89,7 +89,8 @@ impl<'o> Parsers<'o> {
     /// `None` return means the budget ran out — never a missing language,
     /// which is a panic as before — so callers treat it as an unparseable
     /// file, not as an error.
-    fn parse(&mut self, lang: Lang, source: &str, deadline: Instant) -> Option<Tree> {
+    /// The offsets are the ascending source bytes the Lean normalizer rewrote to get the tree.
+    fn parse(&mut self, lang: Lang, source: &str, deadline: Instant) -> Option<(Tree, Vec<usize>)> {
         // A spent budget starts no parse: the runtime first asks the
         // callback after a hundred operations, so a short retry past the
         // deadline would otherwise still finish and outlive the budget.
@@ -116,9 +117,15 @@ impl<'o> Parsers<'o> {
             && !retried.root_node().has_error()
             && !lang::lean::normalize::invalid_anonymous_term_let(retried.root_node(), source)
         {
-            return Some(retried);
+            let offsets = source
+                .bytes()
+                .zip(rewritten.bytes())
+                .enumerate()
+                .filter_map(|(at, (from, to))| (from != to).then_some(at))
+                .collect();
+            return Some((retried, offsets));
         }
-        result
+        result.map(|tree| (tree, Vec::new()))
     }
 }
 
@@ -254,7 +261,7 @@ fn analyze_file<'s>(
     // retry, and every rescue re-parse share it, so a divergent file costs
     // at most one budget no matter how many rounds it would need.
     let deadline = Instant::now() + PARSE_BUDGET;
-    let Some(tree) = parsers.parse(input.lang, input.source, deadline) else {
+    let Some((tree, rewritten)) = parsers.parse(input.lang, input.source, deadline) else {
         return (timeout_analysis(input), None);
     };
     if tree.root_node().has_error() {
@@ -267,7 +274,7 @@ fn analyze_file<'s>(
         );
     }
     (
-        clean_analysis(parsers, input, input.lang, &tree, custom),
+        clean_analysis(parsers, input, input.lang, &tree, &rewritten, custom),
         matches!(
             input.lang,
             Lang::Swift | Lang::Dafny | Lang::Logos | Lang::Go | Lang::ObjC
@@ -303,7 +310,7 @@ fn retry_analysis<'s>(
     deadline: Instant,
 ) -> (Analysis<'s>, Option<Tree>) {
     for &fallback in input.lang.parse_fallbacks(input.path) {
-        let Some(retried) = parsers.parse(fallback, input.source, deadline) else {
+        let Some((retried, rewritten)) = parsers.parse(fallback, input.source, deadline) else {
             return (timeout_analysis(input), None);
         };
         if !retried.root_node().has_error() {
@@ -314,7 +321,7 @@ fn retry_analysis<'s>(
                 );
             }
             return (
-                clean_analysis(parsers, input, fallback, &retried, custom),
+                clean_analysis(parsers, input, fallback, &retried, &rewritten, custom),
                 (fallback == Lang::ObjC).then_some(retried),
             );
         }
@@ -403,7 +410,7 @@ fn rescue_analysis<'s>(
         // without a fresh tree there is nothing to recover, retrying would
         // just burn another budget on a file already known to diverge, and
         // the budget, not the source, decided that the rescue failed.
-        let Some(reparsed) = parsers.parse(lang, source, deadline) else {
+        let Some((reparsed, rewritten)) = parsers.parse(lang, source, deadline) else {
             return Some(timeout_analysis(input));
         };
         tree = reparsed;
@@ -413,7 +420,7 @@ fn rescue_analysis<'s>(
             if tree.root_node().named_child_count() == 0 {
                 return None;
             }
-            let mut analysis = clean_analysis(parsers, input, lang, &tree, custom);
+            let mut analysis = clean_analysis(parsers, input, lang, &tree, &rewritten, custom);
             merge_comments(parsers, input, first_tree, &mut analysis);
             analysis.parse_error = Some(first_pos);
             analysis.partial = true;
@@ -496,11 +503,13 @@ fn clean_analysis<'s>(
     input: &FileInput<'s>,
     parsed_as: Lang,
     tree: &Tree,
+    rewritten: &[usize],
     custom: &'s CustomRules,
 ) -> Analysis<'s> {
     let hooks = lang::hooks_for(parsed_as, input.path, parsers.ocaml_interfaces);
     let walked = spec(parsed_as).walk(hooks, input, tree.root_node());
-    let CustomHits { hits, capped } = custom.run(tree, input.source, parsed_as);
+    let CustomHits { hits, capped } =
+        custom.run(tree, input.source, parsed_as, input.path, rewritten);
     Analysis {
         facts: walked.facts,
         comments: walked.comments,

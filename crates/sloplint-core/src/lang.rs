@@ -4,11 +4,12 @@ use std::hash::{Hash, Hasher};
 
 struct LangIdentity {
     key: &'static str,
+    grammar: &'static str,
     extensions: &'static [&'static str],
 }
 
 macro_rules! languages {
-    ($($variant:ident => $key:literal, $extensions:expr;)*) => {
+    ($($variant:ident => $key:literal, $grammar:literal, $extensions:expr;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         pub enum Lang {
             $($variant,)*
@@ -17,7 +18,7 @@ macro_rules! languages {
         impl Lang {
             const fn identity(self) -> LangIdentity {
                 match self {
-                    $(Lang::$variant => LangIdentity { key: $key, extensions: $extensions },)*
+                    $(Lang::$variant => LangIdentity { key: $key, grammar: $grammar, extensions: $extensions },)*
                 }
             }
         }
@@ -27,39 +28,39 @@ macro_rules! languages {
 }
 
 languages! {
-    Rust => "rust", &[".rs"];
-    TypeScript => "typescript", &[".ts", ".mts", ".cts"];
-    Tsx => "typescript", &[".tsx"];
-    JavaScript => "javascript", &[".js", ".jsx", ".mjs", ".cjs"];
-    Python => "python", &[".py", ".pyi"];
-    Go => "go", &[".go"];
-    Logos => "logos", &[".lgo"];
-    Java => "java", &[".java"];
-    Kotlin => "kotlin", &[".kt", ".kts"];
-    CSharp => "csharp", &[".cs"];
-    C => "c", &[".c", HEADER_EXTENSION];
-    Cpp => "cpp", &[".cc", ".cpp", ".cxx", ".c++", ".C", ".hh", ".hpp", ".hxx", ".h++", ".ipp"];
-    ObjC => "objc", &[".m"];
-    Php => "php", &[".php"];
-    Ruby => "ruby", &[".rb", ".rake", ".gemspec", ".ru"];
-    Bash => "bash", &[".sh", ".bash", ".bats"];
-    PowerShell => "powershell", &[".ps1", ".psm1"];
-    Swift => "swift", &[".swift"];
-    R => "r", &[".r", ".R"];
-    Scala => "scala", &[".scala", ".sc"];
-    Dart => "dart", &[".dart"];
-    Zig => "zig", &[".zig"];
-    Ocaml => "ocaml", &[".ml"];
-    OcamlInterface => "ocaml", &[".mli"];
-    Odin => "odin", &[".odin"];
-    Starlark => "starlark", &[".bzl", ".star", ".BUILD", ".bazel"];
-    Lean => "lean", &[".lean"];
-    Quint => "quint", &[".qnt"];
-    Tlaplus => "tlaplus", &[".tla"];
-    Alloy => "alloy", &[".als"];
-    Dafny => "dafny", &[".dfy"];
-    Racket => "racket", &[".rkt", ".rktd", ".rktl"];
-    Nim => "nim", &[".nim", ".nims"];
+    Rust => "rust", "rust", &[".rs"];
+    TypeScript => "typescript", "typescript", &[".ts", ".mts", ".cts"];
+    Tsx => "typescript", "tsx", &[".tsx"];
+    JavaScript => "javascript", "javascript", &[".js", ".jsx", ".mjs", ".cjs"];
+    Python => "python", "python", &[".py", ".pyi"];
+    Go => "go", "go", &[".go"];
+    Logos => "logos", "logos", &[".lgo"];
+    Java => "java", "java", &[".java"];
+    Kotlin => "kotlin", "kotlin", &[".kt", ".kts"];
+    CSharp => "csharp", "c-sharp", &[".cs"];
+    C => "c", "c", &[".c", HEADER_EXTENSION];
+    Cpp => "cpp", "cpp", &[".cc", ".cpp", ".cxx", ".c++", ".C", ".hh", ".hpp", ".hxx", ".h++", ".ipp"];
+    ObjC => "objc", "objc", &[".m"];
+    Php => "php", "php", &[".php"];
+    Ruby => "ruby", "ruby", &[".rb", ".rake", ".gemspec", ".ru"];
+    Bash => "bash", "bash", &[".sh", ".bash", ".bats"];
+    PowerShell => "powershell", "powershell", &[".ps1", ".psm1"];
+    Swift => "swift", "swift", &[".swift"];
+    R => "r", "r", &[".r", ".R"];
+    Scala => "scala", "scala", &[".scala", ".sc"];
+    Dart => "dart", "dart", &[".dart"];
+    Zig => "zig", "zig", &[".zig"];
+    Ocaml => "ocaml", "ocaml", &[".ml"];
+    OcamlInterface => "ocaml", "ocaml-interface", &[".mli"];
+    Odin => "odin", "odin", &[".odin"];
+    Starlark => "starlark", "starlark", &[".bzl", ".star", ".BUILD", ".bazel"];
+    Lean => "lean", "lean", &[".lean"];
+    Quint => "quint", "quint", &[".qnt"];
+    Tlaplus => "tlaplus", "tlaplus", &[".tla"];
+    Alloy => "alloy", "alloy", &[".als"];
+    Dafny => "dafny", "dafny", &[".dfy"];
+    Racket => "racket", "racket", &[".rkt", ".rktd", ".rktl"];
+    Nim => "nim", "nim", &[".nim", ".nims"];
 }
 
 const HEADER_EXTENSION: &str = ".h";
@@ -222,6 +223,17 @@ impl Lang {
             .copied()
             .find(|lang| lang.identity().key == key)
     }
+
+    pub fn grammar_key(self) -> &'static str {
+        self.identity().grammar
+    }
+
+    pub fn from_grammar_key(key: &str) -> Option<Lang> {
+        ALL_LANGS
+            .iter()
+            .copied()
+            .find(|lang| lang.identity().grammar == key)
+    }
 }
 
 #[derive(Debug, Clone, Copy, Eq)]
@@ -373,5 +385,50 @@ mod tests {
             "ocaml",
             "ocaml interface shares the ocaml key"
         );
+    }
+
+    #[test]
+    fn grammar_keys_are_unique_and_round_trip() {
+        for lang in ALL_LANGS.iter().copied() {
+            assert_eq!(
+                Lang::from_grammar_key(lang.grammar_key()),
+                Some(lang),
+                "grammar key {:?} must resolve back to {lang:?}",
+                lang.grammar_key()
+            );
+        }
+        let mut keys: Vec<&str> = ALL_LANGS.iter().map(|lang| lang.grammar_key()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(
+            keys.len(),
+            ALL_LANGS.len(),
+            "every language must have a distinct grammar key"
+        );
+        assert_eq!(Lang::TypeScript.grammar_key(), "typescript");
+        assert_eq!(
+            Lang::Tsx.grammar_key(),
+            "tsx",
+            "tsx has its own grammar despite sharing the typescript config key"
+        );
+        assert_eq!(Lang::Ocaml.grammar_key(), "ocaml");
+        assert_eq!(
+            Lang::OcamlInterface.grammar_key(),
+            "ocaml-interface",
+            "ocaml interface has its own grammar despite sharing the ocaml config key"
+        );
+        assert_eq!(Lang::CSharp.grammar_key(), "c-sharp");
+        assert_eq!(Lang::Tlaplus.grammar_key(), "tlaplus");
+        assert_eq!(Lang::from_grammar_key("tsx"), Some(Lang::Tsx));
+        assert_eq!(Lang::from_grammar_key("typescript"), Some(Lang::TypeScript));
+        assert_eq!(
+            Lang::from_grammar_key("ocaml-interface"),
+            Some(Lang::OcamlInterface)
+        );
+        assert_eq!(Lang::from_grammar_key("ocaml"), Some(Lang::Ocaml));
+        assert_eq!(Lang::from_grammar_key("c-sharp"), Some(Lang::CSharp));
+        assert_eq!(Lang::from_grammar_key("csharp"), None);
+        assert_eq!(Lang::from_grammar_key("tlaplus"), Some(Lang::Tlaplus));
+        assert_eq!(Lang::from_grammar_key("not-a-language"), None);
     }
 }

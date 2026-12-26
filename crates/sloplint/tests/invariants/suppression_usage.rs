@@ -227,3 +227,86 @@ fn allow_cognitive_keeps_nesting() {
         unused_messages(&report)
     );
 }
+
+const SETTLE_DECL: &str = "// sloplint-allow(grep/generic-name): historical name\npub fn settle() {}\n";
+
+fn audit_selector(patterns: &[&str]) -> RuleFilter {
+    RuleFilter(
+        patterns
+            .iter()
+            .map(|pattern| RulePattern::parse(pattern).unwrap_or_else(|e| panic!("{pattern}: {e}")))
+            .collect(),
+    )
+}
+
+#[test]
+fn audit_selector_alone_reports_a_directive_its_filtered_operand_never_ran() {
+    let (_tmp, root) = tempdir();
+    write(&root, "src/lib.rs", SETTLE_DECL);
+    for selector in ["meta/unused-suppression", "meta/*"] {
+        let options = RunOptions {
+            rule_filter: audit_selector(&[selector]),
+            ..standard(&root)
+        };
+        let report = run_ok(&options);
+        one_unused_naming(&report, "grep/generic-name", "meta/unused-suppression");
+    }
+}
+
+#[test]
+fn audit_selector_keeps_an_unselected_operand_silent() {
+    let (_tmp, root) = tempdir();
+    write(&root, "src/lib.rs", SETTLE_DECL);
+    let options = RunOptions {
+        rule_filter: audit_selector(&["meta/unused-suppression", "slop/echo-comment"]),
+        ..standard(&root)
+    };
+    let report = run_ok(&options);
+    assert!(
+        unused_messages(&report).is_empty(),
+        "an operand outside the selector stays silent: {:?}",
+        unused_messages(&report)
+    );
+}
+
+#[test]
+fn audit_selector_stays_filtered_when_its_ordinary_rule_is_disabled() {
+    let (_tmp, root) = tempdir();
+    write(
+        &root,
+        "sloplint.toml",
+        "[rules.\"slop/echo-comment\"]\nlevel = \"off\"\n",
+    );
+    write(&root, "src/lib.rs", SETTLE_DECL);
+    let options = RunOptions {
+        rule_filter: audit_selector(&["meta/unused-suppression", "slop/echo-comment"]),
+        ..standard(&root)
+    };
+    let report = run_ok(&options);
+    assert!(
+        unused_messages(&report).is_empty(),
+        "a selected ordinary rule makes the selector mixed even when disabled: {:?}",
+        unused_messages(&report)
+    );
+}
+
+#[test]
+fn audit_selector_keeps_a_disabled_operand_silent() {
+    let (_tmp, root) = tempdir();
+    write(
+        &root,
+        "sloplint.toml",
+        "[rules.\"grep/generic-name\"]\nlevel = \"off\"\n",
+    );
+    write(&root, "src/lib.rs", SETTLE_DECL);
+    let options = RunOptions {
+        rule_filter: audit_selector(&["meta/unused-suppression"]),
+        ..standard(&root)
+    };
+    let report = run_ok(&options);
+    assert!(
+        unused_messages(&report).is_empty(),
+        "a disabled operand is not an audit operand: {:?}",
+        unused_messages(&report)
+    );
+}

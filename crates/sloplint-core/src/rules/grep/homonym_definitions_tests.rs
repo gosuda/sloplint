@@ -360,7 +360,9 @@ fn test_region_inside_library_file_stays_below_threshold() {
     let mut regioned = facts_in("ledger", vec![site("reconcile_ledger", 7)]);
     regioned.regions = vec![RoleRegion {
         start_line: 5,
+        start_column: 1,
         end_line: 9,
+        end_column: u32::MAX,
         role: CodeRole::Test,
     }];
     let owned: Vec<WorldFacts> = (1u32..=4)

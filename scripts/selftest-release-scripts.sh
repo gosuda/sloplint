@@ -67,7 +67,17 @@ cat >"$bin/cargo" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [ ! -e "$STUB_STATE/cargo-fail" ] || exit 101
-cat "$STUB_STATE/metadata.json"
+manifest=""
+prev=""
+for arg in "$@"; do
+  [ "$prev" = "--manifest-path" ] && manifest="$arg"
+  prev="$arg"
+done
+if [ -n "$manifest" ] && [ -f "${STUB_UNITS:-/nonexistent}/$(basename "$(dirname "$manifest")").json" ]; then
+  cat "${STUB_UNITS}/$(basename "$(dirname "$manifest")").json"
+else
+  cat "$STUB_STATE/metadata.json"
+fi
 STUB
 
 cat >"$bin/gh" <<'STUB'
@@ -86,12 +96,18 @@ case "$1" in
     expr="."
     paginate=0
     slurp=0
+    method=GET
+    fields='{}'
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --paginate) paginate=1; shift ;;
         --slurp) slurp=1; shift ;;
         --jq) expr="$2"; shift 2 ;;
         -H) shift 2 ;;
+        --method) method="$2"; shift 2 ;;
+        -f) fields="$(jq -c --arg k "${2%%=*}" --arg v "${2#*=}" '.[$k] = $v' <<<"$fields")"; shift 2 ;;
+        -F) fields="$(jq -c --arg k "${2%%=*}" --argjson v "${2#*=}" '.[$k] = $v' <<<"$fields")"; shift 2 ;;
+        --silent) shift ;;
         *) path="$1"; shift ;;
       esac
     done
@@ -137,7 +153,16 @@ case "$1" in
         fi
         ;;
       repos/*/releases/assets/*) cat "$state/blobs/${path##*/}" ;;
-      repos/*/releases/*) jq -c --argjson id "${path##*/}" '.[] | select(.id == $id)' "$state/releases.json" ;;
+      repos/*/releases/*)
+        if [ "$method" = PATCH ]; then
+          edit --argjson id "${path##*/}" --argjson f "$fields" 'map(if .id == $id then . + {tag_name: "untagged"} + $f else . end)'
+        else
+          jq -c --argjson id "${path##*/}" '.[] | select(.id == $id)' "$state/releases.json"
+          if [ -e "$state/after-verified.jq" ]; then
+            edit -f "$state/after-verified.jq"
+          fi
+        fi
+        ;;
       *) exit 1 ;;
     esac
     ;;
@@ -154,6 +179,10 @@ case "$1" in
       upload)
         file="$4"
         name="${file##*/}"
+        if [ -e "$state/upload-conflict" ] && [ "$(cat "$state/upload-conflict")" = "$name" ]; then
+          printf '%s\n' "HTTP 409: conflict on $name" >&2
+          exit 1
+        fi
         if jq -e --arg t "$tag" --arg n "$name" '.[] | select(.tag_name == $t) | .assets[] | select(.name == $n)' "$state/releases.json" >/dev/null; then
           printf '%s\n' "HTTP 422: already_exists" >&2
           exit 1
@@ -163,12 +192,15 @@ case "$1" in
         cp "$file" "$state/blobs/$id"
         edit --arg t "$tag" --arg n "$name" --arg d "$digest" --argjson id "$id" \
           'map(if .tag_name == $t then .assets += [{id: $id, name: $n, state: "uploaded", digest: $d}] else . end)'
+        if [ -e "$state/after-upload.jq" ] && [ "$name" = b.txt ]; then
+          edit -f "$state/after-upload.jq"
+        fi
         ;;
       delete-asset)
         edit --arg t "$tag" --arg n "$4" \
           'map(if .tag_name == $t then .assets |= map(select(.name != $n)) else . end)'
         ;;
-      edit) edit --arg t "$tag" 'map(if .tag_name == $t then .draft = false else . end)' ;;
+      edit) edit --arg t "$tag" '([.[] | select(.tag_name == $t) | .id] | max) as $id | map(if .id == $id then .draft = false else . end)' ;;
       *) exit 1 ;;
     esac
     ;;
@@ -195,10 +227,31 @@ verify_tag() {
   bash "$here/verify-release.sh" tag "$1"
 }
 
-one='{"packages":[{"name":"sloplint","version":"0.1.0"},{"name":"sloplint-core","version":"9.9.9"}]}'
-metadata "$one"
-expect_ok "tag matches the sloplint package version while another member differs" verify_tag v0.1.0
-expect_fail "tag with another version is rejected" "does not match sloplint package version" verify_tag v0.2.0
+same='{"packages":[{"name":"sloplint","version":"0.1.0","dependencies":[{"name":"sloplint-core","path":"crates/sloplint-core"}]},{"name":"sloplint-core","version":"0.1.0","dependencies":[]}]}'
+mixed='{"packages":[{"name":"sloplint","version":"0.1.0","dependencies":[{"name":"sloplint-core","path":"crates/sloplint-core"}]},{"name":"sloplint-core","version":"9.9.9","dependencies":[]}]}'
+units="$work/units"
+grammars="$work/vendor"
+export STUB_UNITS="$units"
+export SLOPLINT_VENDOR_DIR="$grammars"
+mkdir -p "$units" "$grammars/tree-sitter-fake"
+: >"$grammars/tree-sitter-fake/Cargo.toml"
+printf '%s\n' '{"packages":[{"name":"sloplint-grammar-fake","version":"0.1.0"}]}' >"$units/tree-sitter-fake.json"
+metadata "$same"
+expect_ok "a consistent workspace passes the tag check" verify_tag v0.1.0
+metadata "$mixed"
+expect_fail "a workspace member at another version is rejected" "sloplint-core has version 9.9.9, expected 0.1.0" verify_tag v0.1.0
+if [ -s "$state/calls.log" ]; then
+  record bad "a rejected tag wrote to the host"
+else
+  record ok "a rejected tag writes nothing"
+fi
+metadata "$same"
+expect_ok "a matching grammar version passes" verify_tag v0.1.0
+printf '%s\n' '{"packages":[{"name":"sloplint-grammar-fake","version":"0.0.9"}]}' >"$units/tree-sitter-fake.json"
+expect_fail "a grammar at another version is rejected" "sloplint-grammar-fake has version 0.0.9, expected 0.1.0" verify_tag v0.1.0
+printf '%s\n' '{"packages":[{"name":"sloplint-grammar-fake","version":"0.1.0"}]}' >"$units/tree-sitter-fake.json"
+one="$same"
+expect_fail "tag with another version is rejected" "expected 0.2.0" verify_tag v0.2.0
 expect_fail "tag without v prefix is rejected" "must be v followed by" verify_tag 0.1.0
 expect_fail "empty version after v is rejected" "must be v followed by" verify_tag v
 metadata '{"packages":[{"name":"sloplint-core","version":"0.1.0"}]}'
@@ -207,10 +260,11 @@ metadata '{"packages":[{"name":"sloplint","version":"0.1.0"},{"name":"sloplint",
 expect_fail "two sloplint packages are rejected" "expected exactly one sloplint package" verify_tag v0.1.0
 metadata "$one"
 touch "$state/cargo-fail"
-expect_fail "cargo metadata failure is not swallowed" "exiting with status 101" verify_tag v0.1.0
+expect_fail "cargo metadata failure is not swallowed" "release-units: cargo metadata failed" verify_tag v0.1.0
 
 targets=(x86_64-unknown-linux-gnu x86_64-pc-windows-msvc)
 dist="$work/dist"
+workflow="$here/../.github/workflows/release.yml"
 
 sbom_json() {
   jq -n --arg version "$1" '{
@@ -226,6 +280,7 @@ build_dist() {
   mkdir -p "$dist" "$stage"
   printf '%s\n' binary >"$stage/sloplint"
   printf '%s\n' binary >"$stage/sloplint.exe"
+  chmod 0755 "$stage/sloplint" "$stage/sloplint.exe"
   printf '%s\n' license >"$stage/LICENSE"
   local unix="sloplint-$tag-x86_64-unknown-linux-gnu.tar.gz" win="sloplint-$tag-x86_64-pc-windows-msvc.zip"
   tar -czf "$dist/$unix" -C "$stage" sloplint LICENSE
@@ -263,6 +318,7 @@ expect_fail "checksum file naming another archive is rejected" ".sha256 names '"
 build_dist v1.0.0
 mkdir "$work/stage2"
 printf '%s\n' binary >"$work/stage2/sloplint"
+chmod 0755 "$work/stage2/sloplint"
 tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$work/stage2" sloplint
 (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz >sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.sha256)
 expect_fail "archive without LICENSE is rejected" "sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz holds [sloplint ] instead of [LICENSE sloplint ]" verify_dist
@@ -292,6 +348,117 @@ tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz" -C "$work/stage
 expect_fail "linux tar with an extra member is rejected" "sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz holds [LICENSE sloplint zzz ] instead of [LICENSE sloplint ]" verify_dist
 build_dist v0.9.0
 expect_fail "archives named for another tag are rejected" "does not hold exactly the expected" verify_dist
+
+verify_archive() {
+  bash "$here/verify-archive.sh" "$@"
+}
+
+repack_unix() {
+  tar -czf "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.part" -C "$work/stage" sloplint LICENSE
+  mv -f "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.part" "$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz"
+  (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz >sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz.sha256)
+}
+
+repack_win() {
+  python3 - "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.part" "$work/stage" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.write(sys.argv[2] + "/sloplint.exe", "sloplint.exe")
+    z.write(sys.argv[2] + "/LICENSE", "LICENSE")
+PY
+  mv -f "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.part" "$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip"
+  (cd "$dist" && shasum -a 256 sloplint-v1.0.0-x86_64-pc-windows-msvc.zip >sloplint-v1.0.0-x86_64-pc-windows-msvc.zip.sha256)
+}
+
+unix_archive="$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.tar.gz"
+win_archive="$dist/sloplint-v1.0.0-x86_64-pc-windows-msvc.zip"
+
+build_dist v1.0.0
+expect_ok "archive executable matches the build output" \
+  verify_archive "$unix_archive" sloplint --reference "$work/stage/sloplint"
+expect_ok "windows archive executable matches the build output" \
+  verify_archive "$win_archive" sloplint.exe --reference "$work/stage/sloplint.exe"
+
+cat >"$work/fakebin" <<'FAKE'
+#!/usr/bin/env bash
+case "$1" in
+  --version) printf 'sloplint 1.0.0\n' ;;
+  check) exit 0 ;;
+  *) exit 1 ;;
+esac
+FAKE
+chmod +x "$work/fakebin"
+build_dist v1.0.0
+cp "$work/fakebin" "$work/stage/sloplint"
+cp "$work/fakebin" "$work/stage/sloplint.exe"
+chmod +x "$work/stage/sloplint" "$work/stage/sloplint.exe"
+cp "$work/stage/sloplint" "$work/orig-unix"
+cp "$work/stage/sloplint.exe" "$work/orig-win"
+cmp -s "$work/stage/sloplint" "$work/orig-unix" ||
+  { printf '%s\n' "selftest-release-scripts: fixture broke its own reference before archiving" >&2; exit 1; }
+repack_unix
+repack_win
+expect_ok "unpacked executables pass version and self-lint" \
+  verify_archive "$unix_archive" sloplint --reference "$work/orig-unix" \
+    --version "sloplint 1.0.0" --self-lint
+expect_ok "unpacked windows executable passes version and self-lint" \
+  verify_archive "$win_archive" sloplint.exe --reference "$work/orig-win" \
+    --version "sloplint 1.0.0" --self-lint
+
+build_dist v1.0.0
+: >"$work/stage/sloplint"
+chmod 0755 "$work/stage/sloplint"
+repack_unix
+expect_fail "zero-length archive executable is rejected" "is empty" \
+  verify_archive "$unix_archive" sloplint
+
+build_dist v1.0.0
+chmod 0644 "$work/stage/sloplint"
+repack_unix
+expect_fail "archive executable without the execute bit is rejected by dist verification" \
+  "is not a nonempty executable" verify_dist
+
+build_dist v1.0.0
+printf '%s\n' different >"$work/stage/sloplint"
+chmod 0755 "$work/stage/sloplint"
+repack_unix
+expect_fail "archive executable that differs from the build output is rejected" \
+  "differs from the build output" \
+  verify_archive "$unix_archive" sloplint --reference "$work/orig-unix"
+
+build_dist v1.0.0
+printf '%s\n' different >"$work/stage/sloplint.exe"
+chmod 0755 "$work/stage/sloplint.exe"
+repack_win
+expect_fail "windows archive executable that differs from the build output is rejected" \
+  "differs from the build output" \
+  verify_archive "$win_archive" sloplint.exe --reference "$work/orig-win"
+
+check_verify_step() {
+  local verify_workflow="$1"
+  local verify_step
+  verify_step="$(yq '.jobs.build.steps[] | select(.name == "Verify archive contents") | .run' "$verify_workflow")"
+  if [ -z "$verify_step" ]; then
+    printf '%s\n' "selftest-release-scripts: Verify archive contents step not found in $verify_workflow"
+    return 1
+  fi
+  local problems=0
+  if ! grep -qF 'scripts/verify-archive.sh' <<<"$verify_step" || ! grep -qF -- '--reference' <<<"$verify_step" || ! grep -qF -- '--self-lint' <<<"$verify_step"; then
+    problems=$((problems + 1))
+  fi
+  if ! grep -qF 'aarch64-pc-windows-msvc' <<<"$verify_step" || yq '.jobs.build.steps[] | select(.name == "Smoke-test binary")' "$verify_workflow" | grep -q .; then
+    problems=$((problems + 1))
+  fi
+  [ "$problems" -eq 0 ]
+}
+
+expect_ok "build job verifies each archive against its build output" \
+  check_verify_step "$workflow"
+
+yq 'del(.jobs.build.steps[] | select(.name == "Verify archive contents"))' "$workflow" >"$work/release-noverify.yml"
+expect_fail "a workflow without the archive verification step fails the check" \
+  "selftest-release-scripts: Verify archive contents step not found" \
+  check_verify_step "$work/release-noverify.yml"
 
 sbom_path="$dist/sloplint-v1.0.0-x86_64-unknown-linux-gnu.cdx.json"
 break_sbom() {
@@ -326,12 +493,11 @@ printf '%s\n' beta >"$work/pub/b.txt"
 sum_a="sha256:$(sha256sum "$work/pub/a.txt" | cut -d' ' -f1)"
 sum_b="sha256:$(sha256sum "$work/pub/b.txt" | cut -d' ' -f1)"
 
-workflow="$here/../.github/workflows/release.yml"
 yq '.jobs.publish.steps[] | select(.name == "Publish release") | .run' "$workflow" >"$work/publish.sh"
 [ -s "$work/publish.sh" ] || { printf '%s\n' "selftest-release-scripts: Publish release step not found in $workflow" >&2; exit 1; }
 
 publish() {
-  RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash "$work/publish.sh"
+  (cd "$here/.." && RELEASE_TAG=v1.0.0 RELEASE_DIST_DIR="$work/pub" bash --noprofile --norc -eo pipefail "$work/publish.sh")
 }
 
 scenario() {
@@ -346,6 +512,9 @@ called() {
 last_called() {
   tail -n 1 "$state/calls.log" | grep -qF -- "$1"
 }
+edited() {
+  called "release edit" || called "--method PATCH"
+}
 
 asset() {
   printf '{"id":%s,"name":"%s","state":"%s","digest":%s}' "$1" "$2" "$3" "$4"
@@ -353,7 +522,7 @@ asset() {
 
 scenario '[]'
 expect_ok "absent release is created as draft, filled, and published" publish
-if called "release create v1.0.0 --draft --verify-tag" && called "release edit v1.0.0 --draft=false"; then
+if called "release create v1.0.0 --draft --verify-tag" && called "--method PATCH repos/owner/repo/releases/1 "; then
   record ok "creation uses a verified-tag draft and ends with publication"
 else
   record bad "creation flow calls"
@@ -362,7 +531,7 @@ fi
 scenario '[]'
 touch "$state/lag-on-create"
 expect_ok "a new draft missing from the lagging release list is awaited" publish
-if called "release edit v1.0.0 --draft=false" && called "releases/1"; then
+if called "--method PATCH repos/owner/repo/releases/1 " && grep -qxF "api repos/owner/repo/releases/1" "$state/calls.log"; then
   record ok "lagging list still ends with publication, checked by release id"
 else
   record bad "lagging list flow calls"
@@ -379,7 +548,7 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 a.txt uploaded '"sha256:deadbeef"')]}]"
 expect_fail "draft asset with different content fails" "with different content" publish
-if ! called "release upload" && ! called "release edit" && ! called "delete-asset"; then
+if ! called "release upload" && ! edited && ! called "delete-asset"; then
   record ok "mismatch changes nothing"
 else
   record bad "mismatch mutated the release"
@@ -387,7 +556,7 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":false,\"assets\":[$(asset 11 a.txt uploaded "\"$sum_a\""),$(asset 12 b.txt uploaded "\"$sum_b\"")]}]"
 expect_ok "published release with identical assets is a no-op" publish
-if ! called "release create" && ! called "release upload" && ! called "release edit"; then
+if ! called "release create" && ! called "release upload" && ! edited; then
   record ok "published release is untouched"
 else
   record bad "published release was modified"
@@ -453,15 +622,83 @@ fi
 
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 old.txt uploaded '"sha256:00"')]}]"
 expect_fail "unexpected asset on the draft fails" "holds assets this run did not build" publish
-if ! called "release edit"; then
+if ! edited; then
   record ok "unexpected asset blocks publication"
 else
   record bad "published with unexpected asset"
 fi
 
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 a.txt starter null),$(asset 12 b.txt uploaded '"sha256:deadbeef"')]}]"
+expect_fail "a known conflict on a later asset fails before any upload" "with different content" publish
+if ! called "release upload" && ! called "delete-asset" && ! edited; then
+  record ok "known late conflict produces zero uploads and zero deletions"
+else
+  record bad "known late conflict still mutated the release"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+printf '%s\n' b.txt >"$state/upload-conflict"
+expect_fail "an upload-time conflict aborts the run" "conflict on b.txt" publish
+rm -f "$state/upload-conflict"
+if ! edited; then
+  record ok "upload-time conflict blocks publication"
+else
+  record bad "published after an upload conflict"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '.[0].assets += [{id: 999, name: "old.txt", state: "uploaded", digest: "sha256:00"}]' >"$state/after-upload.jq"
+expect_fail "an asset appearing during upload blocks publication" "holds assets this run did not build after upload: old.txt" publish
+if called "release upload v1.0.0 $work/pub/a.txt" && called "release upload v1.0.0 $work/pub/b.txt" && ! edited; then
+  record ok "an asset appearing during upload leaves the draft unpublished"
+else
+  record bad "unexpected refreshed asset was not handled"
+fi
+if ! called "delete-asset" && jq -e '.[0] | .draft and any(.assets[]; .name == "old.txt")' "$state/releases.json" >/dev/null; then
+  record ok "unexpected refreshed asset is preserved on the draft"
+else
+  record bad "unexpected refreshed asset was removed"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '.[0].tag_name = "v1.0.0-retagged" | . + [{id: 8, tag_name: "v1.0.0", draft: true, assets: []}]' >"$state/after-upload.jq"
+expect_fail "a draft retagged during the run fails" "was retagged to v1.0.0-retagged during the run" publish
+if ! edited && ! called "release create" && jq -e 'length == 2 and all(.[]; .draft)' "$state/releases.json" >/dev/null; then
+  record ok "neither the retagged draft nor the new draft on its old tag is published"
+else
+  record bad "published after the draft tag changed"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '. + [{id: 8, tag_name: "v1.0.0", draft: true, assets: []}]' >"$state/after-upload.jq"
+expect_ok "a second release on the same tag during the run is left alone" publish
+if jq -e 'map([.id, .tag_name, .draft]) == [[7, "v1.0.0", false], [8, "v1.0.0", true]]' "$state/releases.json" >/dev/null; then
+  record ok "only the verified release is published, and it keeps its tag"
+else
+  record bad "expected only release 7 published, got $(jq -c 'map([.id, .tag_name, .draft])' "$state/releases.json")"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '.[0].tag_name = "v1.0.1"' >"$state/after-verified.jq"
+expect_fail "a draft retagged after verification fails" "immediately before publication" publish
+if ! edited && jq -e '.[0] | .draft and .tag_name == "v1.0.1"' "$state/releases.json" >/dev/null; then
+  record ok "a draft retagged after verification stays unpublished on its new tag"
+else
+  record bad "published over a post-verification retag"
+fi
+
+scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[]}]"
+echo '.[0].draft = false' >"$state/after-upload.jq"
+expect_fail "a draft published by someone else during the run fails" "draft state changed from true to false during the run" publish
+if ! edited; then
+  record ok "a changed draft state is not published over"
+else
+  record bad "edited a release whose draft state changed"
+fi
+
 scenario '[{"id":7,"tag_name":"v1.0.0","draft":true,"assets":[]},{"id":8,"tag_name":"v1.0.0","draft":true,"assets":[]}]'
 expect_fail "duplicate releases for one tag fail" "more than one release uses tag" publish
-if ! called "release create" && ! called "release edit"; then
+if ! called "release create" && ! edited; then
   record ok "duplicate releases change nothing"
 else
   record bad "duplicate releases mutated the release"
@@ -471,7 +708,7 @@ scenario '[]'
 export STUB_UPLOAD_DIGEST="sha256:ffff"
 expect_fail "upload that lands with another digest fails" "after upload" publish
 unset STUB_UPLOAD_DIGEST
-if ! called "release edit"; then
+if ! edited; then
   record ok "bad upload digest blocks publication"
 else
   record bad "published after bad digest"
@@ -493,7 +730,7 @@ fi
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":true,\"assets\":[$(asset 11 a.txt uploaded null),$(asset 12 b.txt uploaded "\"$sum_b\"")]}]"
 printf '%s\n' stale >"$state/blobs/11"
 expect_fail "draft asset without digest but different content fails" "with different content" publish
-if ! called "release upload" && ! called "delete-asset" && ! called "release edit"; then
+if ! called "release upload" && ! called "delete-asset" && ! edited; then
   record ok "mismatched download changes nothing"
 else
   record bad "mismatched download mutated the release"
@@ -507,7 +744,7 @@ else
 fi
 scenario "[{\"id\":7,\"tag_name\":\"v1.0.0\",\"draft\":false,\"assets\":[$(asset 11 a.txt uploaded '"sha256:deadbeef"'),$(asset 12 b.txt uploaded "\"$sum_b\"")]}]"
 expect_fail "published release with different content fails" "with different content" publish
-if ! called "release upload" && ! called "delete-asset" && ! called "release edit" && ! called --clobber; then
+if ! called "release upload" && ! called "delete-asset" && ! edited && ! called --clobber; then
   record ok "different content on a published release changes nothing"
 else
   record bad "different content on a published release mutated it"
@@ -523,7 +760,7 @@ fi
 scenario '[]'
 touch "$state/ref-moving"
 expect_fail "tag that moves mid-run fails before publication" "but this run built" publish
-if ! called "release edit"; then
+if ! edited; then
   record ok "moved tag blocks publication"
 else
   record bad "published after the tag moved"

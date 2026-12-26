@@ -191,3 +191,18 @@ fn hundreds_of_explicit_paths_select_exactly_their_files() {
         "summary.files counts only the files inside the scopes"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn an_ordinary_file_scope_uses_the_stored_capitalization() {
+    let (_tmp, root) = project();
+    put(&root, "src/lib.rs", SAMPLE);
+
+    let report = run_ok(&scoped(&root, vec![root.join("src/LIB.rs")]));
+    assert_eq!(
+        reported(&report),
+        set(["src/lib.rs"]),
+        "the typed capitalization must not exclude the stored file"
+    );
+    assert_eq!(report.summary.files, 1, "the stored file is analyzed");
+}

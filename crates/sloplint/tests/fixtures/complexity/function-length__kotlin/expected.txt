@@ -1,0 +1,1 @@
+src/Sync.kt:1 info complexity/function-length

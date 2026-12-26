@@ -5,12 +5,13 @@ The duplicate `.depot/workflows/ci.yml` pipeline has been removed.
 
 ## Pull requests and merge queues
 
-The `lint` job runs formatting, grammar synchronization, release-script
-self-tests, and the pinned cargo-deny license and advisory check with one
-checkout. Two Linux jobs run complete Clippy and test suites, release
-builds, and filesystem-capability checks on x86-64 and ARM64. The x86-64
-release binary also lints the repository. Main pushes do not repeat the
-pull request or merge queue pipeline.
+The `lint` job runs formatting, grammar synchronization, release, installer,
+and crate-publishing script self-tests, ShellCheck on shell scripts, PowerShell
+installer parsing and non-Windows guard checks, and the pinned cargo-deny
+license and advisory check with one checkout. Two Linux jobs run complete
+Clippy and test suites, release builds, and filesystem-capability checks on
+x86-64 and ARM64. The x86-64 release binary also lints the repository. Main
+pushes do not repeat the pull request or merge queue pipeline.
 
 ## Extended platform coverage
 
