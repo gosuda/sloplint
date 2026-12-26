@@ -392,6 +392,31 @@ fn star_separator_marks_keyword_only() {
 }
 
 #[test]
+fn keyword_splat_is_keyword_only() {
+    let analysis = facts_of("def f(a, **kwargs):\n    return a\n");
+    assert!(
+        analysis.parse_error.is_none(),
+        "parses, got {:?}",
+        analysis.parse_error
+    );
+    let fun = analysis
+        .facts
+        .functions
+        .iter()
+        .find(|f| f.name == "f")
+        .expect("has function f");
+    assert_eq!(fun.params.len(), 2, "f takes two params");
+    assert!(
+        !fun.params[0].keyword_only,
+        "parameter before the keyword splat stays positional"
+    );
+    assert!(
+        fun.params[1].is_variadic && fun.params[1].keyword_only,
+        "a keyword splat passes by name only"
+    );
+}
+
+#[test]
 fn repo_load_marks_external_root() {
     let analysis =
         facts_of("load('@rules_go//go:def.bzl', 'go_library')\nload('//pkg:file.bzl', 'sym')\n");

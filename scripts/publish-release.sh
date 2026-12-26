@@ -126,6 +126,9 @@ done
 
 require_tag_at_sha
 reload_release
+tag_after="$(jq -r '.tag_name' <<<"$release")"
+[ "$tag_after" = "$tag" ] ||
+  die "release $tag was retagged to $tag_after during the run; leaving it for review"
 is_draft_after="$(jq -r '.draft' <<<"$release")"
 [ "$is_draft_after" = "$is_draft" ] ||
   die "release $tag draft state changed from $is_draft to $is_draft_after during the run; leaving it for review"
