@@ -492,6 +492,7 @@ mod tests {
             "eslint-disable-next-line no-console -- the CLI prints its result",
             "eslint-disable-next-line no-console --the CLI prints its result",
             "eslint-disable-next-line no-undef -- eslint expected: \"off\" actual: \"error\"",
+            "eslint-disable-next-line no-undef -- eslint v9.0: error -- host global",
             "biome-ignore lint/suspicious/noExplicitAny: the SDK returns any",
             "nolint:gocyclo // legacy parser, split planned",
             "nolint:gocyclo //legacy parser",
@@ -684,7 +685,9 @@ mod tests {
         for raw in [
             "// eslint",
             "/* eslint no-console : \"off\" */",
+            "/* eslint { \"no-console\": 0 } */",
             "/* eslint local/no.foo: \"off\" */",
+            "/* eslint \"local/my rule\": \"off\" */",
             "/* eslint no-console: 0 no-alert: 0 */",
             "/* eslint no-console: [2] no-alert: \"off\" */",
             "/* eslint no-console: \"off\" -- settings are documented */",

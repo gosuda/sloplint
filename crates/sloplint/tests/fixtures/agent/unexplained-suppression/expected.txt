@@ -11,3 +11,5 @@ config.ts:11 info agent/unexplained-suppression
 config.ts:15 info agent/unexplained-suppression
 config.ts:19 info agent/unexplained-suppression
 config.ts:23 info agent/unexplained-suppression
+config.ts:27 info agent/unexplained-suppression
+config.ts:31 info agent/unexplained-suppression

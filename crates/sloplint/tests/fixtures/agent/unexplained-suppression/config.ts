@@ -22,3 +22,11 @@ const five: string = 5;
 /* eslint local/no.foo: "off" */
 // @ts-ignore
 const six: string = 6;
+
+/* eslint { "no-console": 0 } */
+// @ts-ignore
+const seven: string = 7;
+
+/* eslint "local/my rule": "off" */
+// @ts-ignore
+const eight: string = 8;

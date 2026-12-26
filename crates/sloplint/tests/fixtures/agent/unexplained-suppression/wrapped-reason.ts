@@ -26,3 +26,6 @@ const shortReason: string = 1;
 
 // eslint-disable-next-line no-undef -- eslint expected: "off" actual: "error" -- the browser injects this global
 alert("global");
+
+// eslint-disable-next-line no-undef -- eslint v9.0: error -- the browser injects this global
+alert("versionedGlobal");
