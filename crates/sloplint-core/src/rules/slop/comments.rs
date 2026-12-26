@@ -292,9 +292,13 @@ fn eslint_value_configuration(value: &str) -> bool {
 }
 
 fn eslint_config(rest: &str) -> bool {
-    let config = eslint_directive_part(rest.trim());
+    let trimmed = rest.trim();
+    let config = eslint_directive_part(trimmed);
     if config.is_empty() {
         return true;
+    }
+    if config.len() != trimmed.len() && !config.contains(':') {
+        return false;
     }
     let Some((head, value)) = config.split_once(':') else {
         return config.split_whitespace().count() == 1
@@ -498,6 +502,9 @@ mod tests {
         ));
         assert!(!directive_line("eslint cannot see the host globals"));
         assert!(!directive_line("eslint v8"));
+        assert!(!directive_line(
+            "eslint crashes -- generated bindings confuse its parser"
+        ));
         assert!(!directive_line(
             "eslint \"no-console\": the CLI owns console output"
         ));

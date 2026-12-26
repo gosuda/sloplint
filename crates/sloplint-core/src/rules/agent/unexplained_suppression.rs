@@ -680,6 +680,18 @@ mod tests {
     }
 
     #[test]
+    fn dashed_eslint_prose_is_a_reason() {
+        let run = [
+            comment(
+                "/* eslint crashes -- generated bindings confuse its parser */",
+                1,
+            ),
+            comment("// @ts-ignore", 3),
+        ];
+        assert!(unexplained(Lang::TypeScript, &run).is_none());
+    }
+
+    #[test]
     fn an_eslint_configuration_does_not_explain_a_neighbor() {
         for raw in [
             "/* eslint no-console : \"off\" */",
