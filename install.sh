@@ -77,11 +77,25 @@ sha256_of() {
 }
 
 verify_checksum() {
-  local archive="$1" expected actual
-  { read -r expected _ || true; } <"$archive.sha256"
+  local archive="$1" base line="" candidate="" expected="" name="" rest="" actual
+  base="${archive##*/}"
+  while IFS= read -r candidate || [ -n "$candidate" ]; do
+    candidate="${candidate%$'\r'}"
+    [[ "$candidate" =~ [^[:space:]] ]] || continue
+    [ -z "$line" ] || die "invalid checksum format in $base.sha256"
+    line="$candidate"
+  done <"$archive.sha256"
+  [ -n "$line" ] || die "invalid checksum format in $base.sha256"
+  IFS=$' \t' read -r expected name rest <<<"$line" || true
+  [[ "$expected" =~ ^[0-9A-Fa-f]{64}$ ]] || die "invalid checksum format in $base.sha256"
+  [ -n "$name" ] || die "invalid checksum format in $base.sha256"
+  [ -z "$rest" ] || die "invalid checksum format in $base.sha256"
+  [ "${name#\*}" = "$base" ] \
+    || die "checksum file $base.sha256 names '${name#\*}', expected '$base'"
+  expected="$(printf '%s' "$expected" | tr '[:upper:]' '[:lower:]')"
   actual="$(sha256_of "$archive")"
   [ "$expected" = "$actual" ] \
-    || die "checksum mismatch for ${archive##*/}: expected '$expected', got '$actual'"
+    || die "checksum mismatch for $base: expected '$expected', got '$actual'"
 }
 
 install_binary() {

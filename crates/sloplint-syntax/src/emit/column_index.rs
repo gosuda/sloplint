@@ -20,8 +20,13 @@ impl Columns {
         region: RoleRegion,
     ) -> RoleRegion {
         let mut column = |line: u32, byte_column: u32| {
-            let line_start = line_starts[line as usize - 1] as usize;
-            self.column(src, line_start, byte_column as usize)
+            let Some(&line_start) = line
+                .checked_sub(1)
+                .and_then(|index| line_starts.get(index as usize))
+            else {
+                return 1;
+            };
+            self.column(src, line_start as usize, byte_column as usize)
         };
         RoleRegion {
             start_column: column(region.start_line, region.start_column),
@@ -31,7 +36,7 @@ impl Columns {
     }
 
     fn column(&mut self, src: &str, line_start: usize, byte_column: usize) -> u32 {
-        let byte = line_start + byte_column;
+        let byte = line_start.saturating_add(byte_column);
         let chars = match src.get(line_start..byte) {
             Some(prefix) if prefix.len() <= BLOCK => chars_starting_in(prefix.as_bytes()),
             Some(_) => self.chars_before(src, byte) - self.chars_before(src, line_start),
@@ -68,7 +73,7 @@ thread_local! {
 #[cfg(test)]
 mod tests {
     use sloplint_core::lang::Lang;
-    use sloplint_core::role::CodeRole;
+    use sloplint_core::role::{CodeRole, RoleRegion};
 
     use super::{COLUMN_SCAN, Columns};
     use crate::{CustomRules, FileInput, Parsers, analyze};
@@ -162,5 +167,23 @@ mod tests {
         );
         let rust = "mod m {\n    /* é 한 🎉 padding past one block */ #[test]\n    fn f() { let _s = \"ü\"; } /* é */\n}\n";
         assert_eq!(bounds(Lang::Rust, "a.rs", rust), [(2, 40, 3, 29)]);
+    }
+
+    #[test]
+    fn out_of_range_lines_and_overflowing_columns_saturate_without_panicking() {
+        let mut columns = Columns::default();
+        let region = RoleRegion {
+            start_line: 0,
+            start_column: 5,
+            end_line: 99,
+            end_column: u32::MAX,
+            role: CodeRole::Test,
+        };
+        let mapped = columns.characters("fn f() {}\n", &[0], region);
+        assert_eq!((mapped.start_column, mapped.end_column), (1, 1));
+        assert_eq!(
+            columns.column("fn f() {}\n", usize::MAX, usize::MAX),
+            u32::MAX
+        );
     }
 }

@@ -132,7 +132,7 @@ fn write_json_replacing(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
-    let existing = fs::metadata(path).map(Some).or_else(|error| {
+    let existing = fs::symlink_metadata(path).map(Some).or_else(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             Ok(None)
         } else {
@@ -172,13 +172,13 @@ fn write_json_replacing(
         })
 }
 
-// O_NONBLOCK | O_NOCTTY: a FIFO swapped in after the metadata check fails at once instead of blocking on a reader.
+// O_NONBLOCK | O_NOCTTY | O_NOFOLLOW: a FIFO or symlink swapped in after the metadata check fails at once instead of blocking or opening an outside target.
 #[cfg(unix)]
 fn probe_writable(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = fs::OpenOptions::new()
         .write(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_NOFOLLOW)
         .open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
@@ -280,6 +280,37 @@ mod tests {
         assert_eq!(
             bytes, b"pub fn inside() {}\n",
             "the regular file must be read in full"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_writable_and_write_replacing_refuse_symlinks() {
+        use super::{probe_writable, write_json_replacing};
+        let tmp = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let target = tmp.path().join("target.json");
+        std::fs::write(&target, "sentinel\n").unwrap_or_else(|e| panic!("write: {e}"));
+        let live_link = tmp.path().join("live-link.json");
+        std::os::unix::fs::symlink(&target, &live_link).unwrap_or_else(|e| panic!("symlink: {e}"));
+        assert!(
+            probe_writable(&live_link).is_err(),
+            "probe_writable must refuse a symlink without opening its target"
+        );
+        assert!(
+            write_json_replacing(&live_link, |_| Ok(())).is_err(),
+            "write_json_replacing must refuse a symlink to an existing target"
+        );
+        let dangling = tmp.path().join("dangling.json");
+        let missing = tmp.path().join("missing.json");
+        std::os::unix::fs::symlink(&missing, &dangling).unwrap_or_else(|e| panic!("symlink: {e}"));
+        assert!(
+            write_json_replacing(&dangling, |_| Ok(())).is_err(),
+            "write_json_replacing must refuse a dangling symlink"
+        );
+        assert!(!missing.exists(), "dangling target must never be created");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap_or_else(|e| panic!("read: {e}")),
+            "sentinel\n"
         );
     }
 

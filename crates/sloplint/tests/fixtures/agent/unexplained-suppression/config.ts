@@ -42,3 +42,18 @@ const ten: string = 10;
 /* eslint no-console: 0.0 */
 // @ts-ignore
 const eleven: string = 11;
+
+// eslint-disable-next-line no-console -- eslint no-console: off
+console.log("twelve");
+
+/* eslint-disable no-console --
+   eslint no-console: "off" */
+console.log("thirteen");
+
+/* eslint-disable no-console -- eslint
+   no-console: off */
+console.log("fourteen");
+
+/** eslint no-console: "off" */
+// @ts-ignore
+const fifteen: string = 15;
