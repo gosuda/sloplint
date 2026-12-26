@@ -10,3 +10,7 @@ const two: string = 2;
 /* eslint "no-console": "off" */
 // @ts-ignore
 const three: string = 3;
+
+/* eslint no-console: "off" -- settings are documented */
+// @ts-ignore
+const four: string = 4;

@@ -10,3 +10,8 @@ console.log("ready");
    eslint "no-console": the CLI owns console output */
 alert("done");
 console.log("done");
+
+/* eslint v8
+   cannot see the host globals */
+// @ts-ignore
+const versioned: string = 1;

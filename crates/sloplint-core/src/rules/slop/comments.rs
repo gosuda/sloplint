@@ -173,6 +173,39 @@ pub(in crate::rules) fn directive_line(text: &str) -> bool {
     }
 }
 
+fn eslint_directive_part(config: &str) -> &str {
+    for (index, ch) in config.char_indices() {
+        if !ch.is_whitespace() {
+            continue;
+        }
+        let mut end = index + ch.len_utf8();
+        let mut hyphens = 0;
+        while config[end..].starts_with('-') {
+            end += 1;
+            hyphens += 1;
+        }
+        if hyphens >= 2
+            && config[end..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace)
+        {
+            return config[..index].trim_end();
+        }
+    }
+    config
+}
+
+fn eslint_version_word(rule: &str) -> bool {
+    let Some(version) = rule.strip_prefix('v') else {
+        return false;
+    };
+    !version.is_empty()
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+}
+
 fn eslint_rule_name(rule: &str) -> bool {
     let name = match rule.as_bytes() {
         [quote @ (b'\'' | b'"'), ..]
@@ -259,12 +292,14 @@ fn eslint_value_configuration(value: &str) -> bool {
 }
 
 fn eslint_config(rest: &str) -> bool {
-    let config = rest.trim();
+    let config = eslint_directive_part(rest.trim());
     if config.is_empty() {
         return true;
     }
     let Some((head, value)) = config.split_once(':') else {
-        return config.split_whitespace().count() == 1 && eslint_rule_name(config);
+        return config.split_whitespace().count() == 1
+            && eslint_rule_name(config)
+            && !eslint_version_word(config);
     };
     let mut head = head.split_whitespace();
     let Some(rule) = head.next() else {
@@ -454,11 +489,15 @@ mod tests {
         assert!(directive_line("eslint"));
         assert!(directive_line("eslint no-console: \"off\""));
         assert!(directive_line("eslint no-console : \"off\""));
+        assert!(directive_line(
+            "eslint no-console: \"off\" -- settings are documented"
+        ));
         assert!(directive_line("eslint \"no-console\": \"off\""));
         assert!(directive_line(
             "eslint @typescript-eslint/no-explicit-any: \"off\""
         ));
         assert!(!directive_line("eslint cannot see the host globals"));
+        assert!(!directive_line("eslint v8"));
         assert!(!directive_line(
             "eslint \"no-console\": the CLI owns console output"
         ));

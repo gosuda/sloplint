@@ -671,9 +671,19 @@ mod tests {
     }
 
     #[test]
+    fn eslint_version_prose_does_not_hide_the_following_reason() {
+        let run = [
+            comment("/* eslint v8\n   cannot see the host globals */", 1),
+            comment("// @ts-ignore", 3),
+        ];
+        assert!(unexplained(Lang::TypeScript, &run).is_none());
+    }
+
+    #[test]
     fn an_eslint_configuration_does_not_explain_a_neighbor() {
         for raw in [
             "/* eslint no-console : \"off\" */",
+            "/* eslint no-console: \"off\" -- settings are documented */",
             "/* eslint\n   no-console: \"off\" */",
         ] {
             let run = [comment(raw, 1), comment("// @ts-ignore", 3)];
