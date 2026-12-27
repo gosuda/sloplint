@@ -301,13 +301,13 @@ fn takes_program_arguments(params: &[Param<'_>], return_type: Option<&str>) -> b
     let [only] = params else {
         return false;
     };
-    let ty = only.ty.map(|ty| ty.replace(' ', ""));
-    let arguments = match ty.as_deref() {
+    let plain = |ty: &str| ty.replace(' ', "").replace("kotlin.", "");
+    let arguments = match only.ty.map(plain).as_deref() {
         Some("Array<String>") => !only.is_variadic,
         Some("String") => only.is_variadic,
         _ => false,
     };
-    arguments && return_type.is_none_or(|ty| ty.trim() == "Unit")
+    arguments && return_type.is_none_or(|ty| plain(ty) == "Unit")
 }
 
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {

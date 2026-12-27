@@ -152,6 +152,10 @@ object Codes {
 object Status {
     @JvmStatic fun main(args: Array<String>): Int = args.size
 }
+
+object Qualified {
+    @JvmStatic fun main(args: kotlin.Array<kotlin.String>): kotlin.Unit {}
+}
 ";
     with_facts(source, "case.kt", |facts| {
         let entries: Vec<u32> = facts
@@ -162,7 +166,7 @@ object Status {
             .collect();
         assert_eq!(
             entries,
-            [3, 8],
+            [3, 8, 23],
             "only a JvmStatic main that takes the program arguments is an entry point"
         );
     });
