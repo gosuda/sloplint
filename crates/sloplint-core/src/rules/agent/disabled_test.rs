@@ -262,8 +262,12 @@ fn annotation(lang: Lang, text: &str) -> Option<Annotation<'_>> {
 
 /// Offset of the bracket that closes the bracket `text` opens with.
 fn closing(lang: Lang, text: &str) -> Option<usize> {
+    let mut quotes = Quotes::of(lang);
     let mut depth = 0_u32;
-    for (at, ch) in code_chars(lang, text) {
+    for (at, ch) in text.char_indices() {
+        if !quotes.code(ch) {
+            continue;
+        }
         match ch {
             '(' | '[' => depth += 1,
             ')' | ']' => {
@@ -278,29 +282,41 @@ fn closing(lang: Lang, text: &str) -> Option<usize> {
     None
 }
 
-/// The characters of `text` outside string literals, with their byte offsets.
-fn code_chars(lang: Lang, text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
-    // A Rust `'` opens a lifetime more often than a character.
-    let quotes: &[char] = match lang {
-        Lang::Rust => &['"'],
-        _ => &['"', '\'', '`'],
-    };
-    let mut open = None;
-    let mut escaped = false;
-    text.char_indices().filter(move |&(_, ch)| {
-        let Some(quote) = open else {
-            open = quotes.contains(&ch).then_some(ch);
-            return open.is_none();
+/// Tracks the string literal that a scan of one line is inside.
+struct Quotes {
+    marks: &'static [char],
+    open: Option<char>,
+    escaped: bool,
+}
+
+impl Quotes {
+    fn of(lang: Lang) -> Quotes {
+        Quotes {
+            // A Rust `'` opens a lifetime more often than a character.
+            marks: match lang {
+                Lang::Rust => &['"'],
+                _ => &['"', '\'', '`'],
+            },
+            open: None,
+            escaped: false,
+        }
+    }
+
+    /// Whether `ch` is outside a string literal.
+    fn code(&mut self, ch: char) -> bool {
+        let Some(quote) = self.open else {
+            self.open = self.marks.contains(&ch).then_some(ch);
+            return self.open.is_none();
         };
-        if escaped {
-            escaped = false;
+        if self.escaped {
+            self.escaped = false;
         } else if ch == '\\' {
-            escaped = true;
+            self.escaped = true;
         } else if ch == quote {
-            open = None;
+            self.open = None;
         }
         false
-    })
+    }
 }
 
 /// A comment right above the head, inside it, or after the switch on its line is the reason.
@@ -317,8 +333,12 @@ fn explained(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
 }
 
 fn trailing_comment(lang: Lang, rest: &str) -> bool {
+    let mut quotes = Quotes::of(lang);
     let mut slash = None;
-    for (at, ch) in code_chars(lang, rest) {
+    for (at, ch) in rest.char_indices() {
+        if !quotes.code(ch) {
+            continue;
+        }
         let opens = match (lang, ch) {
             (Lang::Ruby, _) => ch == '#',
             (_, '/' | '*') => slash == Some(at),
@@ -329,7 +349,12 @@ fn trailing_comment(lang: Lang, rest: &str) -> bool {
         }
         slash = (ch == '/').then_some(at + 1);
     }
-    false
+    // A quote left open means the scan lost track of the literals, so any opener counts.
+    quotes.open.is_some()
+        && match lang {
+            Lang::Ruby => rest.contains('#'),
+            _ => rest.contains("//") || rest.contains("/*"),
+        }
 }
 
 #[cfg(test)]
@@ -420,6 +445,12 @@ mod tests {
             (Lang::Ruby, "xit \"keeps the # sign\" do", false),
             (Lang::Ruby, "xit \"trims\" do # waits for the parser", true),
             (Lang::Rust, "#[ignore] fn keeps<'a>() {} // slow", true),
+            (
+                Lang::TypeScript,
+                "it.skip(\"quote\", () => expect(/'/.test(a)).toBe(true)); // parser fix",
+                true,
+            ),
+            (Lang::Ruby, "xit %q{doesn't work} do # parser issue", true),
             (Lang::Java, "@Disabled // flaky", true),
         ];
         for (lang, rest, expected) in cases {
