@@ -56,3 +56,5 @@ it.skip("uses a multiline timed callback", () => {
   // This assertion is not the reason for the skip.
   expect(find("a")).toBe("a");
 }, 1000);
+
+it.skip("returns a single-quoted URL", () => { return 'https://example.com/users'; });

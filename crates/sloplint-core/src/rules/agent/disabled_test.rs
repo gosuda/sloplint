@@ -404,7 +404,10 @@ fn script_trailing_comment(lang: Lang, rest: &str) -> bool {
     let mut word = String::new();
     while let Some((at, ch)) = chars.next() {
         let contraction = ch == '\''
-            && previous.is_some_and(|last| last.is_alphanumeric())
+            && rest
+                .get(..at)
+                .and_then(|before| before.chars().next_back())
+                .is_some_and(|last| last.is_alphanumeric())
             && chars
                 .peek()
                 .copied()
