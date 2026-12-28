@@ -354,7 +354,7 @@ fn explained(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
 }
 
 fn head_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
-    let first = site.top.saturating_sub(1).max(1);
+    let first = site.top;
     (first..=site.bottom).any(|line| {
         let Some(start) = facts.line_starts.get(line.saturating_sub(1) as usize) else {
             return false;

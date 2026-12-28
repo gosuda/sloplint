@@ -45,3 +45,9 @@ const missingUserTitle = "uses a variable title";
 it.skip(missingUserTitle, () => {
   expect(find("a")).toBe("a");
 });
+
+it.skip("documented before the next skip", () => expect(find("a")).toBe("a")); // waits for the audit service
+
+it.skip("uses no reason after a documented skip", () => {
+  expect(find("a")).toBe("a");
+});
