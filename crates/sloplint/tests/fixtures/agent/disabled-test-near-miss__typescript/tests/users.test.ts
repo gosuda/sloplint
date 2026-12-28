@@ -47,3 +47,7 @@ it.skip(
     expect(find("a")).toBe("a");
   },
 );
+
+it.skip("uses a documented timeout", () => {
+  expect(find("a")).toBe("a");
+}, 1000); // waits for the audit service

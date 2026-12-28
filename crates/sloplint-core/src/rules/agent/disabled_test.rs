@@ -49,6 +49,7 @@ struct Site<'s> {
     name: &'s str,
     top: u32,
     bottom: u32,
+    tail: u32,
 }
 
 impl FileRule for DisabledTest {
@@ -61,10 +62,12 @@ impl FileRule for DisabledTest {
                 pos: call.pos,
                 name: call.callee,
                 top: call.pos.line,
-                bottom: call
+                bottom: call_bottom(call),
+                tail: call
                     .args
-                    .get(1)
-                    .map_or(call.pos.line, |arg| arg.start_line.max(call.pos.line)),
+                    .iter()
+                    .map(|arg| arg.end_line)
+                    .fold(call.pos.line, u32::max),
             });
         let markers = facts
             .functions
@@ -88,6 +91,15 @@ impl FileRule for DisabledTest {
             ));
         }
     }
+}
+
+fn call_bottom(call: &Call<'_>) -> u32 {
+    if let Some(callback) = call.args.get(1) {
+        return callback.start_line.max(call.pos.line);
+    }
+    call.args
+        .first()
+        .map_or(call.pos.line, |arg| arg.end_line.max(call.pos.line))
 }
 
 fn disables(lang: Lang, call: &Call<'_>) -> bool {
@@ -201,6 +213,7 @@ fn marker<'s>(facts: &FileFacts<'s>, function: &Function<'s>) -> Option<Site<'s>
             name,
             top,
             bottom,
+            tail: bottom,
         })
     })
 }
@@ -349,7 +362,23 @@ fn explained(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
     let rest = rest
         .and_then(|rest| rest.lines().next())
         .unwrap_or_default();
-    near || head_comment(facts, site) || trailing_comment(facts.lang, rest)
+    near || head_comment(facts, site)
+        || trailing_comment(facts.lang, rest)
+        || tail_comment(facts, site)
+}
+
+fn tail_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
+    if site.tail == site.pos.line {
+        return false;
+    }
+    let Some(start) = facts.line_starts.get(site.tail.saturating_sub(1) as usize) else {
+        return false;
+    };
+    facts
+        .source
+        .get(*start as usize..)
+        .and_then(|rest| rest.lines().next())
+        .is_some_and(|text| trailing_comment(facts.lang, text))
 }
 
 fn head_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {

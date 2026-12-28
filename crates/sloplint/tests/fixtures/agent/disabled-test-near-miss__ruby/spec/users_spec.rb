@@ -14,3 +14,11 @@ RSpec.describe Users do
 
   xit "skipped until the service is deployed" do; end
 end
+
+RSpec.describe Users do
+  xit(
+    "uses a multiline title" # waits for the parser
+  ) do
+    expect(Users.find("a")).to eq("a")
+  end
+end
