@@ -167,7 +167,7 @@ fn stack_trace(lang: Lang, call: &Call<'_>) -> bool {
 
 /// Console writes only. A level tag on a logging call is a hand-made log level.
 fn prints(facts: &FileFacts<'_>, call: &Call<'_>) -> bool {
-    if python::writes_to_file(facts, call) {
+    if facts.lang == Lang::Python && python::writes_to_file(facts, call) {
         return false;
     }
     let names: &[&str] = match facts.lang {

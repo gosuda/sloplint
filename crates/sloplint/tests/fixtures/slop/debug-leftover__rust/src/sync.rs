@@ -5,5 +5,7 @@ pub fn total(items: &[u32]) -> u32 {
     println!("[DEBUG] {} items", items.len());
     println!["DEBUG: total is {sum}"];
     eprintln! {"DEBUG: total is {sum}"};
+    let path = "audit.log";
+    print!("DEBUG: {file}", file = path);
     sum
 }

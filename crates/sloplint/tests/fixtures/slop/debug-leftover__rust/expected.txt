@@ -3,3 +3,4 @@ src/sync.rs:4 info slop/debug-leftover
 src/sync.rs:5 info slop/debug-leftover
 src/sync.rs:6 info slop/debug-leftover
 src/sync.rs:7 info slop/debug-leftover
+src/sync.rs:9 info slop/debug-leftover
