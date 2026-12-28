@@ -92,7 +92,7 @@ impl Leftover {
 }
 
 fn leftover(facts: &FileFacts<'_>, call: &Call<'_>) -> Option<Leftover> {
-    if debugger(facts.lang, call) {
+    if debugger(facts, call) {
         return Some(Leftover::Debugger);
     }
     if stack_trace(facts.lang, call) {
@@ -134,8 +134,8 @@ fn logs(name: &str) -> bool {
     })
 }
 
-fn debugger(lang: Lang, call: &Call<'_>) -> bool {
-    let names: &[&str] = match lang {
+fn debugger(facts: &FileFacts<'_>, call: &Call<'_>) -> bool {
+    let names: &[&str] = match facts.lang {
         Lang::Rust if call.kind == CallKind::Macro => &["dbg"],
         Lang::Python => &[
             "breakpoint",
@@ -155,7 +155,7 @@ fn debugger(lang: Lang, call: &Call<'_>) -> bool {
         Lang::Dart => &["debugger"],
         _ => return false,
     };
-    call.is_simple_path && names.contains(&call.callee)
+    call.is_simple_path && names.contains(&call.callee) && !python::shadows_breakpoint(facts, call)
 }
 
 fn stack_trace(lang: Lang, call: &Call<'_>) -> bool {

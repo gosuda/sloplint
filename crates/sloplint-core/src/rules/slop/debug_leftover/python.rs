@@ -1,5 +1,29 @@
 use crate::facts::{Call, FileFacts};
 
+pub(super) fn shadows_breakpoint(facts: &FileFacts<'_>, call: &Call<'_>) -> bool {
+    if call.callee != "breakpoint" {
+        return false;
+    }
+    facts
+        .functions
+        .iter()
+        .filter(|helper| helper.name == "breakpoint")
+        .any(|helper| {
+            let parent_end = facts
+                .functions
+                .iter()
+                .filter(|outer| {
+                    outer.pos.byte < helper.pos.byte && helper.end_byte <= outer.end_byte
+                })
+                .map(|outer| outer.end_byte)
+                .min();
+            match parent_end {
+                None => helper.pos.byte < call.pos.byte,
+                Some(end) => call.pos.byte < end,
+            }
+        })
+}
+
 pub(super) fn writes_to_file(facts: &FileFacts<'_>, call: &Call<'_>) -> bool {
     if call.callee != "print" {
         return false;
