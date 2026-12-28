@@ -47,6 +47,8 @@ mod ruby;
 /// `top..=bottom` are the lines of the declaration head that the switch sits in.
 struct Site<'s> {
     pos: Pos,
+    end_line: u32,
+    end_byte: u32,
     name: &'s str,
     top: u32,
     bottom: u32,
@@ -61,6 +63,8 @@ impl FileRule for DisabledTest {
             .filter(|call| disables(facts.lang, call) && !placeholder(facts, call))
             .map(|call| Site {
                 pos: call.pos,
+                end_line: call.end_line,
+                end_byte: call.end_byte,
                 name: call.callee,
                 top: call.pos.line,
                 bottom: call_bottom(call),
@@ -211,6 +215,8 @@ fn marker<'s>(facts: &FileFacts<'s>, function: &Function<'s>) -> Option<Site<'s>
         };
         Some(Site {
             pos,
+            end_line: line,
+            end_byte: pos.byte,
             name,
             top,
             bottom,
@@ -327,9 +333,26 @@ fn explained(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
     let rest = rest
         .and_then(|rest| rest.lines().next())
         .unwrap_or_default();
+    if matches!(facts.lang, Lang::TypeScript | Lang::Tsx | Lang::JavaScript) {
+        return near || structural_comment(facts, site);
+    }
     near || head_comment(facts, site)
         || comment::trailing_comment(facts.lang, rest)
         || tail_comment(facts, site)
+}
+
+fn structural_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
+    facts.comments.iter().any(|comment| {
+        let in_test_body = facts.functions.iter().any(|function| {
+            site.pos.byte < function.pos.byte
+                && function.end_byte <= site.end_byte
+                && function.body_start_byte <= comment.pos.byte
+                && comment.end_byte <= function.end_byte
+        });
+        let overlaps = comment.pos.byte <= site.end_byte && comment.end_byte >= site.pos.byte;
+        let trailing = comment.pos.line == site.end_line && comment.pos.byte >= site.end_byte;
+        (!in_test_body || comment.pos.line == site.pos.line) && (overlaps || trailing)
+    })
 }
 
 fn tail_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
@@ -343,13 +366,7 @@ fn tail_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
         .source
         .get(*start as usize..)
         .and_then(|rest| rest.lines().next())
-        .is_some_and(|text| {
-            if matches!(facts.lang, Lang::TypeScript | Lang::Tsx | Lang::JavaScript) {
-                comment::script_tail_comment(text)
-            } else {
-                comment::trailing_comment(facts.lang, text)
-            }
-        })
+        .is_some_and(|text| comment::trailing_comment(facts.lang, text))
 }
 
 fn head_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
@@ -465,42 +482,10 @@ mod tests {
     #[test]
     fn a_comment_opener_inside_a_string_is_not_a_comment() {
         let cases = [
-            (
-                Lang::TypeScript,
-                "it.skip(\"https://example.com\", () => {",
-                false,
-            ),
-            (Lang::TypeScript, "it.skip('a /* b */ c', () => {", false),
-            (
-                Lang::TypeScript,
-                "it.skip(\"trims\", () => { // waits for the parser",
-                true,
-            ),
-            (
-                Lang::TypeScript,
-                "it.skip(\"doesn't trim\", () => { /* flaky */",
-                true,
-            ),
-            (Lang::TypeScript, "it.skip(\"a\", () => 6 / 3 * 2);", false),
-            (
-                Lang::TypeScript,
-                "it.skip(\"punctuation\", () => expect(/[/*]/.test(input)).toBe(true));",
-                false,
-            ),
             (Lang::Ruby, "xit \"keeps the # sign\" do", false),
             (Lang::Ruby, "xit \"trims\" do # waits for the parser", true),
             (Lang::Rust, "#[ignore] fn keeps<'a>() {} // slow", true),
-            (
-                Lang::TypeScript,
-                "it.skip(\"quote\", () => expect(/'/.test(a)).toBe(true)); // parser fix",
-                true,
-            ),
             (Lang::Ruby, "xit %q{doesn't work} do # parser issue", true),
-            (
-                Lang::Tsx,
-                "it.skip(\"renders\", () => <span>don't</span>); // waits for the service",
-                true,
-            ),
             (Lang::Java, "@Disabled // flaky", true),
         ];
         for (lang, rest, expected) in cases {

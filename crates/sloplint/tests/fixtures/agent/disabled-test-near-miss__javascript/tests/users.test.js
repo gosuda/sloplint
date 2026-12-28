@@ -13,3 +13,5 @@ test.skip("returns nothing for a missing user", () => {
 });
 
 test.todo("trims the id");
+
+it.skip("renders the class year", () => <span>Class of '24</span>); // waits for the design service
