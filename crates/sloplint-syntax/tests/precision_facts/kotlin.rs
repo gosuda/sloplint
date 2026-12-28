@@ -168,6 +168,22 @@ object TryApp {
         e.printStackTrace()
     }
 }
+
+object NullableTrace {
+    @JvmStatic fun main(args: Array<String>) = try {
+        println("run")
+    } catch (e: RuntimeException) {
+        error?.printStackTrace()
+    }
+}
+
+object TableApp {
+    @JvmStatic fun main(args: Array<String>) = try {
+        println("run")
+    } catch (e: RuntimeException) {
+        table.print()
+    }
+}
 "#;
     with_facts(source, "case.kt", |facts| {
         let entries: Vec<u32> = facts

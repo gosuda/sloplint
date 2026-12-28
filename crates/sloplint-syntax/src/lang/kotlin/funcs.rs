@@ -2,7 +2,7 @@ use sloplint_core::facts::{Param, PrimitiveKind, Visibility};
 use tree_sitter::Node;
 
 use super::{
-    calls::callee_of, first_code, is_comment, modifiers_of, stricter_visibility, type_after_colon,
+    calls::callee_node, first_code, is_comment, modifiers_of, stricter_visibility, type_after_colon,
 };
 use crate::hooks::{
     Cx, FunctionHead, child_by_field, first_of_kind, named_children, only_named_child_matching,
@@ -361,14 +361,35 @@ fn unit_try(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
     saw_result
 }
 
+fn unit_call(callee: &str) -> bool {
+    if callee.contains("?.") {
+        return false;
+    }
+    let compact: String = callee.chars().filter(|ch| !ch.is_whitespace()).collect();
+    matches!(
+        compact.as_str(),
+        "print" | "println" | "printStackTrace" | "exitProcess"
+    ) || compact.ends_with(".printStackTrace")
+        || {
+            let system = compact.strip_prefix("java.lang.").unwrap_or(&compact);
+            matches!(
+                system,
+                "System.out.print"
+                    | "System.out.println"
+                    | "System.err.print"
+                    | "System.err.println"
+            ) || system.ends_with(".System.out.print")
+                || system.ends_with(".System.out.println")
+                || system.ends_with(".System.err.print")
+                || system.ends_with(".System.err.println")
+        }
+}
+
 fn unit_expression(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
     match expression.kind() {
-        "call_expression" => callee_of(cx, expression).is_some_and(|callee| {
-            matches!(
-                callee.rsplit('.').next(),
-                Some("print" | "println" | "printStackTrace" | "exitProcess")
-            )
-        }),
+        "call_expression" => {
+            callee_node(expression).is_some_and(|callee| unit_call(text(cx, callee)))
+        }
         "if_expression" => unit_if(cx, expression),
         "try_expression" => unit_try(cx, expression),
         "block" => unit_block(cx, expression),
