@@ -11,4 +11,6 @@ RSpec.describe Users do
   it "removes the user", skip: "needs a database" do
     expect(Users.remove("a")).to be(true)
   end
+
+  xit "skipped until the service is deployed" do; end
 end

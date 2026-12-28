@@ -1,5 +1,6 @@
 tests/users.test.js:13 info agent/disabled-test
 tests/users.test.js:17 info agent/disabled-test
 tests/users.test.js:23 info agent/disabled-test
+tests/users.test.js:25 info agent/disabled-test
 tests/users.test.js:3 info agent/disabled-test
 tests/users.test.js:9 info agent/disabled-test

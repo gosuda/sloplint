@@ -21,3 +21,7 @@ describe.skip("remove", function () {
 });
 
 it.skip("keeps the id", () => expect(find("a")).toBe("a"));
+
+it.skip("times out while waiting for the index", () => {
+  expect(find("a")).toBe("a");
+}, 1000);

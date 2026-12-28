@@ -28,3 +28,7 @@ test.fixme("wide layout", () => {
 it.skip("reads https://example.com/users", () => {
   expect(find("a")).toBe("a");
 });
+
+it.skip("times out while waiting for the index", () => {
+  expect(find("a")).toBe("a");
+}, 1000);

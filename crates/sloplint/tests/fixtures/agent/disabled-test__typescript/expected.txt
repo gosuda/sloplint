@@ -2,4 +2,5 @@ tests/users.test.ts:13 info agent/disabled-test
 tests/users.test.ts:18 info agent/disabled-test
 tests/users.test.ts:24 info agent/disabled-test
 tests/users.test.ts:28 info agent/disabled-test
+tests/users.test.ts:32 info agent/disabled-test
 tests/users.test.ts:9 info agent/disabled-test
