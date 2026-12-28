@@ -13,7 +13,9 @@ use crate::hooks::{
     child_by_field, code_children, find_named_child, first_named_child_matching, pos_of, text,
 };
 use crate::lang::javascript::test_call_marker;
-use crate::lang::javascript::{calls as js_calls, is_test_path, items as js_items, js_table};
+use crate::lang::javascript::{
+    calls as js_calls, funcs as js_funcs, is_test_path, items as js_items, js_table,
+};
 use crate::spec::Role;
 pub(crate) mod ambient;
 pub(crate) mod booleans;
@@ -257,6 +259,12 @@ impl LangHooks for TypeScriptHooks {
                 | "satisfies_expression"
                 | "non_null_expression" => value_id = parent.id(),
                 "export_statement" => return exported_closure(n, cx),
+                "pair" => {
+                    if child_by_field(parent, "value").is_none_or(|v| v.id() != value_id) {
+                        break;
+                    }
+                    return pair_closure(n, parent, cx);
+                }
                 "variable_declarator" | "public_field_definition" => {
                     if child_by_field(parent, "value").is_none_or(|v| v.id() != value_id) {
                         break;
@@ -539,6 +547,27 @@ fn field_closure<'s>(n: Node<'_>, parent: Node<'_>, cx: &Cx<'_, 's>) -> Option<F
     }
     head.is_decorated = head.is_decorated || has_decorator(parent);
     head.is_deprecated = head.is_deprecated || is_deprecated_named(parent, &head.doc, cx);
+    Some(head)
+}
+
+fn pair_closure<'s>(n: Node<'_>, parent: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
+    let name_node = js_funcs::object_key(parent)?;
+    let mut params = Vec::new();
+    closure_params(cx, n, &mut params);
+    let site = TsHead {
+        name: name_node,
+        node: n,
+        header: doc_anchor(cx, parent),
+        visibility: Visibility::Private,
+        forced: false,
+        overload: false,
+        body: child_by_field(n, "body"),
+    };
+    let mut head = head_for(cx, site, params);
+    head.shadow_params = closure_shadow_params(cx, n);
+    if let Some(body) = child_by_field(n, "body") {
+        hoisted_shadows_for(cx, body, &mut head.shadow_params);
+    }
     Some(head)
 }
 

@@ -190,6 +190,15 @@ fn field_site<'a>(cx: &Cx<'_, '_>, n: Node<'a>, field: Node<'a>) -> Option<Closu
     })
 }
 
+pub(crate) fn object_key<'a>(pair: Node<'a>) -> Option<Node<'a>> {
+    let key = child_by_field(pair, "key")?;
+    match key.kind() {
+        "property_identifier" => Some(key),
+        "string" => find_named_child(key, |child| child.kind() == "string_fragment"),
+        _ => None,
+    }
+}
+
 fn pair_site<'a>(cx: &Cx<'a, '_>, n: Node<'a>, pair: Node<'a>) -> Option<ClosureSite<'a>> {
     if child_by_field(pair, "value")?.id() != n.id() {
         return None;
@@ -202,7 +211,7 @@ fn pair_site<'a>(cx: &Cx<'a, '_>, n: Node<'a>, pair: Node<'a>) -> Option<Closure
         });
     }
     Some(ClosureSite {
-        name: child_by_field(pair, "key").filter(|name| name.kind() == "property_identifier")?,
+        name: object_key(pair)?,
         visibility: Visibility::Private,
         header: pair,
     })

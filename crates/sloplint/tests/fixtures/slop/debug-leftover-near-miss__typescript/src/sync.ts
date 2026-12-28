@@ -12,3 +12,7 @@ export function debug(message: string): void {
 export function level(): string {
   return process.env.LEVEL ?? "DEBUG";
 }
+
+export const logger = {
+  debug: (message: string) => console.log("[DEBUG]", message),
+};

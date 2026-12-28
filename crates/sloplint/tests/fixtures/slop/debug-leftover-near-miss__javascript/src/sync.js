@@ -10,3 +10,7 @@ export const logger = {
   },
   debug: message => console.log('[DEBUG]', message),
 };
+
+export const quotedLogger = {
+  'debug': message => console.log('[DEBUG]', message),
+};
