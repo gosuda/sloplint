@@ -51,3 +51,8 @@ it.skip("documented before the next skip", () => expect(find("a")).toBe("a")); /
 it.skip("uses no reason after a documented skip", () => {
   expect(find("a")).toBe("a");
 });
+
+it.skip("uses a multiline timed callback", () => {
+  // This assertion is not the reason for the skip.
+  expect(find("a")).toBe("a");
+}, 1000);

@@ -63,9 +63,8 @@ impl FileRule for DisabledTest {
                 top: call.pos.line,
                 bottom: call
                     .args
-                    .iter()
-                    .map(|arg| arg.start_line)
-                    .fold(call.pos.line, u32::max),
+                    .get(1)
+                    .map_or(call.pos.line, |arg| arg.start_line.max(call.pos.line)),
             });
         let markers = facts
             .functions
