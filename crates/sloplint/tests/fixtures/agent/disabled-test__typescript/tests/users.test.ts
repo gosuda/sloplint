@@ -32,3 +32,10 @@ it.skip("reads https://example.com/users", () => {
 it.skip("times out while waiting for the index", () => {
   expect(find("a")).toBe("a");
 }, 1000);
+
+function checkUser(): void {
+  expect(find("a")).toBe("a");
+}
+
+it.skip("returns the user through a named callback", checkUser);
+

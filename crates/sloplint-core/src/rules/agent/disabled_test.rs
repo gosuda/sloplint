@@ -1,5 +1,5 @@
 use crate::config::Strictness;
-use crate::facts::{Arg, ArgShape, Call, FileFacts, Function, Pos};
+use crate::facts::{ArgShape, Call, FileFacts, Function, Pos};
 use crate::finding::{Confidence, Finding, Level, Severity};
 use crate::lang::Lang;
 use crate::role::{CodeRole, RolePolicy, Shift};
@@ -130,9 +130,11 @@ fn skips(call: &Call<'_>) -> bool {
             | "test.describe.skip"
             | "test.describe.fixme"
     );
-    let is_body = |arg: &Arg<'_>| matches!(arg.shape, ArgShape::CodeBody);
-    let body = call.args.iter().position(is_body);
-    named && body.is_some_and(|at| at > 0 && matches!(call.args.len() - at, 1 | 2))
+    let titled = call
+        .args
+        .first()
+        .is_some_and(|arg| matches!(arg.shape, ArgShape::Str { .. } | ArgShape::Concat { .. }));
+    named && titled && matches!(call.args.len(), 2 | 3)
 }
 
 /// A switched off test with an empty body only reports the skip. Its name says why.
