@@ -400,9 +400,20 @@ fn script_trailing_comment(lang: Lang, rest: &str) -> bool {
     let mut regex = false;
     let mut regex_class = false;
     let mut regex_escaped = false;
-    let mut previous = None;
+    let mut previous: Option<char> = None;
     let mut word = String::new();
-    while let Some((_, ch)) = chars.next() {
+    while let Some((at, ch)) = chars.next() {
+        let contraction = ch == '\''
+            && previous.is_some_and(|last| last.is_alphanumeric())
+            && chars
+                .peek()
+                .copied()
+                .is_some_and(|(_, next)| next.is_alphanumeric());
+        if contraction {
+            word.clear();
+            previous = Some(ch);
+            continue;
+        }
         if regex {
             if regex_escaped {
                 regex_escaped = false;
@@ -426,7 +437,8 @@ fn script_trailing_comment(lang: Lang, rest: &str) -> bool {
             if matches!(chars.peek().copied().map(|(_, next)| next), Some('/' | '*')) {
                 return true;
             }
-            if script_regex_opens(previous, &word) {
+            let closes_jsx_tag = rest.get(..at).is_some_and(|before| before.ends_with('<'));
+            if !closes_jsx_tag && script_regex_opens(previous, &word) {
                 regex = true;
                 regex_class = false;
                 regex_escaped = false;
@@ -590,6 +602,11 @@ mod tests {
                 true,
             ),
             (Lang::Ruby, "xit %q{doesn't work} do # parser issue", true),
+            (
+                Lang::Tsx,
+                "it.skip(\"renders\", () => <span>don't</span>); // waits for the service",
+                true,
+            ),
             (Lang::Java, "@Disabled // flaky", true),
         ];
         for (lang, rest, expected) in cases {
