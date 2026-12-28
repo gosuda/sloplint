@@ -31,7 +31,7 @@ use calls::{callee_root, collapsed_callee, ts_args, ts_sole_call};
 use funcs::{
     TsHead, closure_params, closure_shadow_params, contextually_typed, doc_anchor,
     exported as ts_exported, function_head, has_decorator, has_override, head_for,
-    is_deprecated_named, member_public, missing_of, visibility_of,
+    is_deprecated_named, member_public, missing_of, pair_closure, visibility_of,
 };
 use imports::{export_stmt, heritage_impls, import_stmt, ts_barrel};
 pub(crate) static TABLE: crate::lang::Table = js_table!(
@@ -547,27 +547,6 @@ fn field_closure<'s>(n: Node<'_>, parent: Node<'_>, cx: &Cx<'_, 's>) -> Option<F
     }
     head.is_decorated = head.is_decorated || has_decorator(parent);
     head.is_deprecated = head.is_deprecated || is_deprecated_named(parent, &head.doc, cx);
-    Some(head)
-}
-
-fn pair_closure<'s>(n: Node<'_>, parent: Node<'_>, cx: &Cx<'_, 's>) -> Option<FunctionHead<'s>> {
-    let name_node = js_funcs::object_key(parent)?;
-    let mut params = Vec::new();
-    closure_params(cx, n, &mut params);
-    let site = TsHead {
-        name: name_node,
-        node: n,
-        header: doc_anchor(cx, parent),
-        visibility: Visibility::Private,
-        forced: false,
-        overload: false,
-        body: child_by_field(n, "body"),
-    };
-    let mut head = head_for(cx, site, params);
-    head.shadow_params = closure_shadow_params(cx, n);
-    if let Some(body) = child_by_field(n, "body") {
-        hoisted_shadows_for(cx, body, &mut head.shadow_params);
-    }
     Some(head)
 }
 
