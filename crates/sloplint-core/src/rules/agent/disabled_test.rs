@@ -1,0 +1,495 @@
+use crate::config::Strictness;
+use crate::facts::{ArgShape, Call, FileFacts, Function, Pos};
+use crate::finding::{Confidence, Finding, Level, Severity};
+use crate::lang::Lang;
+use crate::role::{CodeRole, RolePolicy, Shift};
+use crate::rules::{
+    Build, EmptyOptions, Family, FileRule, Preset, RuleInfo, Settings, parse_options,
+};
+
+pub(crate) const INFO: RuleInfo = RuleInfo {
+    id: "agent/disabled-test",
+    family: Family::Agent,
+    summary: "tests switched off without a reason",
+    why: "A test that never runs protects nothing, and without a reason nobody turns it back on.",
+    confidence: Confidence::Low,
+    roles: RolePolicy {
+        entry: Shift::Off,
+        test: Shift::Keep,
+        support: Shift::Keep,
+        bench: Shift::Off,
+        example: Shift::Off,
+    },
+    preset,
+    build: Build::File(build),
+};
+
+fn preset(strictness: Strictness) -> Preset {
+    Preset {
+        level: match strictness {
+            Strictness::Minimal | Strictness::Basic | Strictness::Standard => Level::Off,
+            Strictness::Strict => Level::At(Severity::Info),
+        },
+        options: toml::Table::new(),
+    }
+}
+
+fn build(options: toml::Table, _settings: &Settings) -> Result<Box<dyn FileRule>, String> {
+    parse_options::<EmptyOptions>(options)?;
+    Ok(Box::new(DisabledTest))
+}
+
+struct DisabledTest;
+
+mod comment;
+mod ruby;
+
+/// `top..=bottom` are the lines of the declaration head that the switch sits in.
+struct Site<'s> {
+    pos: Pos,
+    end_line: u32,
+    end_byte: u32,
+    name: &'s str,
+    top: u32,
+    bottom: u32,
+    tail: u32,
+}
+
+impl FileRule for DisabledTest {
+    fn check(&self, facts: &FileFacts<'_>, out: &mut Vec<Finding>) {
+        let calls = facts
+            .calls
+            .iter()
+            .filter(|call| disables(facts.lang, call) && !placeholder(facts, call))
+            .map(|call| Site {
+                pos: call.pos,
+                end_line: call.end_line,
+                end_byte: call.end_byte,
+                name: call.callee,
+                top: call.pos.line,
+                bottom: call_bottom(call),
+                tail: call
+                    .args
+                    .iter()
+                    .map(|arg| arg.end_line)
+                    .fold(call.pos.line, u32::max),
+            });
+        let markers = facts
+            .functions
+            .iter()
+            .filter_map(|function| marker(facts, function));
+        let mut sites: Vec<Site<'_>> = calls.chain(markers).collect();
+        // Kotlin gives `xit("name") { }` two calls at one place.
+        sites.dedup_by_key(|site| site.pos.byte);
+        for site in sites {
+            let role = facts.role_at(site.pos.line);
+            if !matches!(role, CodeRole::Test | CodeRole::Support) || explained(facts, &site) {
+                continue;
+            }
+            out.push(Finding::at(
+                facts,
+                site.pos,
+                INFO.id,
+                Severity::Info,
+                format!("`{}` switches the test off and gives no reason", site.name),
+                "say why in a comment next to it, or fix the test and turn it back on".to_owned(),
+            ));
+        }
+    }
+}
+
+fn call_bottom(call: &Call<'_>) -> u32 {
+    if let Some(callback) = call.args.get(1) {
+        return callback.start_line.max(call.pos.line);
+    }
+    call.args
+        .first()
+        .map_or(call.pos.line, |arg| arg.end_line.max(call.pos.line))
+}
+
+fn disables(lang: Lang, call: &Call<'_>) -> bool {
+    match lang {
+        Lang::TypeScript | Lang::Tsx | Lang::JavaScript => {
+            matches!(
+                call.callee,
+                "xit" | "xtest" | "xdescribe" | "xcontext" | "xspecify"
+            ) || skips(call)
+        }
+        Lang::Kotlin => matches!(
+            call.callee,
+            "xit"
+                | "xtest"
+                | "xdescribe"
+                | "xcontext"
+                | "xshould"
+                | "xexpect"
+                | "xfeature"
+                | "xscenario"
+                | "xgiven"
+                | "xwhen"
+                | "xthen"
+        ),
+        Lang::Ruby => matches!(
+            call.callee,
+            "xit" | "xspecify" | "xexample" | "xdescribe" | "xcontext" | "xfeature" | "xscenario"
+        ),
+        _ => false,
+    }
+}
+
+/// `test.skip("name", body)` declares a test that never runs. The other forms skip from inside
+/// a running test, under a condition or with a reason.
+fn skips(call: &Call<'_>) -> bool {
+    let named = matches!(
+        call.callee,
+        "it.skip"
+            | "test.skip"
+            | "describe.skip"
+            | "context.skip"
+            | "specify.skip"
+            | "suite.skip"
+            | "test.fixme"
+            | "test.describe.skip"
+            | "test.describe.fixme"
+    );
+    let titled = call
+        .args
+        .first()
+        .is_some_and(|arg| matches!(arg.shape, ArgShape::Str { .. } | ArgShape::Concat { .. }));
+    let inline_callback = call
+        .args
+        .get(1)
+        .is_some_and(|arg| matches!(arg.shape, ArgShape::CodeBody));
+    named && (titled || inline_callback) && matches!(call.args.len(), 2 | 3)
+}
+
+/// A switched off test with an empty body only reports the skip. Its name says why.
+fn placeholder(facts: &FileFacts<'_>, call: &Call<'_>) -> bool {
+    if facts.lang == Lang::Ruby {
+        return ruby::placeholder(facts, call);
+    }
+    let last = call
+        .args
+        .iter()
+        .map(|arg| arg.end_line)
+        .fold(call.pos.line, u32::max);
+    let body = facts
+        .functions
+        .iter()
+        .filter(|function| function.pos.byte > call.pos.byte && function.pos.line <= last)
+        .min_by_key(|function| function.pos.byte)
+        .and_then(|function| {
+            facts
+                .source
+                .get(function.body_start_byte as usize..function.end_byte as usize)
+        });
+    body.is_some_and(|text| {
+        text.trim_matches(|c: char| c.is_whitespace() || matches!(c, '{' | '}'))
+            .is_empty()
+    })
+}
+
+fn marker<'s>(facts: &FileFacts<'s>, function: &Function<'s>) -> Option<Site<'s>> {
+    if !function.in_test {
+        return None;
+    }
+    let bottom = function.pos.line;
+    // The region of a test starts at its first annotation or attribute.
+    let top = facts
+        .regions
+        .iter()
+        .filter(|region| {
+            region.role == CodeRole::Test
+                && region.end_line == function.end_line
+                && region.start_line <= bottom
+        })
+        .map(|region| region.start_line)
+        .max()?;
+    (top..=bottom).find_map(|line| {
+        let start = *facts.line_starts.get(line.checked_sub(1)? as usize)?;
+        let text = facts.source.get(start as usize..)?.lines().next()?;
+        let (at, name) = bare_marker(facts.lang, text)?;
+        let pos = Pos {
+            line,
+            byte: start + u32::try_from(at).ok()?,
+        };
+        Some(Site {
+            pos,
+            end_line: line,
+            end_byte: pos.byte,
+            name,
+            top,
+            bottom,
+            tail: bottom,
+        })
+    })
+}
+
+/// Finds `@Disabled`, `@Ignore` or `#[ignore]` without a reason among the annotations that
+/// open a line.
+fn bare_marker(lang: Lang, line: &str) -> Option<(usize, &str)> {
+    if !matches!(lang, Lang::Java | Lang::Kotlin | Lang::Rust) {
+        return None;
+    }
+    let mut rest = line.trim_start();
+    loop {
+        let found = annotation(lang, rest)?;
+        let disables = match lang {
+            Lang::Rust => found.name == "ignore",
+            _ => matches!(found.name.rsplit('.').next(), Some("Disabled" | "Ignore")),
+        };
+        if disables {
+            let token = match lang {
+                Lang::Rust => &rest[..found.len],
+                _ => &rest[..1 + found.name.len()],
+            };
+            let bare = found.args.trim().is_empty() || empty_reason(found.args);
+            return bare.then_some((line.len() - rest.len(), token));
+        }
+        rest = rest[found.len..].trim_start();
+    }
+}
+
+fn empty_reason(args: &str) -> bool {
+    let reason = args.trim().trim_start_matches('=').trim();
+    reason == "\"\"" || reason == "''"
+}
+
+struct Annotation<'s> {
+    name: &'s str,
+    args: &'s str,
+    len: usize,
+}
+
+/// The annotation or attribute that opens `text`. Arguments that do not close on the line
+/// give `None`, because the reason may follow on the next line.
+fn annotation(lang: Lang, text: &str) -> Option<Annotation<'_>> {
+    let word = |text: &str| {
+        text.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.')))
+            .unwrap_or(text.len())
+    };
+    if lang == Lang::Rust {
+        let list = text
+            .strip_prefix('#')
+            .filter(|list| list.starts_with('['))?;
+        let close = closing(lang, list)?;
+        let body = list[1..close].trim();
+        let name = &body[..word(body)];
+        return Some(Annotation {
+            name,
+            args: &body[name.len()..],
+            len: close + 2,
+        });
+    }
+    let named = text.strip_prefix('@')?;
+    let name = &named[..word(named)];
+    let after = &named[name.len()..];
+    let gap = after.len() - after.trim_start().len();
+    if name.is_empty() || !after[gap..].starts_with('(') {
+        return (!name.is_empty()).then_some(Annotation {
+            name,
+            args: "",
+            len: 1 + name.len(),
+        });
+    }
+    let close = closing(lang, &after[gap..])?;
+    Some(Annotation {
+        name,
+        args: &after[gap + 1..gap + close],
+        len: 1 + name.len() + gap + close + 1,
+    })
+}
+
+/// Offset of the bracket that closes the bracket `text` opens with.
+fn closing(lang: Lang, text: &str) -> Option<usize> {
+    let mut quotes = comment::Quotes::of(lang);
+    let mut depth = 0_u32;
+    for (at, ch) in text.char_indices() {
+        if !quotes.code(ch) {
+            continue;
+        }
+        match ch {
+            '(' | '[' => depth += 1,
+            ')' | ']' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Tracks the string literal that a scan of one line is inside.
+/// A comment right above the head, inside it, or after the switch on its line is the reason.
+fn explained(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
+    let near = facts
+        .body_comments
+        .iter()
+        .any(|comment| comment.end_line + 1 >= site.top && comment.pos.line <= site.bottom);
+    let rest = facts.source.get(site.pos.byte as usize..);
+    let rest = rest
+        .and_then(|rest| rest.lines().next())
+        .unwrap_or_default();
+    if matches!(facts.lang, Lang::TypeScript | Lang::Tsx | Lang::JavaScript) {
+        return near || structural_comment(facts, site);
+    }
+    near || head_comment(facts, site)
+        || comment::trailing_comment(facts.lang, rest)
+        || tail_comment(facts, site)
+}
+
+fn structural_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
+    facts.comments.iter().any(|comment| {
+        let in_test_body = facts.functions.iter().any(|function| {
+            site.pos.byte < function.pos.byte
+                && function.end_byte <= site.end_byte
+                && function.body_start_byte <= comment.pos.byte
+                && comment.end_byte <= function.end_byte
+        });
+        let overlaps = comment.pos.byte <= site.end_byte && comment.end_byte >= site.pos.byte;
+        let trailing = comment.pos.line == site.end_line && comment.pos.byte >= site.end_byte;
+        (!in_test_body || comment.pos.line == site.pos.line) && (overlaps || trailing)
+    })
+}
+
+fn tail_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
+    if site.tail == site.pos.line {
+        return false;
+    }
+    let Some(start) = facts.line_starts.get(site.tail.saturating_sub(1) as usize) else {
+        return false;
+    };
+    facts
+        .source
+        .get(*start as usize..)
+        .and_then(|rest| rest.lines().next())
+        .is_some_and(|text| comment::trailing_comment(facts.lang, text))
+}
+
+fn head_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
+    let first = site.top;
+    (first..=site.bottom).any(|line| {
+        let Some(start) = facts.line_starts.get(line.saturating_sub(1) as usize) else {
+            return false;
+        };
+        facts
+            .source
+            .get(*start as usize..)
+            .and_then(|rest| rest.lines().next())
+            .is_some_and(|text| comment::trailing_comment(facts.lang, text))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_marker_without_a_reason() {
+        let cases = [
+            (Lang::Java, "    @Disabled", Some((4, "@Disabled"))),
+            (
+                Lang::Java,
+                "@Test @Ignore public void x() {",
+                Some((6, "@Ignore")),
+            ),
+            (
+                Lang::Java,
+                "@org.junit.Ignore",
+                Some((0, "@org.junit.Ignore")),
+            ),
+            (Lang::Kotlin, "  @Disabled // flaky", Some((2, "@Disabled"))),
+            (Lang::Java, "@Disabled()", Some((0, "@Disabled"))),
+            (Lang::Java, "@Disabled(\"\")", Some((0, "@Disabled"))),
+            (Lang::Kotlin, "@Ignore( )", Some((0, "@Ignore"))),
+            (
+                Lang::Java,
+                "@Test(timeout = 1000) @Ignore",
+                Some((22, "@Ignore")),
+            ),
+            (
+                Lang::Java,
+                "@Tag(\"slow (db)\") @Disabled void x() {",
+                Some((18, "@Disabled")),
+            ),
+            (Lang::Rust, "    #[ignore]", Some((4, "#[ignore]"))),
+            (
+                Lang::Rust,
+                "#[ignore = \"\"]",
+                Some((0, "#[ignore = \"\"]")),
+            ),
+            (
+                Lang::Rust,
+                "#[test] #[ignore] fn x() {}",
+                Some((8, "#[ignore]")),
+            ),
+        ];
+        for (lang, line, expected) in cases {
+            assert_eq!(bare_marker(lang, line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn skips_a_marker_with_a_reason_or_another_name() {
+        let cases = [
+            (Lang::Java, "@Disabled(\"flaky on CI\")"),
+            (Lang::Java, "@Ignore (\"flaky on CI\")"),
+            (Lang::Java, "@Disabled(value = \"flaky (CI)\")"),
+            (Lang::Java, "@Disabled("),
+            (Lang::Java, "@DisabledOnOs(OS.WINDOWS)"),
+            (Lang::Java, "@DisabledIfApiServerTest"),
+            (Lang::Java, "@Tag(\"about @Ignore\") void x() {"),
+            (Lang::Java, "public void ignore() {"),
+            (Lang::Kotlin, "@Test fun disabled() {"),
+            (Lang::Rust, "#[ignore = \"needs a database\"]"),
+            (Lang::Rust, "#[cfg_attr(windows, ignore)]"),
+            (Lang::Rust, "#[cfg(feature = \"a]b\")] #[ignore = \"slow\"]"),
+            (Lang::Python, "@Ignore"),
+        ];
+        for (lang, line) in cases {
+            assert_eq!(bare_marker(lang, line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn empty_ruby_spec_blocks_are_placeholders() {
+        let empty = [
+            "xit \"waits\" do; end",
+            "xit \"waits\" do\nend",
+            "xit \"waits\" do |result|\nend",
+            "xit \"waits\" { }",
+            "xit \"do is text\" do; end",
+            "xit %q{} do; end",
+        ];
+        for source in empty {
+            let (body, braces) = ruby::block_body(source).expect(source);
+            assert!(ruby::empty_block_body(body, braces), "{source}");
+        }
+        let nonempty = [
+            "xit \"waits\" do\n  expect(result).to be true\nend",
+            "xit \"waits\" { expect(result).to be true }",
+            "xit \"waits\" do |result|\n  result\nend",
+        ];
+        for source in nonempty {
+            let (body, braces) = ruby::block_body(source).expect(source);
+            assert!(!ruby::empty_block_body(body, braces), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_comment_opener_inside_a_string_is_not_a_comment() {
+        let cases = [
+            (Lang::Ruby, "xit \"keeps the # sign\" do", false),
+            (Lang::Ruby, "xit \"trims\" do # waits for the parser", true),
+            (Lang::Rust, "#[ignore] fn keeps<'a>() {} // slow", true),
+            (Lang::Ruby, "xit %q{doesn't work} do # parser issue", true),
+            (Lang::Java, "@Disabled // flaky", true),
+        ];
+        for (lang, rest, expected) in cases {
+            assert_eq!(comment::trailing_comment(lang, rest), expected, "{rest}");
+        }
+    }
+}

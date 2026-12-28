@@ -628,6 +628,8 @@ mod tests {
     ) -> Call<'s> {
         Call {
             pos: Pos { line: 1, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee,
             kind: CallKind::Plain,
             callee_root: root,
@@ -670,6 +672,7 @@ mod tests {
             field_copy_origins: std::collections::HashMap::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            comments: Vec::new(),
             body_comments: Vec::new(),
             type_module: None,
             barrel: None,
@@ -953,6 +956,8 @@ mod tests {
         show.end_line = 9;
         let format_call = Call {
             pos: Pos { line: 3, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "format",
             kind: CallKind::Plain,
             callee_root: Some("format"),
@@ -966,6 +971,8 @@ mod tests {
         };
         let display_call = Call {
             pos: Pos { line: 7, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "display",
             kind: CallKind::Plain,
             callee_root: Some("display"),
@@ -998,6 +1005,8 @@ mod tests {
         show.end_line = 10;
         let format_call = Call {
             pos: Pos { line: 3, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "format",
             kind: CallKind::Plain,
             callee_root: Some("format"),
@@ -1011,6 +1020,8 @@ mod tests {
         };
         let display_call = Call {
             pos: Pos { line: 8, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "display",
             kind: CallKind::Plain,
             callee_root: Some("display"),
@@ -1058,6 +1069,8 @@ mod tests {
         show.end_line = 11;
         let format_call = Call {
             pos: Pos { line: 3, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "format",
             kind: CallKind::Plain,
             callee_root: Some("format"),
@@ -1075,6 +1088,8 @@ mod tests {
         // unused and flags.
         let display_call = Call {
             pos: Pos { line: 10, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "display",
             kind: CallKind::Plain,
             callee_root: Some("display"),
@@ -1122,6 +1137,8 @@ mod tests {
         show.end_line = 11;
         let format_call = Call {
             pos: Pos { line: 3, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "format",
             kind: CallKind::Plain,
             callee_root: Some("format"),
@@ -1138,6 +1155,8 @@ mod tests {
         // same line after the closing brace, so it names the wrapper.
         let display_call = Call {
             pos: Pos { line: 9, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "display",
             kind: CallKind::Plain,
             callee_root: Some("display"),

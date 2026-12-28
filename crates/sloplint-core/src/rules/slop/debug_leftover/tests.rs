@@ -38,6 +38,7 @@ fn facts<'s>(
         field_copy_origins: std::collections::HashMap::new(),
         dynamic_symbols: Vec::new(),
         ambient: Vec::new(),
+        comments: Vec::new(),
         body_comments: Vec::new(),
         type_module: None,
         barrel: None,
@@ -87,6 +88,8 @@ fn call<'s>(source: &'s str, kind: CallKind, args: usize) -> Call<'s> {
     };
     Call {
         pos: Pos { line: 1, byte: 0 },
+        end_line: 1,
+        end_byte: source.len() as u32,
         callee: &source[..end],
         kind,
         callee_root: None,

@@ -111,6 +111,7 @@ mod tests {
             field_copy_origins: std::collections::HashMap::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            comments: Vec::new(),
             body_comments: Vec::new(),
             type_module: None,
             barrel: None,

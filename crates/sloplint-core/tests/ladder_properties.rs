@@ -49,6 +49,7 @@ fn file_facts(line_count: u32) -> FileFacts<'static> {
         line_count,
         package: "app".to_string(),
         is_generated: false,
+        comments: Vec::new(),
         functions: Vec::new(),
         calls: Vec::new(),
         bindings: Vec::new(),

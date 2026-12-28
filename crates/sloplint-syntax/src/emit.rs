@@ -257,8 +257,11 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
                 function.shadow_params.push(root);
             }
         }
+        let end = node.end_position();
         self.facts.calls.push(Call {
             pos: pos_of(node),
+            end_line: narrow(end.row) + u32::from(end.column > 0),
+            end_byte: narrow(node.end_byte()),
             callee: head.callee,
             kind: head.kind,
             callee_root: head.callee_root,
@@ -406,6 +409,12 @@ impl<'s, 'a> WalkState<'s, 'a, '_> {
     }
 
     pub(crate) fn on_comment(&mut self, node: tree_sitter::Node<'_>) {
+        let end = node.end_position();
+        self.facts.comments.push(sloplint_core::facts::CommentSpan {
+            pos: pos_of(node),
+            end_line: narrow(end.row) + u32::from(end.column > 0),
+            end_byte: narrow(node.end_byte()),
+        });
         self.push_body_comment(node);
         self.collect_directives(node);
     }

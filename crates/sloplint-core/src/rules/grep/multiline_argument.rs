@@ -189,6 +189,7 @@ mod tests {
             field_copy_origins: std::collections::HashMap::new(),
             dynamic_symbols: Vec::new(),
             ambient: Vec::new(),
+            comments: Vec::new(),
             body_comments: Vec::new(),
             type_module: None,
             barrel: None,
@@ -207,6 +208,8 @@ mod tests {
     fn named_call(initializes_binding: bool, args: Vec<Arg<'static>>) -> Call<'static> {
         Call {
             pos: Pos { line: 1, byte: 0 },
+            end_line: 1,
+            end_byte: 0,
             callee: "compute",
             kind: CallKind::Plain,
             callee_root: None,
