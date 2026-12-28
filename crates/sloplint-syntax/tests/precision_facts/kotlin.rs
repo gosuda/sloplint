@@ -132,7 +132,7 @@ fn override_forces_signature_open_method_does_not() {
 
 #[test]
 fn a_jvm_static_main_is_an_entry_point() {
-    let source = r"object App {
+    let source = r#"object App {
     @JvmStatic
     fun main(args: Array<String>) {}
 }
@@ -156,7 +156,19 @@ object Status {
 object Qualified {
     @JvmStatic fun main(args: kotlin.Array<kotlin.String>): kotlin.Unit {}
 }
-";
+
+object IfApp {
+    @JvmStatic fun main(args: Array<String>) = if (args.isEmpty()) println("empty") else println("args")
+}
+
+object TryApp {
+    @JvmStatic fun main(args: Array<String>) = try {
+        println("run")
+    } catch (e: RuntimeException) {
+        e.printStackTrace()
+    }
+}
+"#;
     with_facts(source, "case.kt", |facts| {
         let entries: Vec<u32> = facts
             .functions
@@ -166,7 +178,7 @@ object Qualified {
             .collect();
         assert_eq!(
             entries,
-            [3, 8, 23],
+            [3, 8, 23, 27, 31],
             "only a JvmStatic main that takes the program arguments is an entry point"
         );
     });

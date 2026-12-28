@@ -317,6 +317,50 @@ fn takes_program_parameters(params: &[Param<'_>]) -> bool {
     }
 }
 
+fn unit_block(cx: &Cx<'_, '_>, block: Node<'_>) -> bool {
+    let Some(last) = rfind_named_child(block, |child| !is_comment(child)) else {
+        return true;
+    };
+    unit_expression(cx, last)
+}
+
+fn if_branches(expression: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+    let condition = child_by_field(expression, "condition")?;
+    let mut cursor = expression.walk();
+    let mut children = expression.children(&mut cursor);
+    children.find(|child| *child == condition)?;
+    let consequence = children.find(|child| child.is_named() && !is_comment(*child))?;
+    let alternative = children
+        .find(|child| !child.is_named() && child.kind() == "else")
+        .and_then(|_| children.find(|child| child.is_named() && !is_comment(*child)));
+    Some((consequence, alternative))
+}
+
+fn unit_if(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
+    let Some((consequence, alternative)) = if_branches(expression) else {
+        return false;
+    };
+    unit_expression(cx, consequence) && alternative.is_none_or(|branch| unit_expression(cx, branch))
+}
+
+fn unit_try(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
+    let mut saw_result = false;
+    for child in named_children(expression) {
+        let block = match child.kind() {
+            "block" => Some(child),
+            "catch_block" => first_of_kind(child, &["block"]),
+            _ => None,
+        };
+        if let Some(block) = block {
+            saw_result = true;
+            if !unit_block(cx, block) {
+                return false;
+            }
+        }
+    }
+    saw_result
+}
+
 fn unit_expression(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
     match expression.kind() {
         "call_expression" => callee_of(cx, expression).is_some_and(|callee| {
@@ -325,11 +369,11 @@ fn unit_expression(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
                 Some("print" | "println" | "printStackTrace" | "exitProcess")
             )
         }),
-        "if_expression" => ["consequence", "alternative"].into_iter().all(|branch| {
-            child_by_field(expression, branch)
-                .and_then(first_code)
-                .is_some_and(|branch| unit_expression(cx, branch))
-        }),
+        "if_expression" => unit_if(cx, expression),
+        "try_expression" => unit_try(cx, expression),
+        "block" => unit_block(cx, expression),
+        "assignment" | "return_expression" | "throw_expression" => true,
+        kind if kind.ends_with("_declaration") => true,
         _ => false,
     }
 }

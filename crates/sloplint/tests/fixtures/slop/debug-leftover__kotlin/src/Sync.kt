@@ -24,7 +24,7 @@ fun main(config: Config) {
 object BadApp {
     @JvmStatic
     fun main(args: Array<String>) = try {
-        total(emptyList(), PrintWriter(System.out))
+        println("sync")
     } catch (e: RuntimeException) {
         e.printStackTrace()
     }
