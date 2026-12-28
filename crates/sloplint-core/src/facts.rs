@@ -97,6 +97,13 @@ pub enum CopyOrigin {
     NonReceiver,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommentSpan {
+    pub pos: Pos,
+    pub end_line: u32,
+    pub end_byte: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileFacts<'s> {
     pub function_symbols: FunctionSymbols<'s>,
@@ -129,6 +136,7 @@ pub struct FileFacts<'s> {
     pub field_copy_origins: HashMap<Pos, CopyOrigin>,
     pub dynamic_symbols: Vec<DynamicSymbol>,
     pub ambient: Vec<Ambient<'s>>,
+    pub comments: Vec<CommentSpan>,
     pub body_comments: Vec<BodyComment<'s>>,
     pub barrel: Option<Barrel>,
     pub type_module: Option<TypeModule>,
@@ -243,6 +251,8 @@ pub enum CallKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call<'s> {
     pub pos: Pos,
+    pub end_line: u32,
+    pub end_byte: u32,
     pub callee: &'s str,
     pub kind: CallKind,
     pub callee_root: Option<&'s str>,

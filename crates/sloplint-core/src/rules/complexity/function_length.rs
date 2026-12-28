@@ -249,6 +249,7 @@ mod tests {
             line_count: u32::try_from(source.lines().count()).unwrap_or(u32::MAX),
             package: String::new(),
             is_generated: false,
+            comments: Vec::new(),
             functions,
             calls: Vec::new(),
             bindings: Vec::new(),

@@ -17,6 +17,7 @@ pub fn facts_for(lang: Lang, path: &'static str, source: &'static str) -> FileFa
         line_count: 0,
         package: "app".to_string(),
         is_generated: false,
+        comments: Vec::new(),
         functions: Vec::new(),
         calls: Vec::new(),
         bindings: Vec::new(),

@@ -1,0 +1,4 @@
+src/test/kotlin/users/UsersSpec.kt:12 info agent/disabled-test
+src/test/kotlin/users/UsersSpec.kt:17 info agent/disabled-test
+src/test/kotlin/users/UsersTest.kt:14 info agent/disabled-test
+src/test/kotlin/users/UsersTest.kt:9 info agent/disabled-test
