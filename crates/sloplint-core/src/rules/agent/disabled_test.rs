@@ -378,7 +378,19 @@ fn tail_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
         .source
         .get(*start as usize..)
         .and_then(|rest| rest.lines().next())
-        .is_some_and(|text| trailing_comment(facts.lang, text))
+        .is_some_and(|text| {
+            if matches!(facts.lang, Lang::TypeScript | Lang::Tsx | Lang::JavaScript) {
+                script_tail_comment(text)
+            } else {
+                trailing_comment(facts.lang, text)
+            }
+        })
+}
+
+fn script_tail_comment(text: &str) -> bool {
+    text.match_indices("//")
+        .chain(text.match_indices("/*"))
+        .any(|(at, _)| text[..at].contains(')'))
 }
 
 fn head_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {

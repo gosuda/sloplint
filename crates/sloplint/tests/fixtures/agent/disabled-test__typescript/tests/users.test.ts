@@ -58,3 +58,6 @@ it.skip("uses a multiline timed callback", () => {
 }, 1000);
 
 it.skip("returns a single-quoted URL", () => { return 'https://example.com/users'; });
+
+it.skip("returns a multiline URL", () => `
+  https://example.com/users`);
