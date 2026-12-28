@@ -370,11 +370,16 @@ fn bare_marker(lang: Lang, line: &str) -> Option<(usize, &str)> {
                 Lang::Rust => &rest[..found.len],
                 _ => &rest[..1 + found.name.len()],
             };
-            let bare = found.args.trim().is_empty();
+            let bare = found.args.trim().is_empty() || empty_reason(found.args);
             return bare.then_some((line.len() - rest.len(), token));
         }
         rest = rest[found.len..].trim_start();
     }
+}
+
+fn empty_reason(args: &str) -> bool {
+    let reason = args.trim().trim_start_matches('=').trim();
+    reason == "\"\"" || reason == "''"
 }
 
 struct Annotation<'s> {
@@ -539,6 +544,7 @@ mod tests {
             ),
             (Lang::Kotlin, "  @Disabled // flaky", Some((2, "@Disabled"))),
             (Lang::Java, "@Disabled()", Some((0, "@Disabled"))),
+            (Lang::Java, "@Disabled(\"\")", Some((0, "@Disabled"))),
             (Lang::Kotlin, "@Ignore( )", Some((0, "@Ignore"))),
             (
                 Lang::Java,
@@ -551,6 +557,11 @@ mod tests {
                 Some((18, "@Disabled")),
             ),
             (Lang::Rust, "    #[ignore]", Some((4, "#[ignore]"))),
+            (
+                Lang::Rust,
+                "#[ignore = \"\"]",
+                Some((0, "#[ignore = \"\"]")),
+            ),
             (
                 Lang::Rust,
                 "#[test] #[ignore] fn x() {}",

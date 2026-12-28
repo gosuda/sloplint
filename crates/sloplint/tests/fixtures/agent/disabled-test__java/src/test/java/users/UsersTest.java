@@ -23,4 +23,10 @@ class UsersTest {
     void removesTheUser() {
         assertEquals(true, Users.remove("a"));
     }
+
+    @Test
+    @Disabled("")
+    void countsTheUsers() {
+        assertEquals(0, Users.list().size());
+    }
 }
