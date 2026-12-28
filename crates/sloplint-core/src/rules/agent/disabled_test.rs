@@ -140,7 +140,11 @@ fn skips(call: &Call<'_>) -> bool {
         .args
         .first()
         .is_some_and(|arg| matches!(arg.shape, ArgShape::Str { .. } | ArgShape::Concat { .. }));
-    named && titled && matches!(call.args.len(), 2 | 3)
+    let inline_callback = call
+        .args
+        .get(1)
+        .is_some_and(|arg| matches!(arg.shape, ArgShape::CodeBody));
+    named && (titled || inline_callback) && matches!(call.args.len(), 2 | 3)
 }
 
 /// A switched off test with an empty body only reports the skip. Its name says why.

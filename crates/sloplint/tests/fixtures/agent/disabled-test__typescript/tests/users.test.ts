@@ -40,3 +40,8 @@ function checkUser(): void {
 it.skip("returns the user through a named callback", checkUser);
 
 it.skip("punctuation", () => expect(/[/*]/.test("a/b")).toBe(true));
+
+const missingUserTitle = "uses a variable title";
+it.skip(missingUserTitle, () => {
+  expect(find("a")).toBe("a");
+});
