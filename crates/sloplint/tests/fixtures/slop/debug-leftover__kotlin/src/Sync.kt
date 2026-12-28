@@ -10,3 +10,22 @@ fun total(items: List<Int>): Int {
         return 0
     }
 }
+
+class Config
+
+fun main(config: Config) {
+    try {
+        total(emptyList(), PrintWriter(System.out))
+    } catch (e: RuntimeException) {
+        e.printStackTrace()
+    }
+}
+
+object BadApp {
+    @JvmStatic
+    fun main(args: Array<String>) = try {
+        total(emptyList(), PrintWriter(System.out))
+    } catch (e: RuntimeException) {
+        e.printStackTrace()
+    }
+}

@@ -1,7 +1,9 @@
 use sloplint_core::facts::{Param, PrimitiveKind, Visibility};
 use tree_sitter::Node;
 
-use super::{first_code, is_comment, modifiers_of, stricter_visibility, type_after_colon};
+use super::{
+    calls::callee_of, first_code, is_comment, modifiers_of, stricter_visibility, type_after_colon,
+};
 use crate::hooks::{
     Cx, FunctionHead, child_by_field, first_of_kind, named_children, only_named_child_matching,
     pos_of, preceding_comments, region_of, rfind_named_child, text,
@@ -296,18 +298,53 @@ fn scope_flags(cx: &Cx<'_, '_>) -> (Visibility, bool) {
     (cap, nested)
 }
 
-/// The JVM starts `main(args: Array<String>)` or `main(vararg args: String)` that returns nothing.
-fn takes_program_arguments(params: &[Param<'_>], return_type: Option<&str>) -> bool {
+/// The JVM starts `main()` or `main` with program arguments when it returns nothing.
+fn plain_type(ty: &str) -> String {
+    ty.replace(' ', "").replace("kotlin.", "")
+}
+
+fn takes_program_parameters(params: &[Param<'_>]) -> bool {
+    if params.is_empty() {
+        return true;
+    }
     let [only] = params else {
         return false;
     };
-    let plain = |ty: &str| ty.replace(' ', "").replace("kotlin.", "");
-    let arguments = match only.ty.map(plain).as_deref() {
+    match only.ty.map(plain_type).as_deref() {
         Some("Array<String>") => !only.is_variadic,
         Some("String") => only.is_variadic,
         _ => false,
+    }
+}
+
+fn unit_expression(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
+    match expression.kind() {
+        "call_expression" => callee_of(cx, expression).is_some_and(|callee| {
+            matches!(
+                callee.rsplit('.').next(),
+                Some("print" | "println" | "printStackTrace" | "exitProcess")
+            )
+        }),
+        "if_expression" => ["consequence", "alternative"].into_iter().all(|branch| {
+            child_by_field(expression, branch)
+                .and_then(first_code)
+                .is_some_and(|branch| unit_expression(cx, branch))
+        }),
+        _ => false,
+    }
+}
+
+fn unit_return(cx: &Cx<'_, '_>, n: Node<'_>, return_type: Option<&str>) -> bool {
+    if let Some(ty) = return_type {
+        return plain_type(ty) == "Unit";
+    }
+    let Some(body) = first_of_kind(n, &["function_body"]).and_then(first_code) else {
+        return true;
     };
-    arguments && return_type.is_none_or(|ty| plain(ty) == "Unit")
+    if body.kind() == "block" {
+        return true;
+    }
+    unit_expression(cx, body)
 }
 
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
@@ -346,7 +383,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
     );
     let (doc, doc_pos) = preceding_comments(cx, n, COMMENTS, &[]);
     let params = function_params(cx, n);
-    let jvm_main = modifiers.jvm_static && takes_program_arguments(&params, return_type);
+    let program_shape = takes_program_parameters(&params) && unit_return(cx, n, return_type);
     Some(FunctionHead {
         shadow_params: Vec::new(),
         name,
@@ -354,7 +391,8 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         visibility,
         signature_forced: modifiers.is_override,
         entry_point: name == "main"
-            && (jvm_main || cx.parent().is_some_and(|p| p.kind() == "source_file")),
+            && program_shape
+            && (modifiers.jvm_static || cx.parent().is_some_and(|p| p.kind() == "source_file")),
         in_test: modifiers.role.is_some(),
         is_overload: false,
         is_deprecated: modifiers.is_deprecated,
