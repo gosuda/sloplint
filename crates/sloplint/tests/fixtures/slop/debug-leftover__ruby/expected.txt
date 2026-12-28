@@ -1,0 +1,4 @@
+src/sync.rb:2 info slop/debug-leftover
+src/sync.rb:3 info slop/debug-leftover
+src/sync.rb:4 info slop/debug-leftover
+src/sync.rb:5 info slop/debug-leftover

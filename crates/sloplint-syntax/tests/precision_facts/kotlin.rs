@@ -131,6 +131,76 @@ fn override_forces_signature_open_method_does_not() {
 }
 
 #[test]
+fn a_jvm_static_main_is_an_entry_point() {
+    let source = r#"object App {
+    @JvmStatic
+    fun main(args: Array<String>) {}
+}
+
+class Runner {
+    companion object {
+        @JvmStatic fun main(vararg args: String): Unit {}
+    }
+
+    fun main() {}
+}
+
+object Codes {
+    @JvmStatic fun main(value: Int) {}
+}
+
+object Status {
+    @JvmStatic fun main(args: Array<String>): Int = args.size
+}
+
+object Qualified {
+    @JvmStatic fun main(args: kotlin.Array<kotlin.String>): kotlin.Unit {}
+}
+
+object IfApp {
+    @JvmStatic fun main(args: Array<String>) = if (args.isEmpty()) println("empty") else println("args")
+}
+
+object TryApp {
+    @JvmStatic fun main(args: Array<String>) = try {
+        println("run")
+    } catch (e: RuntimeException) {
+        e.printStackTrace()
+    }
+}
+
+object NullableTrace {
+    @JvmStatic fun main(args: Array<String>) = try {
+        println("run")
+    } catch (e: RuntimeException) {
+        error?.printStackTrace()
+    }
+}
+
+object TableApp {
+    @JvmStatic fun main(args: Array<String>) = try {
+        println("run")
+    } catch (e: RuntimeException) {
+        table.print()
+    }
+}
+"#;
+    with_facts(source, "case.kt", |facts| {
+        let entries: Vec<u32> = facts
+            .functions
+            .iter()
+            .filter(|f| f.name == "main" && f.entry_point)
+            .map(|f| f.pos.line)
+            .collect();
+        assert_eq!(
+            entries,
+            [3, 8, 23, 27, 31],
+            "only a JvmStatic main that takes the program arguments is an entry point"
+        );
+    });
+}
+
+#[test]
 fn main_is_entry_point_other_functions_are_not() {
     with_facts(SOURCE, "case.kt", |facts| {
         let main = facts

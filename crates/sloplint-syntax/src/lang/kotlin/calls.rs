@@ -28,7 +28,7 @@ fn arg_value(arg: Node<'_>) -> Option<Node<'_>> {
     last_named_child(arg)
 }
 
-fn callee_node(n: Node<'_>) -> Option<Node<'_>> {
+pub(crate) fn callee_node(n: Node<'_>) -> Option<Node<'_>> {
     find_named_child(n, |child| {
         child.kind() != "line_comment"
             && child.kind() != "block_comment"

@@ -1,0 +1,2 @@
+src/Sync.scala:8 info slop/debug-leftover
+src/Sync.scala:9 info slop/debug-leftover

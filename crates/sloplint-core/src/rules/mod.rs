@@ -246,6 +246,7 @@ pub static CATALOG: &[RuleInfo] = &[
     slop::barrel_file::INFO,
     slop::comment_noise::INFO,
     slop::commented_out_code::INFO,
+    slop::debug_leftover::INFO,
     slop::deferral_comment::INFO,
     slop::echo_comment::INFO,
     slop::field_copy::INFO,

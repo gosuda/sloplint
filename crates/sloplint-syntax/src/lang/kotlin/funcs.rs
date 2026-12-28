@@ -1,7 +1,9 @@
 use sloplint_core::facts::{Param, PrimitiveKind, Visibility};
 use tree_sitter::Node;
 
-use super::{first_code, is_comment, modifiers_of, stricter_visibility, type_after_colon};
+use super::{
+    calls::callee_node, first_code, is_comment, modifiers_of, stricter_visibility, type_after_colon,
+};
 use crate::hooks::{
     Cx, FunctionHead, child_by_field, first_of_kind, named_children, only_named_child_matching,
     pos_of, preceding_comments, region_of, rfind_named_child, text,
@@ -296,6 +298,142 @@ fn scope_flags(cx: &Cx<'_, '_>) -> (Visibility, bool) {
     (cap, nested)
 }
 
+/// The JVM starts `main()` or `main` with program arguments when it returns nothing.
+fn plain_type(ty: &str) -> String {
+    ty.replace(' ', "").replace("kotlin.", "")
+}
+
+fn takes_program_parameters(params: &[Param<'_>]) -> bool {
+    if params.is_empty() {
+        return true;
+    }
+    let [only] = params else {
+        return false;
+    };
+    match only.ty.map(plain_type).as_deref() {
+        Some("Array<String>") => !only.is_variadic,
+        Some("String") => only.is_variadic,
+        _ => false,
+    }
+}
+
+fn unit_sequence(cx: &Cx<'_, '_>, sequence: Node<'_>) -> bool {
+    let Some(last) = rfind_named_child(sequence, |child| {
+        !is_comment(child) && child.kind() != "lambda_parameters"
+    }) else {
+        return true;
+    };
+    unit_expression(cx, last)
+}
+
+fn unit_block(cx: &Cx<'_, '_>, block: Node<'_>) -> bool {
+    unit_sequence(cx, block)
+}
+
+fn if_branches(expression: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
+    let condition = child_by_field(expression, "condition")?;
+    let mut cursor = expression.walk();
+    let mut children = expression.children(&mut cursor);
+    children.find(|child| *child == condition)?;
+    let consequence = children.find(|child| child.is_named() && !is_comment(*child))?;
+    let alternative = children
+        .find(|child| !child.is_named() && child.kind() == "else")
+        .and_then(|_| children.find(|child| child.is_named() && !is_comment(*child)));
+    Some((consequence, alternative))
+}
+
+fn unit_if(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
+    let Some((consequence, alternative)) = if_branches(expression) else {
+        return false;
+    };
+    unit_expression(cx, consequence) && alternative.is_none_or(|branch| unit_expression(cx, branch))
+}
+
+fn unit_try(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
+    let mut saw_result = false;
+    for child in named_children(expression) {
+        let block = match child.kind() {
+            "block" => Some(child),
+            "catch_block" => first_of_kind(child, &["block"]),
+            _ => None,
+        };
+        if let Some(block) = block {
+            saw_result = true;
+            if !unit_block(cx, block) {
+                return false;
+            }
+        }
+    }
+    saw_result
+}
+
+fn unit_scope_call(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
+    let Some(callee) = callee_node(expression).map(|node| text(cx, node)) else {
+        return false;
+    };
+    let compact: String = callee.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if compact != "run" && !compact.ends_with(".run") {
+        return false;
+    }
+    first_of_kind(expression, &["annotated_lambda", "lambda_literal"])
+        .is_some_and(|lambda| unit_expression(cx, lambda))
+}
+
+fn unit_call(callee: &str) -> bool {
+    if callee.contains("?.") {
+        return false;
+    }
+    let compact: String = callee.chars().filter(|ch| !ch.is_whitespace()).collect();
+    matches!(
+        compact.as_str(),
+        "print" | "println" | "printStackTrace" | "exitProcess"
+    ) || compact.ends_with(".printStackTrace")
+        || {
+            let system = compact.strip_prefix("java.lang.").unwrap_or(&compact);
+            matches!(
+                system,
+                "System.out.print"
+                    | "System.out.println"
+                    | "System.err.print"
+                    | "System.err.println"
+            ) || system.ends_with(".System.out.print")
+                || system.ends_with(".System.out.println")
+                || system.ends_with(".System.err.print")
+                || system.ends_with(".System.err.println")
+        }
+}
+
+fn unit_expression(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
+    match expression.kind() {
+        "call_expression" => {
+            callee_node(expression).is_some_and(|callee| unit_call(text(cx, callee)))
+                || unit_scope_call(cx, expression)
+        }
+        "annotated_lambda" => first_of_kind(expression, &["lambda_literal"])
+            .is_some_and(|lambda| unit_expression(cx, lambda)),
+        "lambda_literal" | "statements" => unit_sequence(cx, expression),
+        "if_expression" => unit_if(cx, expression),
+        "try_expression" => unit_try(cx, expression),
+        "block" => unit_block(cx, expression),
+        "assignment" | "return_expression" | "throw_expression" => true,
+        kind if kind.ends_with("_declaration") => true,
+        _ => false,
+    }
+}
+
+fn unit_return(cx: &Cx<'_, '_>, n: Node<'_>, return_type: Option<&str>) -> bool {
+    if let Some(ty) = return_type {
+        return plain_type(ty) == "Unit";
+    }
+    let Some(body) = first_of_kind(n, &["function_body"]).and_then(first_code) else {
+        return true;
+    };
+    if body.kind() == "block" {
+        return true;
+    }
+    unit_expression(cx, body)
+}
+
 pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<FunctionHead<'s>> {
     let (name, name_pos) = match n.kind() {
         "function_declaration" => {
@@ -331,13 +469,17 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         Some(crate::hooks::Container::Trait { .. })
     );
     let (doc, doc_pos) = preceding_comments(cx, n, COMMENTS, &[]);
+    let params = function_params(cx, n);
+    let program_shape = takes_program_parameters(&params) && unit_return(cx, n, return_type);
     Some(FunctionHead {
         shadow_params: Vec::new(),
         name,
         name_pos,
         visibility,
         signature_forced: modifiers.is_override,
-        entry_point: name == "main" && cx.parent().is_some_and(|p| p.kind() == "source_file"),
+        entry_point: name == "main"
+            && program_shape
+            && (modifiers.jvm_static || cx.parent().is_some_and(|p| p.kind() == "source_file")),
         in_test: modifiers.role.is_some(),
         is_overload: false,
         is_deprecated: modifiers.is_deprecated,
@@ -345,7 +487,7 @@ pub(crate) fn function_head<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> Option<Function
         is_trait_item: in_trait,
         region: modifiers.role.map(|role| region_of(n, role)),
         receiver: None,
-        params: function_params(cx, n),
+        params,
         return_type,
         missing_annotations: missing,
         doc,

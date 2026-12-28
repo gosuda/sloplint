@@ -311,6 +311,25 @@ fn wrapper_reported(lang: Lang, path: &str, source: &str) -> bool {
         .any(|finding| finding.rule.as_ref() == "slop/passthrough-wrapper" && finding.line == 1)
 }
 
+
+#[test]
+fn ts_computed_and_numeric_object_callbacks_stay_functions() {
+    let source = "const key = 'load';\nconst callbacks = {\n[key]: () => {\nreturn 1;\n},\n0: () => {\nreturn 2;\n},\n};\n";
+    let analysis = run_clean(Lang::TypeScript, "mod.ts", source);
+    let callbacks: Vec<&sloplint_core::facts::Function<'_>> = analysis
+        .facts
+        .functions
+        .iter()
+        .filter(|function| function.name.is_empty())
+        .collect();
+    assert_eq!(
+        callbacks.len(),
+        2,
+        "computed and numeric object arrows remain anonymous function facts: {:?}",
+        analysis.facts.functions
+    );
+}
+
 #[test]
 fn web_callbacks_resolve_captures_before_and_after_sibling_scopes() {
     for (lang, path) in [

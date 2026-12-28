@@ -95,6 +95,7 @@ struct Modifiers {
     is_override: bool,
     is_decorated: bool,
     is_deprecated: bool,
+    jvm_static: bool,
     role: Option<CodeRole>,
 }
 
@@ -113,6 +114,7 @@ impl Modifiers {
         for name in names {
             match text(cx, name) {
                 "Deprecated" => self.is_deprecated = true,
+                "JvmStatic" => self.jvm_static = true,
                 "Benchmark" if self.role.is_none() => self.role = Some(CodeRole::Bench),
                 name if TEST_ANNOTATIONS.contains(&name) => self.role = Some(CodeRole::Test),
                 _ => {}
@@ -129,6 +131,7 @@ fn modifiers_of(cx: &Cx<'_, '_>, n: Node<'_>) -> Modifiers {
         is_override: false,
         is_decorated: false,
         is_deprecated: false,
+        jvm_static: false,
         role: None,
     };
     let groups = (0..n.child_count())

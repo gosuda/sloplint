@@ -2,6 +2,7 @@ pub(crate) mod barrel_file;
 pub(crate) mod comment_noise;
 pub(crate) mod commented_out_code;
 pub(in crate::rules) mod comments;
+pub(crate) mod debug_leftover;
 pub(crate) mod deferral_comment;
 pub(crate) mod echo_comment;
 pub(crate) mod field_copy;

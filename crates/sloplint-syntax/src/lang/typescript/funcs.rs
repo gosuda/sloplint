@@ -9,7 +9,7 @@ use crate::hooks::{
     Cx, FunctionHead, any_named_child, child_by_field, code_children, find_named_child,
     named_children, pos_of, preceding_comments, text,
 };
-use crate::lang::javascript::is_test_path;
+use crate::lang::javascript::{funcs::object_key, is_test_path};
 pub(crate) struct TsHead<'a> {
     pub name: Node<'a>,
     pub node: Node<'a>,
@@ -338,6 +338,31 @@ pub(crate) fn head_for<'s>(
         doc_pos,
         sole_call: site.body.and_then(ts_sole_call),
     }
+}
+
+pub(crate) fn pair_closure<'s>(
+    n: Node<'_>,
+    parent: Node<'_>,
+    cx: &Cx<'_, 's>,
+) -> Option<FunctionHead<'s>> {
+    let name_node = object_key(parent)?;
+    let mut params = Vec::new();
+    closure_params(cx, n, &mut params);
+    let site = TsHead {
+        name: name_node,
+        node: n,
+        header: doc_anchor(cx, parent),
+        visibility: Visibility::Private,
+        forced: false,
+        overload: false,
+        body: child_by_field(n, "body"),
+    };
+    let mut head = head_for(cx, site, params);
+    head.shadow_params = closure_shadow_params(cx, n);
+    if let Some(body) = child_by_field(n, "body") {
+        hoisted_shadows_for(cx, body, &mut head.shadow_params);
+    }
+    Some(head)
 }
 
 pub(crate) fn doc_anchor<'t>(cx: &Cx<'t, '_>, n: Node<'t>) -> Node<'t> {

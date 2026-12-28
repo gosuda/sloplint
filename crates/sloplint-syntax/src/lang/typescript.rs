@@ -29,7 +29,7 @@ use calls::{callee_root, collapsed_callee, ts_args, ts_sole_call};
 use funcs::{
     TsHead, closure_params, closure_shadow_params, contextually_typed, doc_anchor,
     exported as ts_exported, function_head, has_decorator, has_override, head_for,
-    is_deprecated_named, member_public, missing_of, visibility_of,
+    is_deprecated_named, member_public, missing_of, pair_closure, visibility_of,
 };
 use imports::{export_stmt, heritage_impls, import_stmt, ts_barrel};
 pub(crate) static TABLE: crate::lang::Table = js_table!(
@@ -257,6 +257,12 @@ impl LangHooks for TypeScriptHooks {
                 | "satisfies_expression"
                 | "non_null_expression" => value_id = parent.id(),
                 "export_statement" => return exported_closure(n, cx),
+                "pair" => {
+                    if child_by_field(parent, "value").is_none_or(|v| v.id() != value_id) {
+                        break;
+                    }
+                    return pair_closure(n, parent, cx).or_else(|| anonymous_closure(n, cx));
+                }
                 "variable_declarator" | "public_field_definition" => {
                     if child_by_field(parent, "value").is_none_or(|v| v.id() != value_id) {
                         break;
