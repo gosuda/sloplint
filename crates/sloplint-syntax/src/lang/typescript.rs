@@ -261,7 +261,7 @@ impl LangHooks for TypeScriptHooks {
                     if child_by_field(parent, "value").is_none_or(|v| v.id() != value_id) {
                         break;
                     }
-                    return pair_closure(n, parent, cx);
+                    return pair_closure(n, parent, cx).or_else(|| anonymous_closure(n, cx));
                 }
                 "variable_declarator" | "public_field_definition" => {
                     if child_by_field(parent, "value").is_none_or(|v| v.id() != value_id) {
