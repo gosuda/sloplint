@@ -444,15 +444,21 @@ fn script_trailing_comment(lang: Lang, rest: &str) -> bool {
     let mut previous: Option<char> = None;
     let mut word = String::new();
     while let Some((at, ch)) = chars.next() {
+        let next = chars.peek().copied().map(|(_, next)| next);
+        let short_year = ch == '\''
+            && next.is_some_and(|next| next.is_ascii_digit())
+            && !rest.get(at + 1..).is_some_and(|after| {
+                after
+                    .trim_start_matches(|ch: char| ch.is_ascii_digit())
+                    .starts_with('\'')
+            });
         let contraction = ch == '\''
-            && rest
-                .get(..at)
-                .and_then(|before| before.chars().next_back())
-                .is_some_and(|last| last.is_alphanumeric())
-            && chars
-                .peek()
-                .copied()
-                .is_some_and(|(_, next)| next.is_alphanumeric());
+            && (short_year
+                || (rest
+                    .get(..at)
+                    .and_then(|before| before.chars().next_back())
+                    .is_some_and(|last| last.is_alphanumeric())
+                    && next.is_some_and(|next| next.is_alphanumeric())));
         if contraction {
             word.clear();
             previous = Some(ch);
