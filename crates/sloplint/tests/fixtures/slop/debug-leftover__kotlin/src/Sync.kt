@@ -29,3 +29,14 @@ object BadApp {
         e.printStackTrace()
     }
 }
+
+object RunApp {
+    @JvmStatic
+    fun main(args: Array<String>) = run {
+        try {
+            println("run")
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+}

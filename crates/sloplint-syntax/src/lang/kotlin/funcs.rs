@@ -317,11 +317,17 @@ fn takes_program_parameters(params: &[Param<'_>]) -> bool {
     }
 }
 
-fn unit_block(cx: &Cx<'_, '_>, block: Node<'_>) -> bool {
-    let Some(last) = rfind_named_child(block, |child| !is_comment(child)) else {
+fn unit_sequence(cx: &Cx<'_, '_>, sequence: Node<'_>) -> bool {
+    let Some(last) = rfind_named_child(sequence, |child| {
+        !is_comment(child) && child.kind() != "lambda_parameters"
+    }) else {
         return true;
     };
     unit_expression(cx, last)
+}
+
+fn unit_block(cx: &Cx<'_, '_>, block: Node<'_>) -> bool {
+    unit_sequence(cx, block)
 }
 
 fn if_branches(expression: Node<'_>) -> Option<(Node<'_>, Option<Node<'_>>)> {
@@ -361,6 +367,18 @@ fn unit_try(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
     saw_result
 }
 
+fn unit_scope_call(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
+    let Some(callee) = callee_node(expression).map(|node| text(cx, node)) else {
+        return false;
+    };
+    let compact: String = callee.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if compact != "run" && !compact.ends_with(".run") {
+        return false;
+    }
+    first_of_kind(expression, &["annotated_lambda", "lambda_literal"])
+        .is_some_and(|lambda| unit_expression(cx, lambda))
+}
+
 fn unit_call(callee: &str) -> bool {
     if callee.contains("?.") {
         return false;
@@ -389,7 +407,11 @@ fn unit_expression(cx: &Cx<'_, '_>, expression: Node<'_>) -> bool {
     match expression.kind() {
         "call_expression" => {
             callee_node(expression).is_some_and(|callee| unit_call(text(cx, callee)))
+                || unit_scope_call(cx, expression)
         }
+        "annotated_lambda" => first_of_kind(expression, &["lambda_literal"])
+            .is_some_and(|lambda| unit_expression(cx, lambda)),
+        "lambda_literal" | "statements" => unit_sequence(cx, expression),
         "if_expression" => unit_if(cx, expression),
         "try_expression" => unit_try(cx, expression),
         "block" => unit_block(cx, expression),

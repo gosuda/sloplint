@@ -1,5 +1,5 @@
 import pdb
-
+import sys
 
 def total(items):
     breakpoint()
@@ -27,3 +27,16 @@ def inspect_before_nested():
 def outer():
     def breakpoint(value):
         return value
+    breakpoint("kept")
+
+
+class Nested:
+    def run(self, value):
+        def breakpoint(inner):
+            return inner
+        return breakpoint(value)
+
+
+def standard_streams():
+    print("DEBUG: stdout", file=sys.stdout)
+    print("DEBUG: stderr", file=sys.stderr)

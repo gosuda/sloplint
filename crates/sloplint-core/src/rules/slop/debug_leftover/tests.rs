@@ -81,7 +81,7 @@ fn function<'s>(source: &'s str, name: &'s str, entry_point: bool) -> Function<'
 fn call<'s>(source: &'s str, kind: CallKind, args: usize) -> Call<'s> {
     let end = source.find(['(', '!', ' ']).unwrap_or(source.len());
     let arg = Arg {
-        shape: ArgShape::Other,
+        shape: ArgShape::Str { longest_static: 0 },
         start_line: 1,
         end_line: 1,
     };

@@ -242,6 +242,9 @@ fn arg_shape<'s>(cx: &Cx<'_, 's>, n: Node<'_>) -> ArgShape<'s> {
             Some(longest_static) => ArgShape::Concat { longest_static },
             None => ArgShape::Other,
         },
+        "parenthesized_expression" => {
+            first_code(n).map_or(ArgShape::Other, |inner| arg_shape(cx, inner))
+        }
         "array" => array_shape(n),
         "object" => ArgShape::Other,
         "arrow_function" | "function_expression" | "generator_function" | "function" => {

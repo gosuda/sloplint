@@ -1,5 +1,5 @@
 use crate::config::Strictness;
-use crate::facts::{Call, CallKind, FileFacts, Function};
+use crate::facts::{ArgShape, Call, CallKind, FileFacts, Function};
 use crate::finding::{Confidence, Finding, Level, Severity};
 use crate::lang::Lang;
 use crate::role::{CodeRole, RolePolicy, Shift};
@@ -219,6 +219,12 @@ fn prints(facts: &FileFacts<'_>, call: &Call<'_>) -> bool {
 
 /// The text that opens a string literal passed as the first argument.
 fn opening<'s>(facts: &FileFacts<'s>, call: &Call<'_>) -> Option<&'s str> {
+    if matches!(facts.lang, Lang::TypeScript | Lang::Tsx | Lang::JavaScript) {
+        let first = call.args.first()?;
+        if !matches!(first.shape, ArgShape::Str { .. } | ArgShape::Concat { .. }) {
+            return None;
+        }
+    }
     let rest = facts.source.get(call.pos.byte as usize..)?;
     let rest = rest.strip_prefix(call.callee)?;
     let rest = rest.strip_prefix('!').unwrap_or(rest).trim_start();
@@ -226,7 +232,10 @@ fn opening<'s>(facts: &FileFacts<'s>, call: &Call<'_>) -> Option<&'s str> {
         CallKind::Macro => &['(', '[', '{'],
         _ => &['('],
     };
-    let rest = past_comments(facts.lang, rest.strip_prefix(openers).unwrap_or(rest));
+    let mut rest = past_comments(facts.lang, rest.strip_prefix(openers).unwrap_or(rest));
+    while let Some(inner) = rest.strip_prefix('(') {
+        rest = past_comments(facts.lang, inner);
+    }
     // Prefixes such as `f"`, `s"`, `$"` and `r#"` come before the quote.
     let rest = rest.trim_start_matches(|ch: char| ch.is_ascii_alphabetic() || "$@#".contains(ch));
     let quote = rest.chars().next().filter(|ch| "\"'`".contains(*ch))?;
