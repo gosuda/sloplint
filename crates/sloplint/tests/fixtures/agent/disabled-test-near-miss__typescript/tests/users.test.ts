@@ -51,3 +51,9 @@ it.skip(
 it.skip("uses a documented timeout", () => {
   expect(find("a")).toBe("a");
 }, 1000); // waits for the audit service
+
+it.skip("uses a documented timeout comment", () => {
+  expect(find("a")).toBe("a");
+}, 1000 /* waits for the audit service */);
+
+it.skip("returns a digit-prefixed glob", () => { return '2024/*.json'; }); // waits for the audit service

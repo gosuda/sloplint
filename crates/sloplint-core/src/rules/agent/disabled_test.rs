@@ -388,9 +388,17 @@ fn tail_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
 }
 
 fn script_tail_comment(text: &str) -> bool {
-    text.match_indices("//")
+    let after_close = text
+        .match_indices("//")
         .chain(text.match_indices("/*"))
-        .any(|(at, _)| text[..at].contains(')'))
+        .any(|(at, _)| text[..at].contains(')'));
+    after_close
+        || text.rfind(')').is_some_and(|close| {
+            let before = &text[..close];
+            before
+                .find("/*")
+                .is_some_and(|open| before[open + 2..].contains("*/"))
+        })
 }
 
 fn head_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
