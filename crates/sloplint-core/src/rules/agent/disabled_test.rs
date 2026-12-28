@@ -447,10 +447,14 @@ fn script_trailing_comment(lang: Lang, rest: &str) -> bool {
         let next = chars.peek().copied().map(|(_, next)| next);
         let short_year = ch == '\''
             && next.is_some_and(|next| next.is_ascii_digit())
-            && !rest.get(at + 1..).is_some_and(|after| {
-                after
-                    .trim_start_matches(|ch: char| ch.is_ascii_digit())
-                    .starts_with('\'')
+            && rest.get(at + 1..).is_some_and(|after| {
+                let digits = after.chars().take_while(|ch| ch.is_ascii_digit()).count();
+                let following = after.chars().nth(digits);
+                digits == 2
+                    && !matches!(
+                        following,
+                        Some(ch) if ch.is_alphanumeric() || matches!(ch, '\'' | '/' | '\\')
+                    )
             });
         let contraction = ch == '\''
             && (short_year

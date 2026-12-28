@@ -61,3 +61,5 @@ it.skip("returns a single-quoted URL", () => { return 'https://example.com/users
 
 it.skip("returns a multiline URL", () => `
   https://example.com/users`);
+
+it.skip("returns a digit-prefixed path", () => { return '2024/users.json'; });
