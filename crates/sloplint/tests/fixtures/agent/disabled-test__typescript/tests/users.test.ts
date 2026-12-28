@@ -39,3 +39,4 @@ function checkUser(): void {
 
 it.skip("returns the user through a named callback", checkUser);
 
+it.skip("punctuation", () => expect(/[/*]/.test("a/b")).toBe(true));

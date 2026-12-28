@@ -22,6 +22,13 @@ class UsersTest {
     }
 
     @Test
+    // Disabled until the database fixture is available.
+    @Disabled
+    void readsTheUser() {
+        assertEquals("a", Users.find("a"));
+    }
+
+    @Test
     @Disabled // flaky on CI
     void removesTheUser() {
         assertEquals(true, Users.remove("a"));

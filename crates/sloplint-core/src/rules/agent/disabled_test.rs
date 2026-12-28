@@ -59,7 +59,11 @@ impl FileRule for DisabledTest {
                 pos: call.pos,
                 name: call.callee,
                 top: call.pos.line,
-                bottom: call.pos.line,
+                bottom: call
+                    .args
+                    .iter()
+                    .map(|arg| arg.start_line)
+                    .fold(call.pos.line, u32::max),
             });
         let markers = facts
             .functions
@@ -496,10 +500,27 @@ fn explained(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
     let rest = rest
         .and_then(|rest| rest.lines().next())
         .unwrap_or_default();
-    near || trailing_comment(facts.lang, rest)
+    near || head_comment(facts, site) || trailing_comment(facts.lang, rest)
+}
+
+fn head_comment(facts: &FileFacts<'_>, site: &Site<'_>) -> bool {
+    let first = site.top.saturating_sub(1).max(1);
+    (first..=site.bottom).any(|line| {
+        let Some(start) = facts.line_starts.get(line.saturating_sub(1) as usize) else {
+            return false;
+        };
+        facts
+            .source
+            .get(*start as usize..)
+            .and_then(|rest| rest.lines().next())
+            .is_some_and(|text| trailing_comment(facts.lang, text))
+    })
 }
 
 fn trailing_comment(lang: Lang, rest: &str) -> bool {
+    if matches!(lang, Lang::TypeScript | Lang::Tsx | Lang::JavaScript) {
+        return script_trailing_comment(lang, rest);
+    }
     let mut quotes = Quotes::of(lang);
     let mut slash = None;
     for (at, ch) in rest.char_indices() {
@@ -522,6 +543,72 @@ fn trailing_comment(lang: Lang, rest: &str) -> bool {
             Lang::Ruby => rest.contains('#'),
             _ => rest.contains("//") || rest.contains("/*"),
         }
+}
+
+fn script_trailing_comment(lang: Lang, rest: &str) -> bool {
+    let mut quotes = Quotes::of(lang);
+    let mut chars = rest.char_indices().peekable();
+    let mut regex = false;
+    let mut regex_class = false;
+    let mut regex_escaped = false;
+    let mut previous = None;
+    let mut word = String::new();
+    while let Some((_, ch)) = chars.next() {
+        if regex {
+            if regex_escaped {
+                regex_escaped = false;
+            } else if ch == '\\' {
+                regex_escaped = true;
+            } else if ch == '[' {
+                regex_class = true;
+            } else if ch == ']' {
+                regex_class = false;
+            } else if ch == '/' && !regex_class {
+                regex = false;
+                previous = Some('/');
+                word.clear();
+            }
+            continue;
+        }
+        if !quotes.code(ch) {
+            continue;
+        }
+        if ch == '/' {
+            if matches!(chars.peek().copied().map(|(_, next)| next), Some('/' | '*')) {
+                return true;
+            }
+            if script_regex_opens(previous, &word) {
+                regex = true;
+                regex_class = false;
+                regex_escaped = false;
+                continue;
+            }
+        }
+        if ch.is_whitespace() {
+            continue;
+        }
+        if ch.is_alphanumeric() || matches!(ch, '_' | '$') {
+            word.push(ch);
+        } else {
+            word.clear();
+        }
+        previous = Some(ch);
+    }
+    false
+}
+
+fn script_regex_opens(previous: Option<char>, word: &str) -> bool {
+    match previous {
+        None => true,
+        Some(
+            '(' | '[' | '{' | '=' | ':' | ',' | ';' | '!' | '&' | '|' | '?' | '+' | '-' | '*' | '%'
+            | '^' | '~' | '<' | '>',
+        ) => true,
+        Some(_) => matches!(
+            word,
+            "return" | "throw" | "case" | "delete" | "void" | "typeof" | "yield" | "await"
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -640,6 +727,11 @@ mod tests {
                 true,
             ),
             (Lang::TypeScript, "it.skip(\"a\", () => 6 / 3 * 2);", false),
+            (
+                Lang::TypeScript,
+                "it.skip(\"punctuation\", () => expect(/[/*]/.test(input)).toBe(true));",
+                false,
+            ),
             (Lang::Ruby, "xit \"keeps the # sign\" do", false),
             (Lang::Ruby, "xit \"trims\" do # waits for the parser", true),
             (Lang::Rust, "#[ignore] fn keeps<'a>() {} // slow", true),

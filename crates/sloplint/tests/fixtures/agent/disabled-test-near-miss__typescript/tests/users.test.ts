@@ -39,3 +39,11 @@ test("remote lookup", () => {
 });
 
 test.skip(({ browserName }) => browserName === "webkit", "WebKit has no lookup");
+
+it.skip(
+  // waits for the report service deployment
+  "renders the report",
+  () => {
+    expect(find("a")).toBe("a");
+  },
+);
