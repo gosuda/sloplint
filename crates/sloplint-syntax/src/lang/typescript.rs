@@ -13,9 +13,7 @@ use crate::hooks::{
     child_by_field, code_children, find_named_child, first_named_child_matching, pos_of, text,
 };
 use crate::lang::javascript::test_call_marker;
-use crate::lang::javascript::{
-    calls as js_calls, funcs as js_funcs, is_test_path, items as js_items, js_table,
-};
+use crate::lang::javascript::{calls as js_calls, is_test_path, items as js_items, js_table};
 use crate::spec::Role;
 pub(crate) mod ambient;
 pub(crate) mod booleans;
