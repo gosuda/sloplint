@@ -63,3 +63,7 @@ it.skip("returns a multiline URL", () => `
   https://example.com/users`);
 
 it.skip("returns a digit-prefixed path", () => { return '2024/users.json'; });
+
+it.skip("returns a two-digit glob", () => { return '24.json'; });
+
+it.skip("returns a documented two-digit file", () => { return '24.json'; }); // waits for the audit service

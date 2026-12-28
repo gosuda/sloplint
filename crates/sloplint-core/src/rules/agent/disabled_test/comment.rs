@@ -88,19 +88,10 @@ fn script_trailing_comment(lang: Lang, rest: &str) -> bool {
     let mut word = String::new();
     while let Some((at, ch)) = chars.next() {
         let next = chars.peek().copied().map(|(_, next)| next);
-        let short_year = ch == '\''
-            && next.is_some_and(|next| next.is_ascii_digit())
-            && rest.get(at + 1..).is_some_and(|after| {
-                let digits = after.chars().take_while(|ch| ch.is_ascii_digit()).count();
-                let following = after.chars().nth(digits);
-                digits == 2
-                    && !matches!(
-                        following,
-                        Some(ch) if ch.is_alphanumeric() || matches!(ch, '\'' | '/' | '\\')
-                    )
-            });
         let contraction = ch == '\''
-            && (short_year
+            && (rest
+                .get(..at)
+                .is_some_and(|before| in_jsx_text(lang, before))
                 || (rest
                     .get(..at)
                     .and_then(|before| before.chars().next_back())
@@ -153,6 +144,20 @@ fn script_trailing_comment(lang: Lang, rest: &str) -> bool {
         previous = Some(ch);
     }
     false
+}
+
+fn in_jsx_text(lang: Lang, before: &str) -> bool {
+    if !matches!(lang, Lang::Tsx) {
+        return false;
+    }
+    let Some(gt) = before.rfind('>') else {
+        return false;
+    };
+    let Some(lt) = before[..gt].rfind('<') else {
+        return false;
+    };
+    let tag = before[lt + 1..gt].trim_start();
+    tag.chars().next().is_some_and(|ch| ch.is_alphabetic()) && !before[gt + 1..].contains("</")
 }
 
 fn script_regex_opens(previous: Option<char>, word: &str) -> bool {
