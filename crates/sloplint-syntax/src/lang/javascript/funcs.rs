@@ -194,9 +194,16 @@ fn pair_site<'a>(cx: &Cx<'a, '_>, n: Node<'a>, pair: Node<'a>) -> Option<Closure
     if child_by_field(pair, "value")?.id() != n.id() {
         return None;
     }
+    if let Some(name) = module_exports_key(cx, pair, "key") {
+        return Some(ClosureSite {
+            name,
+            visibility: Visibility::Exported,
+            header: pair,
+        });
+    }
     Some(ClosureSite {
-        name: module_exports_key(cx, pair, "key")?,
-        visibility: Visibility::Exported,
+        name: child_by_field(pair, "key").filter(|name| name.kind() == "property_identifier")?,
+        visibility: Visibility::Private,
         header: pair,
     })
 }

@@ -8,4 +8,5 @@ export const logger = {
   writeLog(message) {
     console.log('[DEBUG]', message);
   },
+  debug: message => console.log('[DEBUG]', message),
 };
