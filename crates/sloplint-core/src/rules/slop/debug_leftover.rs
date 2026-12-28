@@ -153,7 +153,7 @@ fn debugger(lang: Lang, call: &Call<'_>) -> bool {
         Lang::Dart => &["debugger"],
         _ => return false,
     };
-    names.contains(&call.callee)
+    call.is_simple_path && names.contains(&call.callee)
 }
 
 fn stack_trace(lang: Lang, call: &Call<'_>) -> bool {

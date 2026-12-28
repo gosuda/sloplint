@@ -21,3 +21,7 @@ class Layout:
 
     def wide(self, width):
         return self.breakpoint(width)
+
+
+def collapsed_width():
+    return get_layout().breakpoint(700)
