@@ -7,19 +7,18 @@ pub(super) fn shadows_breakpoint(facts: &FileFacts<'_>, call: &Call<'_>) -> bool
     facts
         .functions
         .iter()
-        .filter(|helper| helper.name == "breakpoint")
+        .filter(|helper| helper.name == "breakpoint" && !helper.is_method)
         .any(|helper| {
-            let parent_end = facts
+            let parent = facts
                 .functions
                 .iter()
                 .filter(|outer| {
                     outer.pos.byte < helper.pos.byte && helper.end_byte <= outer.end_byte
                 })
-                .map(|outer| outer.end_byte)
-                .min();
-            match parent_end {
+                .min_by_key(|outer| outer.end_byte);
+            match parent {
                 None => helper.pos.byte < call.pos.byte,
-                Some(end) => call.pos.byte < end,
+                Some(outer) => outer.pos.byte < call.pos.byte && call.pos.byte < outer.end_byte,
             }
         })
 }
@@ -103,7 +102,7 @@ fn keyword_file(text: &str) -> bool {
                 {
                     at += 1;
                 }
-                if depth == 1 && &bytes[start..at] == b"file" && keyword_assigns(bytes, at) {
+                if depth == 1 && &bytes[start..at] == b"file" && keyword_redirects(bytes, at) {
                     return true;
                 }
             }
@@ -113,9 +112,23 @@ fn keyword_file(text: &str) -> bool {
     false
 }
 
-fn keyword_assigns(bytes: &[u8], mut at: usize) -> bool {
+fn keyword_redirects(bytes: &[u8], mut at: usize) -> bool {
     while at < bytes.len() && bytes[at].is_ascii_whitespace() {
         at += 1;
     }
-    bytes.get(at) == Some(&b'=') && bytes.get(at + 1) != Some(&b'=')
+    if bytes.get(at) != Some(&b'=') || bytes.get(at + 1) == Some(&b'=') {
+        return false;
+    }
+    at += 1;
+    while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+        at += 1;
+    }
+    if bytes.get(at..at + 4) != Some(b"None") {
+        return true;
+    }
+    at += 4;
+    while at < bytes.len() && bytes[at].is_ascii_whitespace() {
+        at += 1;
+    }
+    !matches!(bytes.get(at), None | Some(b',' | b')' | b'#'))
 }
