@@ -25,3 +25,15 @@ class Layout:
 
 def collapsed_width():
     return get_layout().breakpoint(700)
+
+
+def audit(message, log_file):
+    print(f"[DEBUG] {message}", file=log_file)
+
+
+def breakpoint(value):
+    return value
+
+
+def helper():
+    breakpoint("kept")
